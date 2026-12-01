@@ -1,7 +1,4 @@
 apply plugin: 'com.android.library'
-if (pluginLanguage == 'kotlin') {
-    apply plugin: 'org.jetbrains.kotlin.android'
-}
 
 android {
     namespace = "io.meridian.plugins.${pluginKey}"
@@ -13,17 +10,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    if (pluginLanguage == 'kotlin') {
-        kotlinOptions {
-            jvmTarget = "17"
-        }
-    }
     sourceSets {
         main {
             manifest.srcFile rootProject.file("plugin-manifest.xml")
             java.srcDirs = ['src/main/java']
             if (pluginLanguage == 'kotlin') {
-                kotlin.srcDirs = ['src/main/java']
+                kotlin.directories.add(file('src/main/java').path)
             }
             assets.srcDirs = ['src/main/assets']
             res.srcDirs = []
