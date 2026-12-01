@@ -1,0 +1,54 @@
+apply plugin: 'com.android.library'
+if (pluginLanguage == 'kotlin') {
+    apply plugin: 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace = "io.meridian.plugins.${pluginKey}"
+    compileSdk = 37
+    defaultConfig {
+        minSdk = 26
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    if (pluginLanguage == 'kotlin') {
+        kotlinOptions {
+            jvmTarget = "17"
+        }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile rootProject.file("plugin-manifest.xml")
+            java.srcDirs = ['src/main/java']
+            if (pluginLanguage == 'kotlin') {
+                kotlin.srcDirs = ['src/main/java']
+            }
+            assets.srcDirs = ['src/main/assets']
+            res.srcDirs = []
+        }
+    }
+}
+
+dependencies {
+    compileOnly files(rootProject.file("../sdk/meridian-host-stubs.jar"))
+    compileOnly 'androidx.annotation:annotation:1.11.0'
+    compileOnly 'androidx.appcompat:appcompat:1.8.0'
+    compileOnly 'androidx.core:core:1.19.1'
+    compileOnly 'androidx.fragment:fragment:1.9.1'
+    compileOnly 'androidx.preference:preference:1.2.1'
+    compileOnly 'org.checkerframework:checker-qual:4.3.1'
+    if (pluginKey == 'vietnamese') {
+        compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
+    }
+}
+
+tasks.register('dumpPluginClasspath') {
+    doLast {
+        def out = file("${buildDir}/plugin-classpath.txt")
+        out.parentFile.mkdirs()
+        def cp = configurations.getByName("releaseCompileClasspath").resolve().collect { it.absolutePath }
+        out.text = cp.join("\n") + "\n"
+    }
+}

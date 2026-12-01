@@ -1,0 +1,22 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'meridian-plugins'
+
+include ':braille_keyboard'
+project(':braille_keyboard').projectDir = new File('braille')
+include ':vietnamese_keyboard'
+project(':vietnamese_keyboard').projectDir = new File('vietnamese')

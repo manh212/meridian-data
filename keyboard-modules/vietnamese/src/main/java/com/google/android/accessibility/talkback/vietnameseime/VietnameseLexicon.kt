@@ -17,6 +17,7 @@
 package com.google.android.accessibility.talkback.vietnameseime
 
 import android.content.Context
+import com.google.android.accessibility.talkback.appstore.PluginManager
 import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
@@ -251,7 +252,7 @@ object VietnameseLexicon {
 
   private fun loadBaseFromAssets(context: Context) {
     try {
-      context.assets.open(ASSET_FILE).bufferedReader(Charsets.UTF_8).useLines { seq ->
+      PluginManager.openAsset(context, "vietnamese_keyboard", ASSET_FILE).bufferedReader(Charsets.UTF_8).useLines { seq ->
         parseLines(seq.toList())
       }
     } catch (_: Exception) {

@@ -2,13 +2,12 @@ package com.google.android.accessibility.talkback.vietnameseime
 
 import androidx.preference.ListPreference
 import com.google.android.accessibility.talkback.R
-import io.meridian.keyboards.vietnamese.R as KeyboardResources
 import com.google.android.accessibility.talkback.preference.base.TalkBackPreferenceFragment
 import com.google.android.accessibility.utils.SharedPreferencesUtils
 import com.google.android.accessibility.utils.output.VoiceProfiles
 
 class VietnameseKeyboardSettingsFragment :
-  TalkBackPreferenceFragment(KeyboardResources.xml.vietnamese_keyboard_preferences) {
+  TalkBackPreferenceFragment(R.xml.vietnamese_keyboard_preferences) {
 
   override fun getTitle(): CharSequence = getText(R.string.vietnamese_ime_name)
 

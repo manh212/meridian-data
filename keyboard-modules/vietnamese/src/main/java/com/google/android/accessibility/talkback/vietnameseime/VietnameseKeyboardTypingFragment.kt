@@ -5,12 +5,11 @@ import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
 import com.google.android.accessibility.talkback.R
-import io.meridian.keyboards.vietnamese.R as KeyboardResources
 import com.google.android.accessibility.talkback.actor.gemini.local.ModelFiles
 import com.google.android.accessibility.talkback.preference.base.TalkBackPreferenceFragment
 
 class VietnameseKeyboardTypingFragment :
-  TalkBackPreferenceFragment(KeyboardResources.xml.vietnamese_keyboard_typing_preferences) {
+  TalkBackPreferenceFragment(R.xml.vietnamese_keyboard_typing_preferences) {
 
   override fun getTitle(): CharSequence = getText(R.string.vietnamese_ime_typing)
 

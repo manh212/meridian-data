@@ -3,12 +3,11 @@ package com.google.android.accessibility.talkback.vietnameseime
 import android.os.Bundle
 import androidx.preference.SeekBarPreference
 import com.google.android.accessibility.talkback.R
-import io.meridian.keyboards.vietnamese.R as KeyboardResources
 import com.google.android.accessibility.talkback.preference.base.TalkBackPreferenceFragment
 import com.google.android.accessibility.utils.SharedPreferencesUtils
 
 class VietnameseKeyboardSizeFragment :
-  TalkBackPreferenceFragment(KeyboardResources.xml.vietnamese_keyboard_size_preferences) {
+  TalkBackPreferenceFragment(R.xml.vietnamese_keyboard_size_preferences) {
 
   override fun getTitle(): CharSequence = getText(R.string.vietnamese_ime_keyboard_size)
 

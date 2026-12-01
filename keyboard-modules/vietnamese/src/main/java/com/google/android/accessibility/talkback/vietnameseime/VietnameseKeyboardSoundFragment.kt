@@ -3,13 +3,12 @@ package com.google.android.accessibility.talkback.vietnameseime
 import android.os.Bundle
 import androidx.preference.Preference
 import com.google.android.accessibility.talkback.R
-import io.meridian.keyboards.vietnamese.R as KeyboardResources
 import com.google.android.accessibility.talkback.preference.base.TalkBackPreferenceFragment
 import com.google.android.accessibility.talkback.soundthemes.SOUND_LIBRARY
 import com.google.android.accessibility.talkback.timer.SoundChooser
 
 class VietnameseKeyboardSoundFragment :
-  TalkBackPreferenceFragment(KeyboardResources.xml.vietnamese_keyboard_sound_preferences) {
+  TalkBackPreferenceFragment(R.xml.vietnamese_keyboard_sound_preferences) {
 
   override fun getTitle(): CharSequence = getText(R.string.vietnamese_ime_sound_and_vibration)
 

@@ -16,7 +16,6 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import com.google.android.accessibility.material.preference.AccessibilitySuitePreference
 import com.google.android.accessibility.talkback.R
-import io.meridian.keyboards.vietnamese.R as KeyboardResources
 import com.google.android.accessibility.talkback.preference.base.ActionablePreference
 import com.google.android.accessibility.talkback.preference.base.PreferenceCustomActions
 import com.google.android.accessibility.talkback.preference.base.SearchMatcher
@@ -25,7 +24,7 @@ import com.google.android.accessibility.utils.SharedPreferencesUtils
 import com.google.android.accessibility.utils.widget.KeyboardSafeEditText
 
 class VietnameseKeyboardShortcutsFragment :
-  TalkBackPreferenceFragment(KeyboardResources.xml.vietnamese_keyboard_shortcuts_preferences) {
+  TalkBackPreferenceFragment(R.xml.vietnamese_keyboard_shortcuts_preferences) {
 
   private lateinit var prefs: SharedPreferences
 
