@@ -13,10 +13,6 @@ import tempfile
 import zipfile
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -49,16 +45,29 @@ def package_plugin(args):
             raise SystemExit(f"No compiled classes.jar found under {build_dir}")
         classes_jar = found[0]
 
-    classpath_args = ["--lib", str(android_jar)]
-    cp_file = build_dir / "plugin-classpath.txt"
-    if cp_file.is_file():
-        for line in cp_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and Path(line).is_file():
-                classpath_args.extend(["--classpath", line])
-
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
+        aar_jars = tmp_dir / "aar-jars"
+        aar_jars.mkdir()
+        classpath_args = ["--lib", str(android_jar)]
+        cp_file = build_dir / "plugin-classpath.txt"
+        if cp_file.is_file():
+            for idx, line in enumerate(cp_file.read_text(encoding="utf-8").splitlines()):
+                line = line.strip()
+                if not line:
+                    continue
+                p = Path(line)
+                if not p.is_file():
+                    continue
+                if p.suffix == ".jar":
+                    classpath_args.extend(["--classpath", str(p)])
+                elif p.suffix == ".aar":
+                    with zipfile.ZipFile(p) as zf:
+                        if "classes.jar" in zf.namelist():
+                            extracted = aar_jars / f"{idx}-{p.stem}.jar"
+                            extracted.write_bytes(zf.read("classes.jar"))
+                            classpath_args.extend(["--classpath", str(extracted)])
+
         dex_out = tmp_dir / "dex"
         dex_out.mkdir()
         cmd = [
