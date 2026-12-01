@@ -1,0 +1,168 @@
+name: Build and Publish Plugins (.mpk)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'keyboard-modules/**'
+      - 'scripts/package_mpk.py'
+      - '.github/workflows/build-plugins.yml'
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin to build and publish
+        required: true
+        type: choice
+        options: [both, braille_keyboard, vietnamese_keyboard]
+        default: both
+      version_code:
+        description: Optional explicit versionCode (leave empty to auto-increment)
+        required: false
+        type: string
+
+concurrency:
+  group: meridian-plugins-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Determine which plugins changed
+        id: select
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            target="${{ inputs.plugin }}"
+            if [ "$target" = "both" ]; then
+              echo "braille=true" >> "$GITHUB_OUTPUT"
+              echo "vietnamese=true" >> "$GITHUB_OUTPUT"
+            elif [ "$target" = "braille_keyboard" ]; then
+              echo "braille=true" >> "$GITHUB_OUTPUT"
+              echo "vietnamese=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "braille=false" >> "$GITHUB_OUTPUT"
+              echo "vietnamese=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            changed=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "keyboard-modules/")
+            braille=false
+            vietnamese=false
+            if grep -qE '^keyboard-modules/braille/|^keyboard-modules/plugin-module\.gradle|^scripts/package_mpk\.py|^\.github/workflows/build-plugins\.yml' <<< "$changed"; then
+              braille=true
+            fi
+            if grep -qE '^keyboard-modules/vietnamese/|^keyboard-modules/plugin-module\.gradle|^scripts/package_mpk\.py|^\.github/workflows/build-plugins\.yml' <<< "$changed"; then
+              vietnamese=true
+            fi
+            echo "braille=$braille" >> "$GITHUB_OUTPUT"
+            echo "vietnamese=$vietnamese" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download compile-only host ABI stubs
+        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p sdk
+          gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber
+
+      - name: Download existing plugin catalog
+        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plugins-out"
+          gh release download plugins-v1 --pattern catalog.json --dir "$RUNNER_TEMP/plugins-out" --clobber 2>/dev/null || \
+            printf '{"schema": 2, "plugins": {}}\n' > "$RUNNER_TEMP/plugins-out/catalog.json"
+
+      - uses: actions/setup-java@v4
+        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Build and package selected .mpk plugins
+        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        env:
+          BUILD_BRAILLE: ${{ steps.select.outputs.braille }}
+          BUILD_VIETNAMESE: ${{ steps.select.outputs.vietnamese }}
+          EXPLICIT_VERSION: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          catalog="$RUNNER_TEMP/plugins-out/catalog.json"
+          next_version() {
+            local id="$1"
+            if [ -n "$EXPLICIT_VERSION" ]; then
+              echo "$EXPLICIT_VERSION"
+              return
+            fi
+            python3 - "$catalog" "$id" <<'PY'
+          import json, sys
+          data = json.loads(open(sys.argv[1]).read())
+          cur = data.get("plugins", {}).get(sys.argv[2], {}).get("versionCode", 0)
+          print(int(cur) + 1)
+          PY
+          }
+
+          chmod +x keyboard-modules/gradlew
+          if [ "$BUILD_BRAILLE" = "true" ]; then
+            ver=$(next_version braille_keyboard)
+            (cd keyboard-modules && ./gradlew :braille_keyboard:bundleReleaseAar :braille_keyboard:dumpPluginClasspath --console=plain)
+            python3 scripts/package_mpk.py \
+              --plugin-id braille_keyboard \
+              --module-dir keyboard-modules/braille \
+              --version-code "$ver" \
+              --version-name "1.0.$ver" \
+              --min-host-api 1 \
+              --output-dir "$RUNNER_TEMP/plugins-out" \
+              --catalog "$catalog"
+          fi
+
+          if [ "$BUILD_VIETNAMESE" = "true" ]; then
+            ver=$(next_version vietnamese_keyboard)
+            (cd keyboard-modules && ./gradlew :vietnamese_keyboard:bundleReleaseAar :vietnamese_keyboard:dumpPluginClasspath --console=plain)
+            python3 scripts/package_mpk.py \
+              --plugin-id vietnamese_keyboard \
+              --module-dir keyboard-modules/vietnamese \
+              --version-code "$ver" \
+              --version-name "1.0.$ver" \
+              --min-host-api 1 \
+              --output-dir "$RUNNER_TEMP/plugins-out" \
+              --catalog "$catalog"
+          fi
+
+      - name: Publish .mpk packages and catalog to plugins-v1 release
+        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/plugins-out"
+          shopt -s nullglob
+          mpks=("$out"/*.mpk)
+          if [ ${#mpks[@]} -eq 0 ]; then
+            echo "No .mpk files built."
+            exit 0
+          fi
+          if gh release view plugins-v1 > /dev/null 2>&1; then
+            gh release upload plugins-v1 "${mpks[@]}" "$out/catalog.json" --clobber
+          else
+            gh release create plugins-v1 "${mpks[@]}" "$out/catalog.json" \
+              --prerelease --latest=false \
+              --title "Meridian Plugin Store (v1)" \
+              --notes "Independent .mpk plugin packages for Meridian."
+          fi
