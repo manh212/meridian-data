@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:dist="http://schemas.android.com/apk/distribution">
+    <dist:module dist:instant="false" dist:title="@string/meridian_braille_keyboard_ime">
+        <dist:delivery><dist:on-demand /></dist:delivery>
+        <dist:fusing dist:include="false" />
+    </dist:module>
+    <application android:hasCode="true">
+        <activity android:name="com.Braille.MainActivity"
+            android:exported="true"
+            android:label="@string/meridian_braille_settings">
+            <intent-filter>
+                <action android:name="com.android.talkback.action.BRAILLE_KEYBOARD_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <service android:name="com.Braille.BrailleKeyboardService"
+            android:label="@string/meridian_braille_keyboard_ime"
+            android:exported="true"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im"
+                android:resource="@xml/meridian_braille_method" />
+            <meta-data android:name="meridian.keyboard.revision" android:value="${keyboardRevision}" />
+        </service>
+    </application>
+</manifest>
