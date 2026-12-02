@@ -30,7 +30,7 @@ cat > build/mpk/manifest.json <<JSON
   "name": "Meridian Launcher",
   "versionCode": $VERSION_CODE,
   "versionName": "$VERSION_NAME",
-  "minHostApi": 8,
+  "minHostApi": 9,
   "entryClass": "com.ngocnhi.meridian.MeridianLauncherPlugin",
   "dex": "classes.dex",
   "dexSha256": "$DEX_SHA",

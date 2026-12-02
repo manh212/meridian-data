@@ -35,12 +35,13 @@ jobs:
             if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir "$out" --clobber &&
                 unzip -Z1 "$out/meridian-host-stubs.jar" > "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherHost.class' "$out/abi.txt" &&
-                grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginAppHost.class' "$out/abi.txt"; then
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginAppHost.class' "$out/abi.txt" &&
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherImportHost.class' "$out/abi.txt"; then
               exit 0
             fi
             if [[ "$attempt" != 45 ]]; then sleep 15; fi
           done
-          echo "::error::The published host ABI does not yet contain both launcher interfaces."
+          echo "::error::The published host ABI does not yet contain the launcher interfaces."
           exit 1
       - name: Build the launcher and verify the compiled package
         env:

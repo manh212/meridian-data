@@ -19,6 +19,9 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ResultReceiver;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
@@ -37,6 +40,8 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import com.google.android.accessibility.talkback.appstore.MeridianLauncherImportHost;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -148,7 +153,6 @@ public class LauncherActivity extends ContextWrapper {
     private final Map<String, List<QuickAction>> shortcutCache = new HashMap<>();
 
     // ---------- Thư mục, chọn nhiều, nhập bố cục ----------
-    public static final String ACTION_IMPORT_DONE = "com.ngocnhi.meridian.IMPORT_DONE";
     public static final String ACTION_OPEN_NOTIFS = "com.ngocnhi.meridian.OPEN_NOTIFS";
     private static final String FOLDER_PREFIX = "#f:";
     /** Ô trống trong lưới (giữ chỗ để mỗi ô có vị trí cố định). */
@@ -824,15 +828,13 @@ public class LauncherActivity extends ContextWrapper {
                 public void run() { openNotifications(); }
             }, 500);
         }
-        if (getIntent() != null && ACTION_IMPORT_DONE.equals(getIntent().getAction())) {
-            home.postDelayed(new Runnable() {
-                public void run() { applyImport(); }
-            }, 800);
-        }
+
     }
 
     void onResume() {
+        resumed = true;
         if (home == null || screens == null) return;
+        showLayoutImportResult();
         shortcutCache.clear();
         placePendingItems();
         refreshInfoViews();
@@ -856,6 +858,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     void onPause() {
+        resumed = false;
         restorePhraseViews();
     }
 
@@ -1021,17 +1024,10 @@ public class LauncherActivity extends ContextWrapper {
     private void showFloatingKeysSettings() {
         final List<QuickAction> acts = new ArrayList<>();
         boolean svcOn = MeridianKeysService.instance != null;
-        acts.add(new QuickAction(svcOn ? "Dịch vụ Meridian phím nổi: đang chạy"
-                : "Dịch vụ Meridian phím nổi: đang tắt. Chạm đúp để mở Trợ năng và bật", new Runnable() {
-            public void run() {
-                say("Trong Trợ năng, chọn Ứng dụng đã cài đặt, rồi chọn Meridian phím nổi.");
-                try {
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                } catch (Exception e) {
-                    startActivity(new Intent(Settings.ACTION_SETTINGS));
-                }
-            }
-        }));
+        if (!svcOn) {
+            say("Tùy chỉnh phím nổi chưa có trong Meridian Launcher.");
+            return;
+        }
 
         // Phím âm lượng và nguồn
         acts.add(toggleItem("keys_side_enabled", true, "Phím âm lượng và nguồn nổi"));
@@ -1427,6 +1423,8 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     void onDestroy() {
+        resumed = false;
+        destroyed = true;
         MeridianNotificationService.listener = null;
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(timeReceiver); } catch (Exception ignored) {}
@@ -1463,13 +1461,7 @@ public class LauncherActivity extends ContextWrapper {
             openNotifications();
             return;
         }
-        if (intent != null && ACTION_IMPORT_DONE.equals(intent.getAction())) {
-            closeDrawer(false);
-            home.postDelayed(new Runnable() {
-                public void run() { applyImport(); }
-            }, 800);
-            return;
-        }
+
         closeDrawer(false);
         closeNotifications(false);
         cancelMove(false);
@@ -2728,12 +2720,19 @@ public class LauncherActivity extends ContextWrapper {
     //  NHẬP BỐ CỤC TỪ MÀN HÌNH CHÍNH CŨ
     // =====================================================================
 
+    private boolean resumed;
+    private boolean destroyed;
+    private boolean importingLayout;
+    private int layoutImportResult;
+    private Bundle layoutImportData;
+
     private void startImportFlow() {
-        if (MeridianKeysService.instance == null) {
-            say("Cần bật dịch vụ Meridian phím nổi trong Trợ năng trước. Dịch vụ này sẽ đọc bố cục màn hình chính cũ.");
-            try {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (Exception ignored) {}
+        if (layoutLocked()) {
+            say("Hãy mở khóa bố cục trước khi nhập.");
+            return;
+        }
+        if (importingLayout) {
+            say("Meridian đang đọc bố cục màn hình chính cũ.");
             return;
         }
         Intent homeIntent = new Intent(Intent.ACTION_MAIN);
@@ -2762,37 +2761,68 @@ public class LauncherActivity extends ContextWrapper {
         showActionDialog("Chọn màn hình chính cũ", acts);
     }
 
-    private void confirmImport(final ResolveInfo ri) {
-        final String label = ri.loadLabel(getPackageManager()).toString();
+    private void confirmImport(ResolveInfo info) {
+        String label = info.loadLabel(getPackageManager()).toString();
+        ComponentName previousLauncher = new ComponentName(info.activityInfo.packageName, info.activityInfo.name);
         new AlertDialog.Builder(this)
                 .setTitle("Nhập bố cục từ " + label)
-                .setMessage("Meridian sẽ mở " + label + ", tự lật từng trang, mở từng thư mục và ghi lại vị trí "
-                        + "các ứng dụng. Việc này mất khoảng 20 giây đến 1 phút. Trong lúc đó, xin đừng chạm vào "
-                        + "màn hình. Xong việc, Meridian tự quay lại và đọc kết quả. "
-                        + "Các trang màn hình và trang 1 thanh dưới của Meridian sẽ được thay bằng bố cục mới.")
-                .setPositiveButton("Bắt đầu", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        MeridianKeysService svc = MeridianKeysService.instance;
-                        if (svc == null) {
-                            say("Dịch vụ Meridian phím nổi đang tắt.");
-                            return;
-                        }
-                        prefs.edit().remove("import_status").remove("import_screens")
-                                .remove("import_dock").apply();
-                        svc.startImport(ri.activityInfo.packageName);
-                        try {
-                            Intent i = new Intent(Intent.ACTION_MAIN);
-                            i.addCategory(Intent.CATEGORY_HOME);
-                            i.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
-                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(i);
-                        } catch (Exception e) {
-                            svc.cancelImport();
-                            say("Không mở được " + label);
-                        }
+                .setMessage("Meridian sẽ dùng trình đọc màn hình đang bật để đọc các trang và thư mục "
+                        + "mà màn hình chính cũ cho phép truy cập. Vui lòng chờ quá trình đọc hoàn tất. "
+                        + "Nếu máy vẫn ở màn hình chính cũ, hãy mở lại Meridian Launcher để xem kết quả.")
+                .setPositiveButton("Bắt đầu", (dialog, button) -> requestLayoutImport(previousLauncher))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void requestLayoutImport(ComponentName previousLauncher) {
+        if (importingLayout || !(host instanceof MeridianLauncherImportHost)) return;
+        importingLayout = true;
+        ((MeridianLauncherImportHost) host).importLayout(previousLauncher,
+                new ResultReceiver(new Handler(Looper.getMainLooper())) {
+                    @Override
+                    protected void onReceiveResult(int result, Bundle data) {
+                        if (destroyed) return;
+                        importingLayout = false;
+                        layoutImportResult = result;
+                        layoutImportData = data;
+                        showLayoutImportResult();
                     }
-                })
-                .setNegativeButton("Huỷ", null)
+                });
+    }
+
+    private void showLayoutImportResult() {
+        if (!resumed || layoutImportResult == 0) return;
+        int result = layoutImportResult;
+        Bundle data = layoutImportData;
+        layoutImportResult = 0;
+        layoutImportData = null;
+        if (result == MeridianLauncherImportHost.RESULT_SERVICE_OFF) {
+            say("Trình đọc màn hình Meridian chưa chạy. Hãy bật lại Meridian rồi thử nhập bố cục.");
+            return;
+        }
+        if (result == MeridianLauncherImportHost.RESULT_NO_APPS) {
+            say("Meridian chưa đọc được ứng dụng nào từ màn hình chính cũ.");
+            return;
+        }
+        if (result != MeridianLauncherImportHost.RESULT_OK || data == null) {
+            say("Chưa thể nhập bố cục. Hãy thử lại.");
+            return;
+        }
+        String screen = data.getString(MeridianLauncherImportHost.KEY_SCREEN, "");
+        String dock = data.getString(MeridianLauncherImportHost.KEY_DOCK, "");
+        int pages = screen.isEmpty() ? 0 : screen.split("\u001E", -1).length;
+        int foldersFound = 0;
+        for (int i = 0; i < screen.length(); i++) {
+            if (screen.charAt(i) == '\u0001') foldersFound++;
+        }
+        int dockApps = dock.isEmpty() ? 0 : dock.split("\u001F", -1).length;
+        new AlertDialog.Builder(this)
+                .setTitle("Áp dụng bố cục đã đọc?")
+                .setMessage("Đã đọc được " + pages + " trang, " + foldersFound + " thư mục và "
+                        + dockApps + " ứng dụng ở thanh dưới. Các phần đọc được sẽ thay thế "
+                        + "phần tương ứng trong bố cục Meridian.")
+                .setPositiveButton("Áp dụng", (dialog, button) -> applyImport(screen, dock))
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
@@ -2825,18 +2855,11 @@ public class LauncherActivity extends ContextWrapper {
         return s.length() > 0 ? s : "Thư mục";
     }
 
-    private void applyImport() {
-        String status = prefs.getString("import_status", "");
-        if (status.length() == 0) return;
-        if (status.startsWith("error:")) {
-            say("Nhập bố cục chưa thành công. " + status.substring(6));
-            prefs.edit().remove("import_status").apply();
+    private void applyImport(String screensRaw, String dockRaw) {
+        if (layoutLocked()) {
+            say("Hãy mở khóa bố cục trước khi nhập.");
             return;
         }
-        String screensRaw = prefs.getString("import_screens", "");
-        String dockRaw = prefs.getString("import_dock", "");
-        prefs.edit().remove("import_status").remove("import_screens").remove("import_dock").apply();
-
         Set<String> used = new HashSet<>();
         List<List<String>> newPages = new ArrayList<>();
         Map<String, Folder> newFolders = new java.util.LinkedHashMap<>();
@@ -2899,9 +2922,20 @@ public class LauncherActivity extends ContextWrapper {
         }
 
         // Xoá các thư mục cũ đang nằm trên màn hình, thay bằng bố cục mới
-        folders.clear();
-        folders.putAll(newFolders);
         if (!newPages.isEmpty()) {
+            Set<String> replacedFolders = new HashSet<>();
+            for (List<String> page : screens.pages) {
+                for (String key : page) {
+                    if (key.startsWith(FOLDER_PREFIX)) replacedFolders.add(key.substring(FOLDER_PREFIX.length()));
+                }
+            }
+            for (List<String> page : docks.pages) {
+                for (String key : page) {
+                    if (key.startsWith(FOLDER_PREFIX)) replacedFolders.remove(key.substring(FOLDER_PREFIX.length()));
+                }
+            }
+            for (String id : replacedFolders) folders.remove(id);
+            folders.putAll(newFolders);
             screens.pages.clear();
             screens.names.clear();
             for (List<String> p : newPages) {
@@ -3490,25 +3524,10 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void openNotifications() {
-        if (!MeridianNotificationService.connected) {
-            say("Cần bật quyền đọc thông báo trước. Chọn Meridian số thông báo và bật lên.");
-            try {
-                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-            } catch (Exception ignored) {}
-            return;
+        if (!(host instanceof MeridianLauncherImportHost)
+                || !((MeridianLauncherImportHost) host).openMeridianNotifications()) {
+            say("Chưa mở được danh sách thông báo của Meridian.");
         }
-        closeDrawer(false);
-        refreshNotifications();
-        notifList.setSelection(0);
-        notifPanel.setVisibility(View.VISIBLE);
-        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        say(notifTitle.getText().toString());
-        notifList.postDelayed(new Runnable() {
-            public void run() {
-                View first = notifList.getChildAt(0);
-                focus(first != null ? first : notifTitle);
-            }
-        }, 150);
     }
 
     private void closeNotifications(boolean announce) {
@@ -4472,7 +4491,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         MeridianKeysService svc = MeridianKeysService.instance;
         if (svc == null) {
-            say("Cần bật dịch vụ Meridian phím nổi trong Trợ năng để chạy thao tác này");
+            say("Chạy thao tác đã ghi chưa có trong Meridian Launcher.");
             return;
         }
         // Dịch vụ phím nổi tắt tiếng trình đọc, tự mở ứng dụng rồi bấm hộ
@@ -4559,9 +4578,8 @@ public class LauncherActivity extends ContextWrapper {
     private void startRecordFlow(final AppItem a) {
         if (MeridianKeysService.instance == null) {
             new AlertDialog.Builder(this)
-                    .setTitle("Cần bật Meridian phím nổi")
-                    .setMessage("Để Meridian nhớ và bấm hộ các nút, hãy bật dịch vụ Meridian phím nổi trong Cài đặt, "
-                            + "mục Trợ năng, rồi thử lại.")
+                    .setTitle("Ghi thao tác")
+                    .setMessage("Tính năng ghi thao tác chưa có trong Meridian Launcher.")
                     .setPositiveButton("Đã hiểu", null)
                     .show();
             return;
@@ -4688,7 +4706,7 @@ public class LauncherActivity extends ContextWrapper {
     private void beginRecording(AppItem a, String name) {
         MeridianKeysService svc = MeridianKeysService.instance;
         if (svc == null) {
-            say("Cần bật dịch vụ Meridian phím nổi trong Trợ năng để ghi thao tác");
+            say("Ghi thao tác chưa có trong Meridian Launcher.");
             return;
         }
         svc.startRecording(a.packageName, name);
@@ -5994,18 +6012,7 @@ public class LauncherActivity extends ContextWrapper {
         }));
 
         // ----- Chung -----
-        acts.add(new QuickAction(notificationAccessOn()
-                ? "Đọc số thông báo: đang bật. Chạm đúp để mở cài đặt"
-                : "Bật đọc số thông báo", new Runnable() {
-            public void run() {
-                say("Trong danh sách, chọn Meridian Launcher và bật quyền truy cập thông báo.");
-                try {
-                    startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                } catch (Exception e) {
-                    startActivity(new Intent(Settings.ACTION_SETTINGS));
-                }
-            }
-        }));
+        acts.add(new QuickAction("Mở thông báo của Meridian", this::openNotifications));
         final boolean autoAdd = prefs.getBoolean("auto_add_new", true);
         acts.add(new QuickAction("Tự thêm ứng dụng mới cài ra màn hình chính: đang " + (autoAdd ? "bật" : "tắt")
                 + ". Chạm đúp để " + (autoAdd ? "tắt" : "bật"), new Runnable() {
