@@ -103,6 +103,8 @@ dependencies {
     if (feature == 'offline_ocr') {
         compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
         compileOnly 'org.opencv:opencv:4.12.0'
+    }
+    if (feature in ['offline_dictation', 'offline_ocr']) {
         compileOnly 'androidx.annotation:annotation:1.11.0'
     }
 }
