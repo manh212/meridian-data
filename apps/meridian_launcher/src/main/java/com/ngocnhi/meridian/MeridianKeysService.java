@@ -21,6 +21,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -83,6 +84,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<View> keyViews = new ArrayList<>();
     private SharedPreferences prefs;
+    private boolean refreshSideRequested;
 
 
     // ----- Vị trí chuẩn theo Galaxy S26 (tính bằng mm, đo từ mép trên màn hình) -----
@@ -99,10 +101,24 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
             new SharedPreferences.OnSharedPreferenceChangeListener() {
                 public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
-                    if ("keys_runtime_enabled".equals(key) || KEY_OFFSET_MM.equals(key) || "keys_side_enabled".equals(key)) addKeys();
-                    if (key != null && key.startsWith("nav_")) addNavKeys();
+                    boolean sideChanged = "keys_runtime_enabled".equals(key) || KEY_OFFSET_MM.equals(key)
+                            || "keys_side_enabled".equals(key);
+                    if (!sideChanged && (key == null || !key.startsWith("nav_"))) return;
+                    refreshSideRequested |= sideChanged;
+                    handler.removeCallbacks(refreshKeys);
+                    handler.post(refreshKeys);
                 }
             };
+    private final Runnable refreshKeys = () -> {
+        boolean includeSide = refreshSideRequested;
+        refreshSideRequested = false;
+        try {
+            if (includeSide) addKeys();
+            else addNavKeys();
+        } catch (RuntimeException | LinkageError e) {
+            Log.w("MeridianKeys", "Could not update floating keys", e);
+        }
+    };
 
     @Override
     public void connect(AccessibilityService service, ComponentName launcher,
@@ -137,6 +153,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
         recPkg = null;
         quietOff();
         handler.removeCallbacksAndMessages(null);
+        refreshSideRequested = false;
         if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
         if (torchCallback != null) {
             try {

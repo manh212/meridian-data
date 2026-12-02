@@ -26,6 +26,7 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -76,29 +77,52 @@ public class LauncherActivity extends ContextWrapper {
     private final Activity host;
     private final MeridianLauncherRuntimeHost runtime;
     private final Handler runtimeHandler = new Handler(Looper.getMainLooper());
-    private final Runnable refreshRuntime = new Runnable() {
-        @Override public void run() {
-            if (!resumed || destroyed) return;
+    private final Runnable refreshRuntime = this::requestRuntimeState;
+    private final Runnable runtimeTimeout = this::finishRuntimeRequest;
+    private int runtimeRequestId;
+    private boolean runtimeRequestPending;
+    private View rootView;
+
+    private void requestRuntimeState() {
+        if (!resumed || destroyed || runtimeRequestPending) return;
+        int request = ++runtimeRequestId;
+        runtimeRequestPending = true;
+        runtimeHandler.postDelayed(runtimeTimeout, 6000);
+        try {
             runtime.getLauncherRuntimeState(new ResultReceiver(runtimeHandler) {
                 @Override protected void onReceiveResult(int code, Bundle data) {
-                    if (destroyed || data == null) return;
-                    String recording = data.getString(MeridianLauncherRuntimeHost.RECORDING);
-                    if (recording != null) {
-                        prefs.edit().putString("rec_pending", recording).apply();
-                        if (resumed && layoutImportResult == 0) reviewPendingRecording();
+                    if (destroyed || !runtimeRequestPending || request != runtimeRequestId) return;
+                    try {
+                        if (code != 1 || data == null) return;
+                        String recording = data.getString(MeridianLauncherRuntimeHost.RECORDING);
+                        if (recording != null) {
+                            prefs.edit().putString("rec_pending", recording).apply();
+                            if (resumed && layoutImportResult == 0) reviewPendingRecording();
+                        }
+                        if (!resumed) return;
+                        ArrayList<android.service.notification.StatusBarNotification> snapshot =
+                                data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
+                        MeridianNotificationService.update(
+                                data.getBoolean(MeridianLauncherRuntimeHost.NOTIFICATIONS_READY),
+                                snapshot != null ? snapshot : Collections.emptyList());
+                    } catch (RuntimeException | LinkageError e) {
+                        Log.w("MeridianLauncher", "Could not read runtime state", e);
+                    } finally {
+                        finishRuntimeRequest();
                     }
-                    if (!resumed) return;
-                    ArrayList<android.service.notification.StatusBarNotification> snapshot =
-                            data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
-                    MeridianNotificationService.update(
-                            data.getBoolean(MeridianLauncherRuntimeHost.NOTIFICATIONS_READY),
-                            snapshot != null ? snapshot : Collections.emptyList());
                 }
             });
-            runtimeHandler.postDelayed(this, 2500);
+        } catch (RuntimeException | LinkageError e) {
+            Log.w("MeridianLauncher", "Could not request runtime state", e);
+            finishRuntimeRequest();
         }
-    };
-    private View rootView;
+    }
+
+    private void finishRuntimeRequest() {
+        runtimeRequestPending = false;
+        runtimeHandler.removeCallbacks(runtimeTimeout);
+        if (resumed && !destroyed) runtimeHandler.postDelayed(refreshRuntime, 2500);
+    }
 
     public LauncherActivity(Activity host) {
         super(host);
@@ -863,7 +887,7 @@ public class LauncherActivity extends ContextWrapper {
         if (home == null || screens == null) return;
         showLayoutImportResult();
         runtimeHandler.removeCallbacks(refreshRuntime);
-        runtimeHandler.post(refreshRuntime);
+        runtimeHandler.postDelayed(refreshRuntime, 350);
         shortcutCache.clear();
         placePendingItems();
         refreshInfoViews();

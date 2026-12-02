@@ -1,8 +1,10 @@
 package com.ngocnhi.meridian;
 
 import android.app.Notification;
+import android.os.Bundle;
 import android.os.Parcelable;
 import android.service.notification.StatusBarNotification;
+import android.util.Log;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntimeHost;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -38,8 +40,16 @@ public final class MeridianNotificationService {
         List<StatusBarNotification> messages = new ArrayList<>();
         if (ready) {
             for (StatusBarNotification item : snapshot) {
+                if (item == null || item.getNotification() == null) continue;
                 String pkg = item.getPackageName();
                 Notification notice = item.getNotification();
+                Parcelable[] extras;
+                try {
+                    extras = readMessages(notice.extras);
+                } catch (RuntimeException e) {
+                    Log.w("MeridianLauncher", "Could not read notification contents", e);
+                    continue;
+                }
                 boolean summary = (notice.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
                 if (!summary) messages.add(item);
                 if ("android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
@@ -47,8 +57,6 @@ public final class MeridianNotificationService {
                     if (notice.number > 0) summaryOnly.merge(pkg, notice.number, Math::max);
                     continue;
                 }
-                Parcelable[] extras = notice.extras == null ? null
-                        : notice.extras.getParcelableArray(Notification.EXTRA_MESSAGES);
                 int number = extras != null && extras.length > 0 ? extras.length : Math.max(notice.number, 1);
                 fresh.merge(pkg, number, Integer::sum);
             }
@@ -62,6 +70,19 @@ public final class MeridianNotificationService {
         counts.putAll(fresh);
         active = messages;
         if (changed && listener != null) listener.onCountsChanged();
+    }
+
+    private static Parcelable[] readMessages(Bundle extras) {
+        if (extras == null) return null;
+        extras.getCharSequence(Notification.EXTRA_TITLE);
+        extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+        extras.getCharSequence(Notification.EXTRA_TEXT);
+        extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
+        Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+        if (messages != null && messages.length > 0 && messages[messages.length - 1] instanceof Bundle) {
+            ((Bundle) messages[messages.length - 1]).getCharSequence("text");
+        }
+        return messages;
     }
 
     private static boolean sameSnapshot(List<StatusBarNotification> other) {
