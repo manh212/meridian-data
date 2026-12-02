@@ -10,6 +10,6 @@ Dự án plugin `.mpk` chuyển đổi từ `MERIDIAN Launcher.zip` để chạy
    ```bash
    ./build_mpk.sh /duong/dan/toi/meridian-host-stubs.jar
    ```
-4. Tệp `meridian_launcher.mpk` sinh ra sẵn sàng đăng lên `catalog.json` của `manh212/meridian-data` với `id: "meridian_launcher"`, `type: "app"`, `minHostApi: 9`.
+4. Tệp `meridian_launcher.mpk` sinh ra sẵn sàng đăng lên `catalog.json` của `manh212/meridian-data` với `id: "meridian_launcher"`, `type: "app"`, `minHostApi: 10`.
 
 GitHub Actions biên dịch từ thư mục này và đăng tệp MPK có số phiên bản cùng mã nguồn ZIP vào release `plugins-v1`.

@@ -42,6 +42,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherImportHost;
+import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntimeHost;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -73,11 +74,36 @@ import java.util.Set;
 public class LauncherActivity extends ContextWrapper {
 
     private final Activity host;
+    private final MeridianLauncherRuntimeHost runtime;
+    private final Handler runtimeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable refreshRuntime = new Runnable() {
+        @Override public void run() {
+            if (!resumed || destroyed) return;
+            runtime.getLauncherRuntimeState(new ResultReceiver(runtimeHandler) {
+                @Override protected void onReceiveResult(int code, Bundle data) {
+                    if (destroyed || data == null) return;
+                    String recording = data.getString(MeridianLauncherRuntimeHost.RECORDING);
+                    if (recording != null) {
+                        prefs.edit().putString("rec_pending", recording).apply();
+                        if (resumed && layoutImportResult == 0) reviewPendingRecording();
+                    }
+                    if (!resumed) return;
+                    ArrayList<android.service.notification.StatusBarNotification> snapshot =
+                            data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
+                    MeridianNotificationService.update(
+                            data.getBoolean(MeridianLauncherRuntimeHost.NOTIFICATIONS_READY),
+                            snapshot != null ? snapshot : Collections.emptyList());
+                }
+            });
+            runtimeHandler.postDelayed(this, 2500);
+        }
+    };
     private View rootView;
 
     public LauncherActivity(Activity host) {
         super(host);
         this.host = host;
+        this.runtime = (MeridianLauncherRuntimeHost) host;
     }
 
     public View getRootView() {
@@ -803,6 +829,7 @@ public class LauncherActivity extends ContextWrapper {
         loadApps();
         loadFolders();
         addPinnedShortcutItems(); // lối tắt nằm trong thư mục
+        MeridianNotificationService.attach(runtime);
         MeridianNotificationService.listener = new MeridianNotificationService.Listener() {
             public void onCountsChanged() {
                 runOnUiThread(new Runnable() {
@@ -835,6 +862,8 @@ public class LauncherActivity extends ContextWrapper {
         resumed = true;
         if (home == null || screens == null) return;
         showLayoutImportResult();
+        runtimeHandler.removeCallbacks(refreshRuntime);
+        runtimeHandler.post(refreshRuntime);
         shortcutCache.clear();
         placePendingItems();
         refreshInfoViews();
@@ -859,6 +888,7 @@ public class LauncherActivity extends ContextWrapper {
 
     void onPause() {
         resumed = false;
+        runtimeHandler.removeCallbacks(refreshRuntime);
         restorePhraseViews();
     }
 
@@ -1023,9 +1053,9 @@ public class LauncherActivity extends ContextWrapper {
 
     private void showFloatingKeysSettings() {
         final List<QuickAction> acts = new ArrayList<>();
-        boolean svcOn = MeridianKeysService.instance != null;
-        if (!svcOn) {
-            say("Tùy chỉnh phím nổi chưa có trong Meridian Launcher.");
+        acts.add(toggleItem("keys_runtime_enabled", false, "Phím nổi Meridian"));
+        if (!prefOn("keys_runtime_enabled", false)) {
+            showActionDialog("Phím nổi", acts);
             return;
         }
 
@@ -1081,32 +1111,6 @@ public class LauncherActivity extends ContextWrapper {
                         }, 900);
                     }
                 }));
-                String tgt = prefs.getString("nav_a11y_target", "");
-                boolean granted = MeridianKeysService.canWriteSecure(this);
-                String how;
-                if (tgt.length() > 0 && granted) how = "bật tắt thẳng " + a11yLabel(tgt);
-                else if (tgt.length() > 0) how = a11yLabel(tgt) + ", nhưng chưa cấp quyền nên đang dùng phím tắt hỗ trợ tiếp cận của hệ thống";
-                else how = "dùng phím tắt hỗ trợ tiếp cận của hệ thống";
-                acts.add(new QuickAction("Phím trình đọc màn hình: " + how + ". Chạm đúp để chọn trình đọc",
-                        new Runnable() {
-                            public void run() { chooseScreenReader(); }
-                        }));
-                if (!granted) {
-                    acts.add(new QuickAction("Cách cấp quyền để bật tắt thẳng trình đọc màn hình. Chạm đúp để sao chép lệnh",
-                            new Runnable() {
-                                public void run() {
-                                    try {
-                                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                                getSystemService(Context.CLIPBOARD_SERVICE);
-                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Lệnh cấp quyền",
-                                                "adb shell pm grant " + getPackageName()
-                                                        + " android.permission.WRITE_SECURE_SETTINGS"));
-                                    } catch (Exception ignored) {
-                                    }
-                                    say("Đã sao chép lệnh cấp quyền. Chạy lệnh này một lần bằng máy tính qua cáp hoặc gỡ lỗi không dây");
-                                }
-                            }));
-                }
             }
             final boolean navTouchMode = "touch".equals(prefs.getString("nav_mode", "lift"));
             acts.add(new QuickAction("Cách bấm phím điều hướng: " + (navTouchMode
@@ -1188,7 +1192,7 @@ public class LauncherActivity extends ContextWrapper {
             }));
         }
         if (!svcOn && (prefOn("nav_enabled", false) || prefOn("keys_side_enabled", true))) {
-            say("Lưu ý: cần bật dịch vụ Meridian phím nổi trong Trợ năng thì phím mới hiện.");
+            say("Bật phím nổi trong Meridian để hiển thị các phím đã chọn.");
         }
         showActionDialog("Phím nổi", acts);
     }
@@ -1235,51 +1239,6 @@ public class LauncherActivity extends ContextWrapper {
         showActionDialog("Giữ phím " + MeridianKeysService.keyName(keyId) + " để làm gì?", acts);
     }
 
-    /** Tên một dịch vụ trợ năng (trình đọc màn hình). */
-    private String a11yLabel(String comp) {
-        try {
-            ComponentName cn = ComponentName.unflattenFromString(comp);
-            PackageManager pm = getPackageManager();
-            return pm.getServiceInfo(cn, 0).loadLabel(pm).toString();
-        } catch (Exception e) {
-            return comp;
-        }
-    }
-
-    /** Chọn trình đọc màn hình mà phím sẽ bật tắt. */
-    private void chooseScreenReader() {
-        final String cur = prefs.getString("nav_a11y_target", "");
-        List<QuickAction> rs = new ArrayList<>();
-        rs.add(new QuickAction("Dùng phím tắt hỗ trợ tiếp cận của hệ thống" + (cur.length() == 0 ? ", đang dùng" : ""),
-                new Runnable() {
-                    public void run() { setScreenReader(""); }
-                }));
-        try {
-            android.view.accessibility.AccessibilityManager am = (android.view.accessibility.AccessibilityManager)
-                    getSystemService(Context.ACCESSIBILITY_SERVICE);
-            PackageManager pm = getPackageManager();
-            for (android.accessibilityservice.AccessibilityServiceInfo info : am.getInstalledAccessibilityServiceList()) {
-                android.content.pm.ServiceInfo si = info.getResolveInfo().serviceInfo;
-                if (getPackageName().equals(si.packageName)) continue; // không tự tắt chính Meridian
-                final String comp = new ComponentName(si.packageName, si.name).flattenToString();
-                String label = si.loadLabel(pm).toString();
-                rs.add(new QuickAction(label + (comp.equals(cur) ? ", đang dùng" : ""), new Runnable() {
-                    public void run() { setScreenReader(comp); }
-                }));
-            }
-        } catch (Exception ignored) {
-        }
-        showActionDialog("Phím trình đọc màn hình bật tắt", rs);
-    }
-
-    private void setScreenReader(String comp) {
-        prefs.edit().putString("nav_a11y_target", comp).apply();
-        say(comp.length() == 0 ? "Dùng phím tắt hỗ trợ tiếp cận của hệ thống" : "Phím sẽ bật tắt " + a11yLabel(comp));
-        home.postDelayed(new Runnable() {
-            public void run() { showFloatingKeysSettings(); }
-        }, 900);
-    }
-
     /** Sao chép thông tin máy và trạng thái Meridian, để báo lỗi khi Meridian không bị dừng. */
     private void copyReportInfo() {
         StringBuilder sb = new StringBuilder();
@@ -1290,7 +1249,7 @@ public class LauncherActivity extends ContextWrapper {
             sb.append("Phiên bản: ").append(getPackageManager().getPackageInfo(getPackageName(), 0).versionName).append('\n');
         } catch (Exception ignored) {
         }
-        sb.append("Dịch vụ phím nổi: ").append(MeridianKeysService.instance != null ? "đang bật" : "đang tắt").append('\n');
+        sb.append("Dịch vụ phím nổi: ").append(prefOn("keys_runtime_enabled", false) ? "đang bật" : "đang tắt").append('\n');
         sb.append("Màn hình chính mặc định: ").append(isDefaultHome() ? "Meridian" : "không phải Meridian").append('\n');
         sb.append("Số trang màn hình: ").append(screens.pages.size())
                 .append(", trang thanh dưới: ").append(docks.pages.size()).append('\n');
@@ -1425,7 +1384,8 @@ public class LauncherActivity extends ContextWrapper {
     void onDestroy() {
         resumed = false;
         destroyed = true;
-        MeridianNotificationService.listener = null;
+        runtimeHandler.removeCallbacksAndMessages(null);
+        MeridianNotificationService.detach();
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(timeReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(packageReceiver); } catch (Exception ignored) {}
@@ -2389,11 +2349,6 @@ public class LauncherActivity extends ContextWrapper {
     private static int notifCount(String pkg) {
         Integer n = MeridianNotificationService.counts.get(pkg);
         return n == null ? 0 : n;
-    }
-
-    private boolean notificationAccessOn() {
-        String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        return flat != null && flat.contains(getPackageName());
     }
 
     private QuickAction startSelectAction(final AppItem a) {
@@ -3524,10 +3479,24 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void openNotifications() {
-        if (!(host instanceof MeridianLauncherImportHost)
-                || !((MeridianLauncherImportHost) host).openMeridianNotifications()) {
-            say("Chưa mở được danh sách thông báo của Meridian.");
+        if (!MeridianNotificationService.connected) {
+            if (!((MeridianLauncherImportHost) host).openMeridianNotifications()) {
+                say("Chưa mở được danh sách thông báo của Meridian.");
+            }
+            return;
         }
+        closeDrawer(false);
+        refreshNotifications();
+        notifList.setSelection(0);
+        notifPanel.setVisibility(View.VISIBLE);
+        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        say(notifTitle.getText().toString());
+        notifList.postDelayed(new Runnable() {
+            public void run() {
+                View first = notifList.getChildAt(0);
+                focus(first != null ? first : notifTitle);
+            }
+        }, 150);
     }
 
     private void closeNotifications(boolean announce) {
@@ -3675,16 +3644,12 @@ public class LauncherActivity extends ContextWrapper {
         }));
         acts.add(new QuickAction("Mở màn hình thông báo của hệ thống", new Runnable() {
             public void run() {
-                MeridianKeysService svc = MeridianKeysService.instance;
-                if (svc != null) svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
-                else say("Cần bật Meridian phím nổi trong Trợ năng");
+                runtime.openLauncherSystemPanel(false);
             }
         }));
         acts.add(new QuickAction("Mở cài đặt nhanh của hệ thống", new Runnable() {
             public void run() {
-                MeridianKeysService svc = MeridianKeysService.instance;
-                if (svc != null) svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
-                else say("Cần bật Meridian phím nổi trong Trợ năng");
+                runtime.openLauncherSystemPanel(true);
             }
         }));
         acts.add(new QuickAction("Đóng trung tâm thông báo", new Runnable() {
@@ -4489,13 +4454,7 @@ public class LauncherActivity extends ContextWrapper {
             startVoiceSearch(a);
             return;
         }
-        MeridianKeysService svc = MeridianKeysService.instance;
-        if (svc == null) {
-            say("Chạy thao tác đã ghi chưa có trong Meridian Launcher.");
-            return;
-        }
-        // Dịch vụ phím nổi tắt tiếng trình đọc, tự mở ứng dụng rồi bấm hộ
-        svc.playMacro(a.packageName, a.className, c[1], c[2]);
+        runtime.playLauncherAction(a.packageName, a.className, c[1], c[2]);
     }
 
     /** Mở ứng dụng từ màn hình đầu của nó, để các bước bấm hộ luôn bắt đầu từ cùng một chỗ. */
@@ -4576,14 +4535,6 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Tạo thao tác mới: 3 bước, mỗi bước một hộp thoại giải thích rõ. */
     private void startRecordFlow(final AppItem a) {
-        if (MeridianKeysService.instance == null) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Ghi thao tác")
-                    .setMessage("Tính năng ghi thao tác chưa có trong Meridian Launcher.")
-                    .setPositiveButton("Đã hiểu", null)
-                    .show();
-            return;
-        }
         new AlertDialog.Builder(this)
                 .setTitle("Tạo thao tác mới, bước 1 trên 3")
                 .setMessage("Thao tác là một chuỗi nút bạn hay bấm trong " + a.label + ". "
@@ -4704,13 +4655,13 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void beginRecording(AppItem a, String name) {
-        MeridianKeysService svc = MeridianKeysService.instance;
-        if (svc == null) {
-            say("Ghi thao tác chưa có trong Meridian Launcher.");
-            return;
-        }
-        svc.startRecording(a.packageName, name);
-        openAppFresh(a);
+        runtime.recordLauncherAction(a.packageName, name, new ResultReceiver(runtimeHandler) {
+            @Override protected void onReceiveResult(int result, Bundle data) {
+                if (destroyed) return;
+                if (result == 1 && resumed) openAppFresh(a);
+                else say("Chưa thể ghi thao tác. Hãy kiểm tra trình đọc màn hình Meridian đang hoạt động.");
+            }
+        });
     }
 
     // ----- Tìm bằng giọng nói -----

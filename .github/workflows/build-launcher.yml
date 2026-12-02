@@ -36,7 +36,8 @@ jobs:
                 unzip -Z1 "$out/meridian-host-stubs.jar" > "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherHost.class' "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginAppHost.class' "$out/abi.txt" &&
-                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherImportHost.class' "$out/abi.txt"; then
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherRuntime.class' "$out/abi.txt" &&
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherRuntimeHost.class' "$out/abi.txt"; then
               exit 0
             fi
             if [[ "$attempt" != 45 ]]; then sleep 15; fi
@@ -79,6 +80,8 @@ jobs:
               descriptor = ("L" + meta["entryClass"].replace(".", "/") + ";").encode()
               if descriptor not in dex:
                   raise SystemExit("Launcher entry class is missing")
+              if b"Lcom/ngocnhi/meridian/MeridianKeysService;" not in dex:
+                  raise SystemExit("Launcher floating keys runtime is missing")
           update_catalog(
               str(out / "catalog.json"), meta["id"], meta["type"], version, manifest["versionName"],
               meta["minHostApi"], path.name, path.stat().st_size, sha256_file(path), meta,
