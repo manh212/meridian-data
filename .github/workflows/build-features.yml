@@ -125,7 +125,11 @@ jobs:
               done
             fi
             version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
-            ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" clean assembleRelease --console=plain
+            tasks=(clean assembleRelease)
+            if [[ -d "feature-modules/$id/src/test" ]]; then
+              tasks+=(testReleaseUnitTest)
+            fi
+            ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" "${tasks[@]}" --console=plain
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
             python3 - "$apk" "${#opts[@]}" <<'PYTHON'
           import sys
