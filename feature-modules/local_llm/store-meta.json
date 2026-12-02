@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.LocalLlmPluginEngine",
+  "name": "AI chạy trên máy",
+  "summary": "Bộ chạy mô hình AI ngoại tuyến cho mô tả ảnh và xử lý văn bản."
+}

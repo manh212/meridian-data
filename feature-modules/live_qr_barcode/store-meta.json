@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.QrBarcodePluginEngine",
+  "name": "Quét QR và mã vạch",
+  "summary": "Bộ quét nâng cao dùng ZXing cho camera."
+}

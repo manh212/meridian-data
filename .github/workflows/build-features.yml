@@ -1,0 +1,119 @@
+name: Build and publish optional features
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'feature-modules/**'
+      - 'scripts/package_mpk.py'
+      - '.github/workflows/build-features.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: meridian-plugins-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  features:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Select optional feature sources
+        id: select
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          targets=()
+          changed=''
+          if [[ "$EVENT" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$BEFORE" HEAD)
+          fi
+          all=false
+          if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/package_mpk.py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
+            all=true
+          fi
+          for id in local_llm live_qr_barcode; do
+            if "$all" || grep -q "^feature-modules/$id/" <<< "$changed"; then
+              targets+=("$id")
+            fi
+          done
+          echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
+      - name: Download host API 3 and existing catalog
+        if: steps.select.outputs.targets != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p sdk "$RUNNER_TEMP/features-out"
+          sdk_ready() {
+            gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
+              unzip -l sdk/meridian-host-stubs.jar > "$RUNNER_TEMP/host-classes.txt" &&
+              grep -q 'actor/gemini/local/LocalLlmEngine.class' "$RUNNER_TEMP/host-classes.txt" &&
+              grep -q 'recognition/QrBarcodePlugin.class' "$RUNNER_TEMP/host-classes.txt"
+          }
+          for attempt in {1..30}; do
+            if sdk_ready; then break; fi
+            if [[ "$attempt" == 30 ]]; then
+              echo "Host API 3 stubs have not been published" >&2
+              exit 1
+            fi
+            sleep 20
+          done
+          gh release download plugins-v1 --pattern catalog.json --dir "$RUNNER_TEMP/features-out" --clobber
+      - name: Build selected features
+        if: steps.select.outputs.targets != ''
+        env:
+          TARGETS: ${{ steps.select.outputs.targets }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/features-out"
+          catalog="$out/catalog.json"
+          export MERIDIAN_HOST_STUBS="$PWD/sdk/meridian-host-stubs.jar"
+          chmod +x keyboard-modules/gradlew
+          for id in $TARGETS; do
+            version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
+            ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" clean assembleRelease --console=plain
+            apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+            python3 - "$apk" <<'PYTHON'
+          import sys
+          from zipfile import ZipFile
+          with ZipFile(sys.argv[1]) as apk:
+              dex = [name for name in apk.namelist() if name.startswith("classes") and name.endswith(".dex")]
+              if dex != ["classes.dex"]:
+                  raise SystemExit(f"Feature package requires one DEX, found {dex}")
+          PYTHON
+            python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" \
+              --meta-json "feature-modules/$id/store-meta.json" --version-code "$version" --version-name "1.0.$version" \
+              --min-host-api 3 --output-dir "$out" --catalog "$catalog"
+          done
+          python3 - "$catalog" $TARGETS <<'PYTHON'
+          import json
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          catalog = json.loads(path.read_text())
+          for feature_id in sys.argv[2:]:
+              catalog["plugins"][feature_id].update(type="app", feature=True)
+          path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
+          PYTHON
+      - name: Publish packages and catalog
+        if: steps.select.outputs.targets != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/features-out"
+          gh release upload plugins-v1 "$out"/*.mpk
+          gh release upload plugins-v1 "$out/catalog.json" --clobber

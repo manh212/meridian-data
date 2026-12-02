@@ -1,3 +1,5 @@
 sdk/
 keyboard-modules/.gradle/
 keyboard-modules/**/build/
+feature-modules/.gradle/
+feature-modules/build/

@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application' version '9.4.1'
+}
+
+def runtimes = [
+    local_llm: 'com.google.ai.edge.litertlm:litertlm-android:0.18.0',
+    live_qr_barcode: 'io.github.zxing-cpp:android:3.1.1',
+]
+def feature = providers.gradleProperty('meridianFeature').get()
+if (!runtimes.containsKey(feature)) {
+    throw new GradleException("Unknown Meridian feature: ${feature}")
+}
+
+android {
+    namespace = "io.meridian.feature.${feature}"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = namespace
+        minSdk = 26
+        targetSdk = 37
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ["${feature}/src/main/java"]
+            kotlin.directories.add(file("${feature}/src/main/java").path)
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = false
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly files(providers.environmentVariable('MERIDIAN_HOST_STUBS').get())
+    implementation runtimes[feature]
+}
