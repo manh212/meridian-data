@@ -131,7 +131,7 @@ jobs:
             fi
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" "${tasks[@]}" --console=plain
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
-            python3 - "$apk" "${#opts[@]}" "feature-modules/$id/store-meta.json" <<'PYTHON'
+            python3 - "$apk" "${#opts[@]}" "feature-modules/$id/store-meta.json" "$id" <<'PYTHON'
           import json
           from pathlib import Path
           import sys
@@ -146,6 +146,16 @@ jobs:
                   raise SystemExit("Isolated feature package has no Android manifest")
               if not any(descriptor in apk.read(name) for name in dex):
                   raise SystemExit(f"Missing compiled entry class: {metadata['entryClass']}")
+              if sys.argv[4] == "guided_photo":
+                  face_weights = {
+                      "assets/models_bundled/fssd_25_8bit_gray_v2.tflite",
+                      "assets/models_bundled/fssd_25_8bit_v2.tflite",
+                      "assets/models_bundled/fssd_medium_8bit_gray_v5.tflite",
+                      "assets/models_bundled/fssd_medium_8bit_v5.tflite",
+                  }
+                  missing = face_weights.difference(apk.namelist())
+                  if missing:
+                      raise SystemExit(f"Guided Photo is missing face weights: {sorted(missing)}")
           PYTHON
             python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" "${opts[@]}" \
               --meta-json "feature-modules/$id/store-meta.json" --version-code "$version" --version-name "1.0.$version" \

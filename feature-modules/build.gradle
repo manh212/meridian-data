@@ -39,6 +39,7 @@ def usesMlKit = feature in ['guided_photo', 'offline_translation']
 android {
     namespace = "io.meridian.feature.${feature}"
     compileSdk = 37
+    testBuildType = 'release'
     defaultConfig {
         applicationId = namespace
         minSdk = 26
