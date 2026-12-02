@@ -168,13 +168,15 @@ class SodaPluginEngine(private val cacheDir: File) : OfflineSodaPlugin {
       }
       if (failure.get()) throw IOException("SODA result decoding failed")
       val raw = text.value()
+      val punctuationModel = files.punctuationModel
+      val punctuationVocab = files.punctuationVocab
       val formatted =
-        if (raw.isNotBlank() && files.punctuationModel != null && files.punctuationVocab != null) {
+        if (raw.isNotBlank() && punctuationModel != null && punctuationVocab != null) {
           setStage("punctuate")
           try {
             val active =
               punctuator
-                ?: VietnamesePunctuator(files.punctuationModel, files.punctuationVocab).also {
+                ?: VietnamesePunctuator(punctuationModel, punctuationVocab).also {
                   punctuator = it
                 }
             active.punctuate(raw)

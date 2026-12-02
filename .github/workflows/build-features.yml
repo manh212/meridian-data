@@ -142,6 +142,8 @@ jobs:
               dex = [name for name in apk.namelist() if name.startswith("classes") and name.endswith(".dex")]
               if "classes.dex" not in dex or (sys.argv[2] == "0" and dex != ["classes.dex"]):
                   raise SystemExit(f"Feature package has an unsupported DEX layout: {dex}")
+              if sys.argv[2] != "0" and "AndroidManifest.xml" not in apk.namelist():
+                  raise SystemExit("Isolated feature package has no Android manifest")
               if not any(descriptor in apk.read(name) for name in dex):
                   raise SystemExit(f"Missing compiled entry class: {metadata['entryClass']}")
           PYTHON
