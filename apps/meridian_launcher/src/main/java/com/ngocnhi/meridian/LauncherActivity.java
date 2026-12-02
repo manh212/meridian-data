@@ -603,7 +603,7 @@ public class LauncherActivity extends ContextWrapper {
         screens = new PageSet("screen", "screen_names", "Màn hình ", screenCap());
         docks = new PageSet("dock", "dock_names", "Trang ", DOCK_MAX);
 
-        FrameLayout frame = new FrameLayout(this);
+        FrameLayout frame = new LauncherFrame(this);
 
         // ================= MÀN HÌNH CHÍNH =================
         home = new HomeLayout(this);
@@ -3279,36 +3279,42 @@ public class LauncherActivity extends ContextWrapper {
         for (View v : screenCells) if (key.equals(v.getTag())) focusLater(v);
     }
 
-    /** Nhận mọi cú chạm của cửa sổ: theo dõi ngón tay và điều khiển việc kéo ở mọi nơi. */
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            fingerDown = true;
-            childrenCancelled = false;
+    private final class LauncherFrame extends FrameLayout {
+        LauncherFrame(Context context) {
+            super(context);
         }
-        if (isDragging()) {
-            if (!childrenCancelled) {
-                // Báo cho danh sách và các ô bên dưới là cú chạm đã bị huỷ
-                MotionEvent cancel = MotionEvent.obtain(ev);
-                cancel.setAction(MotionEvent.ACTION_CANCEL);
-                super.dispatchTouchEvent(cancel);
-                cancel.recycle();
-                childrenCancelled = true;
+
+        /** Nhận mọi cú chạm của cửa sổ: theo dõi ngón tay và điều khiển việc kéo ở mọi nơi. */
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                fingerDown = true;
+                childrenCancelled = false;
             }
-            if (action == MotionEvent.ACTION_MOVE) {
-                dragMove(ev.getRawX(), ev.getRawY());
-            } else if (action == MotionEvent.ACTION_UP) {
-                fingerDown = false;
-                dragEnd(ev.getRawX(), ev.getRawY());
-            } else if (action == MotionEvent.ACTION_CANCEL) {
-                fingerDown = false;
-                dragCancel();
+            if (isDragging()) {
+                if (!childrenCancelled) {
+                    // Báo cho danh sách và các ô bên dưới là cú chạm đã bị huỷ
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                    childrenCancelled = true;
+                }
+                if (action == MotionEvent.ACTION_MOVE) {
+                    dragMove(ev.getRawX(), ev.getRawY());
+                } else if (action == MotionEvent.ACTION_UP) {
+                    fingerDown = false;
+                    dragEnd(ev.getRawX(), ev.getRawY());
+                } else if (action == MotionEvent.ACTION_CANCEL) {
+                    fingerDown = false;
+                    dragCancel();
+                }
+                return true;
             }
-            return true;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) fingerDown = false;
+            return super.dispatchTouchEvent(ev);
         }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) fingerDown = false;
-        return super.dispatchTouchEvent(ev);
     }
 
     private void buzz(long ms) {
