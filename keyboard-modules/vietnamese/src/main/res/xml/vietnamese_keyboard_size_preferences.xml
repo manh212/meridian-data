@@ -18,7 +18,7 @@
       app:min="50"
       app:seekBarIncrement="5"
       app:showSeekBarValue="true" />
-  <com.google.android.accessibility.talkback.vietnameseime.KeyboardSpacingSeekBarPreference
+  <com.google.android.accessibility.material.preference.AccessibilitySeekBarPreference
       android:defaultValue="@integer/pref_vietnamese_keyboard_bottom_spacing_default"
       android:key="@string/pref_vietnamese_keyboard_bottom_spacing_key"
       android:max="@integer/pref_vietnamese_keyboard_bottom_spacing_max"

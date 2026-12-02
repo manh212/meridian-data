@@ -11,8 +11,11 @@ import androidx.preference.PreferenceViewHolder
 import com.google.android.accessibility.material.preference.AccessibilitySeekBarPreference
 import com.google.android.accessibility.talkback.R
 
-class KeyboardSpacingSeekBarPreference(context: Context, attrs: AttributeSet) :
-  AccessibilitySeekBarPreference(context, attrs) {
+class KeyboardSpacingSeekBarPreference : AccessibilitySeekBarPreference {
+
+  constructor(context: Context) : super(context)
+
+  constructor(context: Context, attrs: AttributeSet?) : super(context, attrs)
 
   override fun onBindViewHolder(holder: PreferenceViewHolder) {
     super.onBindViewHolder(holder)
