@@ -1,0 +1,94 @@
+name: Build and publish Meridian Launcher
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'apps/meridian_launcher/**'
+      - '.github/workflows/build-launcher.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: meridian-plugins-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  launcher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Download and verify the launcher host ABI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/launcher"
+          mkdir -p "$out"
+          for attempt in {1..45}; do
+            if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir "$out" --clobber &&
+                unzip -Z1 "$out/meridian-host-stubs.jar" > "$out/abi.txt" &&
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherHost.class' "$out/abi.txt" &&
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginAppHost.class' "$out/abi.txt"; then
+              exit 0
+            fi
+            if [[ "$attempt" != 45 ]]; then sleep 15; fi
+          done
+          echo "::error::The published host ABI does not yet contain both launcher interfaces."
+          exit 1
+      - name: Build the launcher and verify the compiled package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/launcher"
+          gh release download plugins-v1 --pattern catalog.json --dir "$out" --clobber
+          ver=$(python3 -c 'import json,sys; print(1 + int(json.load(open(sys.argv[1]))["plugins"].get("meridian_launcher", {}).get("versionCode", 0)))' "$out/catalog.json")
+          (cd apps/meridian_launcher && VERSION_CODE="$ver" VERSION_NAME="1.0.$ver" ./build_mpk.sh "$out/meridian-host-stubs.jar")
+          mv apps/meridian_launcher/meridian_launcher.mpk "$out/meridian_launcher-$ver.mpk"
+          PYTHONPATH="$PWD/scripts" python3 - "$out" "$ver" <<'PYTHON'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          from zipfile import ZipFile
+
+          from package_mpk import sha256_file, update_catalog
+
+          out = Path(sys.argv[1])
+          version = int(sys.argv[2])
+          path = out / f"meridian_launcher-{version}.mpk"
+          meta = json.loads(Path("apps/meridian_launcher/store-meta.json").read_text(encoding="utf-8"))
+          with ZipFile(path) as archive:
+              manifest = json.loads(archive.read("manifest.json"))
+              for key in ("id", "type", "entryClass", "minHostApi"):
+                  if manifest[key] != meta[key]:
+                      raise SystemExit(f"Launcher package has incorrect {key}")
+              if manifest["versionCode"] != version:
+                  raise SystemExit("Launcher package has an incorrect version")
+              dex = archive.read(manifest["dex"])
+              if hashlib.sha256(dex).hexdigest() != manifest["dexSha256"]:
+                  raise SystemExit("Launcher DEX checksum does not match")
+              descriptor = ("L" + meta["entryClass"].replace(".", "/") + ";").encode()
+              if descriptor not in dex:
+                  raise SystemExit("Launcher entry class is missing")
+          update_catalog(
+              str(out / "catalog.json"), meta["id"], meta["type"], version, manifest["versionName"],
+              meta["minHostApi"], path.name, path.stat().st_size, sha256_file(path), meta,
+          )
+          PYTHON
+          git archive --format=zip --output="$out/meridian-launcher-mpk-project.zip" HEAD:apps/meridian_launcher
+      - name: Publish the launcher and update the Store catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/launcher"
+          gh release upload plugins-v1 "$out"/meridian_launcher-*.mpk "$out/meridian-launcher-mpk-project.zip" --clobber
+          gh release upload plugins-v1 "$out/catalog.json" --clobber

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "meridian_launcher",
+  "type": "app",
+  "name": "Meridian Launcher",
+  "minHostApi": 8,
+  "entryClass": "com.ngocnhi.meridian.MeridianLauncherPlugin",
+  "summary": "Màn hình chính với danh sách ứng dụng, thư mục và lối tắt.",
+  "description": "Mở và tìm ứng dụng, sắp xếp lối tắt vào các trang hoặc thư mục. Sau khi cài đặt, bạn có thể chọn Meridian Launcher làm màn hình chính mặc định trong cài đặt Android.",
+  "highlights": "• Tìm và mở ứng dụng từ danh sách.\n• Sắp xếp ứng dụng theo trang và thư mục.\n• Thêm lối tắt vào màn hình chính sau khi xác nhận."
+}

@@ -1,0 +1,15 @@
+# Meridian Launcher Plugin (`.mpk`)
+
+Dự án plugin `.mpk` chuyển đổi từ `MERIDIAN Launcher.zip` để chạy trên host `MeridianLauncherActivity` / `MeridianLauncherHost` của Meridian (mô hình giống `vnspeak_tts`).
+
+## Cách biên dịch ra `meridian_launcher.mpk`
+
+1. Tải `meridian-host-stubs.jar` từ release `host-sdk-v1` trên `manh212/meridian-data`.
+2. Đảm bảo đã cài Android SDK (`ANDROID_HOME`) và JDK 17+.
+3. Chạy:
+   ```bash
+   ./build_mpk.sh /duong/dan/toi/meridian-host-stubs.jar
+   ```
+4. Tệp `meridian_launcher.mpk` sinh ra sẵn sàng đăng lên `catalog.json` của `manh212/meridian-data` với `id: "meridian_launcher"`, `type: "app"`, `minHostApi: 8`.
+
+GitHub Actions biên dịch từ thư mục này và đăng tệp MPK có số phiên bản cùng mã nguồn ZIP vào release `plugins-v1`.
