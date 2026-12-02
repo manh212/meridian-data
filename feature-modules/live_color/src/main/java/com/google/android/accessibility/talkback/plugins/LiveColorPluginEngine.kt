@@ -24,10 +24,11 @@ import com.google.android.accessibility.talkback.recognition.LiveColorPlugin
 import com.google.android.accessibility.utils.output.ColorNameUtils
 import kotlin.math.roundToInt
 
+private const val ROI_FRACTION = 0.12f
+private const val MAX_SAMPLE_DIM = 48
+private const val LOW_LIGHT_VALUE_THRESHOLD = 0.16f
+
 class LiveColorPluginEngine : LiveColorPlugin {
-  private const val ROI_FRACTION = 0.12f
-  private const val MAX_SAMPLE_DIM = 48
-  private const val LOW_LIGHT_VALUE_THRESHOLD = 0.16f
 
   override fun detect(context: Context, bitmap: Bitmap): ColorSample? {
     val w = bitmap.width
