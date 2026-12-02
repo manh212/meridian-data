@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: meridian-plugins-publish
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -62,9 +62,7 @@ jobs:
             gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
               unzip -l sdk/meridian-host-stubs.jar > "$RUNNER_TEMP/host-classes.txt" &&
               grep -q 'actor/gemini/local/LocalLlmEngine.class' "$RUNNER_TEMP/host-classes.txt" &&
-              grep -q 'recognition/QrBarcodePlugin.class' "$RUNNER_TEMP/host-classes.txt" &&
-              { [[ " $TARGETS " != *" offline_ocr "* ]] ||
-                grep -q 'imagecaption/OcrRecognizerPlugin.class' "$RUNNER_TEMP/host-classes.txt"; }
+              grep -q 'recognition/QrBarcodePlugin.class' "$RUNNER_TEMP/host-classes.txt"
           }
           for attempt in {1..30}; do
             if sdk_ready; then break; fi
@@ -75,10 +73,11 @@ jobs:
             sleep 20
           done
           gh release download plugins-v1 --pattern catalog.json --dir "$RUNNER_TEMP/features-out" --clobber
-      - name: Build selected features
+      - name: Build and publish selected features
         if: steps.select.outputs.targets != ''
         env:
           TARGETS: ${{ steps.select.outputs.targets }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/features-out"
@@ -86,6 +85,22 @@ jobs:
           export MERIDIAN_HOST_STUBS="$PWD/sdk/meridian-host-stubs.jar"
           chmod +x keyboard-modules/gradlew
           for id in $TARGETS; do
+            min_host_api=3
+            if [[ "$id" == offline_ocr ]]; then
+              min_host_api=4
+              for attempt in {1..30}; do
+                if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
+                    unzip -l "$MERIDIAN_HOST_STUBS" > "$RUNNER_TEMP/host-classes.txt" &&
+                    grep -q 'imagecaption/OcrRecognizerPlugin.class' "$RUNNER_TEMP/host-classes.txt"; then
+                  break
+                fi
+                if [[ "$attempt" == 30 ]]; then
+                  echo "Required OCR host ABI stubs have not been published" >&2
+                  exit 1
+                fi
+                sleep 20
+              done
+            fi
             version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" clean assembleRelease --console=plain
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
@@ -97,28 +112,18 @@ jobs:
               if dex != ["classes.dex"]:
                   raise SystemExit(f"Feature package requires one DEX, found {dex}")
           PYTHON
-            min_host_api=3
-            if [[ "$id" == offline_ocr ]]; then min_host_api=4; fi
             python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" \
               --meta-json "feature-modules/$id/store-meta.json" --version-code "$version" --version-name "1.0.$version" \
               --min-host-api "$min_host_api" --output-dir "$out" --catalog "$catalog"
-          done
-          python3 - "$catalog" $TARGETS <<'PYTHON'
+            python3 - "$catalog" "$id" <<'PYTHON'
           import json
           from pathlib import Path
           import sys
           path = Path(sys.argv[1])
           catalog = json.loads(path.read_text())
-          for feature_id in sys.argv[2:]:
-              catalog["plugins"][feature_id].update(type="app", feature=True)
+          catalog["plugins"][sys.argv[2]].update(type="app", feature=True)
           path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
           PYTHON
-      - name: Publish packages and catalog
-        if: steps.select.outputs.targets != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/features-out"
-          gh release upload plugins-v1 "$out"/*.mpk --clobber
-          gh release upload plugins-v1 "$out/catalog.json" --clobber
+            gh release upload plugins-v1 "$out/$id-$version.mpk" --clobber
+            gh release upload plugins-v1 "$catalog" --clobber
+          done
