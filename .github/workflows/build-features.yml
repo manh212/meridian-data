@@ -44,8 +44,10 @@ jobs:
           if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/package_mpk.py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
             all=true
           fi
-          for id in local_llm live_qr_barcode offline_ocr; do
-            if "$all" || grep -q "^feature-modules/$id/" <<< "$changed"; then
+          for id in local_llm live_qr_barcode offline_ocr guided_photo offline_translation; do
+            if "$all" || grep -q "^feature-modules/$id/" <<< "$changed" ||
+                { [[ "$id" == guided_photo || "$id" == offline_translation ]] &&
+                  grep -q '^feature-modules/mlkit-common/' <<< "$changed"; }; then
               targets+=("$id")
             fi
           done
@@ -86,16 +88,28 @@ jobs:
           chmod +x keyboard-modules/gradlew
           for id in $TARGETS; do
             min_host_api=3
-            if [[ "$id" == offline_ocr ]]; then
-              min_host_api=4
+            required_stub=''
+            opts=()
+            case "$id" in
+              offline_ocr)
+                min_host_api=4
+                required_stub='imagecaption/OcrRecognizerPlugin.class'
+                ;;
+              guided_photo|offline_translation)
+                min_host_api=5
+                required_stub='recognition/GuidedPhotoPlugin.class'
+                opts=(--isolated-sdk)
+                ;;
+            esac
+            if [[ -n "$required_stub" ]]; then
               for attempt in {1..30}; do
                 if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
                     unzip -l "$MERIDIAN_HOST_STUBS" > "$RUNNER_TEMP/host-classes.txt" &&
-                    grep -q 'imagecaption/OcrRecognizerPlugin.class' "$RUNNER_TEMP/host-classes.txt"; then
+                    grep -q "$required_stub" "$RUNNER_TEMP/host-classes.txt"; then
                   break
                 fi
                 if [[ "$attempt" == 30 ]]; then
-                  echo "Required OCR host ABI stubs have not been published" >&2
+                  echo "Required feature host ABI stubs have not been published" >&2
                   exit 1
                 fi
                 sleep 20
@@ -104,15 +118,15 @@ jobs:
             version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" clean assembleRelease --console=plain
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
-            python3 - "$apk" <<'PYTHON'
+            python3 - "$apk" "$min_host_api" <<'PYTHON'
           import sys
           from zipfile import ZipFile
           with ZipFile(sys.argv[1]) as apk:
               dex = [name for name in apk.namelist() if name.startswith("classes") and name.endswith(".dex")]
-              if dex != ["classes.dex"]:
+              if "classes.dex" not in dex or (sys.argv[2] != "5" and dex != ["classes.dex"]):
                   raise SystemExit(f"Feature package requires one DEX, found {dex}")
           PYTHON
-            python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" \
+            python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" "${opts[@]}" \
               --meta-json "feature-modules/$id/store-meta.json" --version-code "$version" --version-name "1.0.$version" \
               --min-host-api "$min_host_api" --output-dir "$out" --catalog "$catalog"
             python3 - "$catalog" "$id" <<'PYTHON'

@@ -16,11 +16,15 @@ def runtimes = [
     local_llm: 'com.google.ai.edge.litertlm:litertlm-android:0.18.0',
     live_qr_barcode: 'io.github.zxing-cpp:android:3.1.1',
     offline_ocr: 'cz.adaptech.tesseract4android:tesseract4android:4.9.0',
+    guided_photo: 'com.google.mlkit:face-detection:16.1.7',
+    offline_translation: 'com.google.mlkit:translate:17.0.3',
 ]
 def feature = providers.gradleProperty('meridianFeature').get()
 if (!runtimes.containsKey(feature)) {
     throw new GradleException("Unknown Meridian feature: ${feature}")
 }
+
+def usesMlKit = feature in ['guided_photo', 'offline_translation']
 
 android {
     namespace = "io.meridian.feature.${feature}"
@@ -38,6 +42,9 @@ android {
             manifest.srcFile 'AndroidManifest.xml'
             java.srcDirs = ["${feature}/src/main/java"]
             kotlin.directories.add(file("${feature}/src/main/java").path)
+            if (usesMlKit) {
+                kotlin.directories.add(file('mlkit-common/src/main/java').path)
+            }
         }
     }
     buildTypes {
@@ -54,6 +61,12 @@ android {
 dependencies {
     compileOnly files(providers.environmentVariable('MERIDIAN_HOST_STUBS').get())
     implementation runtimes[feature]
+    if (feature == 'guided_photo') {
+        implementation 'com.google.mediapipe:tasks-vision:0.10.35'
+    }
+    if (feature == 'offline_translation') {
+        implementation 'com.google.android.gms:play-services-mlkit-language-id:17.0.0'
+    }
     if (feature == 'offline_ocr') {
         compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
         compileOnly 'org.opencv:opencv:4.12.0'

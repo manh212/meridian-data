@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.GuidedPhotoPluginEngine",
+  "name": "Hướng dẫn chụp ảnh",
+  "summary": "Nhận dạng khuôn mặt và vật thể để hướng dẫn căn khung ảnh."
+}

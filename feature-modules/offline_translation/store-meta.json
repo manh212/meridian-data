@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.OfflineTranslationPlugin",
+  "name": "Dịch ngoại tuyến",
+  "summary": "Dịch văn bản trên máy và quản lý các mô hình ngôn ngữ."
+}

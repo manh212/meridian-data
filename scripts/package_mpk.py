@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -244,18 +245,34 @@ def package_from_apk(args, meta: dict):
         dex_file = None
         extra_entries: dict[str, Path] = {}
         with zipfile.ZipFile(apk_path, "r") as zf:
+            resource_entries = []
             for info in zf.infolist():
                 name = info.filename
-                if info.is_dir() or ".." in Path(name).parts:
+                if info.is_dir() or ".." in Path(name).parts or name.startswith("/"):
                     continue
                 if name == "classes.dex":
                     dex_file = tmp_dir / "classes.dex"
                     dex_file.write_bytes(zf.read(info))
-                elif name.startswith("assets/") or name.startswith("lib/"):
+                elif (
+                    name.startswith("lib/")
+                    or not args.isolated_sdk and name.startswith("assets/")
+                    or args.isolated_sdk and re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)\.dex", name)
+                ):
                     dest = tmp_dir / name
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(zf.read(info))
                     extra_entries[name] = dest
+                if args.isolated_sdk and (
+                    name in {"AndroidManifest.xml", "resources.arsc"}
+                    or name.startswith(("assets/", "res/"))
+                ):
+                    resource_entries.append(info)
+            if args.isolated_sdk:
+                resource_archive = tmp_dir / "feature-resources.apk"
+                with zipfile.ZipFile(resource_archive, "w") as resources:
+                    for info in resource_entries:
+                        resources.writestr(info.filename, zf.read(info), compress_type=info.compress_type)
+                extra_entries["feature-resources.apk"] = resource_archive
 
         if dex_file is None:
             raise SystemExit(f"APK {apk_path} does not contain classes.dex")
@@ -338,6 +355,7 @@ def main():
     parser.add_argument("--plugin-id", required=True)
     parser.add_argument("--module-dir", default="")
     parser.add_argument("--apk", default="")
+    parser.add_argument("--isolated-sdk", action="store_true")
     parser.add_argument("--webapp-dir", default="")
     parser.add_argument("--type", default="")
     parser.add_argument("--entry-class", default="")
