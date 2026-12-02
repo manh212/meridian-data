@@ -1191,9 +1191,6 @@ public class LauncherActivity extends ContextWrapper {
                 public void run() { chooseHoldFunction(kid); }
             }));
         }
-        if (!svcOn && (prefOn("nav_enabled", false) || prefOn("keys_side_enabled", true))) {
-            say("Bật phím nổi trong Meridian để hiển thị các phím đã chọn.");
-        }
         showActionDialog("Phím nổi", acts);
     }
 

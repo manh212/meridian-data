@@ -740,16 +740,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
 
     // ---------------------------------------------------------------------
     //  PHÍM TRÌNH ĐỌC MÀN HÌNH
-    //  Cách 1 (chắc chắn nhất): đã cấp quyền WRITE_SECURE_SETTINGS qua máy tính
-    //    và đã chọn trình đọc: bật hoặc tắt thẳng trình đọc đó.
-    //  Cách 2 (Android 12 trở lên): gọi phím tắt hỗ trợ tiếp cận của hệ thống,
-    //    giống bấm giữ hai phím âm lượng. Phím tắt phải được gán cho trình đọc.
-    //  Cách 3: Android 11: nút hỗ trợ tiếp cận. Cũ hơn: mở cài đặt Trợ năng.
     // ---------------------------------------------------------------------
-
-    public static boolean canWriteSecure(Context context) {
-        return false;
-    }
 
     private void toggleScreenReader() {
         buzz(40);
