@@ -88,6 +88,14 @@ public class LauncherActivity extends ContextWrapper {
         return host.getWindow();
     }
 
+    private CharSequence getTitle() {
+        return host.getTitle();
+    }
+
+    private void setTitle(CharSequence title) {
+        host.setTitle(title);
+    }
+
     private Intent getIntent() {
         return host.getIntent();
     }

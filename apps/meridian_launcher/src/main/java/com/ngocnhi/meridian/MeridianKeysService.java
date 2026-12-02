@@ -80,6 +80,12 @@ public final class MeridianKeysService {
 
     public void startImport(String targetPkg) {}
 
+    public void cancelImport() {}
+
+    public void playMacro(String packageName, String className, String name, String steps) {}
+
+    public void startRecording(String packageName, String name) {}
+
     public boolean performGlobalAction(int action) {
         return false;
     }
