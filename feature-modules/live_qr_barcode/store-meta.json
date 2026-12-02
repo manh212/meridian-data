@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.QrBarcodePluginEngine",
   "name": "Quét QR và mã vạch",
-  "summary": "Bộ quét nâng cao dùng ZXing cho camera."
+  "summary": "Đọc mã QR và mã vạch qua camera.",
+  "description": "Hướng camera vào mã để Meridian đọc nội dung. Với mã giấy tờ phù hợp, gói có thể đọc thêm chữ in cạnh mã khi được cấp quyền sử dụng OCR.",
+  "highlights": "• Quét mã QR và mã vạch.\n• Đọc thông tin từ mã giấy tờ phù hợp.\n• Nhận dạng trực tiếp trên thiết bị."
 }

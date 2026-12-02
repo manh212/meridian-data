@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.DoorsPluginEngine",
   "name": "Nhận biết cửa",
-  "summary": "Mô tả vị trí, trạng thái cửa và biển đọc được."
+  "summary": "Nghe mô tả vị trí và trạng thái cửa qua camera.",
+  "description": "Hướng camera về phía lối đi. Tính năng dùng dịch vụ AI đã cấu hình trong Meridian để mô tả cửa và biển chữ có thể đọc được. Dịch vụ trực tuyến cần mạng.",
+  "highlights": "• Cho biết vị trí tương đối của cửa.\n• Mô tả cửa đang mở hay đóng nếu nhìn rõ.\n• Đọc biển chữ thấy được quanh cửa."
 }

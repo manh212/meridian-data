@@ -6,6 +6,9 @@ on:
     paths:
       - 'feature-modules/**'
       - 'scripts/package_mpk.py'
+      - 'scripts/stage_feature_assets.py'
+      - 'scripts/update_store_descriptions.py'
+      - 'models/vn_currency_yolo11n.tflite'
       - '.github/workflows/build-features.yml'
   workflow_dispatch:
 
@@ -41,13 +44,16 @@ jobs:
             changed=$(git diff --name-only "$BEFORE" HEAD)
           fi
           all=false
-          if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/package_mpk.py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
+          if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/(package_mpk|stage_feature_assets).py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
             all=true
           fi
-          for id in local_llm live_qr_barcode offline_ocr offline_translation vision_runtime guided_photo object_finder currency_reader live_color live_light offline_dictation live_document_label live_lottery live_people live_doors; do
+          for id in local_llm live_qr_barcode offline_ocr offline_translation guided_photo object_finder currency_reader live_color live_light offline_dictation live_document_label live_lottery live_people live_doors; do
             if "$all" || grep -q "^feature-modules/$id/" <<< "$changed" ||
                 { [[ "$id" == guided_photo || "$id" == offline_translation ]] &&
-                  grep -q '^feature-modules/mlkit-common/' <<< "$changed"; }; then
+                  grep -q '^feature-modules/mlkit-common/' <<< "$changed"; } ||
+                { [[ "$id" == live_document_label || "$id" == live_qr_barcode ]] &&
+                  grep -q '^feature-modules/offline_ocr/src/main/' <<< "$changed"; } ||
+                { [[ "$id" == currency_reader ]] && grep -qx 'models/vn_currency_yolo11n.tflite' <<< "$changed"; }; then
               targets+=("$id")
             fi
           done
@@ -91,8 +97,8 @@ jobs:
             required_stub=''
             opts=()
             case "$id" in
-              offline_ocr)
-                min_host_api=4
+              offline_ocr|live_qr_barcode|live_document_label)
+                min_host_api=7
                 required_stub='imagecaption/OcrRecognizerPlugin.class'
                 ;;
               offline_translation)
@@ -101,11 +107,15 @@ jobs:
                 opts=(--isolated-sdk)
                 ;;
               guided_photo)
-                min_host_api=6
+                min_host_api=7
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 opts=(--isolated-sdk)
                 ;;
-              vision_runtime|object_finder|currency_reader|live_color|live_light|offline_dictation|live_document_label|live_lottery|live_people|live_doors)
+              object_finder|currency_reader|offline_dictation)
+                min_host_api=7
+                required_stub='recognition/CurrencyReaderPlugin.class'
+                ;;
+              live_color|live_light|live_lottery|live_people|live_doors)
                 min_host_api=6
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 ;;
@@ -131,6 +141,8 @@ jobs:
             fi
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" "${tasks[@]}" --console=plain
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+            model_assets="$RUNNER_TEMP/feature-assets/$id"
+            python3 scripts/stage_feature_assets.py "$id" "$model_assets"
             python3 - "$apk" "${#opts[@]}" "feature-modules/$id/store-meta.json" "$id" <<'PYTHON'
           import json
           from pathlib import Path
@@ -146,7 +158,25 @@ jobs:
                   raise SystemExit("Isolated feature package has no Android manifest")
               if not any(descriptor in apk.read(name) for name in dex):
                   raise SystemExit(f"Missing compiled entry class: {metadata['entryClass']}")
-              if sys.argv[4] == "guided_photo":
+              feature = sys.argv[4]
+              native = {
+                  "guided_photo": {"libface_detector_v2_jni.so", "libmediapipe_tasks_jni.so"},
+                  "object_finder": {"libmediapipe_tasks_jni.so"},
+                  "currency_reader": {"libtensorflowlite_jni.so"},
+                  "offline_ocr": {"libtesseract.so"},
+                  "live_document_label": {"libtesseract.so"},
+                  "live_qr_barcode": {"libtesseract.so", "libzxingcpp_android.so"},
+              }
+              missing = native.get(feature, set()).difference(
+                  Path(name).name for name in apk.namelist() if name.startswith("lib/arm64-v8a/")
+              )
+              if missing:
+                  raise SystemExit(f"{feature} is missing native libraries: {sorted(missing)}")
+              if feature in ("live_document_label", "live_qr_barcode"):
+                  ocr = b"Lcom/google/android/accessibility/talkback/plugins/TesseractPluginEngine;"
+                  if not any(ocr in apk.read(name) for name in dex):
+                      raise SystemExit(f"{feature} is missing its own OCR engine")
+              if feature == "guided_photo":
                   face_weights = {
                       "assets/models_bundled/fssd_25_8bit_gray_v2.tflite",
                       "assets/models_bundled/fssd_25_8bit_v2.tflite",
@@ -158,7 +188,8 @@ jobs:
                       raise SystemExit(f"Guided Photo is missing face weights: {sorted(missing)}")
           PYTHON
             python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" "${opts[@]}" \
-              --meta-json "feature-modules/$id/store-meta.json" --version-code "$version" --version-name "1.0.$version" \
+              --offline-assets "$model_assets" --meta-json "feature-modules/$id/store-meta.json" \
+              --version-code "$version" --version-name "1.0.$version" \
               --min-host-api "$min_host_api" --output-dir "$out" --catalog "$catalog"
             python3 - "$catalog" "$id" <<'PYTHON'
           import json
@@ -170,5 +201,6 @@ jobs:
           path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
           PYTHON
             gh release upload plugins-v1 "$out/$id-$version.mpk" --clobber
-            gh release upload plugins-v1 "$catalog" --clobber
           done
+          python3 scripts/update_store_descriptions.py "$catalog"
+          gh release upload plugins-v1 "$catalog" --clobber

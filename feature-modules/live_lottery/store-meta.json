@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LotteryPluginEngine",
   "name": "Nhận biết vé số",
-  "summary": "Đọc vé số bằng camera và đối chiếu với kết quả công bố."
+  "summary": "Đọc thông tin vé số và tra kết quả đã công bố.",
+  "description": "Hướng camera vào vé để đọc thông tin bằng dịch vụ AI đã cấu hình trong Meridian. Việc tra và đối chiếu kết quả cần mạng.",
+  "highlights": "• Đọc số vé, ngày và đài hoặc kỳ quay khi nhận dạng được.\n• Hỗ trợ vé truyền thống và một số loại Vietlott.\n• Đối chiếu với kết quả công bố qua mạng."
 }

@@ -1,0 +1,70 @@
+{
+  "features": {
+    "guided_photo": [
+      "recognition-models-v1/guided-objects-lite2.tflite"
+    ],
+    "object_finder": [
+      "recognition-models-v1/objects.tflite"
+    ],
+    "currency_reader": [
+      "recognition-models-v1/currency.tflite"
+    ],
+    "offline_ocr": [
+      "offline-ocr-v1/inference.onnx",
+      "offline-ocr-v1/tessdata/vie.traineddata",
+      "vietocr-v1/encoder.onnx",
+      "vietocr-v1/decoder.onnx",
+      "vietocr-v1/vietocr.json"
+    ],
+    "live_document_label": [
+      "offline-ocr-v1/inference.onnx",
+      "offline-ocr-v1/tessdata/vie.traineddata"
+    ],
+    "live_qr_barcode": [
+      "offline-ocr-v1/inference.onnx",
+      "offline-ocr-v1/tessdata/vie.traineddata"
+    ]
+  },
+  "files": {
+    "offline-ocr-v1/inference.onnx": {
+      "source": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+      "bytes": 9880512,
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    },
+    "offline-ocr-v1/tessdata/vie.traineddata": {
+      "source": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/vie.traineddata",
+      "bytes": 12435550,
+      "sha256": "b6b49293d95d0b6dbd8780174627e82c75be957b6f4ed9862155540d6b00bb45"
+    },
+    "vietocr-v1/encoder.onnx": {
+      "source": "https://github.com/duchoa1297/vietocr-onnx/releases/download/ocr-v1/vietocr_encoder.onnx",
+      "bytes": 84317562,
+      "sha256": "7375c11ad23d52547a344ec5f53adf89db8302f035ceb3f1e67cff2c04069ae7"
+    },
+    "vietocr-v1/decoder.onnx": {
+      "source": "https://github.com/duchoa1297/vietocr-onnx/releases/download/ocr-v1/vietocr_decoder.onnx",
+      "bytes": 5140562,
+      "sha256": "73b92cd370563952b345703ecdce84d8374a9f0a7018afee062170efe04f21f5"
+    },
+    "vietocr-v1/vietocr.json": {
+      "source": "https://github.com/duchoa1297/vietocr-onnx/releases/download/ocr-v1/vietocr.json",
+      "bytes": 712,
+      "sha256": "518345b7672fd36e534fb8ffcf6f6599c687793541259170834789fe2f7dd6e6"
+    },
+    "recognition-models-v1/currency.tflite": {
+      "source": "models/vn_currency_yolo11n.tflite",
+      "bytes": 3027064,
+      "sha256": "b3d3727f9ca1fb41789071e5590f7677bca83e9dd61505b322580c52251fddd9"
+    },
+    "recognition-models-v1/objects.tflite": {
+      "source": "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
+      "bytes": 4602795,
+      "sha256": "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb"
+    },
+    "recognition-models-v1/guided-objects-lite2.tflite": {
+      "source": "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/1/efficientdet_lite2.tflite",
+      "bytes": 7515971,
+      "sha256": "b3f50554cb0ea559e90328845f7d9ba4d13c8bff372914d24e06bc8bb72fa896"
+    }
+  }
+}

@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.ZipformerPluginEngine",
   "name": "Nhập liệu giọng nói ngoại tuyến",
-  "summary": "Nhận dạng giọng nói tiếng Việt với Zipformer hoặc SODA."
+  "summary": "Nhập văn bản bằng giọng nói tiếng Việt khi ngoại tuyến.",
+  "description": "Cửa hàng tự chuẩn bị dữ liệu Zipformer trong cùng lần cài. Sau đó chọn Zipformer trong cài đặt nhập liệu để dùng ngoại tuyến. SODA là chế độ thử nghiệm có dữ liệu riêng khi bạn chọn dùng.",
+  "highlights": "• Chuyển giọng nói tiếng Việt thành văn bản.\n• Chuẩn bị Zipformer trong lúc cài.\n• Hỗ trợ chọn SODA trong cài đặt."
 }

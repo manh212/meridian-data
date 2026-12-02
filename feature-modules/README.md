@@ -2,4 +2,6 @@
 
 Each feature directory contains its implementation and store entry metadata. The feature build uses the application repository's published compile-only ABI. The GitHub Actions workflow packages a versioned MPK for each selected feature and updates the Store catalog after uploading the corresponding file.
 
-The shared vision runtime is installed once for Guided Photo, Object Finder, and Currency Reader. Guided Photo and Offline Translation load their own ML Kit registrations and assets. Offline OCR and Offline Dictation use ONNX Runtime already provided by Meridian. The host application supplies Android entry points, user settings, and model downloads.
+Guided Photo, Object Finder, and Currency Reader each carry their own inference library and model. Offline OCR, Document Labels, and QR each package the OCR implementation from the same source directory and carry the models needed by that feature. ONNX Runtime and OpenCV are part of the host and do not require a Store package. Guided Photo and Offline Translation load their own ML Kit registrations and assets.
+
+The host fetches Zipformer model data from its original publisher during Offline Dictation installation. Optional SODA data, local AI models, and translation languages are managed inside Meridian. The old vision runtime remains available for previously installed API 6 packages.

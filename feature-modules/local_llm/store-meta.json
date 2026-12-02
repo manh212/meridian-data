@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LocalLlmPluginEngine",
   "name": "AI chạy trên máy",
-  "summary": "Bộ chạy mô hình AI ngoại tuyến cho mô tả ảnh và xử lý văn bản."
+  "summary": "Chạy mô hình AI ngay trên thiết bị.",
+  "description": "Dùng mô hình tương thích để mô tả ảnh và xử lý văn bản bằng Meridian. Chọn và tải mô hình trong phần cài đặt AI. Khả năng xử lý ảnh phụ thuộc vào mô hình đã chọn.",
+  "highlights": "• Mô tả ảnh với mô hình hỗ trợ hình ảnh.\n• Xử lý văn bản trên máy.\n• Tự chọn và quản lý mô hình."
 }

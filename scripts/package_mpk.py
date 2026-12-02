@@ -274,6 +274,15 @@ def package_from_apk(args, meta: dict):
                         resources.writestr(info.filename, zf.read(info), compress_type=info.compress_type)
                 extra_entries["feature-resources.apk"] = resource_archive
 
+        if args.offline_assets:
+            assets = Path(args.offline_assets)
+            for path in sorted(assets.rglob("*")):
+                if path.is_file():
+                    name = "assets/" + path.relative_to(assets).as_posix()
+                    if name in extra_entries:
+                        raise SystemExit(f"Duplicate feature asset: {name}")
+                    extra_entries[name] = path
+
         if dex_file is None:
             raise SystemExit(f"APK {apk_path} does not contain classes.dex")
 
@@ -356,6 +365,7 @@ def main():
     parser.add_argument("--module-dir", default="")
     parser.add_argument("--apk", default="")
     parser.add_argument("--isolated-sdk", action="store_true")
+    parser.add_argument("--offline-assets", default="")
     parser.add_argument("--webapp-dir", default="")
     parser.add_argument("--type", default="")
     parser.add_argument("--entry-class", default="")

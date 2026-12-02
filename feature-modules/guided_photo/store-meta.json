@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.GuidedPhotoPluginEngine",
   "name": "Hướng dẫn chụp ảnh",
-  "summary": "Nhận dạng khuôn mặt và vật thể để hướng dẫn căn khung ảnh."
+  "summary": "Nghe hướng dẫn căn khung trước khi chụp.",
+  "description": "Meridian dùng camera để nhận dạng khuôn mặt và các vật thể quen thuộc, rồi hướng dẫn bạn điều chỉnh khung hình. Gói đã kèm mô hình nhận dạng.",
+  "highlights": "• Nhận biết khuôn mặt và vật thể trong khung hình.\n• Thông báo vị trí chủ thể bằng giọng nói.\n• Hỗ trợ căn khung và chụp ảnh trong Meridian."
 }

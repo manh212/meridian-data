@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.PeoplePluginEngine",
   "name": "Nhận biết người",
-  "summary": "Mô tả số người nhìn thấy và vị trí tương đối."
+  "summary": "Nghe số người và vị trí tương đối trong khung hình.",
+  "description": "Hướng camera về phía cần quan sát. Tính năng mô tả người đang xuất hiện trong khung hình qua dịch vụ AI được cấu hình trong Meridian. Dịch vụ trực tuyến cần mạng.",
+  "highlights": "• Ước lượng số người trong khung hình.\n• Mô tả vị trí tương đối.\n• Dùng dịch vụ AI đã chọn trong Meridian."
 }

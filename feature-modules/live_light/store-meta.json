@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LiveLightPluginEngine",
   "name": "Nhận biết ánh sáng",
-  "summary": "Phản hồi âm thanh theo độ sáng của môi trường."
+  "summary": "Dùng âm báo để so sánh độ sáng xung quanh.",
+  "description": "Hướng camera về nơi cần đo. Âm báo thay đổi theo độ sáng mà camera nhận được, giúp bạn tìm nguồn sáng hoặc phân biệt vùng sáng và tối.",
+  "highlights": "• Phản hồi độ sáng bằng âm thanh.\n• Cập nhật khi đổi hướng camera.\n• Hoạt động ngoại tuyến."
 }

@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.TesseractPluginEngine",
   "name": "Đọc chữ ngoại tuyến",
-  "summary": "Bộ nhận dạng chữ tiếng Việt Tesseract, dùng chung ONNX Runtime và OpenCV với Meridian."
+  "summary": "Đọc chữ tiếng Việt trên ảnh và màn hình khi ngoại tuyến.",
+  "description": "Nhận dạng chữ tiếng Việt trong ảnh, ảnh chụp màn hình và khung hình camera. Gói đi kèm dữ liệu đọc chữ Tesseract và VietOCR.",
+  "highlights": "• Đọc chữ tiếng Việt trên màn hình và ảnh.\n• Dùng với chế độ đọc chữ qua camera.\n• Nhận dạng trực tiếp trên thiết bị."
 }

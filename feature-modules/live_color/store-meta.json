@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LiveColorPluginEngine",
   "name": "Nhận biết màu sắc",
-  "summary": "Đọc màu sắc ở vùng giữa khung hình."
+  "summary": "Nghe tên màu tại vùng giữa khung hình.",
+  "description": "Hướng camera vào bề mặt cần xem màu. Kết quả mô tả vùng giữa khung hình và có thể thay đổi tùy ánh sáng.",
+  "highlights": "• Đọc tên màu phổ biến.\n• Lấy mẫu ở vùng giữa khung hình.\n• Nhận biết khi khung hình thiếu sáng."
 }

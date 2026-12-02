@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.OfflineTranslationPlugin",
   "name": "Dịch ngoại tuyến",
-  "summary": "Dịch văn bản trên máy và quản lý các mô hình ngôn ngữ."
+  "summary": "Dịch văn bản bằng các mô hình đã tải về.",
+  "description": "Tải ngôn ngữ cần dùng trong cài đặt dịch. Sau khi chuẩn bị ngôn ngữ, Meridian có thể dịch văn bản trên thiết bị khi không có mạng.",
+  "highlights": "• Dịch văn bản trực tiếp trên điện thoại.\n• Tải và quản lý từng ngôn ngữ.\n• Dùng lại ngôn ngữ đã tải khi ngoại tuyến."
 }

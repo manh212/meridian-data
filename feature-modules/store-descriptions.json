@@ -1,0 +1,23 @@
+{
+  "braille_keyboard": {
+    "summary": "Nhập chữ nổi bằng màn hình cảm ứng.",
+    "description": "Gõ bằng tổ hợp chấm chữ nổi trực tiếp trên điện thoại. Hỗ trợ đặt máy trên bàn hoặc cầm với màn hình hướng ra ngoài.",
+    "highlights": "• Bảng chữ nổi 6 chấm, 8 chấm và chữ nổi tiếng Việt.\n• Hiệu chỉnh vị trí chấm theo tư thế cầm.\n• Cử chỉ để nhập, xóa và di chuyển con trỏ.",
+    "name": "Bàn phím chữ nổi Meridian"
+  },
+  "vietnamese_keyboard": {
+    "summary": "Gõ tiếng Việt với Telex, VNI và phản hồi đọc phím.",
+    "description": "Bàn phím có hàng số, ký tự đặc biệt và kiểm tra chính tả ngoại tuyến. Chọn cách nhập phù hợp với thói quen thao tác bằng trình đọc màn hình.",
+    "highlights": "• Hỗ trợ Telex, VNI và Telex kiểu máy tính.\n• Gõ trực tiếp, nhấc tay để nhập hoặc chạm đúp.\n• Vuốt trên phím cách để di chuyển con trỏ."
+  },
+  "casio_calculator": {
+    "summary": "Máy tính khoa học với phản hồi tiếng Việt.",
+    "description": "Nhập biểu thức, tính giá trị hoặc giải phương trình trên giao diện có các phím chức năng quen thuộc. Có thể nghe biểu thức và kết quả trong lúc thao tác.",
+    "highlights": "• Tính biểu thức, hàm số và phân số.\n• Hỗ trợ SHIFT, ALPHA, CALC, SOLVE và S↔D.\n• Đọc biểu thức và kết quả bằng tiếng Việt."
+  },
+  "vnspeak_tts": {
+    "summary": "Sáu giọng đọc tiếng Việt chạy ngoại tuyến.",
+    "description": "Chọn giọng đọc vnSpeak trong phần giọng nói. Gói đã kèm dữ liệu giọng và có thể đọc văn bản khi không có mạng.\n\nPhần mềm được viết bởi tác giả Lê Anh Tuấn. Bản quyền thuộc về Lê Anh Tuấn.\nvnSpeak là một đóng góp đáng trân trọng cho cộng đồng người khiếm thị, giúp nhiều người tiếp cận thông tin, học tập và sử dụng điện thoại bằng những giọng đọc tiếng Việt gần gũi, quen thuộc. Giá trị của bộ đọc không chỉ nằm ở công nghệ mà còn ở sự thuận tiện và khả năng tự chủ mà nó mang lại cho người dùng.\nKhi phiên bản vnSpeak TTS (Full) gốc chưa được cập nhật để tương thích với các thế hệ Android mới, tôi là Nguyễn Quyết Thắng đã viết lại phần ứng dụng và điều chỉnh khả năng tương thích, với mong muốn anh em tiếp tục sử dụng được những giọng đọc yêu thích trên điện thoại hiện nay.\nBản làm lại này được thực hiện với sự trân trọng đối với công sức của tác giả Lê Anh Tuấn, giữ gìn nguồn gốc và ghi nhận đầy đủ đóng góp của tác giả. Nguyễn Quyết Thắng là người thực hiện bản làm lại cho Android mới; quyền tác giả đối với phần mềm gốc vẫn thuộc về Lê Anh Tuấn.\nWebsite tác giả: http://www.vnspeak.com\nEmail: contact@vnspeak.com\nPhiên bản 3.5.4\nvnSpeak TTS chỉ miễn phí cho người dùng đầu cuối. Các công ty hoặc cá nhân muốn nhúng vnSpeak TTS vào sản phẩm thương mại phải được sự đồng ý bằng văn bản của tác giả!",
+    "highlights": "• Sáu giọng tiếng Việt trong một gói.\n• Đọc ngoại tuyến sau khi cài.\n• Chọn giọng đọc trong cài đặt."
+  }
+}

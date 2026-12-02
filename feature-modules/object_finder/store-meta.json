@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.ObjectFinderPluginEngine",
   "name": "Tìm vật thể",
-  "summary": "Tìm đồ vật và đọc vị trí qua camera."
+  "summary": "Tìm đồ vật quen thuộc bằng camera.",
+  "description": "Chọn vật thể cần tìm rồi hướng camera quanh khu vực. Meridian thông báo khi phát hiện và cho biết vị trí tương đối trong khung hình.",
+  "highlights": "• Chọn vật thể trong danh sách hỗ trợ.\n• Nghe hướng dẫn về vị trí tương đối.\n• Nhận dạng ngoại tuyến."
 }

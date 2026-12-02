@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.DocumentLabelPluginEngine",
   "name": "Đọc nhãn tài liệu",
-  "summary": "Đọc nhãn và làm nổi bật ngày sản xuất, hạn sử dụng."
+  "summary": "Đọc chữ và thông tin ngày trên nhãn.",
+  "description": "Hướng camera vào nhãn. Meridian hỗ trợ căn khung, đọc chữ và ưu tiên thông báo ngày sản xuất, hạn sử dụng nếu nhận ra. Gói đã kèm bộ đọc chữ.",
+  "highlights": "• Hướng dẫn căn khung nhãn.\n• Đọc chữ trực tiếp trên thiết bị.\n• Ưu tiên ngày sản xuất và hạn sử dụng."
 }

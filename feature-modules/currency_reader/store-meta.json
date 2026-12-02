@@ -2,5 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.CurrencyReaderPluginEngine",
   "name": "Nhận biết tiền",
-  "summary": "Đọc mệnh giá tiền Việt Nam bằng camera."
+  "summary": "Nghe mệnh giá tiền giấy Việt Nam qua camera.",
+  "description": "Đưa tờ tiền vào khung hình, giữ phẳng và đủ sáng. Meridian đọc mệnh giá khi nhận dạng được bằng mô hình đi kèm.",
+  "highlights": "• Nhận dạng mệnh giá tiền giấy Việt Nam.\n• Đọc kết quả thành tiếng.\n• Xử lý ngoại tuyến trên thiết bị."
 }
