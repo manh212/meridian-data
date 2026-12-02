@@ -44,7 +44,7 @@ jobs:
           if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/package_mpk.py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
             all=true
           fi
-          for id in local_llm live_qr_barcode offline_ocr guided_photo offline_translation; do
+          for id in local_llm live_qr_barcode offline_ocr offline_translation vision_runtime guided_photo object_finder currency_reader live_color live_light offline_dictation live_document_label live_lottery live_people live_doors; do
             if "$all" || grep -q "^feature-modules/$id/" <<< "$changed" ||
                 { [[ "$id" == guided_photo || "$id" == offline_translation ]] &&
                   grep -q '^feature-modules/mlkit-common/' <<< "$changed"; }; then
@@ -95,10 +95,19 @@ jobs:
                 min_host_api=4
                 required_stub='imagecaption/OcrRecognizerPlugin.class'
                 ;;
-              guided_photo|offline_translation)
+              offline_translation)
                 min_host_api=5
                 required_stub='recognition/GuidedPhotoPlugin.class'
                 opts=(--isolated-sdk)
+                ;;
+              guided_photo)
+                min_host_api=6
+                required_stub='recognition/CurrencyReaderPlugin.class'
+                opts=(--isolated-sdk)
+                ;;
+              vision_runtime|object_finder|currency_reader|live_color|live_light|offline_dictation|live_document_label|live_lottery|live_people|live_doors)
+                min_host_api=6
+                required_stub='recognition/CurrencyReaderPlugin.class'
                 ;;
             esac
             if [[ -n "$required_stub" ]]; then
@@ -118,12 +127,12 @@ jobs:
             version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" clean assembleRelease --console=plain
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
-            python3 - "$apk" "$min_host_api" <<'PYTHON'
+            python3 - "$apk" "${#opts[@]}" <<'PYTHON'
           import sys
           from zipfile import ZipFile
           with ZipFile(sys.argv[1]) as apk:
               dex = [name for name in apk.namelist() if name.startswith("classes") and name.endswith(".dex")]
-              if "classes.dex" not in dex or (sys.argv[2] != "5" and dex != ["classes.dex"]):
+              if "classes.dex" not in dex or (sys.argv[2] == "0" and dex != ["classes.dex"]):
                   raise SystemExit(f"Feature package requires one DEX, found {dex}")
           PYTHON
             python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" "${opts[@]}" \

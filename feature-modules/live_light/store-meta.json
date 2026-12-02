@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.LiveLightPluginEngine",
+  "name": "Nhận biết ánh sáng",
+  "summary": "Phản hồi âm thanh theo độ sáng của môi trường."
+}

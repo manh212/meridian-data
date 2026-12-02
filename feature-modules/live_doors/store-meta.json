@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.DoorsPluginEngine",
+  "name": "Nhận biết cửa",
+  "summary": "Mô tả vị trí, trạng thái cửa và biển đọc được."
+}

@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.DocumentLabelPluginEngine",
+  "name": "Đọc nhãn tài liệu",
+  "summary": "Đọc nhãn và làm nổi bật ngày sản xuất, hạn sử dụng."
+}

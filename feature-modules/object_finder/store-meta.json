@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.ObjectFinderPluginEngine",
+  "name": "Tìm vật thể",
+  "summary": "Tìm đồ vật và đọc vị trí qua camera."
+}

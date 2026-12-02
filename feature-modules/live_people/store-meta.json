@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.PeoplePluginEngine",
+  "name": "Nhận biết người",
+  "summary": "Mô tả số người nhìn thấy và vị trí tương đối."
+}

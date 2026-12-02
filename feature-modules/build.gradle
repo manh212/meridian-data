@@ -18,6 +18,16 @@ def runtimes = [
     offline_ocr: 'cz.adaptech.tesseract4android:tesseract4android:4.9.0',
     guided_photo: 'com.google.mlkit:face-detection:16.1.7',
     offline_translation: 'com.google.mlkit:translate:17.0.3',
+    vision_runtime: null,
+    object_finder: null,
+    currency_reader: null,
+    live_color: null,
+    live_light: null,
+    offline_dictation: null,
+    live_document_label: null,
+    live_lottery: null,
+    live_people: null,
+    live_doors: null,
 ]
 def feature = providers.gradleProperty('meridianFeature').get()
 if (!runtimes.containsKey(feature)) {
@@ -60,12 +70,27 @@ android {
 
 dependencies {
     compileOnly files(providers.environmentVariable('MERIDIAN_HOST_STUBS').get())
-    implementation runtimes[feature]
-    if (feature == 'guided_photo') {
+    if (runtimes[feature]) {
+        implementation runtimes[feature]
+    }
+    if (feature == 'vision_runtime') {
         implementation 'com.google.mediapipe:tasks-vision:0.10.35'
+        implementation 'org.tensorflow:tensorflow-lite:2.17.0'
+    }
+    if (feature in ['guided_photo', 'object_finder']) {
+        compileOnly 'com.google.mediapipe:tasks-vision:0.10.35'
+    }
+    if (feature == 'currency_reader') {
+        compileOnly 'org.tensorflow:tensorflow-lite:2.17.0'
     }
     if (feature == 'offline_translation') {
         implementation 'com.google.android.gms:play-services-mlkit-language-id:17.0.0'
+    }
+    if (feature == 'live_lottery') {
+        compileOnly 'com.squareup.okhttp3:okhttp:3.12.13'
+    }
+    if (feature == 'offline_dictation') {
+        compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
     }
     if (feature == 'offline_ocr') {
         compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'

@@ -100,10 +100,12 @@ class GuidedPhotoPluginEngine(private val context: Context, private val faceLabe
     return foundFaces
   }
 
-  override fun detectObjects(bitmap: Bitmap, models: Array<File>): List<PhotoSubject> =
-    BitmapImageBuilder(bitmap).build().use { image ->
+  override fun detectObjects(bitmap: Bitmap, models: Array<File>): List<PhotoSubject> {
+    val input = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return emptyList()
+    return BitmapImageBuilder(input).build().use { image ->
       detectObjects(image, bitmap.width.toFloat(), bitmap.height.toFloat(), models)
     }
+  }
 
   private fun detectObjects(image: MPImage, width: Float, height: Float, models: Array<File>): List<PhotoSubject> {
     val engine = objectDetector(models) ?: return emptyList()

@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.LiveColorPluginEngine",
+  "name": "Nhận biết màu sắc",
+  "summary": "Đọc màu sắc ở vùng giữa khung hình."
+}

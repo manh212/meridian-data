@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.CurrencyReaderPluginEngine",
+  "name": "Nhận biết tiền",
+  "summary": "Đọc mệnh giá tiền Việt Nam bằng camera."
+}

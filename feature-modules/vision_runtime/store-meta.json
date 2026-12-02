@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.VisionRuntime",
+  "name": "Bộ xử lý nhận dạng hình ảnh",
+  "summary": "Thư viện dùng chung cho hướng dẫn chụp ảnh, tìm vật thể và nhận biết tiền."
+}

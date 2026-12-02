@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.LotteryPluginEngine",
+  "name": "Nhận biết vé số",
+  "summary": "Đọc vé số bằng camera và đối chiếu với kết quả công bố."
+}

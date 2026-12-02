@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.ZipformerPluginEngine",
+  "name": "Nhập liệu giọng nói ngoại tuyến",
+  "summary": "Nhận dạng giọng nói tiếng Việt với Zipformer hoặc SODA."
+}
