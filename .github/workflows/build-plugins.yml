@@ -9,16 +9,23 @@ on:
       - '.github/workflows/build-plugins.yml'
   workflow_dispatch:
     inputs:
+      plugin_id:
+        description: Plugin or app ID to build and publish (any valid ID)
+        required: false
+        type: string
       plugin:
-        description: Plugin to build and publish
-        required: true
-        type: choice
-        options: [both, braille_keyboard, vietnamese_keyboard]
-        default: both
+        description: Legacy selector (both, braille_keyboard, vietnamese_keyboard, or any ID)
+        required: false
+        type: string
       version_code:
         description: Optional explicit versionCode (leave empty to auto-increment)
         required: false
         type: string
+      source_release:
+        description: Optional GitHub release tag holding uploaded source archives
+        required: false
+        type: string
+        default: plugin-sources-v1
 
 concurrency:
   group: meridian-plugins-publish
@@ -35,38 +42,63 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Determine which plugins changed
+      - name: Determine which plugins to build
         id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PLUGIN_ID: ${{ inputs.plugin_id }}
+          INPUT_PLUGIN: ${{ inputs.plugin }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            target="${{ inputs.plugin }}"
-            if [ "$target" = "both" ]; then
-              echo "braille=true" >> "$GITHUB_OUTPUT"
-              echo "vietnamese=true" >> "$GITHUB_OUTPUT"
-            elif [ "$target" = "braille_keyboard" ]; then
-              echo "braille=true" >> "$GITHUB_OUTPUT"
-              echo "vietnamese=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "braille=false" >> "$GITHUB_OUTPUT"
-              echo "vietnamese=true" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            changed=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "keyboard-modules/")
-            braille=false
-            vietnamese=false
-            if grep -qE '^keyboard-modules/braille/|^keyboard-modules/plugin-module\.gradle|^scripts/package_mpk\.py|^\.github/workflows/build-plugins\.yml' <<< "$changed"; then
-              braille=true
-            fi
-            if grep -qE '^keyboard-modules/vietnamese/|^keyboard-modules/plugin-module\.gradle|^scripts/package_mpk\.py|^\.github/workflows/build-plugins\.yml' <<< "$changed"; then
-              vietnamese=true
-            fi
-            echo "braille=$braille" >> "$GITHUB_OUTPUT"
-            echo "vietnamese=$vietnamese" >> "$GITHUB_OUTPUT"
-          fi
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, re, subprocess
+
+          event = os.environ["EVENT_NAME"]
+          plugin_id = os.environ.get("INPUT_PLUGIN_ID", "").strip()
+          legacy = os.environ.get("INPUT_PLUGIN", "").strip()
+          targets = []
+
+          if event == "workflow_dispatch":
+            chosen = plugin_id or legacy or "both"
+            if chosen == "both":
+              targets = ["braille_keyboard", "vietnamese_keyboard"]
+            else:
+              targets = [chosen]
+          else:
+            res = subprocess.run(
+                ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+                capture_output=True, text=True
+            )
+            changed = res.stdout.splitlines() if res.returncode == 0 else ["keyboard-modules/"]
+            rebuild_all_keyboards = any(
+                re.match(r"^(keyboard-modules/plugin-module\.gradle|scripts/package_mpk\.py|\.github/workflows/build-plugins\.yml)$", p)
+                for p in changed
+            )
+            if rebuild_all_keyboards:
+              targets.extend(["braille_keyboard", "vietnamese_keyboard"])
+            for p in changed:
+              m = re.match(r"^keyboard-modules/([^/]+)/", p)
+              if not m:
+                continue
+              folder = m.group(1)
+              if folder in ("gradle", "build"):
+                continue
+              if folder == "braille":
+                pid = "braille_keyboard"
+              elif folder == "vietnamese":
+                pid = "vietnamese_keyboard"
+              else:
+                pid = folder
+              if pid not in targets:
+                targets.append(pid)
+
+          valid = [t for t in targets if re.fullmatch(r"[a-z0-9_-]{2,64}", t)]
+          print("targets=" + " ".join(valid))
+          print("has_targets=" + ("true" if valid else "false"))
+          PY
 
       - name: Download compile-only host ABI stubs
-        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        if: steps.select.outputs.has_targets == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -75,7 +107,7 @@ jobs:
           gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber
 
       - name: Download existing plugin catalog
-        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        if: steps.select.outputs.has_targets == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,68 +117,253 @@ jobs:
             printf '{"schema": 2, "plugins": {}}\n' > "$RUNNER_TEMP/plugins-out/catalog.json"
 
       - uses: actions/setup-java@v4
-        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        if: steps.select.outputs.has_targets == 'true'
         with:
           distribution: temurin
           java-version: 25
 
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        if: steps.select.outputs.has_targets == 'true'
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Build and package selected .mpk plugins
-        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+      - name: Build and package selected plugins and apps
+        if: steps.select.outputs.has_targets == 'true'
         env:
-          BUILD_BRAILLE: ${{ steps.select.outputs.braille }}
-          BUILD_VIETNAMESE: ${{ steps.select.outputs.vietnamese }}
+          GH_TOKEN: ${{ github.token }}
+          TARGETS: ${{ steps.select.outputs.targets }}
           EXPLICIT_VERSION: ${{ inputs.version_code }}
+          SOURCE_RELEASE: ${{ inputs.source_release || 'plugin-sources-v1' }}
         run: |
           set -euo pipefail
           catalog="$RUNNER_TEMP/plugins-out/catalog.json"
+          export MERIDIAN_HOST_STUBS="$PWD/sdk/meridian-host-stubs.jar"
+          chmod +x keyboard-modules/gradlew
+
           next_version() {
             local id="$1"
+            local meta_file="$2"
             if [ -n "$EXPLICIT_VERSION" ]; then
               echo "$EXPLICIT_VERSION"
               return
             fi
-            python3 - "$catalog" "$id" <<'PY'
-          import json, sys
-          data = json.loads(open(sys.argv[1]).read())
-          cur = data.get("plugins", {}).get(sys.argv[2], {}).get("versionCode", 0)
-          print(int(cur) + 1)
+            python3 - "$catalog" "$id" "$meta_file" <<'PY'
+          import json, os, sys
+          cat = json.loads(open(sys.argv[1], encoding="utf-8").read())
+          pid = sys.argv[2]
+          meta_path = sys.argv[3]
+          cur = int(cat.get("plugins", {}).get(pid, {}).get("versionCode", 0))
+          meta_ver = 0
+          if meta_path and os.path.isfile(meta_path):
+            try:
+              meta_ver = int(json.loads(open(meta_path, encoding="utf-8").read()).get("versionCode", 0))
+            except Exception:
+              meta_ver = 0
+          print(max(cur + 1, meta_ver, 1))
           PY
           }
 
-          chmod +x keyboard-modules/gradlew
-          if [ "$BUILD_BRAILLE" = "true" ]; then
-            ver=$(next_version braille_keyboard)
-            (cd keyboard-modules && ./gradlew :braille_keyboard:bundleReleaseAar :braille_keyboard:dumpPluginClasspath --console=plain)
-            python3 scripts/package_mpk.py \
-              --plugin-id braille_keyboard \
-              --module-dir keyboard-modules/braille \
-              --version-code "$ver" \
-              --version-name "1.0.$ver" \
-              --min-host-api 1 \
-              --output-dir "$RUNNER_TEMP/plugins-out" \
-              --catalog "$catalog"
-          fi
+          meta_version_name() {
+            local ver="$1"
+            local meta_file="$2"
+            python3 - "$ver" "$meta_file" <<'PY'
+          import json, os, sys
+          ver = sys.argv[1]
+          meta_path = sys.argv[2]
+          vname = ""
+          if meta_path and os.path.isfile(meta_path):
+            try:
+              vname = str(json.loads(open(meta_path, encoding="utf-8").read()).get("versionName", "")).strip()
+            except Exception:
+              vname = ""
+          print(vname or f"1.0.{ver}")
+          PY
+          }
 
-          if [ "$BUILD_VIETNAMESE" = "true" ]; then
-            ver=$(next_version vietnamese_keyboard)
-            (cd keyboard-modules && ./gradlew :vietnamese_keyboard:bundleReleaseAar :vietnamese_keyboard:dumpPluginClasspath --console=plain)
-            python3 scripts/package_mpk.py \
-              --plugin-id vietnamese_keyboard \
-              --module-dir keyboard-modules/vietnamese \
-              --version-code "$ver" \
-              --version-name "1.0.$ver" \
-              --min-host-api 1 \
-              --output-dir "$RUNNER_TEMP/plugins-out" \
-              --catalog "$catalog"
-          fi
+          for id in $TARGETS; do
+            echo "=== Building $id ==="
+            if [ "$id" = "braille_keyboard" ]; then
+              meta="keyboard-modules/braille/store-meta.json"
+              ver=$(next_version "$id" "$meta")
+              vname=$(meta_version_name "$ver" "$meta")
+              (cd keyboard-modules && ./gradlew :braille_keyboard:bundleReleaseAar :braille_keyboard:dumpPluginClasspath --console=plain)
+              python3 scripts/package_mpk.py \
+                --plugin-id braille_keyboard \
+                --module-dir keyboard-modules/braille \
+                --type keyboard \
+                --meta-json "$meta" \
+                --version-code "$ver" \
+                --version-name "$vname" \
+                --min-host-api 1 \
+                --output-dir "$RUNNER_TEMP/plugins-out" \
+                --catalog "$catalog"
+              continue
+            fi
+
+            if [ "$id" = "vietnamese_keyboard" ]; then
+              meta="keyboard-modules/vietnamese/store-meta.json"
+              ver=$(next_version "$id" "$meta")
+              vname=$(meta_version_name "$ver" "$meta")
+              (cd keyboard-modules && ./gradlew :vietnamese_keyboard:bundleReleaseAar :vietnamese_keyboard:dumpPluginClasspath --console=plain)
+              python3 scripts/package_mpk.py \
+                --plugin-id vietnamese_keyboard \
+                --module-dir keyboard-modules/vietnamese \
+                --type keyboard \
+                --meta-json "$meta" \
+                --version-code "$ver" \
+                --version-name "$vname" \
+                --min-host-api 1 \
+                --output-dir "$RUNNER_TEMP/plugins-out" \
+                --catalog "$catalog"
+              continue
+            fi
+
+            work="$RUNNER_TEMP/src-$id"
+            rm -rf "$work"
+            mkdir -p "$work"
+            meta="$work/store-meta.json"
+
+            gh release download "$SOURCE_RELEASE" --pattern "$id-meta.json" --dir "$work" --clobber 2>/dev/null && mv "$work/$id-meta.json" "$meta" || true
+            if [ ! -f "$meta" ] && [ -f "keyboard-modules/$id/store-meta.json" ]; then
+              cp "keyboard-modules/$id/store-meta.json" "$meta"
+            fi
+
+            src_zip=""
+            if gh release download "$SOURCE_RELEASE" --pattern "$id-source.zip" --dir "$work" --clobber 2>/dev/null; then
+              src_zip="$work/$id-source.zip"
+            elif [ -f "keyboard-modules/$id/source.zip" ]; then
+              src_zip="keyboard-modules/$id/source.zip"
+            fi
+
+            src_root="$work/unpacked"
+            mkdir -p "$src_root"
+            if [ -n "$src_zip" ]; then
+              unzip -q -o "$src_zip" -d "$src_root"
+              entries=("$src_root"/*)
+              if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
+                src_root="${entries[0]}"
+              fi
+            elif [ -d "keyboard-modules/$id" ]; then
+              cp -R "keyboard-modules/$id/." "$src_root/"
+            else
+              echo "No source found for $id in release $SOURCE_RELEASE or keyboard-modules/$id" >&2
+              exit 1
+            fi
+
+            if [ ! -f "$meta" ] && [ -f "$src_root/store-meta.json" ]; then
+              cp "$src_root/store-meta.json" "$meta"
+            fi
+
+            ver=$(next_version "$id" "$meta")
+            vname=$(meta_version_name "$ver" "$meta")
+
+            prebuilt_mpk=$(find "$src_root" -maxdepth 2 -name '*.mpk' | head -n 1 || true)
+            prebuilt_apk=$(find "$src_root" -maxdepth 2 -name '*.apk' | head -n 1 || true)
+
+            if [ -n "$prebuilt_mpk" ]; then
+              dest_name="$id-$ver.mpk"
+              cp "$prebuilt_mpk" "$RUNNER_TEMP/plugins-out/$dest_name"
+              python3 - "$catalog" "$id" "$RUNNER_TEMP/plugins-out/$dest_name" "$meta" "$ver" "$vname" <<'PY'
+          import hashlib, json, os, sys
+          cat_path, pid, mpk_path, meta_path, ver, vname = sys.argv[1:]
+          cat = json.loads(open(cat_path, encoding="utf-8").read())
+          meta = json.loads(open(meta_path, encoding="utf-8").read()) if os.path.isfile(meta_path) else {}
+          h = hashlib.sha256(open(mpk_path, "rb").read()).hexdigest()
+          size = os.path.getsize(mpk_path)
+          existing = dict(cat.get("plugins", {}).get(pid) or {})
+          existing.update({
+            "type": meta.get("type") or existing.get("type") or "app",
+            "versionCode": int(ver),
+            "versionName": vname,
+            "minHostApi": int(meta.get("minHostApi") or existing.get("minHostApi") or 1),
+            "fileName": os.path.basename(mpk_path),
+            "bytes": size,
+            "sha256": h,
+          })
+          for f in ("name", "author", "summary", "description", "highlights", "changelog"):
+            if str(meta.get(f) or "").strip():
+              existing[f] = str(meta[f]).strip()
+          cat.setdefault("plugins", {})[pid] = existing
+          open(cat_path, "w", encoding="utf-8").write(json.dumps(cat, indent=2, ensure_ascii=False) + "\n")
+          PY
+            elif [ -n "$prebuilt_apk" ]; then
+              python3 scripts/package_mpk.py \
+                --plugin-id "$id" \
+                --apk "$prebuilt_apk" \
+                --meta-json "$meta" \
+                --version-code "$ver" \
+                --version-name "$vname" \
+                --min-host-api 1 \
+                --output-dir "$RUNNER_TEMP/plugins-out" \
+                --catalog "$catalog"
+            elif [ -f "$src_root/build.gradle" ] || [ -f "$src_root/build.gradle.kts" ] || [ -f "$src_root/settings.gradle" ] || [ -f "$src_root/settings.gradle.kts" ]; then
+              mkdir -p "$src_root/sdk"
+              cp "$MERIDIAN_HOST_STUBS" "$src_root/sdk/meridian-host-stubs.jar"
+              if [ -f "$src_root/gradlew" ]; then
+                chmod +x "$src_root/gradlew"
+                gradle_cmd="$src_root/gradlew"
+              else
+                gradle_cmd="$PWD/keyboard-modules/gradlew"
+              fi
+              if [ ! -f "$src_root/settings.gradle" ] && [ ! -f "$src_root/settings.gradle.kts" ]; then
+                printf "rootProject.name = '%s'\n" "$id" > "$src_root/settings.gradle"
+              fi
+              (
+                cd "$src_root"
+                if ! "$gradle_cmd" assembleRelease --console=plain; then
+                  if ! "$gradle_cmd" bundleReleaseAar --console=plain; then
+                    "$gradle_cmd" assembleDebug --console=plain
+                  fi
+                fi
+              )
+              built_apk=$(find "$src_root" -path '*/build/outputs/apk/*.apk' | head -n 1 || true)
+              if [ -n "$built_apk" ]; then
+                python3 scripts/package_mpk.py \
+                  --plugin-id "$id" \
+                  --apk "$built_apk" \
+                  --meta-json "$meta" \
+                  --version-code "$ver" \
+                  --version-name "$vname" \
+                  --min-host-api 1 \
+                  --output-dir "$RUNNER_TEMP/plugins-out" \
+                  --catalog "$catalog"
+              else
+                built_jar=$(find "$src_root" -path '*/build/*' -name 'classes.jar' | head -n 1 || true)
+                if [ -z "$built_jar" ]; then
+                  echo "Gradle build finished for $id but no APK or classes.jar was found." >&2
+                  exit 1
+                fi
+                mod_dir=$(dirname "$(dirname "$(dirname "$(dirname "$built_jar")")")")
+                if [ ! -d "$mod_dir/build" ]; then
+                  mod_dir="$src_root"
+                fi
+                python3 scripts/package_mpk.py \
+                  --plugin-id "$id" \
+                  --module-dir "$mod_dir" \
+                  --type app \
+                  --meta-json "$meta" \
+                  --version-code "$ver" \
+                  --version-name "$vname" \
+                  --min-host-api 1 \
+                  --output-dir "$RUNNER_TEMP/plugins-out" \
+                  --catalog "$catalog"
+              fi
+            else
+              python3 scripts/package_mpk.py \
+                --plugin-id "$id" \
+                --webapp-dir "$src_root" \
+                --type webapp \
+                --meta-json "$meta" \
+                --version-code "$ver" \
+                --version-name "$vname" \
+                --min-host-api 1 \
+                --output-dir "$RUNNER_TEMP/plugins-out" \
+                --catalog "$catalog"
+            fi
+          done
 
       - name: Publish .mpk packages and catalog to plugins-v1 release
-        if: steps.select.outputs.braille == 'true' || steps.select.outputs.vietnamese == 'true'
+        if: steps.select.outputs.has_targets == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
