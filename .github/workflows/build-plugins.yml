@@ -250,15 +250,34 @@ jobs:
               exit 1
             fi
 
-            if [ ! -f "$meta" ] && [ -f "$src_root/store-meta.json" ]; then
-              cp "$src_root/store-meta.json" "$meta"
-            fi
+            python3 - "$meta" "$src_root/manifest.json" "$src_root/store-meta.json" <<'PY'
+          import json, os, sys
+          out_path, manifest_path, local_meta_path = sys.argv[1:]
+          merged = {}
+          for p in (manifest_path, local_meta_path, out_path):
+            if p and os.path.isfile(p):
+              try:
+                data = json.loads(open(p, encoding="utf-8").read())
+                for k, v in data.items():
+                  if v not in (None, "", []):
+                    merged[k] = v
+              except Exception:
+                pass
+          if merged:
+            open(out_path, "w", encoding="utf-8").write(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+          PY
 
             ver=$(next_version "$id" "$meta")
             vname=$(meta_version_name "$ver" "$meta")
 
             prebuilt_mpk=$(find "$src_root" -maxdepth 2 -name '*.mpk' | head -n 1 || true)
             prebuilt_apk=$(find "$src_root" -maxdepth 2 -name '*.apk' | head -n 1 || true)
+            java_src_dir=""
+            if [ -d "$src_root/app/src/main/java" ]; then
+              java_src_dir="$src_root/app/src/main/java"
+            elif [ -d "$src_root/src/main/java" ]; then
+              java_src_dir="$src_root/src/main/java"
+            fi
 
             if [ -n "$prebuilt_mpk" ]; then
               dest_name="$id-$ver.mpk"
@@ -296,6 +315,60 @@ jobs:
                 --min-host-api 1 \
                 --output-dir "$RUNNER_TEMP/plugins-out" \
                 --catalog "$catalog"
+            elif [ -n "$java_src_dir" ] && [ -z "$(find "$src_root" -name '*.kt' | head -n 1)" ]; then
+              echo "Attempting fast javac + d8 build for pure Java plugin $id"
+              android_jar=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/*/android.jar | sort -V | tail -n 1)
+              stub_cp="$android_jar:$MERIDIAN_HOST_STUBS"
+              if [ -d "$src_root/plugin-api/src/main/java" ]; then
+                mkdir -p "$work/api-classes"
+                find "$src_root/plugin-api/src/main/java" -name '*.java' > "$work/api-sources.txt"
+                if [ -s "$work/api-sources.txt" ]; then
+                  javac --release 8 -cp "$android_jar" -d "$work/api-classes" @"$work/api-sources.txt"
+                  stub_cp="$work/api-classes:$stub_cp"
+                fi
+              fi
+              mkdir -p "$work/direct-mod/build" "$work/classes"
+              find "$java_src_dir" -name '*.java' > "$work/java-sources.txt"
+              if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
+                jar cf "$work/direct-mod/build/classes.jar" -C "$work/classes" .
+                if [ -d "$src_root/app/src/main/assets" ]; then
+                  mkdir -p "$work/direct-mod/src/main"
+                  cp -R "$src_root/app/src/main/assets" "$work/direct-mod/src/main/assets"
+                elif [ -d "$src_root/src/main/assets" ]; then
+                  mkdir -p "$work/direct-mod/src/main"
+                  cp -R "$src_root/src/main/assets" "$work/direct-mod/src/main/assets"
+                fi
+                python3 scripts/package_mpk.py \
+                  --plugin-id "$id" \
+                  --module-dir "$work/direct-mod" \
+                  --type app \
+                  --meta-json "$meta" \
+                  --version-code "$ver" \
+                  --version-name "$vname" \
+                  --min-host-api 1 \
+                  --output-dir "$RUNNER_TEMP/plugins-out" \
+                  --catalog "$catalog"
+              else
+                echo "Direct javac failed for $id; falling back to Gradle"
+                mkdir -p "$src_root/sdk"
+                cp "$MERIDIAN_HOST_STUBS" "$src_root/sdk/meridian-host-stubs.jar"
+                gradle_cmd="$PWD/keyboard-modules/gradlew"
+                if [ -f "$src_root/gradlew" ]; then
+                  chmod +x "$src_root/gradlew"
+                  gradle_cmd="$src_root/gradlew"
+                fi
+                (cd "$src_root" && ("$gradle_cmd" assembleRelease --console=plain || "$gradle_cmd" bundleReleaseAar --console=plain || "$gradle_cmd" assembleDebug --console=plain))
+                built_apk=$(find "$src_root" -path '*/build/outputs/apk/*.apk' | head -n 1 || true)
+                if [ -n "$built_apk" ]; then
+                  python3 scripts/package_mpk.py --plugin-id "$id" --apk "$built_apk" --meta-json "$meta" --version-code "$ver" --version-name "$vname" --min-host-api 1 --output-dir "$RUNNER_TEMP/plugins-out" --catalog "$catalog"
+                else
+                  built_jar=$(find "$src_root" -path '*/build/*' -name 'classes.jar' | head -n 1 || true)
+                  [ -n "$built_jar" ] || { echo "No APK or classes.jar produced for $id" >&2; exit 1; }
+                  mod_dir=$(dirname "$(dirname "$(dirname "$(dirname "$built_jar")")")")
+                  [ -d "$mod_dir/build" ] || mod_dir="$src_root"
+                  python3 scripts/package_mpk.py --plugin-id "$id" --module-dir "$mod_dir" --type app --meta-json "$meta" --version-code "$ver" --version-name "$vname" --min-host-api 1 --output-dir "$RUNNER_TEMP/plugins-out" --catalog "$catalog"
+                fi
+              fi
             elif [ -f "$src_root/build.gradle" ] || [ -f "$src_root/build.gradle.kts" ] || [ -f "$src_root/settings.gradle" ] || [ -f "$src_root/settings.gradle.kts" ]; then
               mkdir -p "$src_root/sdk"
               cp "$MERIDIAN_HOST_STUBS" "$src_root/sdk/meridian-host-stubs.jar"
