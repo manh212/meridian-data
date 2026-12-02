@@ -44,16 +44,17 @@ jobs:
           if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/package_mpk.py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
             all=true
           fi
-          for id in local_llm live_qr_barcode; do
+          for id in local_llm live_qr_barcode offline_ocr; do
             if "$all" || grep -q "^feature-modules/$id/" <<< "$changed"; then
               targets+=("$id")
             fi
           done
           echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
-      - name: Download host API 3 and existing catalog
+      - name: Download host ABI stubs and existing catalog
         if: steps.select.outputs.targets != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGETS: ${{ steps.select.outputs.targets }}
         run: |
           set -euo pipefail
           mkdir -p sdk "$RUNNER_TEMP/features-out"
@@ -61,12 +62,14 @@ jobs:
             gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
               unzip -l sdk/meridian-host-stubs.jar > "$RUNNER_TEMP/host-classes.txt" &&
               grep -q 'actor/gemini/local/LocalLlmEngine.class' "$RUNNER_TEMP/host-classes.txt" &&
-              grep -q 'recognition/QrBarcodePlugin.class' "$RUNNER_TEMP/host-classes.txt"
+              grep -q 'recognition/QrBarcodePlugin.class' "$RUNNER_TEMP/host-classes.txt" &&
+              { [[ " $TARGETS " != *" offline_ocr "* ]] ||
+                grep -q 'imagecaption/OcrRecognizerPlugin.class' "$RUNNER_TEMP/host-classes.txt"; }
           }
           for attempt in {1..30}; do
             if sdk_ready; then break; fi
             if [[ "$attempt" == 30 ]]; then
-              echo "Host API 3 stubs have not been published" >&2
+              echo "Required host ABI stubs have not been published" >&2
               exit 1
             fi
             sleep 20
@@ -94,9 +97,11 @@ jobs:
               if dex != ["classes.dex"]:
                   raise SystemExit(f"Feature package requires one DEX, found {dex}")
           PYTHON
+            min_host_api=3
+            if [[ "$id" == offline_ocr ]]; then min_host_api=4; fi
             python3 scripts/package_mpk.py --plugin-id "$id" --type feature --apk "$apk" \
               --meta-json "feature-modules/$id/store-meta.json" --version-code "$version" --version-name "1.0.$version" \
-              --min-host-api 3 --output-dir "$out" --catalog "$catalog"
+              --min-host-api "$min_host_api" --output-dir "$out" --catalog "$catalog"
           done
           python3 - "$catalog" $TARGETS <<'PYTHON'
           import json
@@ -115,5 +120,5 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/features-out"
-          gh release upload plugins-v1 "$out"/*.mpk
+          gh release upload plugins-v1 "$out"/*.mpk --clobber
           gh release upload plugins-v1 "$out/catalog.json" --clobber

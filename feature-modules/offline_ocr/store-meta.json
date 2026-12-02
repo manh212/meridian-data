@@ -1,0 +1,6 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.TesseractPluginEngine",
+  "name": "Đọc chữ ngoại tuyến",
+  "summary": "Bộ nhận dạng chữ tiếng Việt Tesseract, dùng chung ONNX Runtime và OpenCV với Meridian."
+}
