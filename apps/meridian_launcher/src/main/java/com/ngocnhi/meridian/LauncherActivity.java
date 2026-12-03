@@ -1648,7 +1648,6 @@ public class LauncherActivity extends ContextWrapper {
             screenCells.add(empty);
             if (grid && slotViews.length > 0) slotViews[0] = empty;
         }
-        setCollectionInfo(screenBox, grid ? gridRows() : Math.max(added, 1), grid ? gridCols() : 1);
         setPaneTitle(home, screens.title());
         layoutScreenCells(grid, slotViews);
     }
@@ -1718,6 +1717,7 @@ public class LauncherActivity extends ContextWrapper {
     /** Xếp các ô: danh sách thì một cột; lưới thì các hàng ngang đều nhau, đủ cột. */
     private void layoutScreenCells(boolean grid, View[] slotViews) {
         ViewGroup target = prepareQrArea();
+        setCollectionInfo(target, grid ? gridRows() : Math.max(screenCells.size(), 1), grid ? gridCols() : 1);
         if (!grid) {
             for (View v : screenCells) {
                 target.addView(v, new LinearLayout.LayoutParams(
@@ -4535,7 +4535,11 @@ public class LauncherActivity extends ContextWrapper {
     private static String shortcutLabel(ShortcutInfo s) {
         CharSequence l = s.getShortLabel();
         if (l == null || l.length() == 0) l = s.getLongLabel();
-        return l == null ? "" : l.toString().trim();
+        return trimmedText(l);
+    }
+
+    private static String trimmedText(CharSequence value) {
+        return value == null ? "" : value.toString().trim();
     }
 
     /**
@@ -4571,8 +4575,8 @@ public class LauncherActivity extends ContextWrapper {
                     match = n.getShortcutId().equals(s.getId());
                 }
                 if (!match && n.extras != null) {
-                    String t = cs(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
-                    if (t.length() == 0) t = cs(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
+                    String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
+                    if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
                     match = t.length() > 0 && normalize(t).equals(normalize(label));
                 }
                 if (!match) continue;
