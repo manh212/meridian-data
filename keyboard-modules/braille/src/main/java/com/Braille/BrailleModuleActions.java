@@ -27,4 +27,20 @@ public final class BrailleModuleActions implements KeyboardModule.Actions {
     public String diagnosticStatus(Context context) {
         return BrailleKeyboardService.diagnosticStatus(context);
     }
+
+    public boolean cycleBrailleTable(Context context) {
+        return BrailleKeyboardService.cycleTableFromMeridian(context);
+    }
+
+    public boolean toggleBrailleEightDot(Context context) {
+        return BrailleKeyboardService.toggleEightDotFromMeridian(context);
+    }
+
+    public boolean toggleBrailleContractions(Context context) {
+        return BrailleKeyboardService.toggleContractionsFromMeridian(context);
+    }
+
+    public boolean startBrailleOrderedCalibration(Context context) {
+        return BrailleKeyboardService.startOrderedCalibrationFromMeridian(context);
+    }
 }
