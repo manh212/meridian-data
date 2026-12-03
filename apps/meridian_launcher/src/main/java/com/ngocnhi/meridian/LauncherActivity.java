@@ -25,6 +25,7 @@ import android.os.ResultReceiver;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.GestureDetector;
@@ -825,10 +826,13 @@ public class LauncherActivity extends ContextWrapper {
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
                 final AppItem item = shown.get(position);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setIncludeFontPadding(false);
+                tv.setPadding(16, 0, 16, 0);
                 if (item.isSectionHeader) {
-                    tv.setTextSize(13);
-                    tv.setMinHeight(44);
-                    tv.setPadding(16, 4, 16, 4);
+                    tv.setTextSize(11);
+                    tv.setMinHeight(20);
                     tv.setTextColor(0xFFBBBBBB);
                     tv.setText(item.label);
                     tv.setTag(TAG_GRID_POS, null);
@@ -836,16 +840,15 @@ public class LauncherActivity extends ContextWrapper {
                     markAsHeading(tv);
                     return tv;
                 }
-                tv.setTextSize(16);
-                tv.setMinHeight(64);
-                tv.setPadding(16, 8, 16, 8);
+                tv.setTextSize(13);
+                tv.setMinHeight(30);
                 tv.setTextColor(0xFFFFFFFF);
+                tv.setTag(TAG_GRID_POS, null);
+                tv.setTag(TAG_SELECTED_STATE, !item.isSettingsEntry && selectMode && selected.contains(item.key));
                 if (item.isSettingsEntry) {
                     tv.setAccessibilityDelegate(null);
                 } else {
                     tv.setText(labelFor(item));
-                    tv.setTag(TAG_GRID_POS, null);
-                    tv.setTag(TAG_SELECTED_STATE, selectMode && selected.contains(item.key));
                     attachActions(tv, new ActionProvider() {
                         public List<QuickAction> get() {
                             return openFolderId != null ? actionsForFolderItem(item) : actionsForListItem(item);
