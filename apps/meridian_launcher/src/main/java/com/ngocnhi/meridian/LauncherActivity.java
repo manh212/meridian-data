@@ -47,6 +47,7 @@ import android.widget.TextView;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherImportHost;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntimeHost;
 
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.text.Collator;
@@ -4218,15 +4219,23 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void saveCustomActions(String pkg, List<String[]> list) {
+        Set<String> retained = new HashSet<>();
         StringBuilder sb = new StringBuilder();
         for (String[] c : list) {
+            retained.add(c[3]);
             if (sb.length() > 0) sb.append(CA_SEP);
             sb.append(c[0]).append(CA_FIELD).append(c[1]).append(CA_FIELD).append(c[2])
                     .append(CA_FIELD).append(c[3]);
         }
+        List<String[]> previous = loadCustomActions(pkg);
         prefs.edit().putString("cact_" + pkg, sb.toString()).apply();
         shortcutCache.remove(pkg);
         syncMacrosToMeridian();
+        for (String[] c : previous) {
+            if ("macro".equals(c[0]) && !retained.contains(c[3])) {
+                MacroPayloads.removePlayback(this, c[3]);
+            }
+        }
     }
 
     private void addCustomAction(String pkg, String type, String name, String payload) {
@@ -4395,10 +4404,18 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Dịch vụ phím nổi ghi xong thì để lại kết quả; về màn hình chính thì hỏi lưu. */
     private boolean reviewPendingRecording() {
-        String raw = prefs.getString("rec_pending", "");
-        if (raw.length() == 0) return false;
+        String pending = prefs.getString("rec_pending", "");
+        if (pending.isEmpty()) return false;
         prefs.edit().remove("rec_pending").apply();
-        String[] f = raw.split(CA_FIELD, -1);
+        String raw;
+        try {
+            raw = MacroPayloads.read(this, pending);
+        } catch (IOException e) {
+            say("Không đọc được bản ghi thao tác");
+            return true;
+        }
+        MacroPayloads.removeRecording(this, pending);
+        String[] f = raw.split(CA_FIELD, 3);
         if (f.length < 3) return false;
         List<String> steps = new ArrayList<>();
         if (f[2].length() > 0) steps.addAll(java.util.Arrays.asList(f[2].split("\u001E")));
@@ -6174,7 +6191,8 @@ public class LauncherActivity extends ContextWrapper {
                         ComponentName component = launch != null ? launch.getComponent() : null;
                         obj.put("cls", component != null ? component.getClassName() : a.className);
                         obj.put("name", c[1] + " (" + a.label + ")");
-                        obj.put("steps", c[2]);
+                        obj.put("steps", "macro".equals(c[0])
+                                ? MacroPayloads.forPlayback(this, c[3], c[2]) : c[2]);
                         arr.put(obj);
                     }
                 }

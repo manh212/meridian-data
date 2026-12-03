@@ -7,7 +7,6 @@ import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Handler;
@@ -20,10 +19,12 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntime;
+import java.io.IOException;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
@@ -37,6 +38,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     private Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
+    private ComponentName launcherActivity;
 
     public MeridianKeysService(Context context) {
         super(context);
@@ -57,6 +59,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
             SharedPreferences preferences,
             Supplier<List<StatusBarNotification>> notificationSource) {
         reader = service;
+        launcherActivity = launcher;
         prefs = preferences;
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         stopWaitTicks();
@@ -73,6 +76,8 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     public void disconnect() {
         playToken++;
         recPkg = null;
+        recSteps.clear();
+        confirmedClicks.clear();
         stopWaitTicks();
         handler.removeCallbacksAndMessages(null);
         reader = null;
@@ -131,81 +136,146 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     private String recPkg = null;
     private String recName = null;
     private final List<String> recSteps = new ArrayList<>();
-    private long recStart = 0;
+    private final ArrayDeque<ConfirmedClick> confirmedClicks = new ArrayDeque<>();
+    private boolean enteredRecordingApp;
+    private ComponentName defaultHomeActivity;
+    private static final long CLICK_CONFIRMATION_MS = 400;
+
+    private static final class ConfirmedClick {
+        final String step;
+        final int windowId;
+        final long time;
+
+        ConfirmedClick(String step, int windowId, long time) {
+            this.step = step;
+            this.windowId = windowId;
+            this.time = time;
+        }
+    }
+
+    private final Runnable announceRecording = () -> {
+        if (recPkg != null) speak("Bắt đầu ghi. Chạm đúp lần lượt các nút. Xong thì nhấn Home");
+    };
 
     @Override
     public void startRecording(String pkg, String name) {
-        handler.removeCallbacks(recTimeout);
+        handler.removeCallbacks(announceRecording);
         recPkg = pkg;
-        recName = name;
+        recName = name.replace('\u001D', ' ');
         recSteps.clear();
-        recStart = SystemClock.uptimeMillis();
-        handler.postDelayed(recTimeout, 5 * 60 * 1000);
-        handler.postDelayed(
-                () -> speak("Bắt đầu ghi. Chạm đúp lần lượt các nút. Xong thì nhấn Home"),
-                1500);
+        confirmedClicks.clear();
+        enteredRecordingApp = false;
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        defaultHomeActivity = home.resolveActivity(getPackageManager());
+        handler.postDelayed(announceRecording, 1500);
     }
 
-    private final Runnable recTimeout = () -> {
-        if (recPkg != null) finishRecording();
-    };
+    public boolean isRecording() {
+        return recPkg != null;
+    }
+
+    public void onUserClick(AccessibilityNodeInfo node) {
+        if (node == null || recPkg == null || !recPkg.equals(String.valueOf(node.getPackageName()))) return;
+        enteredRecordingApp = true;
+        String step = stepFor(node, null);
+        if (step == null) return;
+        long now = SystemClock.uptimeMillis();
+        discardOldClicks(now);
+        confirmedClicks.addLast(new ConfirmedClick(step, node.getWindowId(), now));
+        addStep(step);
+    }
 
     private void onRecordEvent(AccessibilityEvent e) {
         String pkg = String.valueOf(e.getPackageName());
         int type = e.getEventType();
+        if (recPkg.equals(pkg) && (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || type == AccessibilityEvent.TYPE_VIEW_CLICKED)) {
+            enteredRecordingApp = true;
+        }
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && recPkg.equals(pkg)) {
-            AccessibilityNodeInfo n = e.getSource();
-            String id = "";
-            String label = "";
-            if (n != null) {
-                try {
-                    if (n.isPassword() || n.isEditable()) return;
-                    id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName();
-                    label = nodeLabel(n);
-                    if (label.length() == 0) label = rowText(n).trim();
-                } finally {
-                    n.recycle();
-                }
+            AccessibilityNodeInfo node = e.getSource();
+            String step;
+            try {
+                step = stepFor(node, e);
+            } finally {
+                if (node != null) node.recycle();
             }
-            if (label.length() == 0) {
-                CharSequence d = e.getContentDescription();
-                if (d != null) label = d.toString();
-                else if (!e.getText().isEmpty()) label = String.valueOf(e.getText().get(0));
+            if (step != null && !consumeClickConfirmation(step, e.getWindowId(), e.getEventTime())) {
+                addStep(step);
             }
-            if (id.length() == 0 && label.length() == 0) return;
-            label = label.replace('\u001E', ' ').replace('\u001F', ' ').replace('\n', ' ').trim();
-            if (label.length() > 60) label = label.substring(0, 60);
-            if (recSteps.size() >= 100) {
-                finishRecording();
-                return;
-            }
-            recSteps.add(id + "\u001F" + label);
-            buzz(20);
-            final String say =
-                    "Bước " + recSteps.size() + ", " + (label.length() > 0 ? label : "nút không có tên");
-            handler.postDelayed(() -> speak(say), 700);
             return;
         }
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                && SystemClock.uptimeMillis() - recStart > 2500
-                && (getPackageName().equals(pkg) || isHomePackage(pkg))) {
+        String activity = String.valueOf(e.getClassName());
+        if (enteredRecordingApp && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && (matchesActivity(launcherActivity, pkg, activity)
+                    || matchesActivity(defaultHomeActivity, pkg, activity))) {
             finishRecording();
         }
     }
 
-    private boolean isHomePackage(String pkg) {
-        try {
-            Intent h = new Intent(Intent.ACTION_MAIN);
-            h.addCategory(Intent.CATEGORY_HOME);
-            ResolveInfo ri = getPackageManager().resolveActivity(h, PackageManager.MATCH_DEFAULT_ONLY);
-            return ri != null && ri.activityInfo != null && pkg.equals(ri.activityInfo.packageName);
-        } catch (Exception e) {
-            return false;
+    private static String stepFor(AccessibilityNodeInfo node, AccessibilityEvent event) {
+        String id = "";
+        String label = "";
+        if (node != null) {
+            if (node.isPassword() || node.isEditable()) return null;
+            if (node.getViewIdResourceName() != null) id = node.getViewIdResourceName();
+            label = nodeLabel(node);
+            if (label.isEmpty()) label = rowText(node).trim();
+        }
+        if (label.isEmpty() && event != null) {
+            CharSequence description = event.getContentDescription();
+            if (description != null) label = description.toString();
+            else if (!event.getText().isEmpty()) label = String.valueOf(event.getText().get(0));
+        }
+        label = label.replace('\u001C', ' ').replace('\u001D', ' ')
+                .replace('\u001E', ' ').replace('\u001F', ' ').replace('\n', ' ').trim();
+        return id.isEmpty() && label.isEmpty() ? null : id + "\u001F" + label;
+    }
+
+    private boolean consumeClickConfirmation(String step, int windowId, long eventTime) {
+        discardOldClicks(eventTime);
+        String label = stepLabel(step);
+        int idEnd = step.indexOf('\u001F');
+        for (Iterator<ConfirmedClick> it = confirmedClicks.iterator(); it.hasNext(); ) {
+            ConfirmedClick click = it.next();
+            if (click.windowId != windowId || Math.abs(eventTime - click.time) > CLICK_CONFIRMATION_MS) {
+                continue;
+            }
+            boolean sameId = idEnd > 0 && click.step.indexOf('\u001F') == idEnd
+                    && step.regionMatches(0, click.step, 0, idEnd);
+            if (sameId || (!label.isEmpty() && label.equals(stepLabel(click.step)))) {
+                it.remove();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void discardOldClicks(long now) {
+        while (!confirmedClicks.isEmpty() && now - confirmedClicks.peekFirst().time > CLICK_CONFIRMATION_MS) {
+            confirmedClicks.removeFirst();
         }
     }
 
+    private static String stepLabel(String step) {
+        return step.substring(step.indexOf('\u001F') + 1);
+    }
+
+    private void addStep(String step) {
+        recSteps.add(step);
+        buzz(20);
+        String label = stepLabel(step);
+        String message = "Bước " + recSteps.size() + ", " + (label.isEmpty() ? "nút không có tên" : label);
+        handler.postDelayed(() -> speak(message), 700);
+    }
+
+    private static boolean matchesActivity(ComponentName component, String pkg, String activity) {
+        return component != null && component.getPackageName().equals(pkg)
+                && component.getClassName().equals(activity);
+    }
+
     private void finishRecording() {
-        handler.removeCallbacks(recTimeout);
+        handler.removeCallbacks(announceRecording);
         String pkg = recPkg;
         String name = recName;
         recPkg = null;
@@ -216,8 +286,14 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
             sb.append(st);
         }
         recSteps.clear();
+        confirmedClicks.clear();
         if (prefs != null) {
-            prefs.edit().putString("rec_pending", pkg + "\u001D" + name + "\u001D" + sb).apply();
+            try {
+                String pending = MacroPayloads.storeRecording(this, pkg + "\u001D" + name + "\u001D" + sb);
+                prefs.edit().putString("rec_pending", pending).apply();
+            } catch (IOException e) {
+                speak("Không lưu được bản ghi thao tác");
+            }
         }
     }
 
@@ -241,7 +317,13 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
 
     @Override
     public void playMacro(final String pkg, final String cls, final String name, String payload) {
-        final String[] steps = payload.split("\u001E");
+        final String[] steps;
+        try {
+            steps = MacroPayloads.read(this, payload).split("\u001E");
+        } catch (IOException e) {
+            speak("Không đọc được các bước của thao tác " + name);
+            return;
+        }
         final int token = ++playToken;
         startWaitTicks(token);
         if (!launchFor(pkg, cls, false)) {
