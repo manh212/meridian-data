@@ -1,0 +1,10 @@
+package vn.ghiam.cuocgoi;
+import android.content.*;import android.net.Uri;import java.io.*;import java.util.*;
+final class ShareGrants {
+ private static final Map<String,Grant> grants=new HashMap<>();private static final class Grant{File file;String mime,name;long until;Grant(File f,String m,String n){file=f;mime=m;name=n;until=android.os.SystemClock.elapsedRealtime()+600000;}}
+ static synchronized Uri create(Context c,String id)throws Exception{cleanup();RecordingStore store=new RecordingStore(c);File source=FileVault.playable(c,id);String token=UUID.randomUUID().toString();File file=new File(c.getCacheDir(),"share-"+token+"."+store.extension(id));try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(file)){RecordingStore.copy(in,out);}grants.put(token,new Grant(file,store.mime(id),CallNames.filename(store.read(id).optString("title","Bản ghi"),store.extension(id))));return Uri.parse("content://"+c.getPackageName()+".recorder.files/grant/"+token);}
+ private static void cleanup(){Iterator<Grant> i=grants.values().iterator();while(i.hasNext()){Grant g=i.next();if(android.os.SystemClock.elapsedRealtime()>g.until){g.file.delete();i.remove();}}}
+ static synchronized File file(Context c,Uri uri)throws IOException{cleanup();if(uri.getPathSegments().size()==2&&uri.getPathSegments().get(0).equals("grant")){Grant g=grants.get(uri.getLastPathSegment());if(g!=null)return g.file;throw new FileNotFoundException("Quyền chia sẻ đã hết hạn");}String id=uri.getLastPathSegment();if(!RecordingStore.validId(id)||FileVault.protectedFile(c,id))throw new FileNotFoundException("Tệp đang khóa");return new RecordingStore(c).media(id);}
+ static synchronized String name(Context c,Uri uri){Grant g=grants.get(uri.getLastPathSegment());if(g!=null)return g.name;return "Bản ghi";}
+ static synchronized String mime(Context c,Uri u){Grant g=grants.get(u.getLastPathSegment());return g!=null?g.mime:RecordingStore.validId(u.getLastPathSegment())?new RecordingStore(c).mime(u.getLastPathSegment()):"application/octet-stream";}
+}
