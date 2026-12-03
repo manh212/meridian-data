@@ -37,7 +37,12 @@ jobs:
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherHost.class' "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginAppHost.class' "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherRuntime.class' "$out/abi.txt" &&
-                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherRuntimeHost.class' "$out/abi.txt"; then
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherRuntimeHost.class' "$out/abi.txt" &&
+                javap -classpath "$out/meridian-host-stubs.jar" com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntimeHost > "$out/launcher-abi.txt" &&
+                grep -Fq 'void getLauncherSummary(android.os.ResultReceiver)' "$out/launcher-abi.txt" &&
+                grep -Fq 'void searchMeridianCommands(java.lang.String, android.os.ResultReceiver)' "$out/launcher-abi.txt" &&
+                grep -Fq 'boolean openMeridianCommands()' "$out/launcher-abi.txt" &&
+                grep -Fq 'void recognizeQrImage(java.lang.String, android.os.ResultReceiver)' "$out/launcher-abi.txt"; then
               exit 0
             fi
             if [[ "$attempt" != 45 ]]; then sleep 15; fi

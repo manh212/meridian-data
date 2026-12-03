@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps;
 import android.content.pm.ShortcutInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Toast;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherHost;
@@ -53,6 +54,11 @@ public class MeridianLauncherPlugin implements MeridianLauncherHost {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         if (launcher != null) launcher.onWindowFocusChanged(hasFocus);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        return launcher != null && launcher.onKeyDown(keyCode, event);
     }
 
     @Override

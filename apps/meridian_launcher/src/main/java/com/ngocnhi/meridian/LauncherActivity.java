@@ -89,7 +89,7 @@ public class LauncherActivity extends ContextWrapper {
         runtimeRequestPending = true;
         runtimeHandler.postDelayed(runtimeTimeout, 6000);
         try {
-            runtime.getLauncherRuntimeState(new ResultReceiver(runtimeHandler) {
+            runtime.getLauncherSummary(new ResultReceiver(runtimeHandler) {
                 @Override protected void onReceiveResult(int code, Bundle data) {
                     if (destroyed || !runtimeRequestPending || request != runtimeRequestId) return;
                     try {
@@ -100,11 +100,22 @@ public class LauncherActivity extends ContextWrapper {
                             if (resumed && layoutImportResult == 0) reviewPendingRecording();
                         }
                         if (!resumed) return;
-                        ArrayList<android.service.notification.StatusBarNotification> snapshot =
-                                data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
-                        MeridianNotificationService.update(
-                                data.getBoolean(MeridianLauncherRuntimeHost.NOTIFICATIONS_READY),
-                                snapshot != null ? snapshot : Collections.emptyList());
+                        String ts = data.getString("timer_status", "");
+                        if (ts != null && !ts.equals(timerStatus)) {
+                            timerStatus = ts;
+                            refreshInfoViews();
+                        }
+                        boolean ready = data.getBoolean(MeridianLauncherRuntimeHost.NOTIFICATIONS_READY);
+                        Bundle countsBundle = data.getBundle("notification_counts");
+                        if (countsBundle != null) {
+                            MeridianNotificationService.updateCounts(ready, countsBundle);
+                        } else {
+                            ArrayList<android.service.notification.StatusBarNotification> snapshot =
+                                    data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
+                            MeridianNotificationService.update(
+                                    ready,
+                                    snapshot != null ? snapshot : Collections.emptyList());
+                        }
                     } catch (RuntimeException | LinkageError e) {
                         Log.w("MeridianLauncher", "Could not read runtime state", e);
                     } finally {
@@ -121,7 +132,7 @@ public class LauncherActivity extends ContextWrapper {
     private void finishRuntimeRequest() {
         runtimeRequestPending = false;
         runtimeHandler.removeCallbacks(runtimeTimeout);
-        if (resumed && !destroyed) runtimeHandler.postDelayed(refreshRuntime, 2500);
+        if (resumed && !destroyed) runtimeHandler.postDelayed(refreshRuntime, 5000);
     }
 
     public LauncherActivity(Activity host) {
@@ -132,6 +143,14 @@ public class LauncherActivity extends ContextWrapper {
 
     public View getRootView() {
         return rootView;
+    }
+
+    private void registerSafeReceiver(BroadcastReceiver receiver, IntentFilter filter) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receiver, filter);
+        }
     }
 
     private void setContentView(View view) {
@@ -168,6 +187,8 @@ public class LauncherActivity extends ContextWrapper {
     static final String PREFS = "meridian_launcher";
     private static final String KEY_FAV = "favorites";
     private static final String KEY_HIDDEN = "hidden";
+    private static final String KEY_LOCKED = "locked_items";
+    static final String CMD_PREFIX = "@mcmd:";
     private static final String KEY_NAME_PREFIX = "name_";
     private static final String KEY_GREETING = "home_greeting";
     /** Lệnh cho trình đọc màn hình Meridian: mở thẳng danh sách ứng dụng. */
@@ -175,6 +196,7 @@ public class LauncherActivity extends ContextWrapper {
 
     private static final String INFO_TIME = "#time";
     private static final String INFO_BATTERY = "#battery";
+    private static final String INFO_STATUS = "#status";
 
     private static final int DOCK_MAX = 5;
     private static final int SCREEN_MAX = 12;
@@ -204,6 +226,7 @@ public class LauncherActivity extends ContextWrapper {
 
     // ---------- Thư mục, chọn nhiều, nhập bố cục ----------
     public static final String ACTION_OPEN_NOTIFS = "com.ngocnhi.meridian.OPEN_NOTIFS";
+    static final String ACTION_OPEN_SETTINGS = "com.ngocnhi.meridian.ACTION_OPEN_SETTINGS";
     private static final String FOLDER_PREFIX = "#f:";
     /** Ô trống trong lưới (giữ chỗ để mỗi ô có vị trí cố định). */
     static final String EMPTY = "_";
@@ -212,6 +235,19 @@ public class LauncherActivity extends ContextWrapper {
     private boolean selectMode = false;
     private String openFolderId = null;   // khác null: danh sách đang hiện nội dung một thư mục
     private TextView drawerTitle;
+    private android.widget.Button clearSearchBtn;
+    private android.widget.Button drawerMoreBtn;
+    private static final int TAG_GRID_POS = 0x7f0b7001;
+    private static final int TAG_SELECTED_STATE = 0x7f0b7002;
+    private static final int REQ_BACKUP = 7103;
+    private static final int REQ_RESTORE = 7104;
+    private static final int REQ_UNLOCK = 7105;
+    private static final int MAX_LAYOUT_BACKUP_BYTES = 512 * 1024;
+    private String timerStatus = "";
+    private List<AppItem> commandSearchResults = Collections.emptyList();
+    private final Runnable searchCommands = this::searchMeridianCommands;
+    private int commandSearchGeneration;
+    private Runnable pendingUnlockAction = null;
 
     static class Folder {
         String id;
@@ -235,6 +271,8 @@ public class LauncherActivity extends ContextWrapper {
         String key;
         boolean favorite;
         boolean isSettingsEntry;
+        boolean isSectionHeader;
+        String meridianCommand;
         String shortcutId;   // lối tắt ghim ra màn hình chính (ví dụ từ Chrome, Zalo)
 
         @Override
@@ -552,23 +590,11 @@ public class LauncherActivity extends ContextWrapper {
     // =====================================================================
 
     void onCreate(Bundle savedInstanceState) {
-        MeridianInit.installCrashHandler(getApplicationContext());
         origTitle = String.valueOf(getTitle());
         try {
             setupUi();
         } catch (Throwable t) {
             showError(t);
-            return;
-        }
-        // Lần trước ứng dụng bị lỗi: mời người dùng sao chép lỗi
-        final String crash = getSharedPreferences(MeridianInit.PREFS, MODE_PRIVATE)
-                .getString(MeridianInit.KEY_CRASH, null);
-        final SharedPreferences cp = getSharedPreferences(MeridianInit.PREFS, MODE_PRIVATE);
-        if (crash != null && !cp.getBoolean(MeridianInit.KEY_CRASH + "_notified", false)) {
-            cp.edit().putBoolean(MeridianInit.KEY_CRASH + "_notified", true).apply(); // chỉ hỏi một lần
-            home.postDelayed(new Runnable() {
-                public void run() { showCrashDialog(crash, true); }
-            }, 1200);
         }
     }
 
@@ -627,7 +653,6 @@ public class LauncherActivity extends ContextWrapper {
 
     private void showError(Throwable t) {
         final String text = MeridianInit.describe(this, t);
-        MeridianInit.saveCrash(this, t);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -764,27 +789,71 @@ public class LauncherActivity extends ContextWrapper {
         drawerTitle.setFocusable(true);
         drawerTitle.setPadding(8, 8, 8, 16);
         drawerTitle.setVisibility(View.GONE);
+        markAsHeading(drawerTitle);
         drawer.addView(drawerTitle);
+
+        LinearLayout drawerTopBar = new LinearLayout(this);
+        drawerTopBar.setOrientation(LinearLayout.HORIZONTAL);
+        drawerTopBar.setGravity(Gravity.CENTER_VERTICAL);
 
         search = new EditText(this);
         search.setHint("Tìm ứng dụng");
         search.setSingleLine(true);
         search.setTextSize(20);
-        drawer.addView(search, new LinearLayout.LayoutParams(
+        drawerTopBar.addView(search, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearSearchBtn = new android.widget.Button(this);
+        clearSearchBtn.setText("Xóa");
+        clearSearchBtn.setContentDescription("Xóa tìm kiếm");
+        clearSearchBtn.setAllCaps(false);
+        clearSearchBtn.setVisibility(View.GONE);
+        clearSearchBtn.setOnClickListener(v -> {
+            search.setText("");
+            focus(search);
+        });
+        drawerTopBar.addView(clearSearchBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        drawerMoreBtn = new android.widget.Button(this);
+        drawerMoreBtn.setText("Tùy chọn khác");
+        drawerMoreBtn.setContentDescription("Tùy chọn khác");
+        drawerMoreBtn.setAllCaps(false);
+        drawerMoreBtn.setOnClickListener(v -> showDrawerMoreOptions());
+        drawerTopBar.addView(drawerMoreBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        drawer.addView(drawerTopBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         list = new ListView(this);
         adapter = new ArrayAdapter<AppItem>(this, android.R.layout.simple_list_item_1, shown) {
             @Override
+            public boolean isEnabled(int position) {
+                return position >= 0 && position < shown.size() && !shown.get(position).isSectionHeader;
+            }
+
+            @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
+                final AppItem item = shown.get(position);
+                if (item.isSectionHeader) {
+                    tv.setTextSize(17);
+                    tv.setMinHeight(72);
+                    tv.setText(item.label);
+                    tv.setTag(TAG_GRID_POS, null);
+                    tv.setTag(TAG_SELECTED_STATE, null);
+                    markAsHeading(tv);
+                    return tv;
+                }
                 tv.setTextSize(22);
                 tv.setMinHeight(120);
-                final AppItem item = shown.get(position);
                 if (item.isSettingsEntry) {
                     tv.setAccessibilityDelegate(null);
                 } else {
                     tv.setText(labelFor(item));
+                    tv.setTag(TAG_GRID_POS, null);
+                    tv.setTag(TAG_SELECTED_STATE, selectMode && selected.contains(item.key));
                     attachActions(tv, new ActionProvider() {
                         public List<QuickAction> get() {
                             return openFolderId != null ? actionsForFolderItem(item) : actionsForListItem(item);
@@ -801,12 +870,12 @@ public class LauncherActivity extends ContextWrapper {
         frame.addView(drawer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        buildNotifPanel(frame);
         setContentView(frame);
 
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 AppItem item = shown.get(pos);
+                if (item.isSectionHeader) return;
                 if (item.isSettingsEntry) showLauncherSettings();
                 else if (selectMode) toggleSelect(item);
                 else launchApp(item);
@@ -815,6 +884,7 @@ public class LauncherActivity extends ContextWrapper {
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
                 final AppItem item = shown.get(pos);
+                if (item.isSectionHeader) return true;
                 if (item.isSettingsEntry) {
                     showLauncherSettings();
                     return true;
@@ -832,6 +902,10 @@ public class LauncherActivity extends ContextWrapper {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
             public void afterTextChanged(Editable s) {
+                if (clearSearchBtn != null) {
+                    clearSearchBtn.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                }
+                scheduleMeridianCommandSearch();
                 applyFilter();
                 if (s.length() > 0) {
                     int count = shown.size();
@@ -841,18 +915,20 @@ public class LauncherActivity extends ContextWrapper {
             }
         });
 
-        registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        registerReceiver(timeReceiver, new IntentFilter(Intent.ACTION_TIME_TICK));
+        registerSafeReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        registerSafeReceiver(timeReceiver, new IntentFilter(Intent.ACTION_TIME_TICK));
         IntentFilter pkgFilter = new IntentFilter();
         pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
         pkgFilter.addDataScheme("package");
-        registerReceiver(packageReceiver, pkgFilter);
+        registerSafeReceiver(packageReceiver, pkgFilter);
 
         loadApps();
         loadFolders();
         addPinnedShortcutItems(); // lối tắt nằm trong thư mục
+        addPinnedCommandItems();
+        syncMacrosToMeridian();
         MeridianNotificationService.attach(runtime);
         MeridianNotificationService.listener = new MeridianNotificationService.Listener() {
             public void onCountsChanged() {
@@ -860,7 +936,7 @@ public class LauncherActivity extends ContextWrapper {
                     public void run() {
                         shortcutCache.clear(); // thứ tự "chưa đọc" của lối tắt thay đổi theo thông báo
                         updateSelectionTexts();
-                        if (notifPanelOpen()) refreshNotifications();
+                        refreshInfoViews();
                     }
                 });
             }
@@ -879,6 +955,11 @@ public class LauncherActivity extends ContextWrapper {
                 public void run() { openNotifications(); }
             }, 500);
         }
+        if (getIntent() != null && ACTION_OPEN_SETTINGS.equals(getIntent().getAction())) {
+            home.post(new Runnable() {
+                public void run() { showLauncherSettings(); }
+            });
+        }
 
     }
 
@@ -888,6 +969,7 @@ public class LauncherActivity extends ContextWrapper {
         showLayoutImportResult();
         runtimeHandler.removeCallbacks(refreshRuntime);
         runtimeHandler.postDelayed(refreshRuntime, 350);
+        scheduleMeridianCommandSearch();
         shortcutCache.clear();
         placePendingItems();
         refreshInfoViews();
@@ -900,7 +982,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         // Về màn hình chính: trình đọc màn hình đọc tên cửa sổ. Thay tên cửa sổ bằng
         // "tên trang, lời chào" để chỉ nghe một câu gọn, rồi đặt tiêu điểm vào mục đã nhớ.
-        if (drawer.getVisibility() != View.VISIBLE && !notifPanelOpen()) {
+        if (drawer.getVisibility() != View.VISIBLE) {
             restoreFocusPage();
             restorePending = true;
         }
@@ -913,6 +995,7 @@ public class LauncherActivity extends ContextWrapper {
     void onPause() {
         resumed = false;
         runtimeHandler.removeCallbacks(refreshRuntime);
+        scheduleMeridianCommandSearch();
         restorePhraseViews();
     }
 
@@ -921,7 +1004,7 @@ public class LauncherActivity extends ContextWrapper {
         restorePending = false;
         home.postDelayed(new Runnable() {
             public void run() {
-                if (drawer.getVisibility() == View.VISIBLE || notifPanelOpen()) return;
+                if (drawer.getVisibility() == View.VISIBLE) return;
                 if (reviewPendingRecording()) return;
                 String phrase = homePhrase();
                 View v = rememberedView();
@@ -985,7 +1068,7 @@ public class LauncherActivity extends ContextWrapper {
     private static final String QR_TAG = "__meridian_qr__";
 
     private void rememberFocus(View v) {
-        if (v == null || drawer == null || drawer.getVisibility() == View.VISIBLE || notifPanelOpen()) return;
+        if (v == null || drawer == null || drawer.getVisibility() == View.VISIBLE) return;
         if (isMoving() || selectMode) return;
         Object tag = v.getTag();
         if (tag instanceof String && ((String) tag).startsWith(QR_TAG)) {
@@ -1060,321 +1143,6 @@ public class LauncherActivity extends ContextWrapper {
         return prefs.getBoolean(key, def);
     }
 
-    /** Một mục bật/tắt: đọc trạng thái hiện tại, chạm đúp để đổi, rồi mở lại menu. */
-    private QuickAction toggleItem(final String key, final boolean def, final String name) {
-        final boolean on = prefOn(key, def);
-        return new QuickAction(name + ": đang " + (on ? "bật" : "tắt") + ". Chạm đúp để " + (on ? "tắt" : "bật"),
-                new Runnable() {
-                    public void run() {
-                        prefs.edit().putBoolean(key, !on).apply();
-                        say(name + ": đã " + (on ? "tắt" : "bật"));
-                        home.postDelayed(new Runnable() {
-                            public void run() { showFloatingKeysSettings(); }
-                        }, 700);
-                    }
-                });
-    }
-
-    private void showFloatingKeysSettings() {
-        final List<QuickAction> acts = new ArrayList<>();
-        acts.add(toggleItem("keys_runtime_enabled", false, "Phím nổi Meridian"));
-        if (!prefOn("keys_runtime_enabled", false)) {
-            showActionDialog("Phím nổi", acts);
-            return;
-        }
-
-        // Phím âm lượng và nguồn
-        acts.add(toggleItem("keys_side_enabled", true, "Phím âm lượng và nguồn nổi"));
-        if (prefOn("keys_side_enabled", true)) {
-            final boolean classic = !"instant".equals(prefs.getString("side_mode", "classic"));
-            acts.add(new QuickAction("Cách bấm phím âm lượng và nguồn: " + (classic
-                    ? "như trước, giữ để kích hoạt" : "nhấc tay là chạy ngay, giữ 0,8 giây là chức năng phụ")
-                    + ". Chạm đúp để đổi", new Runnable() {
-                public void run() {
-                    prefs.edit().putString("side_mode", classic ? "instant" : "classic").apply();
-                    say(classic ? "Đã đổi: nhấc tay là chạy ngay, giữ 0,8 giây là chức năng phụ"
-                            : "Đã đổi về như trước: giữ để kích hoạt");
-                    home.postDelayed(new Runnable() {
-                        public void run() { showFloatingKeysSettings(); }
-                    }, 900);
-                }
-            }));
-            final String streamMode = prefs.getString("keys_stream", "auto");
-            acts.add(new QuickAction("Phím âm lượng nổi chỉnh: " + streamLabel(streamMode) + ". Chạm đúp để đổi",
-                    new Runnable() {
-                        public void run() { chooseKeysStream(); }
-                    }));
-            final float off = prefs.getFloat("keys_offset_mm", 0f);
-            acts.add(new QuickAction("Dời phím âm lượng và nguồn lên 2 mi li mét", new Runnable() {
-                public void run() { setKeysOffset(off - 2f); }
-            }));
-            acts.add(new QuickAction("Dời phím âm lượng và nguồn xuống 2 mi li mét", new Runnable() {
-                public void run() { setKeysOffset(off + 2f); }
-            }));
-            if (off != 0f) {
-                acts.add(new QuickAction("Đặt lại phím âm lượng và nguồn theo chuẩn Galaxy S26", new Runnable() {
-                    public void run() { setKeysOffset(0f); }
-                }));
-            }
-        }
-
-        // Phím điều hướng
-        acts.add(toggleItem("nav_enabled", false, "Ba phím điều hướng nổi"));
-        if (prefOn("nav_enabled", false)) {
-            acts.add(toggleItem("nav_hide_keyboard", true, "Tự ẩn phím điều hướng khi bàn phím hiện"));
-            acts.add(toggleItem("nav_a11y_key", false, "Phím trình đọc màn hình cùng hàng phím điều hướng"));
-            if (prefOn("nav_a11y_key", false)) {
-                final boolean aLeft = prefOn("nav_a11y_left", false);
-                acts.add(new QuickAction("Vị trí phím trình đọc màn hình: " + (aLeft ? "đầu hàng, bên trái" : "cuối hàng, bên phải")
-                        + ". Chạm đúp để đổi", new Runnable() {
-                    public void run() {
-                        prefs.edit().putBoolean("nav_a11y_left", !aLeft).apply();
-                        say(!aLeft ? "Phím trình đọc ở bên trái" : "Phím trình đọc ở bên phải");
-                        home.postDelayed(new Runnable() {
-                            public void run() { showFloatingKeysSettings(); }
-                        }, 900);
-                    }
-                }));
-            }
-            final boolean navTouchMode = "touch".equals(prefs.getString("nav_mode", "lift"));
-            acts.add(new QuickAction("Cách bấm phím điều hướng: " + (navTouchMode
-                    ? "chạm là chạy ngay" : "nhấc tay là chạy, giữ 0,8 giây là chức năng phụ")
-                    + ". Chạm đúp để đổi", new Runnable() {
-                public void run() {
-                    prefs.edit().putString("nav_mode", navTouchMode ? "lift" : "touch").apply();
-                    say(navTouchMode ? "Đã đổi: nhấc tay là chạy, giữ 0,8 giây là chức năng phụ"
-                            : "Đã đổi: chạm là chạy ngay");
-                    home.postDelayed(new Runnable() {
-                        public void run() { showFloatingKeysSettings(); }
-                    }, 900);
-                }
-            }));
-            final boolean rev = prefOn("nav_reversed", false);
-            acts.add(new QuickAction("Thứ tự phím: " + (rev ? "Quay lại, Màn hình chính, Gần đây"
-                    : "Gần đây, Màn hình chính, Quay lại") + ". Chạm đúp để đảo", new Runnable() {
-                public void run() {
-                    prefs.edit().putBoolean("nav_reversed", !rev).apply();
-                    say("Thứ tự mới: " + (!rev ? "Quay lại, Màn hình chính, Gần đây" : "Gần đây, Màn hình chính, Quay lại"));
-                }
-            }));
-            final float nUp = prefs.getFloat("nav_offset_mm", 0f);
-            acts.add(new QuickAction("Dời phím điều hướng lên 2 mi li mét", new Runnable() {
-                public void run() { setNavOffset(nUp + 2f); }
-            }));
-            if (nUp > 0f) {
-                acts.add(new QuickAction("Dời phím điều hướng xuống 2 mi li mét", new Runnable() {
-                    public void run() { setNavOffset(nUp - 2f); }
-                }));
-            }
-            final float nH = prefs.getFloat("nav_height_mm", 9f);
-            acts.add(new QuickAction("Chiều cao phím điều hướng: " + Math.round(nH) + " mi li mét. Chạm đúp để đổi",
-                    new Runnable() {
-                        public void run() {
-                            List<QuickAction> hs = new ArrayList<>();
-                            for (final int mmv : new int[]{6, 8, 9, 10, 12, 14}) {
-                                hs.add(new QuickAction(mmv + " mi li mét", new Runnable() {
-                                    public void run() {
-                                        prefs.edit().putFloat("nav_height_mm", mmv).apply();
-                                        say("Phím điều hướng cao " + mmv + " mi li mét");
-                                    }
-                                }));
-                            }
-                            showActionDialog("Chiều cao phím điều hướng", hs);
-                        }
-                    }));
-        }
-        // Hãng điện thoại: quyết định tên nút Cài đặt nhanh và các chức năng riêng
-        final String brandPref = prefs.getString("phone_brand", "auto");
-        final String brandNow = MeridianKeysService.brandOf(prefs);
-        acts.add(new QuickAction("Hãng điện thoại: " + MeridianKeysService.brandName(brandNow)
-                + ("auto".equals(brandPref) ? ", tự nhận" : ", tự chọn") + ". Chạm đúp để đổi", new Runnable() {
-            public void run() { chooseBrand(); }
-        }));
-        // Chức năng khi giữ của từng phím
-        List<String> keyIds = new ArrayList<>();
-        final boolean classicMode = !"instant".equals(prefs.getString("side_mode", "classic"));
-        if (prefOn("keys_side_enabled", true)) {
-            if (!classicMode) {
-                // Cách bấm cũ: phím âm lượng giữ là chỉnh liên tục, không có chức năng phụ
-                keyIds.add("vol_up");
-                keyIds.add("vol_down");
-            }
-            keyIds.add("power");
-        }
-        if (prefOn("nav_enabled", false) && !"touch".equals(prefs.getString("nav_mode", "lift"))) {
-            // Chạm là chạy ngay thì phím điều hướng không có chức năng phụ
-            keyIds.add("recents");
-            keyIds.add("home");
-            keyIds.add("back");
-        }
-        if (prefOn("nav_enabled", false) && prefOn("nav_a11y_key", false)) keyIds.add("a11y");
-        for (final String kid : keyIds) {
-            String holdText = ("power".equals(kid) && classicMode) ? "Giữ phím Nguồn 3 giây: " : "Giữ phím " + MeridianKeysService.keyName(kid) + ": ";
-            acts.add(new QuickAction(holdText + fnLabel(fnOf(kid))
-                    + ". Chạm đúp để chọn chức năng", new Runnable() {
-                public void run() { chooseHoldFunction(kid); }
-            }));
-        }
-        showActionDialog("Phím nổi", acts);
-    }
-
-    private String fnOf(String keyId) {
-        return prefs.getString("fn_" + keyId, MeridianKeysService.defaultFn(keyId));
-    }
-
-    /** Tên đọc lên của một chức năng. */
-    private String fnLabel(String fn) {
-        if (fn.startsWith("app:")) return "mở " + appLabelOf(fn.substring(4));
-        String n = MeridianKeysService.fnDisplayName(fn, MeridianKeysService.brandOf(prefs));
-        if (n.equals(fn)) return fn;
-        return n.substring(0, 1).toLowerCase(new Locale("vi")) + n.substring(1);
-    }
-
-    /** Chọn chức năng khi giữ cho một phím: danh sách chức năng hệ thống, hoặc mở một ứng dụng. */
-    private void chooseHoldFunction(final String keyId) {
-        final String cur = fnOf(keyId);
-        final boolean volKey = "vol_up".equals(keyId) || "vol_down".equals(keyId);
-        List<QuickAction> acts = new ArrayList<>();
-        final String brand = MeridianKeysService.brandOf(prefs);
-        for (int i = 0; i < MeridianKeysService.FN_IDS.length; i++) {
-            final String fn = MeridianKeysService.FN_IDS[i];
-            if ("vol_repeat".equals(fn) && !volKey) continue; // chỉ phím âm lượng mới chỉnh liên tục
-            if (!MeridianKeysService.fnAvailable(fn, brand)) continue; // chức năng riêng của hãng khác
-            acts.add(new QuickAction(MeridianKeysService.fnDisplayName(fn, brand) + (fn.equals(cur) ? ", đang dùng" : ""),
-                    new Runnable() {
-                        public void run() { setHoldFunction(keyId, fn); }
-                    }));
-        }
-        acts.add(new QuickAction("Mở một ứng dụng" + (cur.startsWith("app:") ? ", đang dùng: " + appLabelOf(cur.substring(4)) : ""),
-                new Runnable() {
-                    public void run() {
-                        List<QuickAction> apps = new ArrayList<>();
-                        for (final AppItem a : allApps) {
-                            apps.add(new QuickAction(a.label, new Runnable() {
-                                public void run() { setHoldFunction(keyId, "app:" + a.packageName); }
-                            }));
-                        }
-                        showActionDialog("Chọn ứng dụng mở khi giữ phím " + MeridianKeysService.keyName(keyId), apps);
-                    }
-                }));
-        showActionDialog("Giữ phím " + MeridianKeysService.keyName(keyId) + " để làm gì?", acts);
-    }
-
-    /** Sao chép thông tin máy và trạng thái Meridian, để báo lỗi khi Meridian không bị dừng. */
-    private void copyReportInfo() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Meridian Launcher: không có lỗi bị dừng.\n");
-        sb.append("Máy: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append(", Android ").append(Build.VERSION.RELEASE).append('\n');
-        try {
-            sb.append("Phiên bản: ").append(getPackageManager().getPackageInfo(getPackageName(), 0).versionName).append('\n');
-        } catch (Exception ignored) {
-        }
-        sb.append("Dịch vụ phím nổi: ").append(prefOn("keys_runtime_enabled", false) ? "đang bật" : "đang tắt").append('\n');
-        sb.append("Màn hình chính mặc định: ").append(isDefaultHome() ? "Meridian" : "không phải Meridian").append('\n');
-        sb.append("Số trang màn hình: ").append(screens.pages.size())
-                .append(", trang thanh dưới: ").append(docks.pages.size()).append('\n');
-        sb.append("Lời chào: ").append(prefs.getString(KEY_GREETING, "").trim().length() > 0 ? "đã đặt" : "chưa đặt").append('\n');
-        sb.append("Mô tả lỗi: (bạn ghi thêm đang làm gì thì gặp lỗi)\n");
-        try {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("Thông tin Meridian", sb.toString()));
-            say("Đã sao chép thông tin máy. Dán vào tin nhắn rồi ghi thêm bạn đang làm gì thì gặp lỗi");
-        } catch (Exception e) {
-            say("Không sao chép được");
-        }
-    }
-
-    private boolean isDefaultHome() {
-        try {
-            Intent h = new Intent(Intent.ACTION_MAIN);
-            h.addCategory(Intent.CATEGORY_HOME);
-            android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(h, PackageManager.MATCH_DEFAULT_ONLY);
-            return ri != null && ri.activityInfo != null && getPackageName().equals(ri.activityInfo.packageName);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /** Chọn hãng điện thoại cho các chức năng bật tắt. */
-    private void chooseBrand() {
-        final String cur = prefs.getString("phone_brand", "auto");
-        List<QuickAction> bs = new ArrayList<>();
-        bs.add(new QuickAction("Tự nhận theo máy: " + MeridianKeysService.brandName(MeridianKeysService.detectBrand())
-                + ("auto".equals(cur) ? ", đang dùng" : ""), new Runnable() {
-            public void run() { setBrand("auto"); }
-        }));
-        for (int i = 0; i < MeridianKeysService.BRAND_IDS.length; i++) {
-            final String b = MeridianKeysService.BRAND_IDS[i];
-            bs.add(new QuickAction(MeridianKeysService.BRAND_NAMES[i] + (b.equals(cur) ? ", đang dùng" : ""),
-                    new Runnable() {
-                        public void run() { setBrand(b); }
-                    }));
-        }
-        showActionDialog("Hãng điện thoại", bs);
-    }
-
-    private void setBrand(String b) {
-        prefs.edit().putString("phone_brand", b).apply();
-        say("Hãng điện thoại: " + MeridianKeysService.brandName(MeridianKeysService.brandOf(prefs)));
-        home.postDelayed(new Runnable() {
-            public void run() { showFloatingKeysSettings(); }
-        }, 900);
-    }
-
-    private void setHoldFunction(String keyId, String fn) {
-        prefs.edit().putString("fn_" + keyId, fn).apply();
-        say("Giữ phím " + MeridianKeysService.keyName(keyId) + ": " + fnLabel(fn));
-        home.postDelayed(new Runnable() {
-            public void run() { showFloatingKeysSettings(); }
-        }, 900);
-    }
-
-    private void setNavOffset(float mmv) {
-        if (mmv < 0) mmv = 0;
-        if (mmv > 60) mmv = 60;
-        prefs.edit().putFloat("nav_offset_mm", mmv).apply();
-        say(mmv == 0 ? "Phím điều hướng ở sát mép dưới" : "Phím điều hướng cách mép dưới " + Math.round(mmv) + " mi li mét");
-    }
-
-    private static String streamLabel(String mode) {
-        if ("music".equals(mode)) return "nhạc và sách nói";
-        if ("ring".equals(mode)) return "chuông";
-        if ("a11y".equals(mode)) return "giọng trình đọc màn hình";
-        return "tự động";
-    }
-
-    private void chooseKeysStream() {
-        final String[] modes = {"auto", "music", "ring", "a11y"};
-        final String[] desc = {
-                "Tự động: đang gọi thì chỉnh cuộc gọi, đang phát thì chỉnh nhạc, còn lại chỉnh chuông",
-                "Luôn chỉnh nhạc và sách nói",
-                "Luôn chỉnh chuông",
-                "Luôn chỉnh giọng trình đọc màn hình"};
-        List<QuickAction> acts = new ArrayList<>();
-        String cur = prefs.getString("keys_stream", "auto");
-        for (int i = 0; i < modes.length; i++) {
-            final String m = modes[i];
-            acts.add(new QuickAction(desc[i] + (m.equals(cur) ? ", đang dùng" : ""), new Runnable() {
-                public void run() {
-                    prefs.edit().putString("keys_stream", m).apply();
-                    say("Phím âm lượng nổi sẽ chỉnh " + streamLabel(m));
-                }
-            }));
-        }
-        showActionDialog("Phím âm lượng nổi chỉnh loại âm lượng nào?", acts);
-    }
-
-    private void setKeysOffset(float mm) {
-        if (mm > 40f) mm = 40f;
-        if (mm < -30f) mm = -30f;
-        prefs.edit().putFloat("keys_offset_mm", mm).apply();
-        int v = Math.round(mm);
-        say(v == 0 ? "Phím nổi đã về vị trí chuẩn Galaxy S26"
-                : (v < 0 ? "Phím nổi đang cao hơn chuẩn " + (-v) + " mi li mét"
-                         : "Phím nổi đang thấp hơn chuẩn " + v + " mi li mét"));
-    }
-
     private void showGreetingDialog() {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -1418,10 +1186,6 @@ public class LauncherActivity extends ContextWrapper {
             cancelMove(true);
             return;
         }
-        if (notifPanelOpen()) {
-            closeNotifications(true);
-            return;
-        }
         if (drawer.getVisibility() == View.VISIBLE && openFolderId == null
                 && search.getText().length() > 0) {
             search.setText("");
@@ -1442,9 +1206,12 @@ public class LauncherActivity extends ContextWrapper {
             openNotifications();
             return;
         }
+        if (intent != null && ACTION_OPEN_SETTINGS.equals(intent.getAction())) {
+            showLauncherSettings();
+            return;
+        }
 
         closeDrawer(false);
-        closeNotifications(false);
         cancelMove(false);
         if (selectMode) exitSelect(false);
         screens.current = 0; // nhấn Home: về trang 1 của cả hai vùng
@@ -1469,12 +1236,57 @@ public class LauncherActivity extends ContextWrapper {
         return "Pin " + batteryLevel + " phần trăm" + (charging ? ", đang sạc" : "");
     }
 
+    private static boolean isInfoKey(String key) {
+        return INFO_TIME.equals(key) || INFO_BATTERY.equals(key) || INFO_STATUS.equals(key);
+    }
+
+    private String networkStatusText() {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "";
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.net.Network nw = cm.getActiveNetwork();
+                android.net.NetworkCapabilities caps = nw != null ? cm.getNetworkCapabilities(nw) : null;
+                if (caps == null) return "Không có mạng";
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return "Wi-Fi";
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) return "Mạng di động";
+                return "Đã kết nối mạng";
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private int totalUnreadNotifications() {
+        int sum = 0;
+        for (Integer c : MeridianNotificationService.counts.values()) {
+            if (c != null && c > 0) sum += c;
+        }
+        return sum;
+    }
+
+    private String combinedStatusText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(timeText()).append(", ").append(batteryText());
+        String net = networkStatusText();
+        if (!net.isEmpty()) sb.append(", ").append(net);
+        int unread = totalUnreadNotifications();
+        if (unread > 0) sb.append(", ").append(unread).append(" thông báo chưa đọc");
+        if (timerStatus != null && !timerStatus.isEmpty()) sb.append(", ").append(timerStatus);
+        return sb.toString();
+    }
+
     private String infoText(String key) {
-        return INFO_TIME.equals(key) ? timeText() : batteryText();
+        if (INFO_TIME.equals(key)) return timeText();
+        if (INFO_STATUS.equals(key)) return combinedStatusText();
+        return batteryText();
     }
 
     private String infoName(String key) {
-        return INFO_TIME.equals(key) ? "Giờ và ngày" : "Pin";
+        if (INFO_TIME.equals(key)) return "Giờ và ngày";
+        if (INFO_STATUS.equals(key)) return "Trạng thái tổng hợp";
+        return "Pin";
     }
 
     /** Cập nhật chữ tại chỗ, không dựng lại màn hình (giữ nguyên tiêu điểm). */
@@ -1543,7 +1355,9 @@ public class LauncherActivity extends ContextWrapper {
         appsByKey.clear();
         for (ResolveInfo ri : infos) {
             String pkg = ri.activityInfo.packageName;
-            if (pkg.equals(getPackageName())) continue;
+            if (pkg.equals(getPackageName())
+                    && ri.activityInfo.name != null
+                    && ri.activityInfo.name.endsWith(".MeridianLauncherActivity")) continue;
             AppItem a = new AppItem();
             a.origLabel = ri.loadLabel(pm).toString();
             String custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
@@ -1556,11 +1370,32 @@ public class LauncherActivity extends ContextWrapper {
             if (!hidden.contains(pkg)) allApps.add(a);
         }
         addPinnedShortcutItems();
+        addPinnedCommandItems();
 
+        final String sortMode = prefs.getString("drawer_sort", "fav_name");
+        final Map<String, Long> installTimes = new HashMap<>();
+        if ("recent".equals(sortMode)) {
+            for (AppItem item : allApps) {
+                if (item.packageName != null && !installTimes.containsKey(item.packageName)) {
+                    long t = 0L;
+                    try {
+                        t = pm.getPackageInfo(item.packageName, 0).firstInstallTime;
+                    } catch (Exception ignored) {
+                    }
+                    installTimes.put(item.packageName, t);
+                }
+            }
+        }
         final Collator collator = Collator.getInstance(new Locale("vi", "VN"));
         Collections.sort(allApps, new Comparator<AppItem>() {
             public int compare(AppItem x, AppItem y) {
-                if (x.favorite != y.favorite) return x.favorite ? -1 : 1;
+                if ("recent".equals(sortMode)) {
+                    long tx = x.packageName != null ? installTimes.getOrDefault(x.packageName, 0L) : 0L;
+                    long ty = y.packageName != null ? installTimes.getOrDefault(y.packageName, 0L) : 0L;
+                    if (tx != ty) return Long.compare(ty, tx);
+                } else if ("fav_name".equals(sortMode)) {
+                    if (x.favorite != y.favorite) return x.favorite ? -1 : 1;
+                }
                 return collator.compare(x.label, y.label);
             }
         });
@@ -1569,6 +1404,9 @@ public class LauncherActivity extends ContextWrapper {
 
     private void applyFilter() {
         shown.clear();
+        if (drawerMoreBtn != null) {
+            drawerMoreBtn.setVisibility(openFolderId == null ? View.VISIBLE : View.GONE);
+        }
         if (openFolderId != null) {
             Folder f = folders.get(openFolderId);
             if (f != null) {
@@ -1581,16 +1419,31 @@ public class LauncherActivity extends ContextWrapper {
             return;
         }
         String q = normalize(search.getText().toString().trim());
+        String sortMode = prefs.getString("drawer_sort", "fav_name");
+        boolean useAlphaHeaders = q.isEmpty() && !"recent".equals(sortMode);
+        String lastHeader = null;
         for (AppItem a : allApps) {
             if (q.isEmpty() || normalize(a.label).contains(q) || normalize(a.origLabel).contains(q)) {
+                if (useAlphaHeaders) {
+                    String hdr = ("fav_name".equals(sortMode) && a.favorite)
+                            ? "Yêu thích" : sectionLetterOf(a.label);
+                    if (!hdr.equals(lastHeader)) {
+                        AppItem h = new AppItem();
+                        h.isSectionHeader = true;
+                        h.label = hdr;
+                        shown.add(h);
+                        lastHeader = hdr;
+                    }
+                }
                 shown.add(a);
             }
         }
-        if (q.isEmpty()) {
-            AppItem s = new AppItem();
-            s.label = "Cài đặt Meridian Launcher";
-            s.isSettingsEntry = true;
-            shown.add(s);
+        if (!q.isEmpty() && prefs.getBoolean("universal_search", true) && !commandSearchResults.isEmpty()) {
+            AppItem heading = new AppItem();
+            heading.isSectionHeader = true;
+            heading.label = "Lệnh Meridian";
+            shown.add(heading);
+            shown.addAll(commandSearchResults);
         }
         adapter.notifyDataSetChanged();
     }
@@ -1602,7 +1455,24 @@ public class LauncherActivity extends ContextWrapper {
         return n.replace('đ', 'd');
     }
 
-    private void launchApp(AppItem a) {
+    private void launchApp(final AppItem a) {
+        if (a.packageName != null && isLockedKey("app:" + a.packageName)) {
+            authenticateThen("Mở " + a.label, () -> launchUnlockedApp(a));
+            return;
+        }
+        launchUnlockedApp(a);
+    }
+
+    private void launchUnlockedApp(final AppItem a) {
+        if (a.meridianCommand != null) {
+            try {
+                runtime.runMeridianCommand(a.meridianCommand);
+                if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
+            } catch (RuntimeException | LinkageError e) {
+                say("Không chạy được lệnh " + a.origLabel);
+            }
+            return;
+        }
         if (a.shortcutId != null) {
             launchPinnedShortcut(a);
             return;
@@ -1614,9 +1484,7 @@ public class LauncherActivity extends ContextWrapper {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             startActivity(i);
             if (drawer.getVisibility() == View.VISIBLE) {
-                drawer.postDelayed(new Runnable() {
-                    public void run() { closeDrawer(false); }
-                }, 400);
+                drawer.postDelayed(() -> closeDrawer(false), 400);
             }
         } catch (Exception e) {
             say("Không mở được " + a.label);
@@ -1632,9 +1500,9 @@ public class LauncherActivity extends ContextWrapper {
         search.setText("");
         applyFilter();
         list.setSelection(0);
+        setPaneTitle(drawer, "Danh sách ứng dụng");
         drawer.setVisibility(View.VISIBLE);
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        say("Danh sách ứng dụng, " + allApps.size() + " ứng dụng");
         list.postDelayed(new Runnable() {
             public void run() {
                 View firstItem = list.getChildAt(0);
@@ -1672,7 +1540,7 @@ public class LauncherActivity extends ContextWrapper {
         int added = 0;
         for (int idx = 0; idx < page.size(); idx++) {
             final String key = page.get(idx);
-            final boolean isInfo = INFO_TIME.equals(key) || INFO_BATTERY.equals(key);
+            final boolean isInfo = isInfoKey(key);
             final boolean isFolder = key.startsWith(FOLDER_PREFIX);
             final Folder folder = isFolder ? folders.get(key.substring(FOLDER_PREFIX.length())) : null;
             final AppItem a = (isInfo || isFolder) ? null : appsByKey.get(key);
@@ -1694,6 +1562,11 @@ public class LauncherActivity extends ContextWrapper {
             tv.setClickable(true);
             tv.setLongClickable(true);
             tv.setTag(key);
+            int gCols = gridCols();
+            int cellRow = grid ? (idx / gCols) : idx;
+            int cellCol = grid ? (idx % gCols) : 0;
+            tv.setTag(TAG_GRID_POS, new int[]{cellRow, cellCol});
+            tv.setTag(TAG_SELECTED_STATE, a != null && selectMode && selected.contains(a.key));
             if (isInfo) {
                 tv.setText(infoText(key));
                 infoViews.add(tv);
@@ -1775,6 +1648,8 @@ public class LauncherActivity extends ContextWrapper {
             screenCells.add(empty);
             if (grid && slotViews.length > 0) slotViews[0] = empty;
         }
+        setCollectionInfo(screenBox, grid ? gridRows() : Math.max(added, 1), grid ? gridCols() : 1);
+        setPaneTitle(home, screens.title());
         layoutScreenCells(grid, slotViews);
     }
 
@@ -1939,7 +1814,7 @@ public class LauncherActivity extends ContextWrapper {
         renderScreen();
         StringBuilder sb = new StringBuilder(screens.title());
         for (String key : screens.page()) {
-            if (INFO_TIME.equals(key) || INFO_BATTERY.equals(key)) sb.append(", ").append(infoName(key));
+            if (isInfoKey(key)) sb.append(", ").append(infoName(key));
             else if (key.startsWith(FOLDER_PREFIX) && folders.get(key.substring(FOLDER_PREFIX.length())) != null)
                 sb.append(", thư mục ").append(folders.get(key.substring(FOLDER_PREFIX.length())).name);
             else if (appsByKey.get(key) != null) sb.append(", ").append(appsByKey.get(key).label);
@@ -2024,6 +1899,8 @@ public class LauncherActivity extends ContextWrapper {
             if (a == null || slot >= DOCK_MAX) continue;
             dockKeysOnScreen[slot] = key;
             dockButtons[slot].setText(labelFor(a));
+            dockButtons[slot].setTag(TAG_GRID_POS, new int[]{0, slot});
+            dockButtons[slot].setTag(TAG_SELECTED_STATE, selectMode && selected.contains(a.key));
             dockButtons[slot].setVisibility(View.VISIBLE);
             slot++;
         }
@@ -2042,9 +1919,12 @@ public class LauncherActivity extends ContextWrapper {
             dockButtons[0].setVisibility(View.VISIBLE);
             slot = 1;
         }
+        setCollectionInfo(dock, 1, Math.max(slot, 1));
         for (int i = slot; i < DOCK_MAX; i++) {
             dockKeysOnScreen[i] = null;
             dockButtons[i].setText("");
+            dockButtons[i].setTag(TAG_GRID_POS, null);
+            dockButtons[i].setTag(TAG_SELECTED_STATE, null);
             dockButtons[i].setVisibility(View.GONE);
         }
     }
@@ -2168,7 +2048,17 @@ public class LauncherActivity extends ContextWrapper {
                 + (notif > 0 ? ", có " + notif + " thông báo" : "");
     }
 
-    private void openFolder(String id) {
+    private void openFolder(final String id) {
+        final Folder f = folders.get(id);
+        if (f == null) return;
+        if (isLockedKey("folder:" + id)) {
+            authenticateThen("Mở khóa thư mục " + f.name, () -> openFolderUnlocked(id));
+            return;
+        }
+        openFolderUnlocked(id);
+    }
+
+    private void openFolderUnlocked(String id) {
         Folder f = folders.get(id);
         if (f == null) return;
         openFolderId = id;
@@ -2177,9 +2067,9 @@ public class LauncherActivity extends ContextWrapper {
         search.setVisibility(View.GONE);
         applyFilter();
         list.setSelection(0);
+        setPaneTitle(drawer, "Thư mục " + f.name);
         drawer.setVisibility(View.VISIBLE);
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        say(drawerTitle.getText().toString());
         list.postDelayed(new Runnable() {
             public void run() {
                 View firstItem = list.getChildAt(0);
@@ -2243,49 +2133,30 @@ public class LauncherActivity extends ContextWrapper {
     private List<QuickAction> actionsForFolderOnScreen(final String key) {
         if (isMoving()) return moveModeActions();
         List<QuickAction> acts = new ArrayList<>();
-        if (!layoutLocked()) acts.add(moveAction(key, SRC_SCREEN, "Di chuyển thư mục"));
         final Folder f = folders.get(key.substring(FOLDER_PREFIX.length()));
         if (f == null) return commonActions();
         if (selectMode && !selected.isEmpty()) {
-            acts.add(new QuickAction("Đưa " + selected.size() + " mục đã chọn vào thư mục này", new Runnable() {
-                public void run() { moveSelectedToFolder(f.id); }
+            acts.add(new QuickAction("Đưa " + selected.size() + " mục đã chọn vào thư mục này", () -> {
+                moveSelectedToFolder(f.id);
             }));
+            acts.add(new QuickAction("Thoát chế độ chọn", () -> exitSelect(true)));
+            return acts;
         }
-        acts.add(new QuickAction("Mở thư mục", new Runnable() {
-            public void run() { openFolder(f.id); }
+        if (!layoutLocked()) acts.add(moveAction(key, SRC_SCREEN, "Di chuyển"));
+        acts.add(new QuickAction("Đổi tên thư mục", () -> showFolderRenameDialog(f)));
+        final boolean fLocked = isLockedKey("folder:" + f.id);
+        acts.add(new QuickAction(fLocked ? "Mở khóa thư mục" : "Khóa thư mục bằng sinh trắc học", () -> {
+            toggleLockedKey("folder:" + f.id, "thư mục " + f.name);
         }));
-        acts.add(new QuickAction("Đổi tên thư mục", new Runnable() {
-            public void run() { showFolderRenameDialog(f); }
+        acts.add(new QuickAction("Xóa thư mục", () -> {
+            for (List<String> page : screens.pages) removeFromScreenPage(page, key);
+            folders.remove(f.id);
+            screens.save();
+            saveFolders();
+            renderScreen();
+            say("Đã xóa thư mục " + f.name);
+            focusFirstOnHome();
         }));
-        acts.add(new QuickAction("Đưa lên một bậc", new Runnable() {
-            public void run() { moveInScreen(key, -1); }
-        }));
-        acts.add(new QuickAction("Đưa xuống một bậc", new Runnable() {
-            public void run() { moveInScreen(key, +1); }
-        }));
-        acts.add(new QuickAction("Xoá thư mục, ứng dụng không bị gỡ", new Runnable() {
-            public void run() {
-                for (List<String> page : screens.pages) removeFromScreenPage(page, key);
-                folders.remove(f.id);
-                screens.save();
-                saveFolders();
-                renderScreen();
-                say("Đã xoá thư mục " + f.name + ". Các ứng dụng vẫn còn trong danh sách ứng dụng.");
-                focusFirstOnHome();
-            }
-        }));
-        acts.add(new QuickAction("Trang màn hình tiếp theo", new Runnable() {
-            public void run() { changeScreenPage(+1); }
-        }));
-        acts.add(new QuickAction("Trang màn hình trước", new Runnable() {
-            public void run() { changeScreenPage(-1); }
-        }));
-        if (selectMode) {
-            acts.add(new QuickAction("Thoát chế độ chọn", new Runnable() {
-                public void run() { exitSelect(true); }
-            }));
-        }
-        acts.addAll(commonActions());
         return acts;
     }
 
@@ -2293,48 +2164,21 @@ public class LauncherActivity extends ContextWrapper {
     private List<QuickAction> actionsForFolderItem(final AppItem a) {
         if (selectMode) return selectionActions(a);
         final Folder f = folders.get(openFolderId);
-        List<QuickAction> acts = new ArrayList<>(appShortcuts(a));
+        List<QuickAction> acts = new ArrayList<>(compactShortcuts(a));
         if (!layoutLocked()) {
-            acts.add(new QuickAction(screens.pages.size() > 1
-                    ? "Di chuyển ra màn hình chính, chọn trang rồi chọn vị trí"
-                    : "Di chuyển ra màn hình chính", new Runnable() {
-                public void run() { moveFromListToPage(a.key, SRC_FOLDER); }
-            }));
+            acts.add(new QuickAction("Di chuyển", () -> moveFromListToPage(a.key, SRC_FOLDER)));
         }
         acts.add(startSelectAction(a));
         if (f != null) {
-            acts.add(new QuickAction("Bỏ khỏi thư mục", new Runnable() {
-                public void run() {
-                    f.items.remove(a.key);
-                    saveFolders();
-                    applyFilter();
-                    renderScreen();
-                    say("Đã bỏ " + a.label + " khỏi thư mục " + f.name);
-                }
-            }));
-            acts.add(new QuickAction("Chuyển ra " + screens.title(), new Runnable() {
-                public void run() {
-                    if (screens.isFull()) {
-                        say(screens.title() + " đã đủ " + screens.max + " mục.");
-                        return;
-                    }
-                    f.items.remove(a.key);
-                    placeInScreen(screens.page(), a.key);
-                    saveFolders();
-                    screens.save();
-                    applyFilter();
-                    renderScreen();
-                    say("Đã chuyển " + a.label + " ra " + screens.title());
-                }
-            }));
-            acts.add(new QuickAction("Đưa lên một bậc", new Runnable() {
-                public void run() { moveInFolder(f, a, -1); }
-            }));
-            acts.add(new QuickAction("Đưa xuống một bậc", new Runnable() {
-                public void run() { moveInFolder(f, a, +1); }
+            acts.add(new QuickAction("Bỏ khỏi thư mục", () -> {
+                f.items.remove(a.key);
+                saveFolders();
+                applyFilter();
+                renderScreen();
+                say("Đã bỏ " + a.label + " khỏi thư mục " + f.name);
             }));
         }
-        acts.addAll(systemActions(a));
+        acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
         return acts;
     }
 
@@ -2359,10 +2203,14 @@ public class LauncherActivity extends ContextWrapper {
     private String labelFor(AppItem a) {
         if (a == null) return "";
         StringBuilder sb = new StringBuilder(a.label);
-        int n = notifCount(a.packageName);
-        if (n > 0) sb.append(" có ").append(n).append(" thông báo");
+        if (prefs.getBoolean("show_unread_count", true)) {
+            int n = notifCount(a.packageName);
+            if (n > 0) sb.append(", ").append(n).append(" chưa đọc");
+        }
         if (a.favorite) sb.append(", yêu thích");
-        if (selectMode && selected.contains(a.key)) sb.append(", đã chọn");
+        if (Build.VERSION.SDK_INT < 30 && selectMode && selected.contains(a.key)) {
+            sb.append(", đã chọn");
+        }
         return sb.toString();
     }
 
@@ -2995,7 +2843,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private String nameOf(String key) {
-        if (INFO_TIME.equals(key) || INFO_BATTERY.equals(key)) return infoName(key);
+        if (isInfoKey(key)) return infoName(key);
         if (key.startsWith(FOLDER_PREFIX)) {
             Folder f = folders.get(key.substring(FOLDER_PREFIX.length()));
             return f != null ? "thư mục " + f.name : "thư mục";
@@ -3073,7 +2921,7 @@ public class LauncherActivity extends ContextWrapper {
                 index = i;
                 String k = i < page.size() ? page.get(i) : EMPTY;
                 boolean occupied = !EMPTY.equals(k) && (appsByKey.get(k) != null
-                        || INFO_TIME.equals(k) || INFO_BATTERY.equals(k)
+                        || isInfoKey(k)
                         || (k.startsWith(FOLDER_PREFIX) && folders.get(k.substring(FOLDER_PREFIX.length())) != null));
                 if (!occupied) {
                     desc = screens.title() + ", " + posText(i) + ", ô trống";
@@ -3253,7 +3101,7 @@ public class LauncherActivity extends ContextWrapper {
         while (page.size() <= pos) page.add(EMPTY);
         String occ = page.get(pos);
         boolean occValid = !EMPTY.equals(occ) && (appsByKey.get(occ) != null || INFO_TIME.equals(occ)
-                || INFO_BATTERY.equals(occ)
+                || INFO_BATTERY.equals(occ) || INFO_STATUS.equals(occ)
                 || (occ.startsWith(FOLDER_PREFIX) && folders.get(occ.substring(FOLDER_PREFIX.length())) != null));
         if (!occValid) occ = EMPTY;
         if (key.equals(occ)) {
@@ -3349,183 +3197,11 @@ public class LauncherActivity extends ContextWrapper {
     //  Mỗi thông báo: chạm đúp để mở; menu Thao tác: trả lời, các nút của thông báo, xoá.
     // =====================================================================
 
-    private LinearLayout notifPanel;
-    private TextView notifTitle;
-    private ListView notifList;
-    private ArrayAdapter<NotifItem> notifAdapter;
-    private final List<NotifItem> notifItems = new ArrayList<>();
-
-    static class NotifItem {
-        android.service.notification.StatusBarNotification sbn; // null: dòng đặc biệt
-        String spoken;
-        boolean clearAllRow;
-        @Override
-        public String toString() { return spoken; }
-    }
-
-    private void buildNotifPanel(FrameLayout frame) {
-        notifPanel = new LinearLayout(this);
-        notifPanel.setOrientation(LinearLayout.VERTICAL);
-        notifPanel.setPadding(24, 24, 24, 8);
-        notifPanel.setBackgroundColor(0xFF000000);
-        notifPanel.setClickable(true);
-
-        notifTitle = new TextView(this);
-        notifTitle.setTextSize(22);
-        notifTitle.setFocusable(true);
-        notifTitle.setPadding(8, 8, 8, 16);
-        attachActions(notifTitle, new ActionProvider() {
-            public List<QuickAction> get() { return notifPanelActions(); }
-        });
-        notifPanel.addView(notifTitle);
-
-        notifList = new ListView(this);
-        notifAdapter = new ArrayAdapter<NotifItem>(this, android.R.layout.simple_list_item_1, notifItems) {
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                TextView tv = (TextView) super.getView(position, convertView, parent);
-                tv.setTextSize(20);
-                tv.setMinHeight(120);
-                final NotifItem item = notifItems.get(position);
-                attachActions(tv, new ActionProvider() {
-                    public List<QuickAction> get() {
-                        return item.sbn != null ? notifActions(item) : notifPanelActions();
-                    }
-                });
-                return tv;
-            }
-        };
-        notifList.setAdapter(notifAdapter);
-        notifList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
-                NotifItem item = notifItems.get(pos);
-                if (item.clearAllRow) clearAllNotifications();
-                else if (item.sbn != null) openNotification(item);
-            }
-        });
-        notifList.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
-                NotifItem item = notifItems.get(pos);
-                showActionDialog(item.sbn != null ? appLabelOf(item.sbn.getPackageName()) : "Thông báo",
-                        item.sbn != null ? notifActions(item) : notifPanelActions());
-                return true;
-            }
-        });
-        notifPanel.addView(notifList, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        notifPanel.setVisibility(View.GONE);
-        frame.addView(notifPanel, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
-    private boolean notifPanelOpen() {
-        return notifPanel != null && notifPanel.getVisibility() == View.VISIBLE;
-    }
-
-    private String appLabelOf(String pkg) {
-        for (AppItem a : appsByKey.values()) if (a.packageName.equals(pkg)) return a.label;
-        try {
-            PackageManager pm = getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
-        } catch (Exception e) {
-            return pkg;
-        }
-    }
-
-    private static String timeAgo(long when) {
-        long d = (System.currentTimeMillis() - when) / 60000;
-        if (d < 1) return "vừa xong";
-        if (d < 60) return d + " phút trước";
-        if (d < 24 * 60) return (d / 60) + " giờ trước";
-        return new SimpleDateFormat("HH:mm, 'ngày' d/M", new Locale("vi", "VN")).format(new Date(when));
-    }
-
-    private static String cs(CharSequence c) {
-        return c == null ? "" : c.toString().trim();
-    }
-
-    /** Câu đọc cho một thông báo: ứng dụng, người gửi hoặc tiêu đề, nội dung, thời gian. */
-    private String describeNotif(android.service.notification.StatusBarNotification sbn) {
-        android.app.Notification n = sbn.getNotification();
-        Bundle ex = n.extras;
-        String title = ex != null ? cs(ex.getCharSequence(android.app.Notification.EXTRA_TITLE)) : "";
-        String text = ex != null ? cs(ex.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)) : "";
-        if (text.length() == 0 && ex != null) text = cs(ex.getCharSequence(android.app.Notification.EXTRA_TEXT));
-        int msgCount = 0;
-        if (ex != null) {
-            android.os.Parcelable[] msgs = ex.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
-            if (msgs != null && msgs.length > 0) {
-                msgCount = msgs.length;
-                Object last = msgs[msgs.length - 1];
-                if (last instanceof Bundle) {
-                    String t = cs(((Bundle) last).getCharSequence("text"));
-                    if (t.length() > 0) text = t;
-                }
-            }
-        }
-        StringBuilder sb = new StringBuilder(appLabelOf(sbn.getPackageName()));
-        if (title.length() > 0) sb.append(", ").append(title);
-        if (text.length() > 0) sb.append(": ").append(text);
-        if (msgCount > 1) sb.append(", ").append(msgCount).append(" tin");
-        sb.append(", ").append(timeAgo(sbn.getPostTime()));
-        if (sbn.isOngoing()) sb.append(", đang chạy");
-        return sb.toString();
-    }
-
-    private void refreshNotifications() {
-        if (notifAdapter == null) return;
-        notifItems.clear();
-        List<android.service.notification.StatusBarNotification> list = MeridianNotificationService.active;
-        int clearable = 0;
-        for (android.service.notification.StatusBarNotification sbn : list) {
-            NotifItem it = new NotifItem();
-            it.sbn = sbn;
-            it.spoken = describeNotif(sbn);
-            notifItems.add(it);
-            if (sbn.isClearable()) clearable++;
-        }
-        if (notifItems.isEmpty()) {
-            NotifItem none = new NotifItem();
-            none.spoken = "Không có thông báo nào";
-            notifItems.add(none);
-        } else if (clearable > 0) {
-            NotifItem all = new NotifItem();
-            all.spoken = "Xoá tất cả thông báo";
-            all.clearAllRow = true;
-            notifItems.add(all);
-        }
-        int total = list.size();
-        notifTitle.setText("Trung tâm thông báo, " + (total == 0 ? "trống" : total + " thông báo"));
-        notifAdapter.notifyDataSetChanged();
-    }
-
     private void openNotifications() {
-        if (!MeridianNotificationService.connected) {
-            if (!((MeridianLauncherImportHost) host).openMeridianNotifications()) {
-                say("Chưa mở được danh sách thông báo của Meridian.");
-            }
-            return;
-        }
         closeDrawer(false);
-        refreshNotifications();
-        notifList.setSelection(0);
-        notifPanel.setVisibility(View.VISIBLE);
-        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        say(notifTitle.getText().toString());
-        notifList.postDelayed(new Runnable() {
-            public void run() {
-                View first = notifList.getChildAt(0);
-                focus(first != null ? first : notifTitle);
-            }
-        }, 150);
-    }
-
-    private void closeNotifications(boolean announce) {
-        if (!notifPanelOpen()) return;
-        notifPanel.setVisibility(View.GONE);
-        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        if (announce) say(screens.title());
-        focusFirstOnHome();
+        if (!((MeridianLauncherImportHost) host).openMeridianNotifications()) {
+            say("Chưa mở được danh sách thông báo của Meridian.");
+        }
     }
 
     /** Gửi PendingIntent; Android 14 trở lên cần cho phép mở màn hình từ launcher đang hiện. */
@@ -3542,141 +3218,6 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (opts != null) pi.send(this, 0, fill, null, null, null, opts);
         else pi.send(this, 0, fill);
-    }
-
-    private void openNotification(NotifItem item) {
-        android.app.Notification n = item.sbn.getNotification();
-        try {
-            if (n.contentIntent != null) {
-                sendPending(n.contentIntent, null);
-            } else {
-                Intent li = getPackageManager().getLaunchIntentForPackage(item.sbn.getPackageName());
-                if (li != null) startActivity(li);
-            }
-            if ((n.flags & android.app.Notification.FLAG_AUTO_CANCEL) != 0) {
-                MeridianNotificationService.dismiss(item.sbn.getKey());
-            }
-            closeNotifications(false);
-        } catch (Exception e) {
-            say("Không mở được thông báo này");
-        }
-    }
-
-    private void replyTo(final NotifItem item, final android.app.Notification.Action action) {
-        final android.app.RemoteInput[] inputs = action.getRemoteInputs();
-        final EditText input = new EditText(this);
-        input.setHint("Nhập nội dung trả lời");
-        new AlertDialog.Builder(this)
-                .setTitle(cs(action.title) + ", " + appLabelOf(item.sbn.getPackageName()))
-                .setView(input)
-                .setPositiveButton("Gửi", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String msg = input.getText().toString().trim();
-                        if (msg.length() == 0) {
-                            say("Chưa có nội dung, chưa gửi");
-                            return;
-                        }
-                        try {
-                            Intent fill = new Intent();
-                            Bundle results = new Bundle();
-                            for (android.app.RemoteInput ri : inputs) results.putCharSequence(ri.getResultKey(), msg);
-                            android.app.RemoteInput.addResultsToIntent(inputs, fill, results);
-                            sendPending(action.actionIntent, fill);
-                            say("Đã gửi trả lời");
-                        } catch (Exception e) {
-                            say("Không gửi được trả lời");
-                        }
-                    }
-                })
-                .setNegativeButton("Huỷ", null)
-                .show();
-    }
-
-    /** Menu Thao tác của một thông báo. */
-    private List<QuickAction> notifActions(final NotifItem item) {
-        List<QuickAction> acts = new ArrayList<>();
-        final android.service.notification.StatusBarNotification sbn = item.sbn;
-        final android.app.Notification n = sbn.getNotification();
-        acts.add(new QuickAction("Mở", new Runnable() {
-            public void run() { openNotification(item); }
-        }));
-        // Các nút của chính thông báo: Trả lời, Đánh dấu đã đọc, Tạm dừng nhạc...
-        if (n.actions != null) {
-            for (final android.app.Notification.Action a : n.actions) {
-                if (a == null || a.actionIntent == null) continue;
-                final boolean isReply = a.getRemoteInputs() != null && a.getRemoteInputs().length > 0;
-                acts.add(new QuickAction(cs(a.title).length() > 0 ? cs(a.title) : "Thao tác", new Runnable() {
-                    public void run() {
-                        if (isReply) {
-                            replyTo(item, a);
-                            return;
-                        }
-                        try {
-                            sendPending(a.actionIntent, null);
-                            say("Đã thực hiện " + cs(a.title));
-                        } catch (Exception e) {
-                            say("Không thực hiện được");
-                        }
-                    }
-                }));
-            }
-        }
-        if (sbn.isClearable()) {
-            acts.add(new QuickAction("Xoá thông báo này", new Runnable() {
-                public void run() {
-                    if (MeridianNotificationService.dismiss(sbn.getKey())) say("Đã xoá thông báo");
-                }
-            }));
-            acts.add(new QuickAction("Xoá tất cả thông báo của " + appLabelOf(sbn.getPackageName()), new Runnable() {
-                public void run() {
-                    int c = 0;
-                    for (android.service.notification.StatusBarNotification x : MeridianNotificationService.active) {
-                        if (x.getPackageName().equals(sbn.getPackageName()) && x.isClearable()) {
-                            MeridianNotificationService.dismiss(x.getKey());
-                            c++;
-                        }
-                    }
-                    say("Đã xoá " + c + " thông báo của " + appLabelOf(sbn.getPackageName()));
-                }
-            }));
-        }
-        acts.add(new QuickAction("Mở ứng dụng " + appLabelOf(sbn.getPackageName()), new Runnable() {
-            public void run() {
-                Intent li = getPackageManager().getLaunchIntentForPackage(sbn.getPackageName());
-                if (li != null) {
-                    startActivity(li);
-                    closeNotifications(false);
-                }
-            }
-        }));
-        acts.addAll(notifPanelActions());
-        return acts;
-    }
-
-    private void clearAllNotifications() {
-        if (MeridianNotificationService.dismissAll()) say("Đã xoá tất cả thông báo có thể xoá");
-    }
-
-    /** Thao tác chung của Trung tâm thông báo. */
-    private List<QuickAction> notifPanelActions() {
-        List<QuickAction> acts = new ArrayList<>();
-        acts.add(new QuickAction("Xoá tất cả thông báo", new Runnable() {
-            public void run() { clearAllNotifications(); }
-        }));
-        acts.add(new QuickAction("Mở màn hình thông báo của hệ thống", new Runnable() {
-            public void run() {
-                runtime.openLauncherSystemPanel(false);
-            }
-        }));
-        acts.add(new QuickAction("Mở cài đặt nhanh của hệ thống", new Runnable() {
-            public void run() {
-                runtime.openLauncherSystemPanel(true);
-            }
-        }));
-        acts.add(new QuickAction("Đóng trung tâm thông báo", new Runnable() {
-            public void run() { closeNotifications(true); }
-        }));
-        return acts;
     }
 
     // =====================================================================
@@ -3951,6 +3492,16 @@ public class LauncherActivity extends ContextWrapper {
             @Override
             public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
+                Object gridTag = host.getTag(TAG_GRID_POS);
+                if (gridTag instanceof int[]) {
+                    int[] pos = (int[]) gridTag;
+                    info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(
+                            pos[0], 1, pos[1], 1, false));
+                }
+                Object selTag = host.getTag(TAG_SELECTED_STATE);
+                if (Boolean.TRUE.equals(selTag) && Build.VERSION.SDK_INT >= 30) {
+                    info.setStateDescription("Đã chọn");
+                }
                 last = provider.get();
                 for (int i = 0; i < last.size(); i++) {
                     info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
@@ -3970,36 +3521,37 @@ public class LauncherActivity extends ContextWrapper {
         });
     }
 
+    /** Giới hạn lối tắt trực tiếp tối đa 3 mục để vuốt lên/xuống gọn gàng. */
+    private List<QuickAction> compactShortcuts(final AppItem a) {
+        if (a.packageName != null && isLockedKey("app:" + a.packageName)) {
+            return Collections.emptyList();
+        }
+        List<QuickAction> all = appShortcuts(a);
+        if (all.size() <= 3) return new ArrayList<>(all);
+        List<QuickAction> compact = new ArrayList<>(all.subList(0, 3));
+        final List<QuickAction> rest = new ArrayList<>(all.subList(3, all.size()));
+        compact.add(new QuickAction("Lối tắt khác", () -> showActionDialog("Lối tắt của " + a.label, rest)));
+        return compact;
+    }
+
     /** Ứng dụng trong danh sách tất cả ứng dụng. */
     private List<QuickAction> actionsForListItem(final AppItem a) {
         if (selectMode) return selectionActions(a);
-        List<QuickAction> acts = new ArrayList<>(appShortcuts(a));
+        List<QuickAction> acts = new ArrayList<>(compactShortcuts(a));
         if (!layoutLocked()) {
-            acts.add(new QuickAction(screens.pages.size() > 1
-                    ? "Di chuyển ra màn hình chính, chọn trang rồi chọn vị trí"
-                    : "Di chuyển ra màn hình chính", new Runnable() {
-                public void run() { moveFromListToPage(a.key, SRC_DRAWER); }
-            }));
+            acts.add(new QuickAction("Di chuyển", () -> moveFromListToPage(a.key, SRC_DRAWER)));
         }
         acts.add(startSelectAction(a));
-        acts.add(new QuickAction(screens.pages.size() > 1
-                ? "Thêm vào màn hình chính, chọn trang"
-                : "Thêm vào " + screens.title(), new Runnable() {
-            public void run() { addToChosenScreenPage(a); }
-        }));
-        acts.add(new QuickAction(docks.pages.size() > 1
-                ? "Thêm vào thanh dưới, chọn trang"
-                : "Thêm vào " + docks.title() + " thanh dưới", new Runnable() {
-            public void run() { addToChosenDockPage(a); }
-        }));
-        acts.addAll(systemActions(a));
+        acts.add(new QuickAction("Thêm vào màn hình chính", () -> addToChosenScreenPage(a)));
+        acts.add(new QuickAction("Thêm vào thanh dưới", () -> addToChosenDockPage(a)));
+        acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
         return acts;
     }
 
     /** Mục trên màn hình phía trên. key = null nghĩa là trang đang trống. */
     private List<QuickAction> actionsForScreenItem(final String key) {
         List<QuickAction> acts = new ArrayList<>();
-        final boolean isInfo = INFO_TIME.equals(key) || INFO_BATTERY.equals(key);
+        final boolean isInfo = isInfoKey(key);
         if (key != null && key.startsWith(FOLDER_PREFIX)) {
             return actionsForFolderOnScreen(key);
         }
@@ -4007,63 +3559,28 @@ public class LauncherActivity extends ContextWrapper {
         if (isMoving()) return moveModeActions();
         if (selectMode) return selectionActions(a);
 
-        if (a != null) acts.addAll(appShortcuts(a));
-        if (key != null && !layoutLocked()) acts.add(moveAction(key, SRC_SCREEN, "Di chuyển"));
+        if (key == null) {
+            addQrActions(acts);
+            acts.addAll(commonActions());
+            return acts;
+        }
+
+        if (a != null) acts.addAll(compactShortcuts(a));
+        if (!layoutLocked()) {
+            acts.add(moveAction(key, SRC_SCREEN, "Di chuyển"));
+        } else {
+            acts.add(new QuickAction("Mở khóa bố cục", () -> setLayoutLocked(false)));
+        }
         if (a != null) acts.add(startSelectAction(a));
+        final String name = isInfo ? infoName(key) : (a != null ? a.label : "");
+        acts.add(new QuickAction("Bỏ khỏi màn hình", () -> {
+            removeFromScreen(key);
+            say("Đã bỏ " + name + " khỏi " + screens.title());
+            focusFirstOnHome();
+        }));
         if (a != null) {
-            acts.add(new QuickAction("Chuyển xuống " + docks.title() + " thanh dưới", new Runnable() {
-                public void run() {
-                    if (addToDock(a)) {
-                        removeFromScreen(key);
-                        say("Đã chuyển " + a.label + " xuống " + docks.title());
-                        focusFirstOnHome();
-                    }
-                }
-            }));
+            acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
         }
-        if (key != null) {
-            final String name = isInfo ? infoName(key) : (a != null ? a.label : "");
-            acts.add(new QuickAction("Đưa lên một bậc", new Runnable() {
-                public void run() { moveInScreen(key, -1); }
-            }));
-            acts.add(new QuickAction("Đưa xuống một bậc", new Runnable() {
-                public void run() { moveInScreen(key, +1); }
-            }));
-            acts.add(new QuickAction("Bỏ khỏi màn hình", new Runnable() {
-                public void run() {
-                    removeFromScreen(key);
-                    say("Đã bỏ " + name + " khỏi " + screens.title());
-                    focusFirstOnHome();
-                }
-            }));
-        }
-        acts.add(new QuickAction("Trang màn hình tiếp theo", new Runnable() {
-            public void run() { changeScreenPage(+1); }
-        }));
-        acts.add(new QuickAction("Trang màn hình trước", new Runnable() {
-            public void run() { changeScreenPage(-1); }
-        }));
-        String curName = screens.names.size() > screens.current ? screens.names.get(screens.current).trim() : "";
-        acts.add(new QuickAction("Đặt tên trang màn hình này, " + (curName.length() > 0 ? "hiện là " + curName : "chưa đặt tên"),
-                new Runnable() {
-                    public void run() { showNameDialog(screens, "Ví dụ: Trang chủ, Công việc"); }
-                }));
-        String g = prefs.getString(KEY_GREETING, "").trim();
-        acts.add(new QuickAction("Lời chào khi về màn hình chính, " + (g.length() > 0 ? "hiện là " + g : "chưa đặt"),
-                new Runnable() {
-                    public void run() { showGreetingDialog(); }
-                }));
-        acts.add(new QuickAction("Thêm trang màn hình mới, đang có " + screens.pages.size() + " trang", new Runnable() {
-            public void run() { addScreenPage(); }
-        }));
-        if (screens.pages.size() > 1) {
-            acts.add(new QuickAction("Xoá trang màn hình này", new Runnable() {
-                public void run() { confirmDeleteScreenPage(); }
-            }));
-        }
-        addQrActions(acts);
-        if (a != null) acts.addAll(systemActions(a));
-        acts.addAll(commonActions());
         return acts;
     }
 
@@ -4072,64 +3589,37 @@ public class LauncherActivity extends ContextWrapper {
         if (isMoving()) return moveModeActions();
         if (selectMode) return selectionActions(a);
         List<QuickAction> acts = new ArrayList<>();
-        if (a != null) {
-            acts.addAll(appShortcuts(a));
-            if (!layoutLocked()) acts.add(moveAction(a.key, SRC_DOCK, "Di chuyển"));
-            acts.add(startSelectAction(a));
-            acts.add(new QuickAction("Chuyển lên " + screens.title(), new Runnable() {
-                public void run() {
-                    if (addToScreen(a.key, a.label)) {
-                        removeFromDock(a);
-                        say("Đã chuyển " + a.label + " lên " + screens.title());
-                        focusFirstOnHome();
-                    }
-                }
-            }));
+        if (a == null) {
+            acts.addAll(commonActions());
+            return acts;
         }
-        acts.add(new QuickAction("Trang tiếp theo", new Runnable() {
-            public void run() { changeDockPage(+1); }
-        }));
-        acts.add(new QuickAction("Trang trước", new Runnable() {
-            public void run() { changeDockPage(-1); }
-        }));
-        if (a != null) {
-            acts.add(new QuickAction("Chuyển sang trái", new Runnable() {
-                public void run() { moveInDock(a, -1); }
-            }));
-            acts.add(new QuickAction("Chuyển sang phải", new Runnable() {
-                public void run() { moveInDock(a, +1); }
-            }));
-            acts.add(new QuickAction("Bỏ khỏi trang này", new Runnable() {
-                public void run() {
-                    removeFromDock(a);
-                    say("Đã bỏ " + a.label + " khỏi " + docks.title());
-                    focusFirstOnHome();
-                }
-            }));
+        acts.addAll(compactShortcuts(a));
+        if (!layoutLocked()) {
+            acts.add(moveAction(a.key, SRC_DOCK, "Di chuyển"));
+        } else {
+            acts.add(new QuickAction("Mở khóa bố cục", () -> setLayoutLocked(false)));
         }
-        acts.add(new QuickAction("Đặt tên trang này", new Runnable() {
-            public void run() { showNameDialog(docks, "Ví dụ: Liên lạc, Giải trí"); }
+        acts.add(startSelectAction(a));
+        acts.add(new QuickAction("Bỏ khỏi thanh dưới", () -> {
+            removeFromDock(a);
+            say("Đã bỏ " + a.label + " khỏi " + docks.title());
+            focusFirstOnHome();
         }));
-        acts.add(new QuickAction("Thêm trang mới cho thanh dưới, đang có " + docks.pages.size() + " trang", new Runnable() {
-            public void run() { addDockPage(); }
-        }));
-        if (docks.pages.size() > 1) {
-            acts.add(new QuickAction("Xoá trang này của thanh dưới", new Runnable() {
-                public void run() { confirmDeleteDockPage(); }
-            }));
-        }
-        if (a != null) acts.addAll(systemActions(a));
-        acts.addAll(commonActions());
+        acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
         return acts;
     }
 
     private List<QuickAction> systemActions(final AppItem a) {
         List<QuickAction> acts = new ArrayList<>();
-        if (a.shortcutId != null) {
-            // Lối tắt: chỉ đổi tên; bỏ khỏi màn hình nằm ở thao tác của màn hình
-            acts.add(new QuickAction("Đổi tên lối tắt", new Runnable() {
-                public void run() { showRenameDialog(a); }
-            }));
+        if (a.shortcutId != null || a.meridianCommand != null) {
+            if (a.shortcutId != null) {
+                acts.add(new QuickAction("Đổi tên lối tắt", () -> showRenameDialog(a)));
+            }
+            return acts;
+        }
+        if (isLockedKey("app:" + a.packageName)) {
+            acts.add(new QuickAction("Bỏ khóa khi mở từ Launcher",
+                    () -> toggleLockedKey("app:" + a.packageName, a.label)));
             return acts;
         }
         if (prefs.getBoolean("perm_in_actions", true)) acts.addAll(missingPermissionActions(a));
@@ -4152,6 +3642,39 @@ public class LauncherActivity extends ContextWrapper {
                 toggleSet(KEY_HIDDEN, a.packageName);
                 say("Đã ẩn " + a.label);
                 loadApps();
+            }
+        }));
+        acts.add(new QuickAction("Yêu cầu xác thực khi mở từ Launcher", () -> {
+            toggleLockedKey("app:" + a.packageName, a.label);
+        }));
+        acts.add(new QuickAction("Chạm trực tiếp (Meridian)", () -> {
+            try {
+                runtime.toggleAppDirectTouch(a.packageName, new ResultReceiver(runtimeHandler) {
+                    @Override protected void onReceiveResult(int code, Bundle data) {
+                        if (code == 1 && data != null) {
+                            boolean on = data.getBoolean("direct_touch_enabled", false);
+                            boolean master = data.getBoolean("direct_touch_master_enabled", false);
+                            say((on ? "Đã chọn" : "Đã bỏ chọn") + " chạm trực tiếp cho " + a.label
+                                    + (on && !master ? ". Công tắc Chạm trực tiếp của Meridian đang tắt." : ""));
+                        }
+                    }
+                });
+            } catch (RuntimeException | LinkageError e) {
+                say("Chưa kết nối được với Meridian");
+            }
+        }));
+        acts.add(new QuickAction("Cử chỉ riêng (Meridian)", () -> {
+            try {
+                runtime.openAppAccessibilitySettings(a.packageName, "app_gestures");
+            } catch (RuntimeException | LinkageError e) {
+                say("Chưa mở được cài đặt cử chỉ riêng");
+            }
+        }));
+        acts.add(new QuickAction("Nhãn tùy chỉnh (Meridian)", () -> {
+            try {
+                runtime.openAppAccessibilitySettings(a.packageName, "custom_labels");
+            } catch (RuntimeException | LinkageError e) {
+                say("Chưa mở được cài đặt nhãn tùy chỉnh");
             }
         }));
         acts.add(new QuickAction("Thông tin ứng dụng", new Runnable() {
@@ -4273,6 +3796,17 @@ public class LauncherActivity extends ContextWrapper {
                 new Runnable() {
                     public void run() { startRecordFlow(a); }
                 }));
+        boolean hasVoiceSearch = false;
+        for (String[] action : mine) {
+            if ("voice".equals(action[0])) hasVoiceSearch = true;
+        }
+        if (!hasVoiceSearch) {
+            acts.add(new QuickAction("Thêm lệnh tìm bằng giọng nói cho " + a.label, () -> {
+                addCustomAction(pkg, "voice", "Tìm bằng giọng nói", "");
+                say("Đã thêm vào danh sách Lệnh Meridian");
+                showAppActionSettings(a);
+            }));
+        }
         acts.add(new QuickAction("Thao tác bạn đã tạo: " + (mine.isEmpty() ? "chưa có" : mine.size() + " thao tác"),
                 new Runnable() {
                     public void run() { showMyActions(a); }
@@ -4299,7 +3833,7 @@ public class LauncherActivity extends ContextWrapper {
             final int idx = i;
             final String[] c = list.get(i);
             String kind = "voice".equals(c[0]) ? "tìm bằng giọng nói" : countSteps(c[2]) + " bước";
-            acts.add(new QuickAction(c[1] + ", " + kind + ". Chạm đúp để chạy thử, đổi tên hoặc xoá",
+            acts.add(new QuickAction(c[1] + ", " + kind,
                     new Runnable() {
                         public void run() { editCustomAction(a, idx); }
                     }));
@@ -4325,7 +3859,7 @@ public class LauncherActivity extends ContextWrapper {
                 {"fixed", "Lối tắt có sẵn của ứng dụng, ví dụ Chat mới"}};
         for (final String[] t : toggles) {
             final boolean on = scBool(t[0], pkg, true);
-            acts.add(new QuickAction(t[1] + ": " + (on ? "đang hiện" : "đang ẩn") + ". Chạm đúp để " + (on ? "ẩn" : "hiện"),
+            acts.add(new QuickAction(t[1] + ": " + (on ? "Hiện" : "Ẩn"),
                     new Runnable() {
                         public void run() {
                             prefs.edit().putBoolean("sc_" + t[0] + "_" + pkg, !on).apply();
@@ -4334,7 +3868,7 @@ public class LauncherActivity extends ContextWrapper {
                         }
                     }));
         }
-        acts.add(new QuickAction("Đoạn chat cũ: " + oldCountText(scOld(pkg)) + ". Chạm đúp để chọn số lượng",
+        acts.add(new QuickAction("Đoạn chat cũ: " + oldCountText(scOld(pkg)),
                 new Runnable() {
                     public void run() {
                         List<QuickAction> ns = new ArrayList<>();
@@ -4392,7 +3926,7 @@ public class LauncherActivity extends ContextWrapper {
                 final String label = shortcutLabel(s);
                 if (label.length() == 0 || !seen.add(s.getId())) continue;
                 final boolean pinned = pinnedIds.contains(s.getId());
-                acts.add(new QuickAction(label + (pinned ? ", đã ghim. Chạm đúp để bỏ ghim" : ". Chạm đúp để ghim"),
+                acts.add(new QuickAction(label + (pinned ? ", đã ghim" : ""),
                         new Runnable() {
                             public void run() {
                                 List<String> ids = new ArrayList<>(pinnedIds);
@@ -4433,7 +3967,11 @@ public class LauncherActivity extends ContextWrapper {
         if (raw.length() == 0) return out;
         for (String item : raw.split(CA_SEP)) {
             String[] f = item.split(CA_FIELD, -1);
-            if (f.length >= 3 && f[1].length() > 0) out.add(new String[]{f[0], f[1], f[2]});
+            if (f.length < 3 || f[1].isEmpty()) continue;
+            String id = f.length >= 4 ? f[3] : java.util.UUID.nameUUIDFromBytes(
+                    (pkg + CA_FIELD + f[0] + CA_FIELD + f[1] + CA_FIELD + f[2])
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            out.add(new String[]{f[0], f[1], f[2], id});
         }
         return out;
     }
@@ -4442,15 +3980,18 @@ public class LauncherActivity extends ContextWrapper {
         StringBuilder sb = new StringBuilder();
         for (String[] c : list) {
             if (sb.length() > 0) sb.append(CA_SEP);
-            sb.append(c[0]).append(CA_FIELD).append(c[1]).append(CA_FIELD).append(c[2]);
+            sb.append(c[0]).append(CA_FIELD).append(c[1]).append(CA_FIELD).append(c[2])
+                    .append(CA_FIELD).append(c[3]);
         }
         prefs.edit().putString("cact_" + pkg, sb.toString()).apply();
         shortcutCache.remove(pkg);
+        syncMacrosToMeridian();
     }
 
     private void addCustomAction(String pkg, String type, String name, String payload) {
         List<String[]> list = loadCustomActions(pkg);
-        list.add(new String[]{type, name.replace(CA_SEP, " ").replace(CA_FIELD, " "), payload});
+        list.add(new String[]{type, name.replace(CA_SEP, " ").replace(CA_FIELD, " "),
+                payload, java.util.UUID.randomUUID().toString()});
         saveCustomActions(pkg, list);
     }
 
@@ -4471,11 +4012,12 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void runCustomAction(AppItem a, String[] c) {
-        if ("voice".equals(c[0])) {
-            startVoiceSearch(a);
+        if (isLockedKey("app:" + a.packageName)) {
+            say("Hãy bỏ khóa trong Launcher để chạy thao tác này");
             return;
         }
-        runtime.playLauncherAction(a.packageName, a.className, c[1], c[2]);
+        syncMacrosToMeridian();
+        runtime.runMeridianCommand(MeridianLauncherRuntimeHost.SAVED_COMMAND_PREFIX + c[3]);
     }
 
     /** Mở ứng dụng từ màn hình đầu của nó, để các bước bấm hộ luôn bắt đầu từ cùng một chỗ. */
@@ -4514,7 +4056,7 @@ public class LauncherActivity extends ContextWrapper {
                             public void onClick(DialogInterface d, int w) {
                                 String n = input.getText().toString().trim();
                                 if (n.length() == 0) return;
-                                c[1] = n;
+                                c[1] = n.replace(CA_SEP, " ").replace(CA_FIELD, " ");
                                 saveCustomActions(a.packageName, list);
                                 say("Đã đổi tên thành " + n);
                             }
@@ -4655,7 +4197,7 @@ public class LauncherActivity extends ContextWrapper {
         }));
         for (int i = 0; i < steps.size(); i++) {
             final int idx = i;
-            acts.add(new QuickAction("Bước " + (i + 1) + ": " + stepLabel(steps.get(i)) + ". Chạm đúp để bỏ bước này",
+            acts.add(new QuickAction("Xóa bước " + (i + 1) + ": " + stepLabel(steps.get(i)),
                     new Runnable() {
                         public void run() {
                             String gone = stepLabel(steps.remove(idx));
@@ -4683,61 +4225,6 @@ public class LauncherActivity extends ContextWrapper {
                 else say("Chưa thể ghi thao tác. Hãy kiểm tra trình đọc màn hình Meridian đang hoạt động.");
             }
         });
-    }
-
-    // ----- Tìm bằng giọng nói -----
-
-    private static final int REQ_VOICE = 7102;
-    private String voicePkg = null;
-    private String voiceLabel = "";
-
-    private void startVoiceSearch(AppItem a) {
-        voicePkg = a.packageName;
-        voiceLabel = a.label;
-        Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "vi-VN");
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Nói nội dung cần tìm trong " + a.label);
-        try {
-            startActivityForResult(i, REQ_VOICE);
-        } catch (Exception e) {
-            say("Máy chưa có nhận dạng giọng nói. Hãy cài ứng dụng Google");
-        }
-    }
-
-    private void searchInApp(String pkg, String label, String text) {
-        List<Intent> tries = new ArrayList<>();
-        String q = Uri.encode(text);
-        if ("com.google.android.apps.maps".equals(pkg)) tries.add(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + q)));
-        if ("com.android.vending".equals(pkg)) tries.add(new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + q)));
-        if ("com.spotify.music".equals(pkg)) tries.add(new Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + q)));
-        Intent s1 = new Intent(Intent.ACTION_SEARCH);
-        s1.putExtra(android.app.SearchManager.QUERY, text);
-        s1.putExtra("query", text);
-        tries.add(s1);
-        Intent s2 = new Intent(Intent.ACTION_WEB_SEARCH);
-        s2.putExtra(android.app.SearchManager.QUERY, text);
-        tries.add(s2);
-        for (Intent i : tries) {
-            i.setPackage(pkg);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (getPackageManager().resolveActivity(i, 0) == null) continue;
-            try {
-                startActivity(i);
-                return;
-            } catch (Exception ignored) {
-            }
-        }
-        // Ứng dụng không nhận lệnh tìm: chép chữ rồi mở ứng dụng để người dùng tự dán
-        try {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("Tìm", text));
-        } catch (Exception ignored) {
-        }
-        Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
-        if (open != null) startActivity(open);
-        say(label + " không nhận lệnh tìm từ ứng dụng khác. Đã chép chữ " + text + ", hãy dán vào ô tìm kiếm");
     }
 
     /**
@@ -4840,7 +4327,7 @@ public class LauncherActivity extends ContextWrapper {
             else if (anyGranted) continue; // nhóm đã được cấp phần chính
             else label = name;
             if (name.equals("Thông báo")) {
-                acts.add(new QuickAction("Chưa cấp quyền Thông báo. Chạm đúp để mở cài đặt", new Runnable() {
+                acts.add(new QuickAction("Cấp quyền: Thông báo", new Runnable() {
                     public void run() {
                         Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                         i.putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
@@ -4849,7 +4336,7 @@ public class LauncherActivity extends ContextWrapper {
                 }));
             } else {
                 final String l = label;
-                acts.add(new QuickAction("Chưa cấp quyền " + l + ". Chạm đúp để mở cài đặt", new Runnable() {
+                acts.add(new QuickAction("Cấp quyền: " + l, new Runnable() {
                     public void run() {
                         openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)),
                                 "Chọn Quyền, rồi chọn " + l);
@@ -4861,7 +4348,7 @@ public class LauncherActivity extends ContextWrapper {
         // ----- Quyền đặc biệt -----
         int uid = pi.applicationInfo != null ? pi.applicationInfo.uid : -1;
         if (req.containsKey("android.permission.SYSTEM_ALERT_WINDOW") && !opAllowed("android:system_alert_window", uid, pkg)) {
-            acts.add(new QuickAction("Chưa cấp quyền Hiện trên ứng dụng khác. Chạm đúp để mở cài đặt", new Runnable() {
+            acts.add(new QuickAction("Cấp quyền: Hiện trên ứng dụng khác", new Runnable() {
                 public void run() {
                     openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)),
                             "Bật Cho phép hiện trên ứng dụng khác");
@@ -4870,7 +4357,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (Build.VERSION.SDK_INT >= 30 && req.containsKey("android.permission.MANAGE_EXTERNAL_STORAGE")
                 && !opAllowed("android:manage_external_storage", uid, pkg)) {
-            acts.add(new QuickAction("Chưa cấp quyền Truy cập mọi tệp. Chạm đúp để mở cài đặt", new Runnable() {
+            acts.add(new QuickAction("Cấp quyền: Truy cập mọi tệp", new Runnable() {
                 public void run() {
                     openSettings(new Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", Uri.parse("package:" + pkg)),
                             "Bật Cho phép truy cập để quản lý mọi tệp");
@@ -4879,7 +4366,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (Build.VERSION.SDK_INT >= 26 && req.containsKey("android.permission.REQUEST_INSTALL_PACKAGES")
                 && !opAllowed("android:request_install_packages", uid, pkg)) {
-            acts.add(new QuickAction("Chưa cấp quyền Cài ứng dụng không rõ nguồn. Chạm đúp để mở cài đặt", new Runnable() {
+            acts.add(new QuickAction("Cấp quyền: Cài ứng dụng không rõ nguồn", new Runnable() {
                 public void run() {
                     openSettings(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + pkg)),
                             "Bật Cho phép từ nguồn này");
@@ -4888,7 +4375,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (Build.VERSION.SDK_INT >= 31 && req.containsKey("android.permission.SCHEDULE_EXACT_ALARM")
                 && !opAllowed("android:schedule_exact_alarm", uid, pkg)) {
-            acts.add(new QuickAction("Chưa cấp quyền Báo thức và lời nhắc. Chạm đúp để mở cài đặt", new Runnable() {
+            acts.add(new QuickAction("Cấp quyền: Báo thức và lời nhắc", new Runnable() {
                 public void run() {
                     openSettings(new Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM", Uri.parse("package:" + pkg)),
                             "Bật Cho phép đặt báo thức và lời nhắc");
@@ -4896,7 +4383,7 @@ public class LauncherActivity extends ContextWrapper {
             }));
         }
         if (req.containsKey("android.permission.PACKAGE_USAGE_STATS") && !opAllowed("android:get_usage_stats", uid, pkg)) {
-            acts.add(new QuickAction("Chưa cấp quyền Truy cập dữ liệu sử dụng. Chạm đúp để mở cài đặt", new Runnable() {
+            acts.add(new QuickAction("Cấp quyền: Truy cập dữ liệu sử dụng", new Runnable() {
                 public void run() {
                     openSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), "Tìm " + a.label + " trong danh sách rồi bật");
                 }
@@ -4906,7 +4393,7 @@ public class LauncherActivity extends ContextWrapper {
             try {
                 android.os.PowerManager pw = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
                 if (pw != null && !pw.isIgnoringBatteryOptimizations(pkg)) {
-                    acts.add(new QuickAction("Đang bị giới hạn pin khi chạy nền. Chạm đúp để mở cài đặt", new Runnable() {
+                    acts.add(new QuickAction("Bỏ giới hạn pin chạy nền", new Runnable() {
                         public void run() { openApp.run(); }
                     }));
                 }
@@ -5565,7 +5052,7 @@ public class LauncherActivity extends ContextWrapper {
         acts.add(new QuickAction("Chuyển mã QR này sang trang khác", new Runnable() {
             public void run() { chooseQrMovePage(id); }
         }));
-        acts.add(new QuickAction("Vị trí các mã QR: " + qrPosName(prefs.getString("qr_pos", "top")) + ". Chạm đúp để đổi",
+        acts.add(new QuickAction("Vị trí mã QR: " + qrPosName(prefs.getString("qr_pos", "top")),
                 new Runnable() {
                     public void run() { chooseQrPos(id); }
                 }));
@@ -5674,18 +5161,24 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQ_VOICE) {
-            if (resultCode != Activity.RESULT_OK || data == null || voicePkg == null) return;
-            ArrayList<String> r = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-            if (r == null || r.isEmpty()) {
-                say("Không nghe rõ, hãy thử lại");
-                return;
+        if (requestCode == REQ_UNLOCK) {
+            Runnable action = pendingUnlockAction;
+            pendingUnlockAction = null;
+            if (resultCode == Activity.RESULT_OK && action != null) {
+                action.run();
             }
-            final String text = r.get(0);
-            final String pkg = voicePkg, label = voiceLabel;
-            home.postDelayed(new Runnable() {
-                public void run() { searchInApp(pkg, label, text); }
-            }, 300);
+            return;
+        }
+        if (requestCode == REQ_BACKUP) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                exportLayoutBackup(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQ_RESTORE) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                importLayoutBackup(data.getData());
+            }
             return;
         }
         if (requestCode != REQ_QR) return;
@@ -5712,11 +5205,18 @@ public class LauncherActivity extends ContextWrapper {
         lastFocus = "q|" + screens.current + "|" + id;
         renderScreen();
         if (isNew) {
-            say("Đã thêm mã QR vào " + screens.title() + ", đang có " + qrsOnPage(screens.current).size()
-                    + " trên " + QR_MAX_PER_PAGE + " mã. Hãy đặt tên");
-            home.postDelayed(new Runnable() {
-                public void run() { showQrNameDialog(id); }
-            }, 1500);
+            say("Đã thêm mã QR vào " + screens.title() + ", đang nhận diện nội dung");
+            try {
+                runtime.recognizeQrImage(qrFile(id).getAbsolutePath(), new ResultReceiver(runtimeHandler) {
+                    @Override protected void onReceiveResult(int code, Bundle data) {
+                        String suggested = (code == 1 && data != null)
+                                ? data.getString("qr_suggestion", "") : "";
+                        showQrNameDialog(id, suggested);
+                    }
+                });
+            } catch (RuntimeException | LinkageError e) {
+                home.postDelayed(() -> showQrNameDialog(id, ""), 800);
+            }
         } else {
             say("Đã đổi ảnh " + qrName(qrById(id)));
         }
@@ -5748,12 +5248,17 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showQrNameDialog(final String id) {
+        showQrNameDialog(id, "");
+    }
+
+    private void showQrNameDialog(final String id, String suggested) {
         final QrItem q = qrById(id);
         if (q == null) return;
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setHint("Ví dụ: Mã QR chuyển khoản Vietcombank");
-        input.setText(q.name);
+        String initial = (q.name != null && !q.name.isEmpty()) ? q.name : (suggested != null ? suggested : "");
+        input.setText(initial);
         input.setSelectAllOnFocus(true);
         new AlertDialog.Builder(this)
                 .setTitle("Đặt tên mã QR")
@@ -5791,7 +5296,8 @@ public class LauncherActivity extends ContextWrapper {
         iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         iv.setBackgroundColor(0xFFFFFFFF);
         iv.setPadding(24, 24, 24, 24);
-        iv.setContentDescription(name + ", đang hiện toàn màn hình, sáng tối đa. Chạm đúp để đóng");
+        iv.setContentDescription(name + ", toàn màn hình");
+        setPaneTitle(iv, name);
         iv.setClickable(true);
         iv.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { dlg.dismiss(); }
@@ -5805,7 +5311,7 @@ public class LauncherActivity extends ContextWrapper {
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         dlg.show();
-        say(name + ", đang hiện toàn màn hình, độ sáng tối đa. Đưa màn hình cho người cần quét. Nhấn Quay lại hoặc chạm đúp để đóng");
+        say(name + ", độ sáng tối đa");
     }
 
     /** Thao tác trên màn hình: thêm mã QR vào trang này (tối đa 3). */
@@ -5906,151 +5412,540 @@ public class LauncherActivity extends ContextWrapper {
     //  CÀI ĐẶT LAUNCHER
     // =====================================================================
 
+    private String drawerSortLabel() {
+        String mode = prefs.getString("drawer_sort", "fav_name");
+        if ("name".equals(mode)) return "Theo tên (A–Z)";
+        if ("recent".equals(mode)) return "Mới cài gần đây";
+        return "Yêu thích lên đầu";
+    }
+
+    private void showDrawerMoreOptions() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Nhảy tới chữ cái", this::showLetterJumpDialog));
+        acts.add(new QuickAction("Sắp xếp: " + drawerSortLabel(), this::chooseDrawerSort));
+        acts.add(new QuickAction("Tạo thư mục mới", () -> showNewFolderDialog(false)));
+        acts.add(new QuickAction("Quản lý mã QR", this::showQrManagerDialog));
+        acts.add(new QuickAction("Hiện lại ứng dụng đã ẩn", () -> {
+            prefs.edit().putStringSet(KEY_HIDDEN, new HashSet<String>()).apply();
+            say("Đã hiện lại tất cả ứng dụng");
+            loadApps();
+        }));
+        acts.add(new QuickAction("Cài đặt trình khởi chạy", this::showLauncherSettings));
+        showActionDialog("Tùy chọn khác", acts);
+    }
+
+    private void showLetterJumpDialog() {
+        final List<QuickAction> acts = new ArrayList<>();
+        for (int i = 0; i < shown.size(); i++) {
+            AppItem item = shown.get(i);
+            if (item.isSectionHeader) {
+                final int pos = i;
+                final String title = item.label;
+                acts.add(new QuickAction(title, () -> {
+                    list.setSelection(pos);
+                    say(title);
+                }));
+            }
+        }
+        if (acts.isEmpty()) {
+            say("Đang sắp xếp theo mới cài gần đây");
+            return;
+        }
+        showActionDialog("Nhảy tới chữ cái", acts);
+    }
+
+    private void showQrManagerDialog() {
+        final List<QuickAction> acts = new ArrayList<>();
+        addQrActions(acts);
+        if (acts.isEmpty()) {
+            say("Chưa có thao tác mã QR");
+            return;
+        }
+        showActionDialog("Quản lý mã QR", acts);
+    }
+
+    private void chooseDrawerSort() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Yêu thích lên đầu", () -> setDrawerSort("fav_name", "Yêu thích lên đầu")));
+        acts.add(new QuickAction("Theo tên (A–Z)", () -> setDrawerSort("name", "Theo tên")));
+        acts.add(new QuickAction("Mới cài gần đây", () -> setDrawerSort("recent", "Mới cài gần đây")));
+        showActionDialog("Sắp xếp danh sách ứng dụng", acts);
+    }
+
+    private void setDrawerSort(String mode, String label) {
+        prefs.edit().putString("drawer_sort", mode).apply();
+        loadApps();
+        say("Đã sắp xếp: " + label);
+    }
+
     private void showLauncherSettings() {
         final List<QuickAction> acts = new ArrayList<>();
-
-        // ----- Khoá bố cục -----
-        acts.add(new QuickAction(layoutLocked()
-                ? "Khoá bố cục màn hình chính: đang bật. Chạm đúp để mở khoá"
-                : "Khoá bố cục màn hình chính: đang tắt. Chạm đúp để khoá", new Runnable() {
-            public void run() { setLayoutLocked(!layoutLocked()); }
+        acts.add(new QuickAction("Bố cục và màn hình chính", this::showHomeLayoutSettings));
+        acts.add(new QuickAction("Thanh dưới", this::showDockSettings));
+        acts.add(new QuickAction("Ứng dụng và hiển thị", this::showAppsDisplaySettings));
+        acts.add(new QuickAction("Sao lưu và khôi phục bố cục", this::showBackupRestoreMenu));
+        acts.add(new QuickAction("Nhập bố cục cũ", this::startImportFlow));
+        acts.add(new QuickAction("Chọn trình khởi chạy mặc định", () -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+            } catch (Exception e) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            }
         }));
+        showActionDialog("Cài đặt trình khởi chạy", acts);
+    }
 
-        // ----- Màn hình phía trên -----
-        if (gridMode()) {
-            acts.add(new QuickAction("Kích thước lưới: " + gridCols() + " cột, " + gridRows()
-                    + " hàng. Chạm đúp để đổi", new Runnable() {
-                public void run() { chooseGridSize(); }
-            }));
-            acts.add(new QuickAction("Chuyển màn hình sang dạng danh sách", new Runnable() {
-                public void run() {
-                    prefs.edit().putBoolean("grid_mode", false).apply();
-                    applyGridSettings("Đã chuyển sang dạng danh sách, tối đa 12 mục mỗi trang");
-                }
-            }));
-        } else {
-            acts.add(new QuickAction("Chuyển màn hình sang dạng lưới", new Runnable() {
-                public void run() { chooseGridSize(); }
+    private void showHomeLayoutSettings() {
+        final List<QuickAction> acts = new ArrayList<>();
+        String displayMode = gridMode() ? ("Lưới " + gridCols() + "×" + gridRows()) : "Danh sách";
+        acts.add(new QuickAction("Kiểu hiển thị: " + displayMode, this::chooseDisplayMode));
+        acts.add(new QuickAction("Khóa bố cục: " + (layoutLocked() ? "Bật" : "Tắt"), () -> {
+            setLayoutLocked(!layoutLocked());
+        }));
+        acts.add(new QuickAction("Đặt tên trang hiện tại", () -> {
+            showNameDialog(screens, "Ví dụ: Trang chủ, Công việc");
+        }));
+        acts.add(new QuickAction("Thêm trang màn hình", this::addScreenPage));
+        if (screens.pages.size() > 1) {
+            acts.add(new QuickAction("Xóa trang hiện tại", this::confirmDeleteScreenPage));
+        }
+        if (!screens.page().contains(INFO_TIME)) {
+            acts.add(new QuickAction("Thêm giờ và ngày", () -> {
+                if (addToScreen(INFO_TIME, "Giờ và ngày")) say("Đã thêm giờ và ngày");
             }));
         }
-        acts.add(new QuickAction("Đặt tên " + screens.title(), new Runnable() {
-            public void run() { showNameDialog(screens, "Ví dụ: Trang chủ, Công việc"); }
-        }));
-        if (!screens.page().contains(INFO_TIME)) {
-            acts.add(new QuickAction("Thêm giờ và ngày vào " + screens.title(), new Runnable() {
-                public void run() {
-                    if (addToScreen(INFO_TIME, "Giờ và ngày")) say("Đã thêm giờ và ngày vào " + screens.title());
-                }
+        if (!screens.page().contains(INFO_STATUS)) {
+            acts.add(new QuickAction("Thêm thẻ trạng thái tổng hợp", () -> {
+                if (addToScreen(INFO_STATUS, "Trạng thái tổng hợp")) say("Đã thêm thẻ trạng thái tổng hợp");
             }));
         }
         if (!screens.page().contains(INFO_BATTERY)) {
-            acts.add(new QuickAction("Thêm pin vào " + screens.title(), new Runnable() {
-                public void run() {
-                    if (addToScreen(INFO_BATTERY, "Pin")) say("Đã thêm pin vào " + screens.title());
-                }
+            acts.add(new QuickAction("Thêm pin", () -> {
+                if (addToScreen(INFO_BATTERY, "Pin")) say("Đã thêm pin");
             }));
         }
-        acts.add(new QuickAction("Thêm trang màn hình mới, đang có " + screens.pages.size() + " trang",
-                new Runnable() {
-                    public void run() { addScreenPage(); }
-                }));
-        if (screens.pages.size() > 1) {
-            acts.add(new QuickAction("Xoá " + screens.title(), new Runnable() {
-                public void run() { confirmDeleteScreenPage(); }
-            }));
-        }
+        acts.add(new QuickAction("Mở danh sách Lệnh Meridian", this::openMeridianCommands));
+        acts.add(new QuickAction("Tạo thư mục mới", () -> showNewFolderDialog(false)));
+        acts.add(new QuickAction("Quản lý mã QR", this::showQrManagerDialog));
+        showActionDialog("Bố cục và màn hình chính", acts);
+    }
 
-        // ----- Thanh dưới -----
-        acts.add(new QuickAction("Đặt tên " + docks.title() + " của thanh dưới", new Runnable() {
-            public void run() { showNameDialog(docks, "Ví dụ: Liên lạc, Giải trí"); }
+    private void chooseDisplayMode() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Danh sách", () -> {
+            prefs.edit().putBoolean("grid_mode", false).apply();
+            applyGridSettings("Đã chọn kiểu danh sách");
         }));
-        acts.add(new QuickAction("Thêm trang mới cho thanh dưới, đang có " + docks.pages.size() + " trang",
-                new Runnable() {
-                    public void run() { addDockPage(); }
-                }));
+        final int[][] presets = {{3, 4}, {4, 5}, {4, 6}, {5, 5}, {5, 6}};
+        for (final int[] sz : presets) {
+            acts.add(new QuickAction("Lưới " + sz[0] + "×" + sz[1], () -> {
+                prefs.edit()
+                        .putBoolean("grid_mode", true)
+                        .putInt("grid_cols", sz[0])
+                        .putInt("grid_rows", sz[1])
+                        .apply();
+                applyGridSettings("Đã chọn lưới " + sz[0] + " cột, " + sz[1] + " hàng");
+            }));
+        }
+        showActionDialog("Kiểu hiển thị", acts);
+    }
+
+    private void showDockSettings() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Đặt tên trang thanh dưới", () -> {
+            showNameDialog(docks, "Ví dụ: Liên lạc, Giải trí");
+        }));
+        acts.add(new QuickAction("Thêm trang thanh dưới", this::addDockPage));
         if (docks.pages.size() > 1) {
-            acts.add(new QuickAction("Xoá " + docks.title() + " của thanh dưới", new Runnable() {
-                public void run() { confirmDeleteDockPage(); }
-            }));
+            acts.add(new QuickAction("Xóa trang thanh dưới", this::confirmDeleteDockPage));
         }
-        acts.add(new QuickAction("Đặt lại trang 1 của thanh dưới về mặc định", new Runnable() {
-            public void run() {
-                docks.pages.set(0, defaultDockPage());
-                docks.current = 0;
-                docks.save();
-                renderDock();
-                say("Đã đặt lại trang 1 của thanh dưới");
-            }
+        acts.add(new QuickAction("Đặt lại thanh dưới mặc định", () -> {
+            docks.pages.set(0, defaultDockPage());
+            docks.current = 0;
+            docks.save();
+            renderDock();
+            say("Đã đặt lại thanh dưới mặc định");
         }));
+        showActionDialog("Thanh dưới", acts);
+    }
 
-        // ----- Chung -----
-        acts.add(new QuickAction("Mở thông báo của Meridian", this::openNotifications));
+    private void showAppsDisplaySettings() {
+        final List<QuickAction> acts = new ArrayList<>();
+        final boolean univSearch = prefs.getBoolean("universal_search", true);
+        acts.add(new QuickAction("Tìm kiếm toàn cục: " + (univSearch ? "Bật" : "Tắt"), () -> {
+            prefs.edit().putBoolean("universal_search", !univSearch).apply();
+            scheduleMeridianCommandSearch();
+            say(univSearch ? "Đã tắt tìm kiếm toàn cục" : "Đã bật tìm kiếm toàn cục");
+        }));
+        final boolean showUnread = prefs.getBoolean("show_unread_count", true);
+        acts.add(new QuickAction("Đọc số thông báo chưa đọc: " + (showUnread ? "Bật" : "Tắt"), () -> {
+            prefs.edit().putBoolean("show_unread_count", !showUnread).apply();
+            renderScreen();
+            renderDock();
+            applyFilter();
+            say(showUnread ? "Đã tắt đọc số thông báo chưa đọc" : "Đã bật đọc số thông báo chưa đọc");
+        }));
         final boolean autoAdd = prefs.getBoolean("auto_add_new", true);
-        acts.add(new QuickAction("Tự thêm ứng dụng mới cài ra màn hình chính: đang " + (autoAdd ? "bật" : "tắt")
-                + ". Chạm đúp để " + (autoAdd ? "tắt" : "bật"), new Runnable() {
-            public void run() {
-                prefs.edit().putBoolean("auto_add_new", !autoAdd).apply();
-                say(autoAdd ? "Đã tắt tự thêm ứng dụng mới" : "Đã bật tự thêm ứng dụng mới");
-                home.postDelayed(new Runnable() {
-                    public void run() { showLauncherSettings(); }
-                }, 800);
-            }
+        acts.add(new QuickAction("Tự thêm ứng dụng mới: " + (autoAdd ? "Bật" : "Tắt"), () -> {
+            prefs.edit().putBoolean("auto_add_new", !autoAdd).apply();
+            say(autoAdd ? "Đã tắt tự thêm ứng dụng mới" : "Đã bật tự thêm ứng dụng mới");
         }));
         final boolean permOn = prefs.getBoolean("perm_in_actions", true);
-        acts.add(new QuickAction("Hiện quyền chưa cấp trong menu Thao tác của ứng dụng: đang " + (permOn ? "bật" : "tắt")
-                + ". Chạm đúp để " + (permOn ? "tắt" : "bật"), new Runnable() {
-            public void run() {
-                prefs.edit().putBoolean("perm_in_actions", !permOn).apply();
-                say(permOn ? "Đã tắt hiện quyền chưa cấp" : "Đã bật hiện quyền chưa cấp");
-                home.postDelayed(new Runnable() {
-                    public void run() { showLauncherSettings(); }
-                }, 800);
-            }
+        acts.add(new QuickAction("Hiện quyền chưa cấp: " + (permOn ? "Bật" : "Tắt"), () -> {
+            prefs.edit().putBoolean("perm_in_actions", !permOn).apply();
+            say(permOn ? "Đã tắt hiện quyền chưa cấp" : "Đã bật hiện quyền chưa cấp");
         }));
-        final String lastCrash = getSharedPreferences(MeridianInit.PREFS, MODE_PRIVATE)
-                .getString(MeridianInit.KEY_CRASH, null);
-        if (lastCrash != null) {
-            acts.add(new QuickAction("Xem và sao chép lỗi gần nhất", new Runnable() {
-                public void run() { showCrashDialog(lastCrash, false); }
-            }));
-        } else {
-            acts.add(new QuickAction("Nhật ký lỗi: chưa có lỗi nào. Chạm đúp để sao chép thông tin máy gửi người phát triển",
-                    new Runnable() {
-                        public void run() { copyReportInfo(); }
-                    }));
+        acts.add(new QuickAction("Lời đọc khi về màn hình chính", this::showGreetingDialog));
+        acts.add(new QuickAction("Hiện lại ứng dụng đã ẩn", () -> {
+            prefs.edit().putStringSet(KEY_HIDDEN, new HashSet<String>()).apply();
+            say("Đã hiện lại tất cả ứng dụng");
+            loadApps();
+        }));
+        showActionDialog("Ứng dụng và hiển thị", acts);
+    }
+
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
+            if (isMoving() || selectMode || (drawer != null && drawer.getVisibility() == View.VISIBLE)) {
+                onBackPressed();
+                return true;
+            }
+            return false;
         }
-        acts.add(new QuickAction("Nhập bố cục từ màn hình chính cũ", new Runnable() {
-            public void run() { startImportFlow(); }
-        }));
-        acts.add(new QuickAction("Tạo thư mục mới trên " + screens.title(), new Runnable() {
-            public void run() { showNewFolderDialog(false); }
-        }));
-        acts.add(new QuickAction("Lời đọc khi về màn hình chính", new Runnable() {
-            public void run() { showGreetingDialog(); }
-        }));
-        acts.add(new QuickAction("Phím nổi: âm lượng, nguồn và điều hướng", new Runnable() {
-            public void run() { showFloatingKeysSettings(); }
-        }));
-        acts.add(new QuickAction("Hiện lại tất cả ứng dụng đã ẩn", new Runnable() {
-            public void run() {
-                prefs.edit().putStringSet(KEY_HIDDEN, new HashSet<String>()).apply();
-                say("Đã hiện lại tất cả ứng dụng");
-                loadApps();
+        if (drawer == null || drawer.getVisibility() != View.VISIBLE) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_PAGE_DOWN
+                    || (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && event != null && event.isAltPressed())) {
+                changeScreenPage(+1);
+                return true;
+            }
+            if (keyCode == android.view.KeyEvent.KEYCODE_PAGE_UP
+                    || (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT && event != null && event.isAltPressed())) {
+                changeScreenPage(-1);
+                return true;
+            }
+            if (event != null && ((keyCode == android.view.KeyEvent.KEYCODE_F && event.isCtrlPressed())
+                    || (event.isPrintingKey() && !event.isCtrlPressed() && !event.isAltPressed()))) {
+                openDrawer();
+                if (event.isPrintingKey() && !(keyCode == android.view.KeyEvent.KEYCODE_F && event.isCtrlPressed())) {
+                    char ch = (char) event.getUnicodeChar();
+                    if (ch != 0 && search != null) {
+                        search.setText(String.valueOf(ch));
+                        search.setSelection(search.length());
+                    }
+                }
+                if (search != null) search.requestFocus();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void showBackupRestoreMenu() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Sao lưu bố cục ra tệp JSON", () -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/json");
+                i.putExtra(Intent.EXTRA_TITLE, "meridian-launcher-backup.json");
+                startActivityForResult(i, REQ_BACKUP);
+            } catch (Exception e) {
+                say("Không mở được trình lưu tệp");
             }
         }));
-        acts.add(new QuickAction("Mở Cài đặt điện thoại", new Runnable() {
-            public void run() { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        acts.add(new QuickAction("Khôi phục bố cục từ tệp JSON", () -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_RESTORE);
+            } catch (Exception e) {
+                say("Không mở được trình chọn tệp");
+            }
         }));
-        acts.add(new QuickAction("Chọn launcher mặc định", new Runnable() {
-            public void run() {
-                try {
-                    startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-                } catch (Exception e) {
-                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+        showActionDialog("Sao lưu và khôi phục bố cục", acts);
+    }
+
+    private static boolean isLayoutBackupKey(String key) {
+        return "screen".equals(key) || "screen_names".equals(key)
+                || "dock".equals(key) || "dock_names".equals(key)
+                || "folders".equals(key) || "screen_name".equals(key)
+                || KEY_GREETING.equals(key) || key.startsWith("folder_name_")
+                || key.startsWith("folder_items_") || key.startsWith(KEY_NAME_PREFIX);
+    }
+
+    private void exportLayoutBackup(Uri uri) {
+        new Thread(() -> {
+            try {
+                org.json.JSONObject entries = new org.json.JSONObject();
+                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                    if (isLayoutBackupKey(entry.getKey()) && entry.getValue() instanceof String) {
+                        entries.put(entry.getKey(), entry.getValue());
+                    }
+                }
+                org.json.JSONObject backup = new org.json.JSONObject()
+                        .put("format", "meridian-launcher-layout")
+                        .put("version", 1)
+                        .put("layout", entries);
+                byte[] bytes = backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (bytes.length > MAX_LAYOUT_BACKUP_BYTES) throw new java.io.IOException("Backup too large");
+                try (java.io.OutputStream stream = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (stream == null) throw new java.io.IOException("No output stream");
+                    stream.write(bytes);
+                }
+                runOnUiThread(() -> { if (!destroyed) say("Đã sao lưu bố cục"); });
+            } catch (Exception e) {
+                runOnUiThread(() -> { if (!destroyed) say("Không sao lưu được bố cục"); });
+            }
+        }, "meridian-launcher-backup").start();
+    }
+
+    private void importLayoutBackup(Uri uri) {
+        new Thread(() -> {
+            try {
+                java.io.ByteArrayOutputStream contents = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream stream = getContentResolver().openInputStream(uri)) {
+                    if (stream == null) throw new java.io.IOException("No input stream");
+                    byte[] buffer = new byte[8192];
+                    int size;
+                    while ((size = stream.read(buffer)) != -1) {
+                        if (contents.size() + size > MAX_LAYOUT_BACKUP_BYTES) {
+                            throw new java.io.IOException("Backup too large");
+                        }
+                        contents.write(buffer, 0, size);
+                    }
+                }
+                org.json.JSONObject backup = new org.json.JSONObject(
+                        new String(contents.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                if (!"meridian-launcher-layout".equals(backup.optString("format")) || backup.optInt("version") != 1) {
+                    throw new org.json.JSONException("Unsupported layout backup");
+                }
+                org.json.JSONObject entries = backup.getJSONObject("layout");
+                if (!(entries.opt("screen") instanceof String) || !(entries.opt("dock") instanceof String)) {
+                    throw new org.json.JSONException("Missing layout");
+                }
+                Map<String, String> layout = new HashMap<>();
+                java.util.Iterator<String> keys = entries.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    Object value = entries.get(key);
+                    if (!isLayoutBackupKey(key) || !(value instanceof String)) {
+                        throw new org.json.JSONException("Invalid layout entry");
+                    }
+                    layout.put(key, (String) value);
+                }
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle("Khôi phục bố cục?")
+                            .setMessage("Tệp sẽ thay thế các trang, thanh dưới, tên ứng dụng và thư mục hiện tại.")
+                            .setPositiveButton("Khôi phục", (dialog, button) -> applyLayoutBackup(layout))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> { if (!destroyed) say("Tệp sao lưu bố cục không hợp lệ"); });
+            }
+        }, "meridian-launcher-restore").start();
+    }
+
+    private void applyLayoutBackup(Map<String, String> layout) {
+        SharedPreferences.Editor edit = prefs.edit();
+        for (String key : prefs.getAll().keySet()) {
+            if (isLayoutBackupKey(key) && !layout.containsKey(key)) edit.remove(key);
+        }
+        layout.forEach(edit::putString);
+        edit.apply();
+        loadApps();
+        loadFolders();
+        screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
+        docks.load(defaultDockPage(), "");
+        renderScreen();
+        renderDock();
+        say("Đã khôi phục bố cục");
+    }
+
+    private void addPinnedCommandItems() {
+        for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            String k = e.getKey();
+            if (k != null && k.startsWith("mcmd_label_") && e.getValue() instanceof String) {
+                String cmdValue = k.substring("mcmd_label_".length());
+                String label = (String) e.getValue();
+                AppItem ci = new AppItem();
+                ci.label = label;
+                ci.origLabel = label;
+                ci.key = CMD_PREFIX + cmdValue;
+                ci.meridianCommand = cmdValue;
+                appsByKey.put(ci.key, ci);
+            }
+        }
+    }
+
+    private void scheduleMeridianCommandSearch() {
+        commandSearchGeneration++;
+        commandSearchResults = Collections.emptyList();
+        runtimeHandler.removeCallbacks(searchCommands);
+        if (resumed && search != null && openFolderId == null && prefs.getBoolean("universal_search", true)
+                && search.getText().toString().trim().length() > 0) {
+            runtimeHandler.postDelayed(searchCommands, 220);
+        }
+    }
+
+    private void searchMeridianCommands() {
+        if (destroyed || !resumed || openFolderId != null || drawer.getVisibility() != View.VISIBLE) return;
+        final int generation = commandSearchGeneration;
+        String query = search.getText().toString().trim();
+        if (query.isEmpty()) return;
+        try {
+            runtime.searchMeridianCommands(query, new ResultReceiver(runtimeHandler) {
+                @Override protected void onReceiveResult(int code, Bundle data) {
+                    if (destroyed || !resumed || generation != commandSearchGeneration
+                            || openFolderId != null || drawer.getVisibility() != View.VISIBLE
+                            || code != 1 || data == null) return;
+                    try {
+                        ArrayList<String> values = data.getStringArrayList(MeridianLauncherRuntimeHost.COMMAND_VALUES);
+                        ArrayList<String> labels = data.getStringArrayList(MeridianLauncherRuntimeHost.COMMAND_LABELS);
+                        if (values == null || labels == null || values.size() != labels.size()) return;
+                        List<AppItem> matches = new ArrayList<>();
+                        for (int i = 0; i < values.size(); i++) {
+                            AppItem item = new AppItem();
+                            item.label = labels.get(i);
+                            item.origLabel = item.label;
+                            item.key = CMD_PREFIX + values.get(i);
+                            item.meridianCommand = values.get(i);
+                            matches.add(item);
+                        }
+                        commandSearchResults = matches;
+                        applyFilter();
+                    } catch (RuntimeException e) {
+                        Log.w("MeridianLauncher", "Could not read shared command search results", e);
+                    }
+                }
+            });
+        } catch (RuntimeException | LinkageError e) {
+            Log.w("MeridianLauncher", "Could not search Meridian commands", e);
+        }
+    }
+
+    private void openMeridianCommands() {
+        if (!runtime.openMeridianCommands()) {
+            say("Chưa mở được danh sách Lệnh của Meridian");
+        }
+    }
+
+    private void syncMacrosToMeridian() {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            Set<String> packages = new HashSet<>();
+            Set<String> ids = new HashSet<>();
+            for (AppItem a : appsByKey.values()) {
+                if (a.packageName == null || a.packageName.equals(getPackageName()) || a.shortcutId != null
+                        || isLockedKey("app:" + a.packageName) || !packages.add(a.packageName)) continue;
+                for (String[] c : loadCustomActions(a.packageName)) {
+                    if (("voice".equals(c[0]) || ("macro".equals(c[0]) && !c[2].isEmpty()))
+                            && ids.add(c[3])) {
+                        org.json.JSONObject obj = new org.json.JSONObject();
+                        obj.put("id", c[3]);
+                        obj.put("kind", c[0]);
+                        obj.put("pkg", a.packageName);
+                        Intent launch = getPackageManager().getLaunchIntentForPackage(a.packageName);
+                        ComponentName component = launch != null ? launch.getComponent() : null;
+                        obj.put("cls", component != null ? component.getClassName() : a.className);
+                        obj.put("name", c[1] + " (" + a.label + ")");
+                        obj.put("steps", c[2]);
+                        arr.put(obj);
+                    }
                 }
             }
-        }));
-        showActionDialog("Cài đặt Meridian Launcher", acts);
+            String json = arr.toString();
+            if (json.length() <= 128_000) runtime.syncLauncherMacros(json);
+            else {
+                runtime.syncLauncherMacros("[]");
+                Log.w("MeridianLauncher", "Launcher macros exceed the sync limit");
+            }
+        } catch (Exception | LinkageError ignored) {
+        }
+    }
+
+    private boolean isLockedKey(String lockKey) {
+        return prefs.getStringSet(KEY_LOCKED, Collections.emptySet()).contains(lockKey);
+    }
+
+    private void toggleLockedKey(String lockKey, String displayName) {
+        Set<String> cur = new HashSet<>(prefs.getStringSet(KEY_LOCKED, Collections.emptySet()));
+        boolean wasLocked = cur.contains(lockKey);
+        if (wasLocked) {
+            authenticateThen("Bỏ khóa " + displayName, () -> {
+                Set<String> next = new HashSet<>(prefs.getStringSet(KEY_LOCKED, Collections.emptySet()));
+                next.remove(lockKey);
+                prefs.edit().putStringSet(KEY_LOCKED, next).apply();
+                syncMacrosToMeridian();
+                say("Đã bỏ khóa " + displayName);
+            });
+        } else {
+            authenticateThen("Khóa " + displayName, () -> {
+                Set<String> next = new HashSet<>(prefs.getStringSet(KEY_LOCKED, Collections.emptySet()));
+                next.add(lockKey);
+                prefs.edit().putStringSet(KEY_LOCKED, next).apply();
+                syncMacrosToMeridian();
+                say("Đã khóa " + displayName);
+            });
+        }
+    }
+
+    private void authenticateThen(String title, Runnable onSuccess) {
+        if (pendingUnlockAction != null) return;
+        try {
+            android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
+            if (keyguard != null && keyguard.isKeyguardSecure()) {
+                @SuppressWarnings("deprecation")
+                Intent confirm = keyguard.createConfirmDeviceCredentialIntent(title, null);
+                if (confirm != null) {
+                    pendingUnlockAction = onSuccess;
+                    startActivityForResult(confirm, REQ_UNLOCK);
+                    return;
+                }
+            }
+        } catch (RuntimeException e) {
+            pendingUnlockAction = null;
+        }
+        say("Cần đặt khóa màn hình và xác thực để tiếp tục");
+    }
+
+    private static void markAsHeading(View v) {
+        if (v == null || Build.VERSION.SDK_INT < 28) return;
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setHeading(true);
+            }
+        });
+    }
+
+    private static void setPaneTitle(View v, CharSequence title) {
+        if (v == null || Build.VERSION.SDK_INT < 28) return;
+        v.setAccessibilityPaneTitle(title);
+    }
+
+    private static void setCollectionInfo(View container, final int rowCount, final int colCount) {
+        if (container == null) return;
+        container.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setCollectionInfo(AccessibilityNodeInfo.CollectionInfo.obtain(
+                        rowCount, colCount, false, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE));
+            }
+        });
+    }
+
+    private static String sectionLetterOf(String label) {
+        if (label == null || label.isEmpty()) return "#";
+        String norm = normalize(label);
+        if (norm.isEmpty()) return "#";
+        char c = Character.toUpperCase(norm.charAt(0));
+        return (c >= 'A' && c <= 'Z') ? String.valueOf(c) : "#";
     }
 
     // =====================================================================

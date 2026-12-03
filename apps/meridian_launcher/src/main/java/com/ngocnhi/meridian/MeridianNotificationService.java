@@ -31,7 +31,23 @@ public final class MeridianNotificationService {
     public static void detach() {
         host = null;
         listener = null;
-        update(false, new ArrayList<>());
+        updateCounts(false, null);
+    }
+
+    public static void updateCounts(boolean ready, Bundle countsBundle) {
+        Map<String, Integer> fresh = new HashMap<>();
+        if (ready && countsBundle != null) {
+            for (String pkg : countsBundle.keySet()) {
+                int count = countsBundle.getInt(pkg, 0);
+                if (count > 0) fresh.put(pkg, count);
+            }
+        }
+        boolean changed = connected != ready || !counts.equals(fresh) || !active.isEmpty();
+        connected = ready;
+        counts.clear();
+        counts.putAll(fresh);
+        active = new ArrayList<>();
+        if (changed && listener != null) listener.onCountsChanged();
     }
 
     public static void update(boolean ready, List<StatusBarNotification> snapshot) {
