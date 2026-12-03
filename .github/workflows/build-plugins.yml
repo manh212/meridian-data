@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'keyboard-modules/**'
+      - 'apps/**'
       - 'scripts/package_mpk.py'
       - '.github/workflows/build-plugins.yml'
   workflow_dispatch:
@@ -77,6 +78,12 @@ jobs:
             if rebuild_all_keyboards:
               targets.extend(["braille_keyboard", "vietnamese_keyboard"])
             for p in changed:
+              m = re.match(r"^apps/([^/]+)/", p)
+              if m:
+                pid = m.group(1)
+                if pid not in targets:
+                  targets.append(pid)
+                continue
               m = re.match(r"^keyboard-modules/([^/]+)/", p)
               if not m:
                 continue
@@ -224,6 +231,9 @@ jobs:
             meta="$work/store-meta.json"
 
             gh release download "$SOURCE_RELEASE" --pattern "$id-meta.json" --dir "$work" --clobber 2>/dev/null && mv "$work/$id-meta.json" "$meta" || true
+            if [ ! -f "$meta" ] && [ -f "apps/$id/store-meta.json" ]; then
+              cp "apps/$id/store-meta.json" "$meta"
+            fi
             if [ ! -f "$meta" ] && [ -f "keyboard-modules/$id/store-meta.json" ]; then
               cp "keyboard-modules/$id/store-meta.json" "$meta"
             fi
@@ -243,10 +253,12 @@ jobs:
               if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
                 src_root="${entries[0]}"
               fi
+            elif [ -d "apps/$id" ]; then
+              cp -R "apps/$id/." "$src_root/"
             elif [ -d "keyboard-modules/$id" ]; then
               cp -R "keyboard-modules/$id/." "$src_root/"
             else
-              echo "No source found for $id in release $SOURCE_RELEASE or keyboard-modules/$id" >&2
+              echo "No source found for $id in release $SOURCE_RELEASE, apps/$id or keyboard-modules/$id" >&2
               exit 1
             fi
 
@@ -269,6 +281,14 @@ jobs:
 
             ver=$(next_version "$id" "$meta")
             vname=$(meta_version_name "$ver" "$meta")
+            min_api=$(python3 - "$meta" <<'PY'
+          import json, os, sys
+          try:
+            print(int(json.loads(open(sys.argv[1], encoding="utf-8").read()).get("minHostApi") or 1))
+          except Exception:
+            print(1)
+          PY
+            )
 
             prebuilt_mpk=$(find "$src_root" -maxdepth 2 -name '*.mpk' | head -n 1 || true)
             prebuilt_apk=$(find "$src_root" -maxdepth 2 -name '*.apk' | head -n 1 || true)
@@ -312,7 +332,7 @@ jobs:
                 --meta-json "$meta" \
                 --version-code "$ver" \
                 --version-name "$vname" \
-                --min-host-api 1 \
+                --min-host-api "$min_api" \
                 --output-dir "$RUNNER_TEMP/plugins-out" \
                 --catalog "$catalog"
             elif [ -n "$java_src_dir" ] && [ -z "$(find "$src_root" -name '*.kt' | head -n 1)" ]; then
@@ -338,6 +358,13 @@ jobs:
                   mkdir -p "$work/direct-mod/src/main"
                   cp -R "$src_root/src/main/assets" "$work/direct-mod/src/main/assets"
                 fi
+                if [ -d "$src_root/app/src/main/jniLibs" ]; then
+                  mkdir -p "$work/direct-mod/src/main"
+                  cp -R "$src_root/app/src/main/jniLibs" "$work/direct-mod/src/main/jniLibs"
+                elif [ -d "$src_root/src/main/jniLibs" ]; then
+                  mkdir -p "$work/direct-mod/src/main"
+                  cp -R "$src_root/src/main/jniLibs" "$work/direct-mod/src/main/jniLibs"
+                fi
                 python3 scripts/package_mpk.py \
                   --plugin-id "$id" \
                   --module-dir "$work/direct-mod" \
@@ -345,7 +372,7 @@ jobs:
                   --meta-json "$meta" \
                   --version-code "$ver" \
                   --version-name "$vname" \
-                  --min-host-api 1 \
+                  --min-host-api "$min_api" \
                   --output-dir "$RUNNER_TEMP/plugins-out" \
                   --catalog "$catalog"
               else
@@ -360,13 +387,13 @@ jobs:
                 (cd "$src_root" && ("$gradle_cmd" assembleRelease --console=plain || "$gradle_cmd" bundleReleaseAar --console=plain || "$gradle_cmd" assembleDebug --console=plain))
                 built_apk=$(find "$src_root" -path '*/build/outputs/apk/*.apk' | head -n 1 || true)
                 if [ -n "$built_apk" ]; then
-                  python3 scripts/package_mpk.py --plugin-id "$id" --apk "$built_apk" --meta-json "$meta" --version-code "$ver" --version-name "$vname" --min-host-api 1 --output-dir "$RUNNER_TEMP/plugins-out" --catalog "$catalog"
+                  python3 scripts/package_mpk.py --plugin-id "$id" --apk "$built_apk" --meta-json "$meta" --version-code "$ver" --version-name "$vname" --min-host-api "$min_api" --output-dir "$RUNNER_TEMP/plugins-out" --catalog "$catalog"
                 else
                   built_jar=$(find "$src_root" -path '*/build/*' -name 'classes.jar' | head -n 1 || true)
                   [ -n "$built_jar" ] || { echo "No APK or classes.jar produced for $id" >&2; exit 1; }
                   mod_dir=$(dirname "$(dirname "$(dirname "$(dirname "$built_jar")")")")
                   [ -d "$mod_dir/build" ] || mod_dir="$src_root"
-                  python3 scripts/package_mpk.py --plugin-id "$id" --module-dir "$mod_dir" --type app --meta-json "$meta" --version-code "$ver" --version-name "$vname" --min-host-api 1 --output-dir "$RUNNER_TEMP/plugins-out" --catalog "$catalog"
+                  python3 scripts/package_mpk.py --plugin-id "$id" --module-dir "$mod_dir" --type app --meta-json "$meta" --version-code "$ver" --version-name "$vname" --min-host-api "$min_api" --output-dir "$RUNNER_TEMP/plugins-out" --catalog "$catalog"
                 fi
               fi
             elif [ -f "$src_root/build.gradle" ] || [ -f "$src_root/build.gradle.kts" ] || [ -f "$src_root/settings.gradle" ] || [ -f "$src_root/settings.gradle.kts" ]; then
@@ -397,7 +424,7 @@ jobs:
                   --meta-json "$meta" \
                   --version-code "$ver" \
                   --version-name "$vname" \
-                  --min-host-api 1 \
+                  --min-host-api "$min_api" \
                   --output-dir "$RUNNER_TEMP/plugins-out" \
                   --catalog "$catalog"
               else
@@ -417,7 +444,7 @@ jobs:
                   --meta-json "$meta" \
                   --version-code "$ver" \
                   --version-name "$vname" \
-                  --min-host-api 1 \
+                  --min-host-api "$min_api" \
                   --output-dir "$RUNNER_TEMP/plugins-out" \
                   --catalog "$catalog"
               fi
@@ -429,7 +456,7 @@ jobs:
                 --meta-json "$meta" \
                 --version-code "$ver" \
                 --version-name "$vname" \
-                --min-host-api 1 \
+                --min-host-api "$min_api" \
                 --output-dir "$RUNNER_TEMP/plugins-out" \
                 --catalog "$catalog"
             fi
