@@ -1181,11 +1181,20 @@ public class BrailleKeyboardService extends InputMethodService {
             speak(BraillePracticeMode.describeDots(dotsKey), true);
             return;
         }
+
         processBrailleChordOnInputConnection(dotsKey);
     }
 
     private void processBrailleChordOnInputConnection(String dotsKey) {
         if (!BrailleMeridianBridge.isAvailable()) return;
+        String matched = dotsToCharMap.get(dotsKey);
+        if (matched == null && "3456".equals(dotsKey)) {
+            matched = "dấu báo số";
+        }
+        if (!emojiModeActive && matched != null) {
+            triggerFeedback(imeCanvasView, 40L, ToneGenerator.TONE_PROP_ACK, 65,
+                    "dấu viết hoa".equals(matched) ? SOUND_SLOT_CAPITAL : SOUND_SLOT_TYPING);
+        }
         navigationState.reset();
         echoMode = BrailleKeyboardEchoSettings.read(this);
         InputConnection ic = getCurrentInputConnection();
@@ -1199,18 +1208,11 @@ public class BrailleKeyboardService extends InputMethodService {
             return;
         }
 
-        String matched = dotsToCharMap.get(dotsKey);
-        if (matched == null && "3456".equals(dotsKey)) {
-            matched = "dấu báo số";
-        }
         if (matched == null) {
             triggerFeedback(imeCanvasView, 70L, ToneGenerator.TONE_SUP_ERROR, 110);
             speak("Chưa có chấm " + dotsKey, true);
             return;
         }
-
-        triggerFeedback(imeCanvasView, 40L, ToneGenerator.TONE_PROP_ACK, 65,
-                "dấu viết hoa".equals(matched) ? SOUND_SLOT_CAPITAL : SOUND_SLOT_TYPING);
 
         if ("dấu viết hoa".equals(matched)) {
             if (capsLockSticky) {
@@ -1287,6 +1289,13 @@ public class BrailleKeyboardService extends InputMethodService {
                 && outputChar.length() == 1
                 && Character.isLetter(outputChar.charAt(0));
 
+        EditorInfo field = getCurrentInputEditorInfo();
+        if (!carryTone && !isPasswordInput && field != null
+                && (field.inputType & android.text.InputType.TYPE_MASK_CLASS)
+                        == android.text.InputType.TYPE_CLASS_TEXT
+                && (echoMode == ECHO_CHAR_AND_WORD || echoMode == ECHO_CHAR_ONLY)) {
+            BrailleMeridianBridge.speakCellBeforeCommit(field.packageName, outputChar);
+        }
         if (!commitToEditor(ic, outputChar)) return;
 
         String echoText = outputChar;
@@ -2392,7 +2401,7 @@ public class BrailleKeyboardService extends InputMethodService {
 
                             float dx = f.currentX - f.startX;
                             float dy = f.currentY - f.startY;
-                            long elapsed = android.os.SystemClock.uptimeMillis() - f.downTime;
+                            long elapsed = event.getEventTime() - f.downTime;
 
                             if (calibrationStep == CAL_NONE
                                     && BrailleSpeedSettings.isSwipe(dx, dy, elapsed, gestureDelayMs, dp(swipeDistanceDp))) {
@@ -2432,7 +2441,7 @@ public class BrailleKeyboardService extends InputMethodService {
                     if (calibrationStep != CAL_NONE) {
                         handleCalibrationFingerRelease();
                     } else {
-                        handleTypingFingerRelease();
+                        handleTypingFingerRelease(event.getEventTime());
                     }
 
                     activeFingers.clear();
@@ -2468,7 +2477,7 @@ public class BrailleKeyboardService extends InputMethodService {
             f.startY = event.getY(index);
             f.currentX = f.startX;
             f.currentY = f.startY;
-            f.downTime = android.os.SystemClock.uptimeMillis();
+            f.downTime = event.getEventTime();
             f.startDot = resolveDotAt(f.startX, f.startY);
             return f;
         }
@@ -2502,7 +2511,7 @@ public class BrailleKeyboardService extends InputMethodService {
             }
         }
 
-        private void handleTypingFingerRelease() {
+        private void handleTypingFingerRelease(long eventTime) {
             if (gestureFingers.isEmpty()) return;
 
             if (chordCommittedOnTouch) {
@@ -2513,7 +2522,7 @@ public class BrailleKeyboardService extends InputMethodService {
             FingerTrace primary = gestureFingers.get(0);
             float dx = primary.currentX - primary.startX;
             float dy = primary.currentY - primary.startY;
-            long elapsed = android.os.SystemClock.uptimeMillis() - primary.downTime;
+            long elapsed = eventTime - primary.downTime;
 
             if (swipeDetected || (BrailleSpeedSettings.isSwipe(dx, dy, elapsed, gestureDelayMs, dp(swipeDistanceDp)))) {
                 String direction;
