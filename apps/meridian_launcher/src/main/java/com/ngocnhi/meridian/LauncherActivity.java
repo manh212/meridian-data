@@ -235,6 +235,8 @@ public class LauncherActivity extends ContextWrapper {
     private boolean selectMode = false;
     private String openFolderId = null;   // khác null: danh sách đang hiện nội dung một thư mục
     private TextView drawerTitle;
+    private LinearLayout drawerTopBar;
+    private android.widget.Button allAppsButton;
     private android.widget.Button clearSearchBtn;
     private android.widget.Button drawerMoreBtn;
     private static final int TAG_GRID_POS = 0x7f0b7001;
@@ -792,15 +794,33 @@ public class LauncherActivity extends ContextWrapper {
         markAsHeading(drawerTitle);
         drawer.addView(drawerTitle);
 
-        LinearLayout drawerTopBar = new LinearLayout(this);
-        drawerTopBar.setOrientation(LinearLayout.HORIZONTAL);
-        drawerTopBar.setGravity(Gravity.CENTER_VERTICAL);
+        allAppsButton = new android.widget.Button(this);
+        allAppsButton.setText("Tất cả ứng dụng");
+        allAppsButton.setAllCaps(false);
+        allAppsButton.setVisibility(View.GONE);
+        allAppsButton.setOnClickListener(v -> openDrawer());
+        allAppsButton.setId(View.generateViewId());
+        drawer.addView(allAppsButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        drawerTopBar = new LinearLayout(this);
+        drawerTopBar.setOrientation(LinearLayout.VERTICAL);
 
         search = new EditText(this);
         search.setHint("Tìm ứng dụng");
         search.setSingleLine(true);
         search.setTextSize(20);
         drawerTopBar.addView(search, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout drawerActions = new LinearLayout(this);
+        drawerActions.setOrientation(LinearLayout.HORIZONTAL);
+
+        drawerMoreBtn = new android.widget.Button(this);
+        drawerMoreBtn.setText("Tùy chọn khác");
+        drawerMoreBtn.setAllCaps(false);
+        drawerMoreBtn.setOnClickListener(v -> showDrawerMoreOptions());
+        drawerActions.addView(drawerMoreBtn, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         clearSearchBtn = new android.widget.Button(this);
@@ -812,16 +832,13 @@ public class LauncherActivity extends ContextWrapper {
             search.setText("");
             focus(search);
         });
-        drawerTopBar.addView(clearSearchBtn, new LinearLayout.LayoutParams(
+        clearSearchBtn.setId(View.generateViewId());
+        drawerActions.addView(clearSearchBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        drawerMoreBtn = new android.widget.Button(this);
-        drawerMoreBtn.setText("Tùy chọn khác");
-        drawerMoreBtn.setContentDescription("Tùy chọn khác");
-        drawerMoreBtn.setAllCaps(false);
-        drawerMoreBtn.setOnClickListener(v -> showDrawerMoreOptions());
-        drawerTopBar.addView(drawerMoreBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        drawerMoreBtn.setId(View.generateViewId());
+        drawerTopBar.addView(drawerActions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         drawer.addView(drawerTopBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -904,6 +921,7 @@ public class LauncherActivity extends ContextWrapper {
             public void afterTextChanged(Editable s) {
                 if (clearSearchBtn != null) {
                     clearSearchBtn.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                    updateDrawerTraversal();
                 }
                 scheduleMeridianCommandSearch();
                 applyFilter();
@@ -1404,9 +1422,6 @@ public class LauncherActivity extends ContextWrapper {
 
     private void applyFilter() {
         shown.clear();
-        if (drawerMoreBtn != null) {
-            drawerMoreBtn.setVisibility(openFolderId == null ? View.VISIBLE : View.GONE);
-        }
         if (openFolderId != null) {
             Folder f = folders.get(openFolderId);
             if (f != null) {
@@ -1493,22 +1508,35 @@ public class LauncherActivity extends ContextWrapper {
 
     private void openDrawer() {
         if (drawer == null) return;
-        if (drawer.getVisibility() == View.VISIBLE && openFolderId == null) return;
-        openFolderId = null;
-        drawerTitle.setVisibility(View.GONE);
-        search.setVisibility(View.VISIBLE);
-        search.setText("");
-        applyFilter();
-        list.setSelection(0);
-        setPaneTitle(drawer, "Danh sách ứng dụng");
-        drawer.setVisibility(View.VISIBLE);
-        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        list.postDelayed(new Runnable() {
-            public void run() {
-                View firstItem = list.getChildAt(0);
-                focus(firstItem != null ? firstItem : search);
+        if (drawer.getVisibility() != View.VISIBLE || openFolderId != null) {
+            openFolderId = null;
+            updateDrawerHeader();
+            search.setText("");
+            applyFilter();
+            list.setSelection(0);
+            setPaneTitle(drawer, "Danh sách ứng dụng");
+            drawer.setVisibility(View.VISIBLE);
+            home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        search.postDelayed(() -> {
+            if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null) {
+                focus(search);
             }
         }, 150);
+    }
+
+    private void updateDrawerHeader() {
+        boolean inFolder = openFolderId != null;
+        drawerTitle.setVisibility(inFolder ? View.VISIBLE : View.GONE);
+        allAppsButton.setVisibility(inFolder ? View.VISIBLE : View.GONE);
+        drawerTopBar.setVisibility(inFolder ? View.GONE : View.VISIBLE);
+        updateDrawerTraversal();
+    }
+
+    private void updateDrawerTraversal() {
+        int preceding = openFolderId != null ? allAppsButton.getId()
+                : (clearSearchBtn.getVisibility() == View.VISIBLE ? clearSearchBtn.getId() : drawerMoreBtn.getId());
+        list.setAccessibilityTraversalAfter(preceding);
     }
 
     private void closeDrawer(boolean announce) {
@@ -1516,8 +1544,7 @@ public class LauncherActivity extends ContextWrapper {
         drawer.setVisibility(View.GONE);
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         openFolderId = null;
-        drawerTitle.setVisibility(View.GONE);
-        search.setVisibility(View.VISIBLE);
+        updateDrawerHeader();
         if (search.getText().length() > 0) search.setText("");
         if (announce) say(screens.title());
         focusFirstOnHome();
@@ -2063,8 +2090,7 @@ public class LauncherActivity extends ContextWrapper {
         if (f == null) return;
         openFolderId = id;
         drawerTitle.setText("Thư mục " + f.name + ", " + folderAppCount(f) + " ứng dụng");
-        drawerTitle.setVisibility(View.VISIBLE);
-        search.setVisibility(View.GONE);
+        updateDrawerHeader();
         applyFilter();
         list.setSelection(0);
         setPaneTitle(drawer, "Thư mục " + f.name);
@@ -2072,8 +2098,9 @@ public class LauncherActivity extends ContextWrapper {
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         list.postDelayed(new Runnable() {
             public void run() {
-                View firstItem = list.getChildAt(0);
-                focus(firstItem != null ? firstItem : drawerTitle);
+                if (!destroyed && id.equals(openFolderId) && drawer.getVisibility() == View.VISIBLE) {
+                    focus(allAppsButton);
+                }
             }
         }, 150);
     }
@@ -2164,7 +2191,7 @@ public class LauncherActivity extends ContextWrapper {
     private List<QuickAction> actionsForFolderItem(final AppItem a) {
         if (selectMode) return selectionActions(a);
         final Folder f = folders.get(openFolderId);
-        List<QuickAction> acts = new ArrayList<>(compactShortcuts(a));
+        List<QuickAction> acts = quickActionsForApp(a);
         if (!layoutLocked()) {
             acts.add(new QuickAction("Di chuyển", () -> moveFromListToPage(a.key, SRC_FOLDER)));
         }
@@ -3534,10 +3561,20 @@ public class LauncherActivity extends ContextWrapper {
         return compact;
     }
 
+    private List<QuickAction> quickActionsForApp(final AppItem a) {
+        List<QuickAction> acts = new ArrayList<>(compactShortcuts(a));
+        if (a.packageName != null && a.shortcutId == null && a.meridianCommand == null
+                && !isLockedKey("app:" + a.packageName)) {
+            acts.add(new QuickAction("Tuỳ chỉnh thao tác nhanh của " + a.label,
+                    () -> showAppActionSettings(a)));
+        }
+        return acts;
+    }
+
     /** Ứng dụng trong danh sách tất cả ứng dụng. */
     private List<QuickAction> actionsForListItem(final AppItem a) {
         if (selectMode) return selectionActions(a);
-        List<QuickAction> acts = new ArrayList<>(compactShortcuts(a));
+        List<QuickAction> acts = quickActionsForApp(a);
         if (!layoutLocked()) {
             acts.add(new QuickAction("Di chuyển", () -> moveFromListToPage(a.key, SRC_DRAWER)));
         }
@@ -3565,7 +3602,7 @@ public class LauncherActivity extends ContextWrapper {
             return acts;
         }
 
-        if (a != null) acts.addAll(compactShortcuts(a));
+        if (a != null) acts.addAll(quickActionsForApp(a));
         if (!layoutLocked()) {
             acts.add(moveAction(key, SRC_SCREEN, "Di chuyển"));
         } else {
@@ -3593,7 +3630,7 @@ public class LauncherActivity extends ContextWrapper {
             acts.addAll(commonActions());
             return acts;
         }
-        acts.addAll(compactShortcuts(a));
+        acts.addAll(quickActionsForApp(a));
         if (!layoutLocked()) {
             acts.add(moveAction(a.key, SRC_DOCK, "Di chuyển"));
         } else {
@@ -3623,9 +3660,6 @@ public class LauncherActivity extends ContextWrapper {
             return acts;
         }
         if (prefs.getBoolean("perm_in_actions", true)) acts.addAll(missingPermissionActions(a));
-        acts.add(new QuickAction("Tuỳ chỉnh thao tác nhanh của " + a.label, new Runnable() {
-            public void run() { showAppActionSettings(a); }
-        }));
         acts.add(new QuickAction("Đổi tên ứng dụng", new Runnable() {
             public void run() { showRenameDialog(a); }
         }));
