@@ -1,13 +1,15 @@
 package com.ngocnhi.meridian;
 
 import android.accessibilityservice.AccessibilityService;
-import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -18,15 +20,12 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntime;
-import java.io.IOException;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -38,7 +37,6 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     private Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
-    private ComponentName launcherActivity;
 
     public MeridianKeysService(Context context) {
         super(context);
@@ -59,25 +57,23 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
             SharedPreferences preferences,
             Supplier<List<StatusBarNotification>> notificationSource) {
         reader = service;
-        launcherActivity = launcher;
         prefs = preferences;
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        stopWaitTicks();
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null) return;
-        if (recPkg != null) onRecordEvent(event);
-        if (playback != null) playback.onEvent(event);
+        if (event != null && recPkg != null) {
+            onRecordEvent(event);
+        }
     }
 
     @Override
     public void disconnect() {
-        cancelMacro();
+        playToken++;
         recPkg = null;
-        recSteps.clear();
-        confirmedClicks.clear();
-        macroFeedbackListener = null;
+        stopWaitTicks();
         handler.removeCallbacksAndMessages(null);
         reader = null;
     }
@@ -135,146 +131,81 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     private String recPkg = null;
     private String recName = null;
     private final List<String> recSteps = new ArrayList<>();
-    private final ArrayDeque<ConfirmedClick> confirmedClicks = new ArrayDeque<>();
-    private boolean enteredRecordingApp;
-    private ComponentName defaultHomeActivity;
-    private static final long CLICK_CONFIRMATION_MS = 400;
-
-    private static final class ConfirmedClick {
-        final String step;
-        final int windowId;
-        final long time;
-
-        ConfirmedClick(String step, int windowId, long time) {
-            this.step = step;
-            this.windowId = windowId;
-            this.time = time;
-        }
-    }
-
-    private final Runnable announceRecording = () -> {
-        if (recPkg != null) speak("Bắt đầu ghi. Chạm đúp lần lượt các nút. Xong thì nhấn Home");
-    };
+    private long recStart = 0;
 
     @Override
     public void startRecording(String pkg, String name) {
-        handler.removeCallbacks(announceRecording);
+        handler.removeCallbacks(recTimeout);
         recPkg = pkg;
-        recName = name.replace('\u001D', ' ');
+        recName = name;
         recSteps.clear();
-        confirmedClicks.clear();
-        enteredRecordingApp = false;
-        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
-        defaultHomeActivity = home.resolveActivity(getPackageManager());
-        handler.postDelayed(announceRecording, 1500);
+        recStart = SystemClock.uptimeMillis();
+        handler.postDelayed(recTimeout, 5 * 60 * 1000);
+        handler.postDelayed(
+                () -> speak("Bắt đầu ghi. Chạm đúp lần lượt các nút. Xong thì nhấn Home"),
+                1500);
     }
 
-    public boolean isRecording() {
-        return recPkg != null;
-    }
-
-    public void onUserClick(AccessibilityNodeInfo node) {
-        if (node == null || recPkg == null || !recPkg.equals(String.valueOf(node.getPackageName()))) return;
-        enteredRecordingApp = true;
-        String step = stepFor(node, null);
-        if (step == null) return;
-        long now = SystemClock.uptimeMillis();
-        discardOldClicks(now);
-        confirmedClicks.addLast(new ConfirmedClick(step, node.getWindowId(), now));
-        addStep(step);
-    }
+    private final Runnable recTimeout = () -> {
+        if (recPkg != null) finishRecording();
+    };
 
     private void onRecordEvent(AccessibilityEvent e) {
         String pkg = String.valueOf(e.getPackageName());
         int type = e.getEventType();
-        if (recPkg.equals(pkg) && (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                || type == AccessibilityEvent.TYPE_VIEW_CLICKED)) {
-            enteredRecordingApp = true;
-        }
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && recPkg.equals(pkg)) {
-            AccessibilityNodeInfo node = e.getSource();
-            String step;
-            try {
-                step = stepFor(node, e);
-            } finally {
-                if (node != null) node.recycle();
+            AccessibilityNodeInfo n = e.getSource();
+            String id = "";
+            String label = "";
+            if (n != null) {
+                try {
+                    if (n.isPassword() || n.isEditable()) return;
+                    id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName();
+                    label = nodeLabel(n);
+                    if (label.length() == 0) label = rowText(n).trim();
+                } finally {
+                    n.recycle();
+                }
             }
-            if (step != null && !consumeClickConfirmation(step, e.getWindowId(), e.getEventTime())) {
-                addStep(step);
+            if (label.length() == 0) {
+                CharSequence d = e.getContentDescription();
+                if (d != null) label = d.toString();
+                else if (!e.getText().isEmpty()) label = String.valueOf(e.getText().get(0));
             }
+            if (id.length() == 0 && label.length() == 0) return;
+            label = label.replace('\u001E', ' ').replace('\u001F', ' ').replace('\n', ' ').trim();
+            if (label.length() > 60) label = label.substring(0, 60);
+            if (recSteps.size() >= 100) {
+                finishRecording();
+                return;
+            }
+            recSteps.add(id + "\u001F" + label);
+            buzz(20);
+            final String say =
+                    "Bước " + recSteps.size() + ", " + (label.length() > 0 ? label : "nút không có tên");
+            handler.postDelayed(() -> speak(say), 700);
             return;
         }
-        String activity = String.valueOf(e.getClassName());
-        if (enteredRecordingApp && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                && (matchesActivity(launcherActivity, pkg, activity)
-                    || matchesActivity(defaultHomeActivity, pkg, activity))) {
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && SystemClock.uptimeMillis() - recStart > 2500
+                && (getPackageName().equals(pkg) || isHomePackage(pkg))) {
             finishRecording();
         }
     }
 
-    private static String stepFor(AccessibilityNodeInfo node, AccessibilityEvent event) {
-        String id = "";
-        String label = "";
-        if (node != null) {
-            if (node.isPassword() || node.isEditable()) return null;
-            if (node.getViewIdResourceName() != null) id = node.getViewIdResourceName();
-            label = nodeLabel(node);
-            if (label.isEmpty()) label = rowText(node).trim();
+    private boolean isHomePackage(String pkg) {
+        try {
+            Intent h = new Intent(Intent.ACTION_MAIN);
+            h.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = getPackageManager().resolveActivity(h, PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && ri.activityInfo != null && pkg.equals(ri.activityInfo.packageName);
+        } catch (Exception e) {
+            return false;
         }
-        if (label.isEmpty() && event != null) {
-            CharSequence description = event.getContentDescription();
-            if (description != null) label = description.toString();
-            else if (!event.getText().isEmpty()) label = String.valueOf(event.getText().get(0));
-        }
-        label = label.replace('\u001C', ' ').replace('\u001D', ' ')
-                .replace('\u001E', ' ').replace('\u001F', ' ').replace('\n', ' ').trim();
-        return id.isEmpty() && label.isEmpty() ? null : id + "\u001F" + label;
-    }
-
-    private boolean consumeClickConfirmation(String step, int windowId, long eventTime) {
-        discardOldClicks(eventTime);
-        String label = stepLabel(step);
-        int idEnd = step.indexOf('\u001F');
-        for (Iterator<ConfirmedClick> it = confirmedClicks.iterator(); it.hasNext(); ) {
-            ConfirmedClick click = it.next();
-            if (click.windowId != windowId || Math.abs(eventTime - click.time) > CLICK_CONFIRMATION_MS) {
-                continue;
-            }
-            boolean sameId = idEnd > 0 && click.step.indexOf('\u001F') == idEnd
-                    && step.regionMatches(0, click.step, 0, idEnd);
-            if (sameId || (!label.isEmpty() && label.equals(stepLabel(click.step)))) {
-                it.remove();
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void discardOldClicks(long now) {
-        while (!confirmedClicks.isEmpty() && now - confirmedClicks.peekFirst().time > CLICK_CONFIRMATION_MS) {
-            confirmedClicks.removeFirst();
-        }
-    }
-
-    private static String stepLabel(String step) {
-        return step.substring(step.indexOf('\u001F') + 1);
-    }
-
-    private void addStep(String step) {
-        recSteps.add(step);
-        buzz(20);
-        String label = stepLabel(step);
-        String message = "Bước " + recSteps.size() + ", " + (label.isEmpty() ? "nút không có tên" : label);
-        handler.postDelayed(() -> speak(message), 700);
-    }
-
-    private static boolean matchesActivity(ComponentName component, String pkg, String activity) {
-        return component != null && component.getPackageName().equals(pkg)
-                && component.getClassName().equals(activity);
     }
 
     private void finishRecording() {
-        handler.removeCallbacks(announceRecording);
+        handler.removeCallbacks(recTimeout);
         String pkg = recPkg;
         String name = recName;
         recPkg = null;
@@ -285,28 +216,14 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
             sb.append(st);
         }
         recSteps.clear();
-        confirmedClicks.clear();
         if (prefs != null) {
-            try {
-                String pending = MacroPayloads.storeRecording(this, pkg + "\u001D" + name + "\u001D" + sb);
-                prefs.edit().putString("rec_pending", pending).apply();
-            } catch (IOException e) {
-                speak("Không lưu được bản ghi thao tác");
-            }
+            prefs.edit().putString("rec_pending", pkg + "\u001D" + name + "\u001D" + sb).apply();
         }
     }
 
     // ----- Bấm hộ -----
 
-    private static final long STEP_POLL_MS = 70;
-    private static final long STEP_MIN_SEARCH_INTERVAL_MS = 20;
-    private static final long STEP_TIMEOUT_MS = 8000;
-    private MacroPlayback playback;
-    private Consumer<Boolean> macroFeedbackListener;
-
-    public void setMacroFeedbackListener(Consumer<Boolean> listener) {
-        macroFeedbackListener = listener;
-    }
+    private int playToken = 0;
 
     private boolean launchFor(String pkg, String cls, boolean fresh) {
         try {
@@ -324,224 +241,149 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
 
     @Override
     public void playMacro(final String pkg, final String cls, final String name, String payload) {
-        cancelMacro();
-        final String[] steps;
-        try {
-            steps = MacroPayloads.read(this, payload).split("\u001E");
-            if (steps.length == 0 || steps[0].isEmpty()) {
-                speak("Thao tác chưa có bước nào");
-                return;
-            }
-        } catch (IOException e) {
-            speak("Không đọc được các bước của thao tác " + name);
-            return;
-        }
-        MacroPlayback next = new MacroPlayback(pkg, cls, steps);
-        playback = next;
-        if (macroFeedbackListener != null) macroFeedbackListener.accept(true);
-        else buzz(35);
+        final String[] steps = payload.split("\u001E");
+        final int token = ++playToken;
+        startWaitTicks(token);
         if (!launchFor(pkg, cls, false)) {
             cancelMacro();
             speak("Không mở được ứng dụng");
             return;
         }
-        next.schedule(SystemClock.uptimeMillis());
+        handler.postDelayed(new Runnable() {
+            int i = 0;
+            boolean relaunched = false;
+            long stepStart = SystemClock.uptimeMillis();
+
+            @Override
+            public void run() {
+                if (token != playToken) return;
+                if (i >= steps.length) return;
+                String[] f = steps[i].split("\u001F", -1);
+                String id = f.length > 0 ? f[0] : "";
+                String label = f.length > 1 ? f[1] : "";
+                AccessibilityNodeInfo n = findStepNode(pkg, id, label);
+                if (n == null && i == 0 && !relaunched
+                        && SystemClock.uptimeMillis() - stepStart > 1200
+                        && isPkgOnScreen(pkg)) {
+                    relaunched = true;
+                    launchFor(pkg, cls, true);
+                    stepStart = SystemClock.uptimeMillis();
+                    handler.postDelayed(this, 150);
+                    return;
+                }
+                if (n == null) {
+                    if (SystemClock.uptimeMillis() - stepStart < 8000) {
+                        handler.postDelayed(this, 120);
+                        return;
+                    }
+                    playToken++;
+                    stopWaitTicks();
+                    final String msg = "Không tìm thấy nút "
+                            + (label.length() > 0 ? label : "bước " + (i + 1)) + ", đã dừng";
+                    handler.postDelayed(() -> speak(msg), 300);
+                    return;
+                }
+                AccessibilityNodeInfo c = n;
+                int up = 0;
+                while (c != null && !c.isClickable() && up++ < 5) c = c.getParent();
+                if (c == null) c = n;
+                c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                i++;
+                stepStart = SystemClock.uptimeMillis();
+                if (i < steps.length) {
+                    handler.postDelayed(this, 250);
+                } else {
+                    playToken++;
+                    handler.postDelayed(MeridianKeysService.this::stopWaitTicks, 350);
+                }
+            }
+        }, 250);
     }
 
     private boolean isPkgOnScreen(String pkg) {
         AccessibilityNodeInfo r = getRootInActiveWindow();
-        if (r == null) return false;
-        try {
-            return pkg.equals(String.valueOf(r.getPackageName()));
-        } finally {
-            r.recycle();
-        }
+        return r != null && pkg.equals(String.valueOf(r.getPackageName()));
     }
 
     public void cancelMacro() {
-        MacroPlayback active = playback;
-        if (active == null) return;
-        playback = null;
-        handler.removeCallbacks(active);
-        if (macroFeedbackListener != null) macroFeedbackListener.accept(false);
+        playToken++;
+        stopWaitTicks();
     }
 
-    private final class MacroPlayback implements Runnable {
-        final String pkg;
-        final String cls;
-        final String[] steps;
-        int index;
-        String id;
-        String label;
-        boolean relaunched;
-        long stepStarted;
-        long lastSearch;
-        long scheduledAt = Long.MAX_VALUE;
+    // ----- Tiếng "tích" chờ -----
 
-        MacroPlayback(String pkg, String cls, String[] steps) {
-            this.pkg = pkg;
-            this.cls = cls;
-            this.steps = steps;
-            prepareStep();
-        }
+    private ToneGenerator waitTone;
+    private Runnable waitTick;
 
-        void prepareStep() {
-            String[] fields = steps[index].split("\u001F", 2);
-            id = fields[0];
-            label = fields.length > 1 ? fields[1] : "";
-            stepStarted = SystemClock.uptimeMillis();
-        }
-
-        void onEvent(AccessibilityEvent event) {
-            int type = event.getEventType();
-            if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-                    || ((type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                        || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-                        && pkg.equals(String.valueOf(event.getPackageName())))) {
-                schedule(Math.max(SystemClock.uptimeMillis(), lastSearch + STEP_MIN_SEARCH_INTERVAL_MS));
-            }
-        }
-
-        void schedule(long when) {
-            if (when >= scheduledAt) return;
-            handler.removeCallbacks(this);
-            scheduledAt = when;
-            handler.postAtTime(this, when);
-        }
-
-        @Override
-        public void run() {
-            scheduledAt = Long.MAX_VALUE;
-            if (playback != this) return;
-            KeyguardManager keyguard = getSystemService(KeyguardManager.class);
-            if (keyguard != null && keyguard.isKeyguardLocked()) {
-                cancelMacro();
-                return;
-            }
-            lastSearch = SystemClock.uptimeMillis();
-            try {
-                advance();
-            } catch (RuntimeException e) {
-                fail();
-            }
-        }
-
-        private void advance() {
-            AccessibilityNodeInfo node = findStepNode(pkg, id, label);
-            if (node != null) {
-                boolean clicked;
-                try {
-                    clicked = clickStep(node);
-                } finally {
-                    node.recycle();
-                }
-                if (clicked) {
-                    if (++index == steps.length) {
-                        cancelMacro();
-                    } else {
-                        prepareStep();
-                        schedule(stepStarted + STEP_POLL_MS);
-                    }
-                    return;
-                }
-            }
-            long now = SystemClock.uptimeMillis();
-            if (node == null && index == 0 && !relaunched && now - stepStarted > 1200
-                    && isPkgOnScreen(pkg)) {
-                relaunched = true;
-                if (launchFor(pkg, cls, true)) stepStarted = now;
-            }
-            if (now - stepStarted >= STEP_TIMEOUT_MS) fail();
-            else schedule(Math.min(now + STEP_POLL_MS, stepStarted + STEP_TIMEOUT_MS));
-        }
-
-        private void fail() {
-            cancelMacro();
-            speak("Không thực hiện được bước " + (index + 1)
-                    + (label.isEmpty() ? "" : ", " + label) + ". Đã dừng thao tác");
-        }
-    }
-
-    private static boolean clickStep(AccessibilityNodeInfo node) {
-        AccessibilityNodeInfo target = node;
+    private void startWaitTicks(final int token) {
+        stopWaitTicks();
         try {
-            for (int depth = 0; depth < 5 && !target.isClickable(); depth++) {
-                AccessibilityNodeInfo parent = target.getParent();
-                if (parent == null) break;
-                if (target != node) target.recycle();
-                target = parent;
+            waitTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 35);
+        } catch (Exception e) {
+            waitTone = null;
+            return;
+        }
+        waitTick = new Runnable() {
+            @Override
+            public void run() {
+                if (token != playToken || waitTone == null) return;
+                try {
+                    waitTone.startTone(ToneGenerator.TONE_PROP_BEEP, 40);
+                } catch (Exception ignored) {
+                }
+                handler.postDelayed(this, 450);
             }
-            AccessibilityNodeInfo clickable = target.isClickable() ? target : node;
-            return clickable.isEnabled() && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-        } finally {
-            if (target != node) target.recycle();
+        };
+        handler.post(waitTick);
+    }
+
+    private void stopWaitTicks() {
+        if (waitTick != null) handler.removeCallbacks(waitTick);
+        waitTick = null;
+        if (waitTone != null) {
+            try {
+                waitTone.release();
+            } catch (Exception ignored) {
+            }
+            waitTone = null;
         }
     }
 
     private AccessibilityNodeInfo findStepNode(String pkg, String id, String label) {
-        AccessibilityNodeInfo active = getRootInActiveWindow();
-        if (active != null) {
-            try {
-                if (pkg.equals(String.valueOf(active.getPackageName()))) {
-                    return findStepInWindow(active, id, label);
-                }
-            } finally {
-                active.recycle();
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r != null && pkg.equals(String.valueOf(r.getPackageName()))) roots.add(r);
             }
+        } catch (Exception ignored) {
         }
-        for (AccessibilityWindowInfo window : getWindows()) {
-            if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
-                    || (!window.isActive() && !window.isFocused())) continue;
-            AccessibilityNodeInfo root = window.getRoot();
-            if (root == null) continue;
-            try {
-                if (pkg.equals(String.valueOf(root.getPackageName()))) {
-                    AccessibilityNodeInfo match = findStepInWindow(root, id, label);
-                    if (match != null) return match;
-                }
-            } finally {
-                root.recycle();
-            }
-        }
-        return null;
-    }
-
-    private static AccessibilityNodeInfo findStepInWindow(
-            AccessibilityNodeInfo root, String id, String label) {
-        String wanted = norm(label);
-        if (!id.isEmpty()) {
-            List<AccessibilityNodeInfo> matches = root.findAccessibilityNodeInfosByViewId(id);
-            if (matches != null) {
-                AccessibilityNodeInfo found = null;
-                for (AccessibilityNodeInfo node : matches) {
-                    if (found == null && node.isVisibleToUser() && node.isEnabled()
-                            && (matches.size() == 1 || wanted.isEmpty()
-                                || norm(nodeLabel(node)).equals(wanted))) {
-                        found = node;
-                    } else {
-                        node.recycle();
+        AccessibilityNodeInfo ar = getRootInActiveWindow();
+        if (ar != null && pkg.equals(String.valueOf(ar.getPackageName()))) roots.add(ar);
+        String want = norm(label);
+        for (AccessibilityNodeInfo root : roots) {
+            if (id.length() > 0) {
+                List<AccessibilityNodeInfo> byId = root.findAccessibilityNodeInfosByViewId(id);
+                if (byId != null && !byId.isEmpty()) {
+                    if (byId.size() == 1 || want.length() == 0) {
+                        if (byId.get(0).isVisibleToUser()) return byId.get(0);
+                    }
+                    for (AccessibilityNodeInfo n : byId) {
+                        if (n.isVisibleToUser() && norm(nodeLabel(n)).equals(want)) return n;
                     }
                 }
-                if (found != null) return found;
             }
-        }
-        if (wanted.isEmpty()) return null;
-        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
-        queue.add(AccessibilityNodeInfo.obtain(root));
-        try {
-            for (int visited = 0; !queue.isEmpty() && visited < 5000; visited++) {
-                AccessibilityNodeInfo node = queue.removeFirst();
-                if (node.isVisibleToUser() && node.isEnabled() && norm(nodeLabel(node)).equals(wanted)) {
-                    return node;
+            if (want.length() > 0) {
+                ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+                q.add(root);
+                int guard = 0;
+                while (!q.isEmpty() && guard++ < 5000) {
+                    AccessibilityNodeInfo n = q.poll();
+                    if (n == null) continue;
+                    for (int k = 0; k < n.getChildCount(); k++) q.add(n.getChild(k));
+                    if (n.isVisibleToUser() && norm(nodeLabel(n)).equals(want)) return n;
                 }
-                for (int i = 0; i < node.getChildCount(); i++) {
-                    AccessibilityNodeInfo child = node.getChild(i);
-                    if (child != null) queue.add(child);
-                }
-                node.recycle();
             }
-        } finally {
-            for (AccessibilityNodeInfo node : queue) node.recycle();
         }
         return null;
     }
