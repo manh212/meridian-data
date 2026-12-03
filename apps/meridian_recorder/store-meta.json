@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "id": "meridian_recorder",
+  "type": "app",
+  "name": "Meridian Recorder",
+  "minHostApi": 12,
+  "entryClass": "vn.ghiam.cuocgoi.MainActivity",
+  "summary": "Ghi âm, quay video, quay màn hình và tự động ghi âm cuộc gọi tích hợp sâu với Meridian.",
+  "description": "Ghi âm chất lượng cao, quay màn hình hoặc camera, tự động ghi âm cuộc gọi qua trình đọc màn hình Meridian, lọc người gọi, chỉnh sửa tệp, khóa PIN bảo mật và hẹn giờ ghi tự động.",
+  "highlights": "• Ghi âm, quay màn hình, quay camera và ghi âm cuộc gọi tự động.\n• Điều khiển trực tiếp bằng cử chỉ, lệnh giọng nói và Menu TalkBack của Meridian.\n• Nhận diện người gọi và phản hồi giọng nói qua trình đọc màn hình.\n• Chỉnh sửa cắt ghép, lọc nhiễu DSP, khóa PIN từng tệp và gửi ghi chú sang Trình soạn thảo.",
+  "commands": [
+    {
+      "id": "toggle_audio",
+      "title": "Meridian Recorder: Bắt đầu hoặc dừng ghi âm",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$ToggleAudio"
+    },
+    {
+      "id": "stop_recording",
+      "title": "Meridian Recorder: Dừng ghi và lưu",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$StopRecording"
+    },
+    {
+      "id": "pause_resume",
+      "title": "Meridian Recorder: Tạm dừng hoặc tiếp tục ghi",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PauseResume"
+    },
+    {
+      "id": "quick_start",
+      "title": "Meridian Recorder: Ghi nhanh theo chế độ mặc định",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$QuickStart"
+    },
+    {
+      "id": "quick_record",
+      "title": "Meridian Recorder: Chọn chế độ ghi nhanh",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$QuickRecord"
+    },
+    {
+      "id": "cycle_recorder",
+      "title": "Meridian Recorder: Đổi chế độ trình ghi mặc định",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$CycleRecorder"
+    },
+    {
+      "id": "record_screen",
+      "title": "Meridian Recorder: Quay màn hình",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$RecordScreen"
+    },
+    {
+      "id": "record_camera",
+      "title": "Meridian Recorder: Quay video camera",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$RecordCamera"
+    },
+    {
+      "id": "record_combined",
+      "title": "Meridian Recorder: Quay màn hình kết hợp camera",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$RecordCombined"
+    },
+    {
+      "id": "toggle_auto_call",
+      "title": "Meridian Recorder: Bật/tắt tự động ghi âm cuộc gọi",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$ToggleAutoCall"
+    },
+    {
+      "id": "read_status",
+      "title": "Meridian Recorder: Đọc trạng thái đang ghi",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$ReadStatus"
+    },
+    {
+      "id": "play_latest",
+      "title": "Meridian Recorder: Phát bản ghi gần nhất",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlayLatest"
+    },
+    {
+      "id": "playback_toggle",
+      "title": "Meridian Recorder: Phát hoặc tạm dừng trình phát",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlaybackToggle"
+    },
+    {
+      "id": "playback_rewind",
+      "title": "Meridian Recorder: Tua lùi 10 giây",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlaybackRewind"
+    },
+    {
+      "id": "playback_forward",
+      "title": "Meridian Recorder: Tua tới 10 giây",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlaybackForward"
+    },
+    {
+      "id": "playback_next",
+      "title": "Meridian Recorder: Chuyển bản ghi tiếp theo",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlaybackNext"
+    },
+    {
+      "id": "playback_previous",
+      "title": "Meridian Recorder: Chuyển bản ghi trước",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlaybackPrevious"
+    },
+    {
+      "id": "switch_audio_output",
+      "title": "Meridian Recorder: Chuyển đầu ra âm thanh (Loa/Tai nghe)",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$SwitchAudioOutput"
+    },
+    {
+      "id": "save_latest_to_editor",
+      "title": "Meridian Recorder: Lưu bản ghi gần nhất sang Trình soạn thảo",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$SaveLatestToEditor"
+    },
+    {
+      "id": "playback_skip_silence",
+      "title": "Meridian Recorder: Nhảy qua khoảng lặng",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$PlaybackSkipSilence"
+    },
+    {
+      "id": "mark_start_a",
+      "title": "Meridian Recorder: Đặt điểm đầu A khi phát",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$MarkStartA"
+    },
+    {
+      "id": "mark_end_b",
+      "title": "Meridian Recorder: Đặt điểm cuối B khi phát",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$MarkEndB"
+    },
+    {
+      "id": "trim_keep_ab",
+      "title": "Meridian Recorder: Cắt giữ đoạn A-B",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$TrimKeepAB"
+    },
+    {
+      "id": "trim_remove_ab",
+      "title": "Meridian Recorder: Xóa đoạn A-B",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$TrimRemoveAB"
+    }
+  ]
+}
