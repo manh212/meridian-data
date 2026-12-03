@@ -1,0 +1,86 @@
+package vn.ghiam.cuocgoi;
+
+import android.content.Context;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import com.catalinagroup.callrecorder.service.recorders.AndroidAudioRecord;
+import java.io.IOException;
+
+public final class AudioInputs {
+    public static final int RATE=16000;
+    public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} }
+    public static Input open(Context context,String mode) throws Exception {
+        if("ADB".equals(mode)) return remote();
+        final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:6;
+        if("AUTO".equals(mode) || "NATIVE".equals(mode)) {
+            try { return nativeInput(context,source); }
+            catch(Throwable e) { DebugJournal.failure("native_source",e);if("NATIVE".equals(mode))throw new IOException("Bộ ghi tương thích chưa mở được trên máy này",e); }
+        }
+        return platform(source);
+    }
+    static Input nativeInput(Context c,int source) throws Exception {
+        AndroidAudioRecord record=new AndroidAudioRecord(c,source,RATE);
+        return new Input() {
+            public int read(byte[] b) { return record.read(b); }
+            public void stop() { record.stop(); }
+            public void close() { record.close(); }
+            public String label() { return "Bộ ghi tương thích, nguồn "+source; }
+        };
+    }
+    static Input microphone(Context context)throws IOException {
+        android.content.SharedPreferences prefs=context.getSharedPreferences("recorder",0);
+        int source=prefs.getInt("mic_source",1);if(source==9&&android.os.Build.VERSION.SDK_INT<24)throw new IOException("Nguồn không xử lý cần Android 7 trở lên");if(source==10&&android.os.Build.VERSION.SDK_INT<29)throw new IOException("Nguồn biểu diễn cần Android 10 trở lên");
+        return microphone(context,prefs.getInt("audio_rate",16000),"audio");
+    }
+    static Input microphone(Context context,int rate,String scope)throws IOException {
+        android.content.SharedPreferences p=context.getSharedPreferences("recorder",0);
+        return platform(p.getInt("video".equals(scope)?"video_source":"mic_source",1),rate,p.getBoolean(scope+"_noise",false),p.getBoolean(scope+"_agc",false),context,p.getInt(scope+"_device",0));
+    }
+    static Input platform(int source)throws IOException{return platform(source,RATE,false,false);}
+    static Input platform(int source,int rate,boolean noise,boolean agc)throws IOException{return platform(source,rate,noise,agc,null,0);}
+    static Input platform(int source,int rate,boolean noise,boolean agc,Context context,int preferredDevice)throws IOException {
+        int minimum=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+        if(minimum<=0)throw new IOException("Thiết bị không hỗ trợ tần số lấy mẫu đã chọn");
+        final AudioRecord record;
+        try {record=new AudioRecord(source,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(minimum*4,16384));}
+        catch(SecurityException e){throw new IOException("Android chưa cấp quyền cho nguồn âm thanh này",e);}
+        String route="";if(context!=null&&preferredDevice!=0)try{for(android.media.AudioDeviceInfo device:((android.media.AudioManager)context.getSystemService(Context.AUDIO_SERVICE)).getDevices(android.media.AudioManager.GET_DEVICES_INPUTS))if(device.getId()==preferredDevice){boolean accepted=record.setPreferredDevice(device);route=accepted?"; ưu tiên "+device.getProductName():"; không áp dụng được thiết bị ưu tiên";break;}}catch(Exception ignored){}
+        java.util.List<android.media.audiofx.AudioEffect> effects=new java.util.ArrayList<>();String applied="";
+        try {
+            if(record.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("Không khởi tạo được nguồn âm thanh "+source);
+            if(noise&&android.media.audiofx.NoiseSuppressor.isAvailable())try{android.media.audiofx.NoiseSuppressor fx=android.media.audiofx.NoiseSuppressor.create(record.getAudioSessionId());if(fx!=null){effects.add(fx);if(fx.setEnabled(true)==android.media.audiofx.AudioEffect.SUCCESS)applied+="; lọc tạp âm";}}catch(Exception ignored){}
+            if(agc&&android.media.audiofx.AutomaticGainControl.isAvailable())try{android.media.audiofx.AutomaticGainControl fx=android.media.audiofx.AutomaticGainControl.create(record.getAudioSessionId());if(fx!=null){effects.add(fx);if(fx.setEnabled(true)==android.media.audiofx.AudioEffect.SUCCESS)applied+="; tự cân bằng âm";}}catch(Exception ignored){}
+            record.startRecording();if(record.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Android chưa cho thu nguồn âm thanh này");
+        }catch(Exception e){for(android.media.audiofx.AudioEffect fx:effects)fx.release();record.release();throw new IOException(e.getMessage(),e);}
+        final String description="Nguồn Android "+source+", "+rate+" Hz"+route+applied+((noise&&!applied.contains("lọc tạp"))?"; thiết bị không bật được lọc tạp âm":"")+((agc&&!applied.contains("tự cân"))?"; thiết bị không bật được cân bằng âm":"");
+        return new Input(){
+            public int read(byte[] bytes){return record.read(bytes,0,bytes.length);}
+            public void stop(){try{record.stop();}catch(Exception ignored){}}
+            public void close(){stop();for(android.media.audiofx.AudioEffect fx:effects)fx.release();record.release();}
+            public String label(){return description;}
+            public int sampleRate(){return rate;}
+        };
+    }
+    public static final String DESCRIPTOR="vn.ghiam.cuocgoi.audio";
+    public static final int OPEN=IBinder.FIRST_CALL_TRANSACTION, READ=OPEN+1, STOP=OPEN+2, PING=OPEN+3;
+    public static volatile IBinder bridge;
+    static Input remote() throws Exception {
+        final IBinder binder=bridge;
+        if(binder==null || !binder.isBinderAlive())throw new IOException("Chưa kết nối ADB. Mở Trợ giúp ADB để thiết lập");
+        transact(binder,OPEN,4);
+        return new Input() {
+            public int read(byte[] bytes) throws Exception { byte[] data=transact(binder,READ,bytes.length);if(data==null)return -1;System.arraycopy(data,0,bytes,0,Math.min(bytes.length,data.length));return data.length; }
+            public void stop() { try { transact(binder,STOP,0); }catch(Exception ignored) {} }
+            public void close() { stop(); }
+            public String label() { return "Nguồn cuộc gọi qua phiên ADB do bạn cấp quyền"; }
+        };
+    }
+    private static byte[] transact(IBinder binder,int code,int value) throws Exception {
+        Parcel in=Parcel.obtain(),out=Parcel.obtain();
+        try { in.writeInterfaceToken(DESCRIPTOR);in.writeInt(value);if(!binder.transact(code,in,out,0))throw new IOException("Phiên ADB không phản hồi");out.readException();String error=out.readString();if(error!=null && !error.isEmpty())throw new IOException(error);return out.createByteArray(); }
+        finally { in.recycle();out.recycle(); }
+    }
+}

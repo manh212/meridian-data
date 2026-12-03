@@ -1,0 +1,14 @@
+package vn.ghiam.cuocgoi;
+import android.content.*;import android.os.Build;import java.io.*;import java.text.SimpleDateFormat;import java.util.*;
+/** Opt-in, bounded app events. Never reads system logs, recorded media, file titles or ADB tokens. */
+final class DebugJournal {
+ private static Context app;private static final long LIMIT=512*1024;
+ static synchronized void install(Context c){app=c.getApplicationContext();Thread.UncaughtExceptionHandler previous=Thread.getDefaultUncaughtExceptionHandler();Thread.setDefaultUncaughtExceptionHandler((t,e)->{failure("uncaught",e);if(previous!=null)previous.uncaughtException(t,e);});event("application.start","sdk="+Build.VERSION.SDK_INT);}
+ static boolean enabled(){return app!=null&&app.getSharedPreferences("recorder",0).getBoolean("debug_enabled",false);}
+ static File file(){return new File(app.getFilesDir(),"debug-session.txt");}private static File prior(){return new File(app.getFilesDir(),"debug-session-previous.txt");}
+ static synchronized void start(Context c){app=c.getApplicationContext();file().delete();prior().delete();app.getSharedPreferences("recorder",0).edit().putBoolean("debug_enabled",true).commit();event("session.start","version=1.3; sdk="+Build.VERSION.SDK_INT+"; maker="+Build.MANUFACTURER+"; model="+Build.MODEL);}
+ static synchronized void stop(){event("session.stop","");app.getSharedPreferences("recorder",0).edit().putBoolean("debug_enabled",false).commit();}
+ static synchronized void event(String name,String detail){if(!enabled())return;try{File f=file();if(f.length()>LIMIT){prior().delete();f.renameTo(prior());}String value=detail==null?"":detail.replaceAll("[a-fA-F0-9-]{36}","[id]").replaceAll("(?:content|file)://[^\\s]+","[uri]").replaceAll("(?:/[^\\s/]+){2,}","[path]");if(value.length()>1600)value=value.substring(0,1600);String line=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",Locale.ROOT).format(new Date())+" "+name+" "+value.replace('\n',' ')+'\n';try(FileOutputStream out=new FileOutputStream(f,true)){out.write(line.getBytes("UTF-8"));}}catch(Exception ignored){}}
+ static synchronized void failure(String where,Throwable e){if(!enabled())return;event("error."+where,e.getClass().getName());for(StackTraceElement frame:e.getStackTrace())if(frame.getClassName().startsWith("vn.ghiam")||frame.getClassName().startsWith("com.catalinagroup"))event("stack",frame.toString());if(e.getCause()!=null&&e.getCause()!=e)event("cause",e.getCause().getClass().getName());}
+ static synchronized byte[] snapshot()throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();out.write("MERIDIAN RECORDER 1.3 - NHAT KY GO LOI\nKhong chua tep ghi am, noi dung cuoc goi, ten tep hay ma ADB.\n".getBytes("UTF-8"));for(File f:new File[]{prior(),file()})if(f.isFile())try(InputStream in=new FileInputStream(f)){byte[] bytes=new byte[8192];int n;while((n=in.read(bytes))>0)out.write(bytes,0,n);}return out.toByteArray();}
+}
