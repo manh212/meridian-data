@@ -340,19 +340,27 @@ jobs:
               android_jar=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/*/android.jar | sort -V | tail -n 1)
               stub_cp="$android_jar:$MERIDIAN_HOST_STUBS"
               # Pure-Java plugins may use androidx.annotation.Keep; it is in
-              # neither android.jar nor the host stubs. Prefer the real jar
-              # from Google's Maven repo; if it cannot be fetched, generate
-              # an equivalent compile-only Keep stub so the build never
-              # depends on the network for this symbol.
+              # neither android.jar nor the host stubs. Prefer the real JVM
+              # jar from Google's Maven repo — NOTE: since 1.8.0 the plain
+              # "annotation" artifact is Kotlin-multiplatform metadata with
+              # no .class files at all; the JVM classes live in
+              # "annotation-jvm". Any jar we use must actually contain
+              # Keep.class; otherwise fall back to a generated compile-only
+              # Keep stub so the build never depends on the network or on
+              # picking the right artifact.
               annotation_jar="$work/annotation.jar"
               if [ ! -s "$annotation_jar" ]; then
-                curl -fsSL -o "$annotation_jar" "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.8.2/annotation-1.8.2.jar" || rm -f "$annotation_jar"
+                curl -fsSL -o "$annotation_jar" "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.8.2/annotation-jvm-1.8.2.jar" || rm -f "$annotation_jar"
               fi
               if [ ! -s "$annotation_jar" ]; then
-                cached_annotation=$(find "$HOME/.gradle/caches/modules-2/files-2.1/androidx.annotation/annotation" -name 'annotation-*.jar' 2>/dev/null | sort -V | tail -n 1 || true)
+                cached_annotation=$(find "$HOME/.gradle/caches/modules-2/files-2.1/androidx.annotation/annotation-jvm" -name 'annotation-jvm-*.jar' 2>/dev/null | sort -V | tail -n 1 || true)
                 if [ -n "$cached_annotation" ]; then
                   cp "$cached_annotation" "$annotation_jar"
                 fi
+              fi
+              if [ -s "$annotation_jar" ] && ! unzip -l "$annotation_jar" 2>/dev/null | grep -q 'androidx/annotation/Keep.class'; then
+                echo "Annotation jar has no Keep.class; discarding it and using the compile-only stub instead"
+                rm -f "$annotation_jar"
               fi
               if [ -s "$annotation_jar" ]; then
                 echo "Using androidx.annotation jar for javac: $annotation_jar"
