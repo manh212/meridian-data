@@ -340,18 +340,29 @@ jobs:
               android_jar=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/*/android.jar | sort -V | tail -n 1)
               stub_cp="$android_jar:$MERIDIAN_HOST_STUBS"
               # Pure-Java plugins may use androidx.annotation.Keep; it is in
-              # neither android.jar nor the host stubs, so put the real
-              # annotation jar on the javac classpath when we can fetch one.
+              # neither android.jar nor the host stubs. Prefer the real jar
+              # from Google's Maven repo; if it cannot be fetched, generate
+              # an equivalent compile-only Keep stub so the build never
+              # depends on the network for this symbol.
               annotation_jar="$work/annotation.jar"
               if [ ! -s "$annotation_jar" ]; then
                 curl -fsSL -o "$annotation_jar" "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.8.2/annotation-1.8.2.jar" || rm -f "$annotation_jar"
               fi
               if [ ! -s "$annotation_jar" ]; then
                 cached_annotation=$(find "$HOME/.gradle/caches/modules-2/files-2.1/androidx.annotation/annotation" -name 'annotation-*.jar' 2>/dev/null | sort -V | tail -n 1 || true)
-                [ -n "$cached_annotation" ] && cp "$cached_annotation" "$annotation_jar"
+                if [ -n "$cached_annotation" ]; then
+                  cp "$cached_annotation" "$annotation_jar"
+                fi
               fi
               if [ -s "$annotation_jar" ]; then
+                echo "Using androidx.annotation jar for javac: $annotation_jar"
                 stub_cp="$stub_cp:$annotation_jar"
+              else
+                echo "No androidx.annotation jar available; generating a compile-only Keep stub for javac"
+                mkdir -p "$work/keep-src/androidx/annotation" "$work/keep-classes"
+                printf '%s\n' 'package androidx.annotation;' '' 'import java.lang.annotation.ElementType;' 'import java.lang.annotation.Retention;' 'import java.lang.annotation.RetentionPolicy;' 'import java.lang.annotation.Target;' '' '@Target({ElementType.ANNOTATION_TYPE, ElementType.CONSTRUCTOR, ElementType.FIELD, ElementType.METHOD, ElementType.PACKAGE, ElementType.TYPE})' '@Retention(RetentionPolicy.CLASS)' 'public @interface Keep {' '}' > "$work/keep-src/androidx/annotation/Keep.java"
+                javac --release 8 -d "$work/keep-classes" "$work/keep-src/androidx/annotation/Keep.java"
+                stub_cp="$stub_cp:$work/keep-classes"
               fi
               if [ -d "$src_root/plugin-api/src/main/java" ]; then
                 mkdir -p "$work/api-classes"
