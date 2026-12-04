@@ -36,7 +36,7 @@ public final class PermissionSetupActivity extends Activity {
 
     private String[] missingRuntime() {
         ArrayList<String> out = new ArrayList<>();
-        for (String p : new String[]{android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.CAMERA})
+        for (String p : new String[]{android.Manifest.permission.RECORD_AUDIO})
             if (checkSelfPermission(p) != 0) out.add(p);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0) out.add("android.permission.POST_NOTIFICATIONS");
         if (Build.VERSION.SDK_INT <= 28 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != 0) out.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE);
@@ -80,10 +80,7 @@ public final class PermissionSetupActivity extends Activity {
     }
 
     private void showNext() {
-        step = missingRuntime().length > 0 ? 0 : !RecordService.notificationsAllowed(this) ? 1 : !AutoRecording.accessibility(this) ? 2
-                : !Settings.canDrawOverlays(this) ? 4 : !ScreenLight.allowed(this) ? 5 : !QuietMode.allowed(this) ? 6
-                : !((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()) ? 7
-                : (Build.VERSION.SDK_INT < 31 || DailySchedule.exactAllowed(this)) ? 9 : 8;
+        step = missingRuntime().length > 0 ? 0 : !RecordService.notificationsAllowed(this) ? 1 : !AutoRecording.accessibility(this) ? 2 : 9;
         if (step == 9) {
             getSharedPreferences("recorder", 0).edit().putBoolean("setup_complete10", true).putBoolean("permissions_seen", true).apply();
             AutoRecording.restore(this);

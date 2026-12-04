@@ -22,6 +22,10 @@ public final class AudioInputs {
         try { return platform(source); }
         catch(IOException e) {
             DebugJournal.failure("platform_source_"+source,e);
+            if("AUTO".equals(mode) && source!=7) {
+                try { return platform(7); }
+                catch(IOException e2) { DebugJournal.failure("platform_source_7",e2); }
+            }
             if(source!=1) return platform(1);
             throw e;
         }

@@ -15,5 +15,5 @@ final class SpeechDsp {
   if(c.limiter&&Math.abs(x)>.9){double excess=Math.abs(x)-.9;x=Math.copySign(.9+excess/(1+excess/.1),x);}int value=(int)Math.round(Math.max(-1,Math.min(32767/32768.0,x))*32768);data[i]=(byte)value;data[i+1]=(byte)(value>>8);
  }}
  private final double[][] tones=new double[8][2];
- static Config call(android.content.Context context){android.content.SharedPreferences p=context.getSharedPreferences("recorder",0);Config c=new Config();c.gainDb=p.getInt("call_gain",0);c.highpass=p.getInt("call_highpass",0);c.notch=p.getInt("call_notch",0);c.noise=p.getInt("call_noise",0);c.autoGain=p.getBoolean("call_agc",false);c.limiter=p.getBoolean("call_limiter",true);return c;}
+ static Config call(android.content.Context context){android.content.SharedPreferences p=context.getSharedPreferences("recorder",0);Config c=new Config();c.gainDb=p.getInt("call_gain",0);c.highpass=p.getInt("call_highpass",0);c.notch=p.getInt("call_notch",0);c.noise=p.getInt("call_noise",0);c.autoGain=p.getBoolean("call_agc",true);c.limiter=p.getBoolean("call_limiter",true);return c;}
 }
