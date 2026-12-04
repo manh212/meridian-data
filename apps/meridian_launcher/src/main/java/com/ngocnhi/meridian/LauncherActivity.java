@@ -106,12 +106,18 @@ public class LauncherActivity extends ContextWrapper {
                             refreshInfoViews();
                         }
                         boolean ready = data.getBoolean(MeridianLauncherRuntimeHost.NOTIFICATIONS_READY);
+                        ArrayList<android.service.notification.StatusBarNotification> snapshot =
+                                data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
                         Bundle countsBundle = data.getBundle("notification_counts");
-                        if (countsBundle != null) {
+                        // Prefer the full notification snapshot so MeridianNotificationService.active
+                        // stays populated for per-chat unread filtering (Telegram, Zalo, Messenger).
+                        // Only fall back to counts-only when no snapshot was sent or a counts-only
+                        // response returned an empty list alongside non-empty counts.
+                        boolean useCountsOnly = countsBundle != null
+                                && (snapshot == null || (snapshot.isEmpty() && !countsBundle.isEmpty()));
+                        if (useCountsOnly) {
                             MeridianNotificationService.updateCounts(ready, countsBundle);
                         } else {
-                            ArrayList<android.service.notification.StatusBarNotification> snapshot =
-                                    data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
                             MeridianNotificationService.update(
                                     ready,
                                     snapshot != null ? snapshot : Collections.emptyList());
@@ -4037,6 +4043,8 @@ public class LauncherActivity extends ContextWrapper {
         if (cached != null) return cached;
 
         List<QuickAction> acts = new ArrayList<>(customActions(a));
+        Set<String> matchedNotifKeys = new HashSet<>();
+        Set<String> matchedShortcutIds = new HashSet<>();
         if (Build.VERSION.SDK_INT >= 25) {
             try {
                 final LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
@@ -4052,50 +4060,73 @@ public class LauncherActivity extends ContextWrapper {
                     q.setQueryFlags(flags);
                     List<ShortcutInfo> infos = la.getShortcuts(q, android.os.Process.myUserHandle());
                     List<ShortcutEntry> ordered = infos != null ? orderShortcuts(a.packageName, infos) : Collections.emptyList();
-                    Set<String> matchedNotifKeys = new HashSet<>();
                     for (final ShortcutEntry e : filterShortcuts(a.packageName, ordered)) {
                         acts.add(new QuickAction(e.spoken, new Runnable() {
                             public void run() { openConversation(la, e, a); }
                         }));
-                        if (e.unread > 0) matchedNotifKeys.add(normalize(e.label));
-                    }
-                    if (scBool("new", a.packageName, true)) {
-                        for (final android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
-                            if (!a.packageName.equals(sbn.getPackageName()) || sbn.isOngoing()) continue;
-                            android.app.Notification n = sbn.getNotification();
-                            if (n == null || n.extras == null) continue;
-                            boolean isSummary = (n.flags & android.app.Notification.FLAG_GROUP_SUMMARY) != 0;
-                            if (isSummary) {
-                                boolean hasChild = false;
-                                for (android.service.notification.StatusBarNotification other : MeridianNotificationService.active) {
-                                    if (other != sbn && a.packageName.equals(other.getPackageName())
-                                            && other.getNotification() != null
-                                            && (other.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) == 0) {
-                                        hasChild = true;
-                                        break;
-                                    }
-                                }
-                                if (hasChild) continue;
-                            }
-                            String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
-                            if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
-                            if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT));
-                            if (t.isEmpty() || !matchedNotifKeys.add(normalize(t))) continue;
-                            final android.app.PendingIntent pi = n.contentIntent;
-                            int c = 1;
-                            android.os.Parcelable[] msgs = n.extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
-                            if (msgs != null && msgs.length > 0) c = msgs.length;
-                            else if (n.number > 1) c = n.number;
-                            acts.add(new QuickAction(t + ", " + c + " tin chưa đọc", () -> {
-                                if (pi != null) {
-                                    try { pi.send(); return; } catch (Exception ignored) {}
-                                }
-                                launchApp(a);
-                            }));
+                        if (e.unread > 0) {
+                            matchedNotifKeys.add(normalize(e.label));
+                            if (e.info != null && e.info.getId() != null) matchedShortcutIds.add(e.info.getId());
                         }
                     }
                 }
             } catch (Exception ignored) {}
+        }
+        // Đoạn chat có tin chưa đọc từ thông báo (chạy độc lập cả khi ứng dụng không cấp shortcut
+        // hoặc chưa đặt Meridian làm launcher mặc định).
+        if (scBool("new", a.packageName, true)) {
+            List<android.service.notification.StatusBarNotification> pkgNotifs = activePackageChatNotifications(a.packageName);
+            Map<String, UnreadNotifChat> fallbackByKey = new java.util.LinkedHashMap<>();
+            for (final android.service.notification.StatusBarNotification sbn : pkgNotifs) {
+                android.app.Notification n = sbn.getNotification();
+                if (n == null || n.extras == null) continue;
+                if (Build.VERSION.SDK_INT >= 29 && n.getShortcutId() != null
+                        && matchedShortcutIds.contains(n.getShortcutId())) {
+                    continue;
+                }
+                String title = notificationChatTitle(n);
+                if (title.isEmpty()) continue;
+                String normKey = normalize(title);
+                if (normKey.isEmpty() || matchedNotifKeys.contains(normKey)) continue;
+                int count = notificationMessageCount(n);
+                boolean isGroup = isGroupChatNotification(n, title);
+                UnreadNotifChat existing = fallbackByKey.get(normKey);
+                if (existing == null) {
+                    UnreadNotifChat chat = new UnreadNotifChat();
+                    chat.title = title;
+                    chat.isGroup = isGroup;
+                    chat.unread = count;
+                    chat.postTime = sbn.getPostTime();
+                    chat.intent = n.contentIntent;
+                    fallbackByKey.put(normKey, chat);
+                } else {
+                    existing.unread += count;
+                    existing.isGroup = existing.isGroup || isGroup;
+                    if (n.contentIntent != null && sbn.getPostTime() >= existing.postTime) {
+                        existing.intent = n.contentIntent;
+                    }
+                    existing.postTime = Math.max(existing.postTime, sbn.getPostTime());
+                }
+            }
+            List<UnreadNotifChat> fallbackList = new ArrayList<>(fallbackByKey.values());
+            Collections.sort(fallbackList, (x, y) -> Long.compare(y.postTime, x.postTime));
+            for (final UnreadNotifChat chat : fallbackList) {
+                final android.app.PendingIntent pi = chat.intent;
+                acts.add(new QuickAction(formatUnreadChatSpoken(chat.title, chat.isGroup, chat.unread, false), () -> {
+                    if (pi != null) {
+                        try {
+                            Bundle opts = allowStartOptions();
+                            if (opts != null && Build.VERSION.SDK_INT >= 23) {
+                                pi.send(LauncherActivity.this, 0, null, null, null, null, opts);
+                            } else {
+                                pi.send();
+                            }
+                            return;
+                        } catch (Exception ignored) {}
+                    }
+                    launchApp(a);
+                }));
+            }
         }
         shortcutCache.put(a.packageName, acts);
         return acts;
@@ -4881,7 +4912,89 @@ public class LauncherActivity extends ContextWrapper {
         long changed;      // lần cuối ứng dụng cập nhật lối tắt (thường là lúc có tin mới)
         boolean fixed;     // lối tắt cố định như "Chat mới"
         boolean pinned;    // người dùng đã ghim trong Meridian
+        boolean isGroup;   // thông báo cho biết đây là nhóm chat
         android.app.PendingIntent notifIntent; // mở đoạn chat qua thông báo (như chạm vào thông báo)
+    }
+
+    static class UnreadNotifChat {
+        String title;
+        boolean isGroup;
+        int unread;
+        long postTime;
+        android.app.PendingIntent intent;
+    }
+
+    /** Lọc danh sách thông báo tin nhắn đang có của một ứng dụng (bỏ ongoing, non-clearable và summary dư). */
+    private List<android.service.notification.StatusBarNotification> activePackageChatNotifications(String pkg) {
+        List<android.service.notification.StatusBarNotification> raw = new ArrayList<>();
+        boolean hasChild = false;
+        for (android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
+            if (sbn == null || !pkg.equals(sbn.getPackageName()) || sbn.isOngoing() || !sbn.isClearable()) continue;
+            android.app.Notification n = sbn.getNotification();
+            if (n == null) continue;
+            raw.add(sbn);
+            if ((n.flags & android.app.Notification.FLAG_GROUP_SUMMARY) == 0) {
+                hasChild = true;
+            }
+        }
+        if (!hasChild) return raw;
+        List<android.service.notification.StatusBarNotification> out = new ArrayList<>(raw.size());
+        for (android.service.notification.StatusBarNotification sbn : raw) {
+            if ((sbn.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) == 0) {
+                out.add(sbn);
+            }
+        }
+        return out;
+    }
+
+    /** Lấy tên đoạn chat hoặc tên nhóm sạch từ thông báo (ưu tiên EXTRA_CONVERSATION_TITLE). */
+    private static String notificationChatTitle(android.app.Notification n) {
+        if (n == null || n.extras == null) return "";
+        String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
+        if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
+        if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT));
+        // Bỏ hậu tố số tin nhắn trong ngoặc cuối tiêu đề, ví dụ "Nhóm ABC (3 tin nhắn mới)" -> "Nhóm ABC"
+        t = t.replaceFirst("\\s*\\(\\d+[^)]*\\)$", "").trim();
+        return t;
+    }
+
+    /** Nhận diện thông báo từ nhóm chat (Android 9+ EXTRA_IS_GROUP_CONVERSATION hoặc có tiêu đề hội thoại riêng). */
+    private static boolean isGroupChatNotification(android.app.Notification n, String resolvedTitle) {
+        if (n == null || n.extras == null) return false;
+        if (Build.VERSION.SDK_INT >= 28 && n.extras.getBoolean(android.app.Notification.EXTRA_IS_GROUP_CONVERSATION, false)) {
+            return true;
+        }
+        String conv = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
+        if (!conv.isEmpty()) {
+            String title = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
+            if (title.isEmpty() || !conv.equalsIgnoreCase(title)) return true;
+        }
+        return false;
+    }
+
+    /** Đếm số tin nhắn chưa đọc từ EXTRA_MESSAGES hoặc Notification.number. */
+    private static int notificationMessageCount(android.app.Notification n) {
+        if (n == null) return 1;
+        if (n.extras != null) {
+            android.os.Parcelable[] msgs = n.extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
+            if (msgs != null && msgs.length > 0) return msgs.length;
+        }
+        if (n.number > 1) return n.number;
+        return 1;
+    }
+
+    /** Định dạng câu đọc cho đoạn chat chưa đọc: "[Nhóm ]<Tên>, <X> tin chưa đọc[, đã ghim]". */
+    private static String formatUnreadChatSpoken(String label, boolean isGroup, int unread, boolean pinnedAndNotFixed) {
+        String display = label;
+        if (isGroup) {
+            String lower = label.toLowerCase(Locale.ROOT);
+            if (!lower.startsWith("nhóm ") && !lower.startsWith("nhom ") && !lower.startsWith("group ")) {
+                display = "Nhóm " + label;
+            }
+        }
+        String spoken = unread > 0 ? display + ", " + unread + " tin chưa đọc" : display;
+        if (pinnedAndNotFixed) spoken += ", đã ghim";
+        return spoken;
     }
 
     /** Lối tắt có mở được từ ngoài không: 2 = chắc chắn, 1 = chỉ lưu tạm. */
@@ -4908,11 +5021,8 @@ public class LauncherActivity extends ContextWrapper {
      * Cuộc trò chuyện trùng tên (Zalo hay đăng 2 bản) chỉ giữ 1.
      */
     private List<ShortcutEntry> orderShortcuts(String pkg, List<ShortcutInfo> infos) {
-        // Thông báo đang có của ứng dụng này
-        List<android.service.notification.StatusBarNotification> notifs = new ArrayList<>();
-        for (android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
-            if (pkg.equals(sbn.getPackageName()) && !sbn.isOngoing()) notifs.add(sbn);
-        }
+        // Thông báo đang có của ứng dụng này (đã lọc bỏ ongoing và group summary thừa)
+        List<android.service.notification.StatusBarNotification> notifs = activePackageChatNotifications(pkg);
 
         Map<String, ShortcutEntry> byName = new java.util.LinkedHashMap<>();
         for (ShortcutInfo s : infos) {
@@ -4932,27 +5042,26 @@ public class LauncherActivity extends ContextWrapper {
                 if (Build.VERSION.SDK_INT >= 29 && n.getShortcutId() != null) {
                     match = n.getShortcutId().equals(s.getId());
                 }
-                if (!match && n.extras != null) {
-                    String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
-                    if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
-                    String nt = normalize(t), nl = normalize(label);
+                String cleanedTitle = notificationChatTitle(n);
+                if (!match && !cleanedTitle.isEmpty()) {
+                    String nt = normalize(cleanedTitle), nl = normalize(label);
                     match = nt.length() > 0 && nl.length() > 0
                             && (nt.equals(nl) || nt.startsWith(nl + " (") || nt.startsWith(nl + ":"));
                 }
                 if (!match) continue;
-                int c = 1;
-                if (n.extras != null) {
-                    android.os.Parcelable[] msgs = n.extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
-                    if (msgs != null && msgs.length > 0) c = msgs.length;
-                }
+                int c = notificationMessageCount(n);
                 e.unread += c;
+                if (isGroupChatNotification(n, cleanedTitle)) e.isGroup = true;
                 if (n.contentIntent != null && sbn.getPostTime() >= e.unreadTime) e.notifIntent = n.contentIntent;
                 e.unreadTime = Math.max(e.unreadTime, sbn.getPostTime());
             }
             // Bỏ bản trùng: cùng tên (không phân biệt dấu, hoa thường) chỉ giữ bản tốt hơn
             String k = (e.fixed ? "F:" : "C:") + normalize(label);
             ShortcutEntry old = byName.get(k);
-            if (old != null) e.pinned = e.pinned || old.pinned;
+            if (old != null) {
+                e.pinned = e.pinned || old.pinned;
+                e.isGroup = e.isGroup || old.isGroup;
+            }
             // Ưu tiên bản MỞ ĐƯỢC (lối tắt động, đã ghim, có sẵn) hơn bản "chỉ lưu tạm".
             // Bản lưu tạm thường là bản gắn với thông báo tin mới, nhưng Messenger không cho mở.
             int es = openScore(s), os = old == null ? 0 : openScore(old.info);
@@ -4968,6 +5077,7 @@ public class LauncherActivity extends ContextWrapper {
             } else {
                 if (old.notifIntent == null) old.notifIntent = e.notifIntent;
                 old.pinned = old.pinned || e.pinned;
+                old.isGroup = old.isGroup || e.isGroup;
                 old.unread = Math.max(e.unread, old.unread);
                 old.unreadTime = Math.max(e.unreadTime, old.unreadTime);
             }
@@ -4986,8 +5096,7 @@ public class LauncherActivity extends ContextWrapper {
             }
         });
         for (ShortcutEntry e : list) {
-            e.spoken = e.unread > 0 ? e.label + ", " + e.unread + " tin chưa đọc" : e.label;
-            if (e.pinned && !e.fixed) e.spoken += ", đã ghim";
+            e.spoken = formatUnreadChatSpoken(e.label, e.isGroup, e.unread, e.pinned && !e.fixed);
         }
         return list;
     }
