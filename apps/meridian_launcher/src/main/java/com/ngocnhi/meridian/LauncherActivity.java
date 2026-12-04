@@ -392,6 +392,8 @@ public class LauncherActivity extends ContextWrapper {
         interface PageListener {
             void nextPage();
             void prevPage();
+            boolean canScrollForward();
+            boolean canScrollBackward();
         }
 
         PageListener listener;
@@ -435,20 +437,30 @@ public class LauncherActivity extends ContextWrapper {
         @Override
         public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
-            info.setScrollable(true);
-            info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
-            info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            boolean canForward = listener != null && listener.canScrollForward();
+            boolean canBackward = listener != null && listener.canScrollBackward();
+            info.setScrollable(canForward || canBackward);
+            if (canForward) {
+                info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+            }
+            if (canBackward) {
+                info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            }
         }
 
         @Override
         public boolean performAccessibilityAction(int action, Bundle args) {
             if (listener != null) {
                 if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) {
+                    if (!listener.canScrollForward()) return false;
                     listener.nextPage();
+                    sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED);
                     return true;
                 }
                 if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
+                    if (!listener.canScrollBackward()) return false;
                     listener.prevPage();
+                    sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED);
                     return true;
                 }
             }
@@ -713,6 +725,12 @@ public class LauncherActivity extends ContextWrapper {
         screenArea.listener = new PagedLayout.PageListener() {
             public void nextPage() { changeScreenPage(+1); }
             public void prevPage() { changeScreenPage(-1); }
+            public boolean canScrollForward() {
+                return screens != null && screens.pages.size() > 1 && screens.current < screens.pages.size() - 1;
+            }
+            public boolean canScrollBackward() {
+                return screens != null && screens.pages.size() > 1 && screens.current > 0;
+            }
         };
         home.addView(screenArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -775,6 +793,12 @@ public class LauncherActivity extends ContextWrapper {
         dock.listener = new PagedLayout.PageListener() {
             public void nextPage() { changeDockPage(+1); }
             public void prevPage() { changeDockPage(-1); }
+            public boolean canScrollForward() {
+                return docks != null && docks.pages.size() > 1 && docks.current < docks.pages.size() - 1;
+            }
+            public boolean canScrollBackward() {
+                return docks != null && docks.pages.size() > 1 && docks.current > 0;
+            }
         };
         home.addView(dock, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2266,6 +2290,7 @@ public class LauncherActivity extends ContextWrapper {
             say("Đã xóa thư mục " + f.name);
             focusFirstOnHome();
         }));
+        acts.add(new QuickAction("Quản lý trang và màn hình", this::showPageAndHomeManager));
         return acts;
     }
 
@@ -3764,14 +3789,20 @@ public class LauncherActivity extends ContextWrapper {
     private List<QuickAction> actionsForListItem(final AppItem a) {
         if (selectMode) return selectionActions(a);
         List<QuickAction> acts = quickActionsForApp(a);
-        if (!layoutLocked()) {
-            acts.add(new QuickAction("Di chuyển", () -> moveFromListToPage(a.key, SRC_DRAWER)));
-        }
+        acts.add(new QuickAction("Đưa ra màn hình chính / thanh dưới", () -> showAddAppTargetDialog(a)));
         acts.add(startSelectAction(a));
-        acts.add(new QuickAction("Thêm vào màn hình chính", () -> addToChosenScreenPage(a)));
-        acts.add(new QuickAction("Thêm vào thanh dưới", () -> addToChosenDockPage(a)));
         acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
         return acts;
+    }
+
+    private void showAddAppTargetDialog(final AppItem a) {
+        final List<QuickAction> dest = new ArrayList<>();
+        dest.add(new QuickAction("Thêm vào màn hình chính", () -> addToChosenScreenPage(a)));
+        dest.add(new QuickAction("Thêm vào thanh dưới", () -> addToChosenDockPage(a)));
+        if (!layoutLocked()) {
+            dest.add(new QuickAction("Di chuyển chọn vị trí", () -> moveFromListToPage(a.key, SRC_DRAWER)));
+        }
+        showActionDialog("Đưa " + a.label + " ra màn hình", dest);
     }
 
     /** Mục trên màn hình phía trên. key = null nghĩa là trang đang trống. */
@@ -3786,7 +3817,6 @@ public class LauncherActivity extends ContextWrapper {
         if (selectMode) return selectionActions(a);
 
         if (key == null) {
-            addQrActions(acts);
             acts.addAll(commonActions());
             return acts;
         }
@@ -3807,6 +3837,7 @@ public class LauncherActivity extends ContextWrapper {
         if (a != null) {
             acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
         }
+        acts.add(new QuickAction("Quản lý trang và màn hình", this::showPageAndHomeManager));
         return acts;
     }
 
@@ -3832,6 +3863,7 @@ public class LauncherActivity extends ContextWrapper {
             focusFirstOnHome();
         }));
         acts.add(new QuickAction("Tùy chọn ứng dụng", () -> showActionDialog(a.label, systemActions(a))));
+        acts.add(new QuickAction("Quản lý trang và màn hình", this::showPageAndHomeManager));
         return acts;
     }
 
@@ -3848,10 +3880,6 @@ public class LauncherActivity extends ContextWrapper {
                     () -> toggleLockedKey("app:" + a.packageName, a.label)));
             return acts;
         }
-        if (prefs.getBoolean("perm_in_actions", true)) acts.addAll(missingPermissionActions(a));
-        acts.add(new QuickAction("Đổi tên ứng dụng", new Runnable() {
-            public void run() { showRenameDialog(a); }
-        }));
         acts.add(new QuickAction(a.favorite ? "Bỏ khỏi Yêu thích" : "Thêm vào Yêu thích", new Runnable() {
             public void run() {
                 toggleSet(KEY_FAV, a.packageName);
@@ -3859,6 +3887,9 @@ public class LauncherActivity extends ContextWrapper {
                         : "Đã thêm " + a.label + " vào Yêu thích");
                 loadApps();
             }
+        }));
+        acts.add(new QuickAction("Đổi tên ứng dụng", new Runnable() {
+            public void run() { showRenameDialog(a); }
         }));
         acts.add(new QuickAction("Ẩn khỏi danh sách", new Runnable() {
             public void run() {
@@ -3870,6 +3901,28 @@ public class LauncherActivity extends ContextWrapper {
         acts.add(new QuickAction("Yêu cầu xác thực khi mở từ Launcher", () -> {
             toggleLockedKey("app:" + a.packageName, a.label);
         }));
+        if (prefs.getBoolean("perm_in_actions", true)) {
+            final List<QuickAction> missingPerms = missingPermissionActions(a);
+            if (!missingPerms.isEmpty()) {
+                acts.add(new QuickAction("Quyền chưa cấp (" + missingPerms.size() + ")",
+                        () -> showActionDialog("Quyền chưa cấp của " + a.label, missingPerms)));
+            }
+        }
+        acts.add(new QuickAction("Thiết lập Meridian cho ứng dụng này", () -> showMeridianAppSettings(a)));
+        acts.add(new QuickAction("Thông tin ứng dụng", new Runnable() {
+            public void run() {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + a.packageName)));
+            }
+        }));
+        acts.add(new QuickAction("Gỡ cài đặt", new Runnable() {
+            public void run() { uninstallPackage(a.packageName, a.label); }
+        }));
+        return acts;
+    }
+
+    private void showMeridianAppSettings(final AppItem a) {
+        final List<QuickAction> acts = new ArrayList<>();
         acts.add(new QuickAction("Chạm trực tiếp (Meridian)", () -> {
             try {
                 runtime.toggleAppDirectTouch(a.packageName, new ResultReceiver(runtimeHandler) {
@@ -3900,16 +3953,7 @@ public class LauncherActivity extends ContextWrapper {
                 say("Chưa mở được cài đặt nhãn tùy chỉnh");
             }
         }));
-        acts.add(new QuickAction("Thông tin ứng dụng", new Runnable() {
-            public void run() {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + a.packageName)));
-            }
-        }));
-        acts.add(new QuickAction("Gỡ cài đặt", new Runnable() {
-            public void run() { uninstallPackage(a.packageName, a.label); }
-        }));
-        return acts;
+        showActionDialog("Thiết lập Meridian cho " + a.label, acts);
     }
 
     private List<QuickAction> commonActions() {
@@ -3920,12 +3964,13 @@ public class LauncherActivity extends ContextWrapper {
         acts.add(new QuickAction("Mở trung tâm thông báo", new Runnable() {
             public void run() { openNotifications(); }
         }));
+        acts.add(new QuickAction("Quản lý trang và màn hình", this::showPageAndHomeManager));
         if (layoutLocked()) {
             acts.add(new QuickAction("Mở khoá bố cục màn hình chính", new Runnable() {
                 public void run() { setLayoutLocked(false); }
             }));
         }
-        acts.add(new QuickAction("Cài đặt Meridian Launcher", new Runnable() {
+        acts.add(new QuickAction("Cài đặt trình khởi chạy", new Runnable() {
             public void run() { showLauncherSettings(); }
         }));
         return acts;
@@ -5688,9 +5733,11 @@ public class LauncherActivity extends ContextWrapper {
         final List<QuickAction> acts = new ArrayList<>();
         acts.add(new QuickAction("Nhảy tới chữ cái", this::showLetterJumpDialog));
         acts.add(new QuickAction("Sắp xếp: " + drawerSortLabel(), this::chooseDrawerSort));
-        acts.add(new QuickAction("Tạo thư mục mới", () -> showNewFolderDialog(false)));
-        acts.add(new QuickAction("Quản lý mã QR", this::showQrManagerDialog));
-        acts.add(new QuickAction("Hiện lại ứng dụng đã ẩn", () -> {
+        int hiddenCount = prefs.getStringSet(KEY_HIDDEN, new HashSet<String>()).size();
+        String hiddenLabel = hiddenCount > 0
+                ? "Hiện lại ứng dụng đã ẩn (" + hiddenCount + ")"
+                : "Hiện lại ứng dụng đã ẩn";
+        acts.add(new QuickAction(hiddenLabel, () -> {
             prefs.edit().putStringSet(KEY_HIDDEN, new HashSet<String>()).apply();
             say("Đã hiện lại tất cả ứng dụng");
             loadApps();
@@ -5743,42 +5790,42 @@ public class LauncherActivity extends ContextWrapper {
         say("Đã sắp xếp: " + label);
     }
 
-    private void showLauncherSettings() {
+    private void showPageAndHomeManager() {
         final List<QuickAction> acts = new ArrayList<>();
-        acts.add(new QuickAction("Bố cục và màn hình chính", this::showHomeLayoutSettings));
-        acts.add(new QuickAction("Thanh dưới", this::showDockSettings));
-        acts.add(new QuickAction("Ứng dụng và hiển thị", this::showAppsDisplaySettings));
-        acts.add(new QuickAction("Sao lưu và khôi phục bố cục", this::showBackupRestoreMenu));
-        acts.add(new QuickAction("Nhập bố cục cũ", this::startImportFlow));
-        acts.add(new QuickAction("Chọn trình khởi chạy mặc định", () -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-            } catch (Exception e) {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            }
-        }));
-        showActionDialog("Cài đặt trình khởi chạy", acts);
+        acts.add(new QuickAction("Quản lý trang màn hình chính", this::showScreenPagesMenu));
+        acts.add(new QuickAction("Quản lý trang thanh dưới", this::showDockPagesMenu));
+        acts.add(new QuickAction("Tạo thư mục mới", () -> showNewFolderDialog(false)));
+        acts.add(new QuickAction("Thêm tiện ích vào màn hình chính", this::showAddHomeWidgetMenu));
+        acts.add(new QuickAction("Quản lý mã QR", this::showQrManagerDialog));
+        showActionDialog("Quản lý trang và màn hình", acts);
     }
 
-    private void showHomeLayoutSettings() {
+    private void showScreenPagesMenu() {
         final List<QuickAction> acts = new ArrayList<>();
-        String displayMode = gridMode() ? ("Lưới " + gridCols() + "×" + gridRows()) : "Danh sách";
-        acts.add(new QuickAction("Kiểu hiển thị: " + displayMode, this::chooseDisplayMode));
-        acts.add(new QuickAction("Thông báo khi chỉ có 1 trang: " + (prefs.getBoolean("announce_single_page", false) ? "Bật" : "Tắt"), () -> {
-            boolean next = !prefs.getBoolean("announce_single_page", false);
-            prefs.edit().putBoolean("announce_single_page", next).apply();
-            say(next ? "Đã bật thông báo khi chỉ có 1 trang" : "Đã tắt thông báo khi chỉ có 1 trang");
-        }));
-        acts.add(new QuickAction("Khóa bố cục: " + (layoutLocked() ? "Bật" : "Tắt"), () -> {
-            setLayoutLocked(!layoutLocked());
-        }));
+        acts.add(new QuickAction("Thêm trang màn hình", this::addScreenPage));
         acts.add(new QuickAction("Đặt tên trang hiện tại", () -> {
             showNameDialog(screens, "Ví dụ: Trang chủ, Công việc");
         }));
-        acts.add(new QuickAction("Thêm trang màn hình", this::addScreenPage));
         if (screens.pages.size() > 1) {
             acts.add(new QuickAction("Xóa trang hiện tại", this::confirmDeleteScreenPage));
         }
+        showActionDialog("Quản lý trang màn hình chính", acts);
+    }
+
+    private void showDockPagesMenu() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Thêm trang thanh dưới", this::addDockPage));
+        acts.add(new QuickAction("Đặt tên trang thanh dưới", () -> {
+            showNameDialog(docks, "Ví dụ: Liên lạc, Giải trí");
+        }));
+        if (docks.pages.size() > 1) {
+            acts.add(new QuickAction("Xóa trang thanh dưới", this::confirmDeleteDockPage));
+        }
+        showActionDialog("Quản lý trang thanh dưới", acts);
+    }
+
+    private void showAddHomeWidgetMenu() {
+        final List<QuickAction> acts = new ArrayList<>();
         if (!screens.page().contains(INFO_TIME)) {
             acts.add(new QuickAction("Thêm giờ và ngày", () -> {
                 if (addToScreen(INFO_TIME, "Giờ và ngày")) say("Đã thêm giờ và ngày");
@@ -5795,9 +5842,38 @@ public class LauncherActivity extends ContextWrapper {
             }));
         }
         acts.add(new QuickAction("Tìm và ghim lệnh Meridian", this::showSearchPinCommandDialog));
-        acts.add(new QuickAction("Tạo thư mục mới", () -> showNewFolderDialog(false)));
-        acts.add(new QuickAction("Quản lý mã QR", this::showQrManagerDialog));
-        showActionDialog("Bố cục và màn hình chính", acts);
+        showActionDialog("Thêm tiện ích vào màn hình chính", acts);
+    }
+
+    private void showLauncherSettings() {
+        final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Giao diện và bố cục", this::showHomeLayoutSettings));
+        acts.add(new QuickAction("Ứng dụng và thông báo", this::showAppsDisplaySettings));
+        acts.add(new QuickAction("Sao lưu và khôi phục", this::showBackupRestoreMenu));
+        acts.add(new QuickAction("Chọn trình khởi chạy mặc định", () -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+            } catch (Exception e) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            }
+        }));
+        showActionDialog("Cài đặt trình khởi chạy", acts);
+    }
+
+    private void showHomeLayoutSettings() {
+        final List<QuickAction> acts = new ArrayList<>();
+        String displayMode = gridMode() ? ("Lưới " + gridCols() + "×" + gridRows()) : "Danh sách";
+        acts.add(new QuickAction("Kiểu hiển thị: " + displayMode, this::chooseDisplayMode));
+        acts.add(new QuickAction("Khóa bố cục: " + (layoutLocked() ? "Bật" : "Tắt"), () -> {
+            setLayoutLocked(!layoutLocked());
+        }));
+        acts.add(new QuickAction("Thông báo khi chỉ có 1 trang: " + (prefs.getBoolean("announce_single_page", false) ? "Bật" : "Tắt"), () -> {
+            boolean next = !prefs.getBoolean("announce_single_page", false);
+            prefs.edit().putBoolean("announce_single_page", next).apply();
+            say(next ? "Đã bật thông báo khi chỉ có 1 trang" : "Đã tắt thông báo khi chỉ có 1 trang");
+        }));
+        acts.add(new QuickAction("Lời đọc khi về màn hình chính", this::showGreetingDialog));
+        showActionDialog("Giao diện và bố cục", acts);
     }
 
     private void chooseDisplayMode() {
@@ -5820,33 +5896,8 @@ public class LauncherActivity extends ContextWrapper {
         showActionDialog("Kiểu hiển thị", acts);
     }
 
-    private void showDockSettings() {
-        final List<QuickAction> acts = new ArrayList<>();
-        acts.add(new QuickAction("Đặt tên trang thanh dưới", () -> {
-            showNameDialog(docks, "Ví dụ: Liên lạc, Giải trí");
-        }));
-        acts.add(new QuickAction("Thêm trang thanh dưới", this::addDockPage));
-        if (docks.pages.size() > 1) {
-            acts.add(new QuickAction("Xóa trang thanh dưới", this::confirmDeleteDockPage));
-        }
-        acts.add(new QuickAction("Đặt lại thanh dưới mặc định", () -> {
-            docks.pages.set(0, defaultDockPage());
-            docks.current = 0;
-            docks.save();
-            renderDock();
-            say("Đã đặt lại thanh dưới mặc định");
-        }));
-        showActionDialog("Thanh dưới", acts);
-    }
-
     private void showAppsDisplaySettings() {
         final List<QuickAction> acts = new ArrayList<>();
-        final boolean univSearch = prefs.getBoolean("universal_search", true);
-        acts.add(new QuickAction("Tìm kiếm toàn cục: " + (univSearch ? "Bật" : "Tắt"), () -> {
-            prefs.edit().putBoolean("universal_search", !univSearch).apply();
-            scheduleMeridianCommandSearch();
-            say(univSearch ? "Đã tắt tìm kiếm toàn cục" : "Đã bật tìm kiếm toàn cục");
-        }));
         final boolean showUnread = prefs.getBoolean("show_unread_count", true);
         acts.add(new QuickAction("Đọc số thông báo chưa đọc: " + (showUnread ? "Bật" : "Tắt"), () -> {
             prefs.edit().putBoolean("show_unread_count", !showUnread).apply();
@@ -5860,18 +5911,27 @@ public class LauncherActivity extends ContextWrapper {
             prefs.edit().putBoolean("auto_add_new", !autoAdd).apply();
             say(autoAdd ? "Đã tắt tự thêm ứng dụng mới" : "Đã bật tự thêm ứng dụng mới");
         }));
+        final boolean univSearch = prefs.getBoolean("universal_search", true);
+        acts.add(new QuickAction("Tìm kiếm toàn cục: " + (univSearch ? "Bật" : "Tắt"), () -> {
+            prefs.edit().putBoolean("universal_search", !univSearch).apply();
+            scheduleMeridianCommandSearch();
+            say(univSearch ? "Đã tắt tìm kiếm toàn cục" : "Đã bật tìm kiếm toàn cục");
+        }));
         final boolean permOn = prefs.getBoolean("perm_in_actions", true);
         acts.add(new QuickAction("Hiện quyền chưa cấp: " + (permOn ? "Bật" : "Tắt"), () -> {
             prefs.edit().putBoolean("perm_in_actions", !permOn).apply();
             say(permOn ? "Đã tắt hiện quyền chưa cấp" : "Đã bật hiện quyền chưa cấp");
         }));
-        acts.add(new QuickAction("Lời đọc khi về màn hình chính", this::showGreetingDialog));
-        acts.add(new QuickAction("Hiện lại ứng dụng đã ẩn", () -> {
+        int hiddenCount = prefs.getStringSet(KEY_HIDDEN, new HashSet<String>()).size();
+        String hiddenLabel = hiddenCount > 0
+                ? "Hiện lại ứng dụng đã ẩn (" + hiddenCount + ")"
+                : "Hiện lại ứng dụng đã ẩn";
+        acts.add(new QuickAction(hiddenLabel, () -> {
             prefs.edit().putStringSet(KEY_HIDDEN, new HashSet<String>()).apply();
             say("Đã hiện lại tất cả ứng dụng");
             loadApps();
         }));
-        showActionDialog("Ứng dụng và hiển thị", acts);
+        showActionDialog("Ứng dụng và thông báo", acts);
     }
 
     public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
@@ -5933,7 +5993,15 @@ public class LauncherActivity extends ContextWrapper {
                 say("Không mở được trình chọn tệp");
             }
         }));
-        showActionDialog("Sao lưu và khôi phục bố cục", acts);
+        acts.add(new QuickAction("Nhập bố cục từ trình khởi chạy khác", this::startImportFlow));
+        acts.add(new QuickAction("Đặt lại thanh dưới mặc định", () -> {
+            docks.pages.set(0, defaultDockPage());
+            docks.current = 0;
+            docks.save();
+            renderDock();
+            say("Đã đặt lại thanh dưới mặc định");
+        }));
+        showActionDialog("Sao lưu và khôi phục", acts);
     }
 
     private static boolean isLayoutBackupKey(String key) {
