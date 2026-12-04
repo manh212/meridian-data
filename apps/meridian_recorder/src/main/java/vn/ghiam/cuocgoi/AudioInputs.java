@@ -14,7 +14,7 @@ public final class AudioInputs {
     public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} }
     public static Input open(Context context,String mode) throws Exception {
         if("ADB".equals(mode)) return remote();
-        final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:6;
+        final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:"COMMUNICATION".equals(mode)?7:6;
         if("NATIVE".equals(mode)) {
             try { return nativeInput(context,source); }
             catch(Throwable e) { DebugJournal.failure("native_source",e);throw new IOException("Bộ ghi tương thích chưa mở được trên máy này",e); }
