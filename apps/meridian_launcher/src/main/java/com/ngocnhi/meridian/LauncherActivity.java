@@ -276,6 +276,8 @@ public class LauncherActivity extends ContextWrapper {
         boolean isSectionHeader;
         String meridianCommand;
         String shortcutId;   // lối tắt ghim ra màn hình chính (ví dụ từ Chrome, Zalo)
+        android.os.UserHandle userHandle;
+        long userSerial;
 
         @Override
         public String toString() {
@@ -1373,28 +1375,57 @@ public class LauncherActivity extends ContextWrapper {
         Set<String> favs = prefs.getStringSet(KEY_FAV, new HashSet<String>());
         Set<String> hidden = prefs.getStringSet(KEY_HIDDEN, new HashSet<String>());
 
-        Intent main = new Intent(Intent.ACTION_MAIN);
-        main.addCategory(Intent.CATEGORY_LAUNCHER);
         PackageManager pm = getPackageManager();
-        List<ResolveInfo> infos = pm.queryIntentActivities(main, 0);
-
         allApps.clear();
         appsByKey.clear();
-        for (ResolveInfo ri : infos) {
-            String pkg = ri.activityInfo.packageName;
-            if (pkg.equals(getPackageName())
-                    && ri.activityInfo.name != null
-                    && ri.activityInfo.name.endsWith(".MeridianLauncherActivity")) continue;
-            AppItem a = new AppItem();
-            a.origLabel = ri.loadLabel(pm).toString();
-            String custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
-            a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
-            a.packageName = pkg;
-            a.className = ri.activityInfo.name;
-            a.key = new ComponentName(pkg, a.className).flattenToString();
-            a.favorite = favs.contains(pkg);
-            appsByKey.put(a.key, a);
-            if (!hidden.contains(pkg)) allApps.add(a);
+        LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
+        android.os.UserManager um = (android.os.UserManager) getSystemService(Context.USER_SERVICE);
+        android.os.UserHandle myUser = android.os.Process.myUserHandle();
+        if (la != null && um != null) {
+            for (android.os.UserHandle profile : um.getUserProfiles()) {
+                boolean isPrimary = myUser.equals(profile);
+                long serial = isPrimary ? 0L : um.getSerialNumberForUser(profile);
+                for (android.content.pm.LauncherActivityInfo info : la.getActivityList(null, profile)) {
+                    ComponentName cn = info.getComponentName();
+                    String pkg = cn.getPackageName();
+                    String cls = cn.getClassName();
+                    if (isPrimary && pkg.equals(getPackageName()) && cls != null && cls.endsWith(".MeridianLauncherActivity")) continue;
+                    AppItem a = new AppItem();
+                    String baseLabel = info.getLabel() != null ? info.getLabel().toString() : pkg;
+                    a.origLabel = isPrimary ? baseLabel : (baseLabel + " (Tài khoản phụ)");
+                    a.packageName = pkg;
+                    a.className = cls;
+                    a.userHandle = profile;
+                    a.userSerial = serial;
+                    a.key = isPrimary ? cn.flattenToString() : (cn.flattenToString() + "#u" + serial);
+                    String custom = prefs.getString(KEY_NAME_PREFIX + (isPrimary ? pkg : a.key), null);
+                    a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
+                    String favKey = isPrimary ? pkg : a.key;
+                    a.favorite = favs.contains(favKey);
+                    appsByKey.put(a.key, a);
+                    if (!hidden.contains(favKey)) allApps.add(a);
+                }
+            }
+        } else {
+            Intent main = new Intent(Intent.ACTION_MAIN);
+            main.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> infos = pm.queryIntentActivities(main, 0);
+            for (ResolveInfo ri : infos) {
+                String pkg = ri.activityInfo.packageName;
+                if (pkg.equals(getPackageName())
+                        && ri.activityInfo.name != null
+                        && ri.activityInfo.name.endsWith(".MeridianLauncherActivity")) continue;
+                AppItem a = new AppItem();
+                a.origLabel = ri.loadLabel(pm).toString();
+                String custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
+                a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
+                a.packageName = pkg;
+                a.className = ri.activityInfo.name;
+                a.key = new ComponentName(pkg, a.className).flattenToString();
+                a.favorite = favs.contains(pkg);
+                appsByKey.put(a.key, a);
+                if (!hidden.contains(pkg)) allApps.add(a);
+            }
         }
         addPinnedShortcutItems();
         addPinnedCommandItems();
@@ -1502,11 +1533,18 @@ public class LauncherActivity extends ContextWrapper {
             return;
         }
         try {
-            Intent i = new Intent(Intent.ACTION_MAIN);
-            i.addCategory(Intent.CATEGORY_LAUNCHER);
-            i.setClassName(a.packageName, a.className);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-            startActivity(i);
+            if (a.userHandle != null && !android.os.Process.myUserHandle().equals(a.userHandle)) {
+                LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
+                if (la != null) {
+                    la.startMainActivity(new ComponentName(a.packageName, a.className), a.userHandle, null, null);
+                }
+            } else {
+                Intent i = new Intent(Intent.ACTION_MAIN);
+                i.addCategory(Intent.CATEGORY_LAUNCHER);
+                i.setClassName(a.packageName, a.className);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                startActivity(i);
+            }
             if (drawer.getVisibility() == View.VISIBLE) {
                 drawer.postDelayed(() -> closeDrawer(false), 400);
             }
