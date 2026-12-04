@@ -15,11 +15,16 @@ public final class AudioInputs {
     public static Input open(Context context,String mode) throws Exception {
         if("ADB".equals(mode)) return remote();
         final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:6;
-        if("AUTO".equals(mode) || "NATIVE".equals(mode)) {
+        if("NATIVE".equals(mode)) {
             try { return nativeInput(context,source); }
-            catch(Throwable e) { DebugJournal.failure("native_source",e);if("NATIVE".equals(mode))throw new IOException("Bộ ghi tương thích chưa mở được trên máy này",e); }
+            catch(Throwable e) { DebugJournal.failure("native_source",e);throw new IOException("Bộ ghi tương thích chưa mở được trên máy này",e); }
         }
-        return platform(source);
+        try { return platform(source); }
+        catch(IOException e) {
+            DebugJournal.failure("platform_source_"+source,e);
+            if(source!=1) return platform(1);
+            throw e;
+        }
     }
     static Input nativeInput(Context c,int source) throws Exception {
         AndroidAudioRecord record=new AndroidAudioRecord(c,source,RATE);

@@ -20,8 +20,8 @@ import java.util.ArrayList;
 public final class PermissionSetupActivity extends Activity {
     private boolean requestedRuntime, systemPage;
     private int step;
-    private static final String[] NAMES = {"Micro, camera và thông báo", "Thông báo điều khiển ghi", "Trợ năng nhận diện cuộc gọi",
-            "Nhận tên người gọi từ thông báo", "Hiển thị cửa sổ camera kết hợp", "Điều chỉnh độ sáng màn hình",
+    private static final String[] NAMES = {"Micro, camera và thông báo", "Thông báo điều khiển ghi", "Trợ năng nhận diện cuộc gọi (Meridian)",
+            "Nhận tên người gọi (đã tích hợp Meridian)", "Hiển thị cửa sổ camera kết hợp", "Điều chỉnh độ sáng màn hình",
             "Điều chỉnh chế độ Không làm phiền", "Cho phép hoạt động nền", "Hẹn giờ chính xác"};
 
     static boolean completed(Context c) { return c.getSharedPreferences("recorder", 0).getBoolean("setup_complete10", false); }
@@ -80,7 +80,7 @@ public final class PermissionSetupActivity extends Activity {
     }
 
     private void showNext() {
-        step = missingRuntime().length > 0 ? 0 : !RecordService.notificationsAllowed(this) ? 1 : !AutoRecording.accessibility(this) ? 2 : !listener() ? 3
+        step = missingRuntime().length > 0 ? 0 : !RecordService.notificationsAllowed(this) ? 1 : !AutoRecording.accessibility(this) ? 2
                 : !Settings.canDrawOverlays(this) ? 4 : !ScreenLight.allowed(this) ? 5 : !QuietMode.allowed(this) ? 6
                 : !((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()) ? 7
                 : (Build.VERSION.SDK_INT < 31 || DailySchedule.exactAllowed(this)) ? 9 : 8;
