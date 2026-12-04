@@ -839,9 +839,28 @@ public class LauncherActivity extends ContextWrapper {
                     markAsHeading(tv);
                     return tv;
                 }
-                tv.setTextSize(16);
-                tv.setMinHeight(64);
-                tv.setPadding(16, 8, 16, 8);
+                if (gridMode()) {
+                    int gridH = list.getHeight() > 0 ? list.getHeight()
+                            : Math.round(getResources().getDisplayMetrics().heightPixels * 0.72f);
+                    int minCell = Math.round(68 * getResources().getDisplayMetrics().density);
+                    int cellH = Math.max(minCell, gridH / Math.max(1, gridRows()));
+                    tv.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, cellH));
+                    tv.setGravity(Gravity.CENTER);
+                    tv.setMaxLines(2);
+                    tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    tv.setTextSize(14);
+                    tv.setPadding(6, 8, 6, 8);
+                } else {
+                    tv.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                    tv.setMaxLines(3);
+                    tv.setEllipsize(null);
+                    tv.setTextSize(16);
+                    tv.setMinHeight(64);
+                    tv.setPadding(16, 8, 16, 8);
+                }
                 tv.setTextColor(0xFFFFFFFF);
                 if (item.isSettingsEntry) {
                     tv.setAccessibilityDelegate(null);
@@ -1534,6 +1553,9 @@ public class LauncherActivity extends ContextWrapper {
             return;
         }
         try {
+            if (a.packageName != null) {
+                MeridianNotificationService.acknowledgePackage(a.packageName);
+            }
             if (a.userHandle != null && !android.os.Process.myUserHandle().equals(a.userHandle)) {
                 LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
                 if (la != null) {
@@ -3942,16 +3964,34 @@ public class LauncherActivity extends ContextWrapper {
                         for (final android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
                             if (!a.packageName.equals(sbn.getPackageName()) || sbn.isOngoing()) continue;
                             android.app.Notification n = sbn.getNotification();
-                            if (n == null || n.extras == null || n.contentIntent == null) continue;
+                            if (n == null || n.extras == null) continue;
+                            boolean isSummary = (n.flags & android.app.Notification.FLAG_GROUP_SUMMARY) != 0;
+                            if (isSummary) {
+                                boolean hasChild = false;
+                                for (android.service.notification.StatusBarNotification other : MeridianNotificationService.active) {
+                                    if (other != sbn && a.packageName.equals(other.getPackageName())
+                                            && other.getNotification() != null
+                                            && (other.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) == 0) {
+                                        hasChild = true;
+                                        break;
+                                    }
+                                }
+                                if (hasChild) continue;
+                            }
                             String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
                             if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
+                            if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT));
                             if (t.isEmpty() || !matchedNotifKeys.add(normalize(t))) continue;
                             final android.app.PendingIntent pi = n.contentIntent;
                             int c = 1;
                             android.os.Parcelable[] msgs = n.extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
                             if (msgs != null && msgs.length > 0) c = msgs.length;
+                            else if (n.number > 1) c = n.number;
                             acts.add(new QuickAction(t + ", " + c + " tin chưa đọc", () -> {
-                                try { pi.send(); } catch (Exception ex) { launchApp(a); }
+                                if (pi != null) {
+                                    try { pi.send(); return; } catch (Exception ignored) {}
+                                }
+                                launchApp(a);
                             }));
                         }
                     }

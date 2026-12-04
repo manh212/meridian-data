@@ -17,6 +17,7 @@ public final class MeridianNotificationService {
     }
 
     public static final Map<String, Integer> counts = new HashMap<>();
+    private static final Map<String, Long> acknowledgedAt = new HashMap<>();
     public static Listener listener;
     public static boolean connected;
     public static List<StatusBarNotification> active = new ArrayList<>();
@@ -32,6 +33,20 @@ public final class MeridianNotificationService {
         host = null;
         listener = null;
         updateCounts(false, null);
+    }
+
+    public static void acknowledgePackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        long maxTime = System.currentTimeMillis();
+        for (StatusBarNotification sbn : active) {
+            if (pkg.equals(sbn.getPackageName()) && sbn.getPostTime() > maxTime) {
+                maxTime = sbn.getPostTime();
+            }
+        }
+        acknowledgedAt.put(pkg, maxTime);
+        if (counts.remove(pkg) != null && listener != null) {
+            listener.onCountsChanged();
+        }
     }
 
     public static void updateCounts(boolean ready, Bundle countsBundle) {
@@ -67,8 +82,10 @@ public final class MeridianNotificationService {
                     continue;
                 }
                 boolean summary = (notice.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
-                if (!summary) messages.add(item);
+                messages.add(item);
                 if ("android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
+                long ack = acknowledgedAt.containsKey(pkg) ? acknowledgedAt.get(pkg) : 0L;
+                if (item.getPostTime() <= ack) continue;
                 if (summary) {
                     if (notice.number > 0) summaryOnly.merge(pkg, notice.number, Math::max);
                     continue;
