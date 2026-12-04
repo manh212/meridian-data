@@ -38,7 +38,7 @@ import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.GridView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -89,7 +89,7 @@ public class LauncherActivity extends ContextWrapper {
         runtimeRequestPending = true;
         runtimeHandler.postDelayed(runtimeTimeout, 6000);
         try {
-            runtime.getLauncherSummary(new ResultReceiver(runtimeHandler) {
+            runtime.getLauncherRuntimeState(new ResultReceiver(runtimeHandler) {
                 @Override protected void onReceiveResult(int code, Bundle data) {
                     if (destroyed || !runtimeRequestPending || request != runtimeRequestId) return;
                     try {
@@ -208,7 +208,7 @@ public class LauncherActivity extends ContextWrapper {
     private PagedLayout dock;
     private LinearLayout drawer;
     private EditText search;
-    private ListView list;
+    private GridView list;
     private final TextView[] dockButtons = new TextView[DOCK_MAX];
     private final List<TextView> infoViews = new ArrayList<>();
 
@@ -815,8 +815,9 @@ public class LauncherActivity extends ContextWrapper {
         drawer.addView(drawerMoreBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        list = new ListView(this);
+        list = new GridView(this);
         list.setId(View.generateViewId());
+        syncDrawerGrid();
         adapter = new ArrayAdapter<AppItem>(this, android.R.layout.simple_list_item_1, shown) {
             @Override
             public boolean isEnabled(int position) {
@@ -1475,7 +1476,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         String q = normalize(search.getText().toString().trim());
         String sortMode = prefs.getString("drawer_sort", "fav_name");
-        boolean useAlphaHeaders = q.isEmpty() && !"recent".equals(sortMode);
+        boolean useAlphaHeaders = q.isEmpty() && !"recent".equals(sortMode) && !gridMode();
         String lastHeader = null;
         for (AppItem a : allApps) {
             if (q.isEmpty() || normalize(a.label).contains(q) || normalize(a.origLabel).contains(q)) {
@@ -1555,6 +1556,7 @@ public class LauncherActivity extends ContextWrapper {
 
     private void openDrawer() {
         if (drawer == null) return;
+        syncDrawerGrid();
         if (drawer.getVisibility() != View.VISIBLE || openFolderId != null) {
             openFolderId = null;
             updateDrawerHeader();
@@ -1766,6 +1768,10 @@ public class LauncherActivity extends ContextWrapper {
 
     private final List<View> screenCells = new ArrayList<>();   // các ô, theo thứ tự đọc
 
+    private void syncDrawerGrid() {
+        if (list != null) list.setNumColumns(gridMode() ? gridCols() : 1);
+    }
+
     private boolean gridMode() {
         return prefs != null && prefs.getBoolean("grid_mode", false);
     }
@@ -1851,6 +1857,7 @@ public class LauncherActivity extends ContextWrapper {
 
     private void applyGridSettings(String message) {
         screens.max = screenCap();
+        syncDrawerGrid();
         if (!gridMode()) compactScreens();
         int added = reflowScreens();
         renderScreen();
@@ -1885,7 +1892,7 @@ public class LauncherActivity extends ContextWrapper {
     private void changeScreenPage(int delta) {
         int n = screens.pages.size();
         if (n <= 1) {
-            say("Màn hình chỉ có 1 trang. Thêm trang trong Cài đặt Meridian Launcher.");
+            if (prefs != null && prefs.getBoolean("announce_single_page", false)) say("Màn hình chỉ có 1 trang. Thêm trang trong Cài đặt Meridian Launcher.");
             return;
         }
         screens.current = (screens.current + delta + n) % n;
@@ -2010,7 +2017,7 @@ public class LauncherActivity extends ContextWrapper {
     private void changeDockPage(int delta) {
         int n = docks.pages.size();
         if (n <= 1) {
-            say("Thanh dưới chỉ có 1 trang. Thêm trang trong Cài đặt Meridian Launcher.");
+            if (prefs != null && prefs.getBoolean("announce_single_page", false)) say("Thanh dưới chỉ có 1 trang. Thêm trang trong Cài đặt Meridian Launcher.");
             return;
         }
         docks.current = (docks.current + delta + n) % n;
@@ -2139,6 +2146,7 @@ public class LauncherActivity extends ContextWrapper {
     private void openFolderUnlocked(String id) {
         Folder f = folders.get(id);
         if (f == null) return;
+        syncDrawerGrid();
         openFolderId = id;
         drawerTitle.setText("Thư mục " + f.name + ", " + folderAppCount(f) + " ứng dụng");
         updateDrawerHeader();
@@ -3922,10 +3930,28 @@ public class LauncherActivity extends ContextWrapper {
                     if (Build.VERSION.SDK_INT >= 30) flags |= (1 << 4);
                     q.setQueryFlags(flags);
                     List<ShortcutInfo> infos = la.getShortcuts(q, android.os.Process.myUserHandle());
-                    if (infos != null) {
-                        for (final ShortcutEntry e : filterShortcuts(a.packageName, orderShortcuts(a.packageName, infos))) {
-                            acts.add(new QuickAction(e.spoken, new Runnable() {
-                                public void run() { openConversation(la, e, a); }
+                    List<ShortcutEntry> ordered = infos != null ? orderShortcuts(a.packageName, infos) : Collections.emptyList();
+                    Set<String> matchedNotifKeys = new HashSet<>();
+                    for (final ShortcutEntry e : filterShortcuts(a.packageName, ordered)) {
+                        acts.add(new QuickAction(e.spoken, new Runnable() {
+                            public void run() { openConversation(la, e, a); }
+                        }));
+                        if (e.unread > 0) matchedNotifKeys.add(normalize(e.label));
+                    }
+                    if (scBool("new", a.packageName, true)) {
+                        for (final android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
+                            if (!a.packageName.equals(sbn.getPackageName()) || sbn.isOngoing()) continue;
+                            android.app.Notification n = sbn.getNotification();
+                            if (n == null || n.extras == null || n.contentIntent == null) continue;
+                            String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
+                            if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
+                            if (t.isEmpty() || !matchedNotifKeys.add(normalize(t))) continue;
+                            final android.app.PendingIntent pi = n.contentIntent;
+                            int c = 1;
+                            android.os.Parcelable[] msgs = n.extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
+                            if (msgs != null && msgs.length > 0) c = msgs.length;
+                            acts.add(new QuickAction(t + ", " + c + " tin chưa đọc", () -> {
+                                try { pi.send(); } catch (Exception ex) { launchApp(a); }
                             }));
                         }
                     }
@@ -4770,7 +4796,9 @@ public class LauncherActivity extends ContextWrapper {
                 if (!match && n.extras != null) {
                     String t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE));
                     if (t.isEmpty()) t = trimmedText(n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
-                    match = t.length() > 0 && normalize(t).equals(normalize(label));
+                    String nt = normalize(t), nl = normalize(label);
+                    match = nt.length() > 0 && nl.length() > 0
+                            && (nt.equals(nl) || nt.startsWith(nl + " (") || nt.startsWith(nl + ":"));
                 }
                 if (!match) continue;
                 int c = 1;
@@ -5696,6 +5724,11 @@ public class LauncherActivity extends ContextWrapper {
         final List<QuickAction> acts = new ArrayList<>();
         String displayMode = gridMode() ? ("Lưới " + gridCols() + "×" + gridRows()) : "Danh sách";
         acts.add(new QuickAction("Kiểu hiển thị: " + displayMode, this::chooseDisplayMode));
+        acts.add(new QuickAction("Thông báo khi chỉ có 1 trang: " + (prefs.getBoolean("announce_single_page", false) ? "Bật" : "Tắt"), () -> {
+            boolean next = !prefs.getBoolean("announce_single_page", false);
+            prefs.edit().putBoolean("announce_single_page", next).apply();
+            say(next ? "Đã bật thông báo khi chỉ có 1 trang" : "Đã tắt thông báo khi chỉ có 1 trang");
+        }));
         acts.add(new QuickAction("Khóa bố cục: " + (layoutLocked() ? "Bật" : "Tắt"), () -> {
             setLayoutLocked(!layoutLocked());
         }));
