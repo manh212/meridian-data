@@ -1,0 +1,620 @@
+package com.ngocnhi.meridian;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationManager;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.text.DecimalFormat;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Bộ tải và lưu đệm (cache + TTL) cho các tiện ích Online của Meridian Launcher:
+ * Thời tiết, Cảnh báo mưa, Chất lượng không khí (AQI), Tỷ giá ngoại tệ,
+ * Giá vàng thế giới quy đổi VND, Ngày này năm xưa (Wikipedia VN) và Địa chỉ vị trí hiện tại.
+ */
+final class OnlineWidgetClient {
+
+    interface UpdateCallback {
+        void onUpdated(String widgetKey);
+    }
+
+    private static final String USER_AGENT = "MeridianLauncher/1.1 (Android)";
+    private static final long TTL_WEATHER_MS = 30 * 60_000L;
+    private static final long TTL_AQI_MS = 30 * 60_000L;
+    private static final long TTL_FX_MS = 60 * 60_000L;
+    private static final long TTL_GOLD_MS = 30 * 60_000L;
+    private static final long TTL_OTD_MS = 6 * 60 * 60_000L;
+    private static final long TTL_ADDR_MS = 10 * 60_000L;
+
+    static final String[][] VN_CITIES = {
+        {"Hà Nội", "21.0285", "105.8542"},
+        {"TP. Hồ Chí Minh", "10.8231", "106.6297"},
+        {"Đà Nẵng", "16.0544", "108.2022"},
+        {"Hải Phòng", "20.8449", "106.6881"},
+        {"Cần Thơ", "10.0452", "105.7469"},
+        {"Huế", "16.4637", "107.5909"},
+        {"Nha Trang", "12.2388", "109.1967"},
+        {"Đà Lạt", "11.9404", "108.4583"},
+        {"Vũng Tàu", "10.3460", "107.0843"},
+        {"Vinh (Nghệ An)", "18.6796", "105.6813"},
+        {"Thanh Hóa", "19.8067", "105.7852"},
+        {"Quy Nhơn", "13.7830", "109.2197"},
+        {"Thái Nguyên", "21.5942", "105.8482"},
+        {"Nam Định", "20.4388", "106.1621"},
+        {"Buôn Ma Thuột", "12.6667", "108.0500"}
+    };
+
+    private final Context context;
+    private final SharedPreferences prefs;
+    private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    OnlineWidgetClient(Context context, SharedPreferences prefs) {
+        this.context = context.getApplicationContext();
+        this.prefs = prefs;
+    }
+
+    void shutdown() {
+        executor.shutdownNow();
+    }
+
+    // =========================================================================
+    //  TỌA ĐỘ (GPS HOẶC TỈNH/THÀNH ĐÃ CHỌN)
+    // =========================================================================
+
+    String getSelectedCityName() {
+        return prefs.getString("w_city_name", "Hà Nội");
+    }
+
+    boolean isUseGps() {
+        return prefs.getBoolean("w_use_gps", true);
+    }
+
+    void setCity(String name, double lat, double lon, boolean useGps) {
+        prefs.edit()
+                .putString("w_city_name", name)
+                .putString("w_city_lat", String.valueOf(lat))
+                .putString("w_city_lon", String.valueOf(lon))
+                .putBoolean("w_use_gps", useGps)
+                .putLong("w_weather_ts", 0L)
+                .putLong("w_aqi_ts", 0L)
+                .apply();
+    }
+
+    double[] resolveCoords() {
+        if (isUseGps()) {
+            Location loc = getLastKnownLocationSafe();
+            if (loc != null) {
+                return new double[]{loc.getLatitude(), loc.getLongitude(), 1.0};
+            }
+        }
+        double lat = parseDouble(prefs.getString("w_city_lat", "21.0285"), 21.0285);
+        double lon = parseDouble(prefs.getString("w_city_lon", "105.8542"), 105.8542);
+        return new double[]{lat, lon, 0.0};
+    }
+
+    private Location getLastKnownLocationSafe() {
+        try {
+            boolean fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED;
+            boolean coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED;
+            if (!fine && !coarse) return null;
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return null;
+            Location best = null;
+            for (String p : lm.getProviders(true)) {
+                Location l = lm.getLastKnownLocation(p);
+                if (l == null) continue;
+                if (best == null || l.getTime() > best.getTime()) best = l;
+            }
+            return best;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    // =========================================================================
+    //  THỜI TIẾT & CẢNH BÁO MƯA (OPEN-METEO)
+    // =========================================================================
+
+    String getWeatherSummary() {
+        return prefs.getString("w_weather_summary", "Thời tiết: chạm đúp để tải dữ liệu");
+    }
+
+    String getWeatherDetail() {
+        return prefs.getString("w_weather_detail", "Chưa có dữ liệu dự báo. Hãy kết nối mạng và làm mới.");
+    }
+
+    String getRainSummary() {
+        return prefs.getString("w_rain_summary", "Cảnh báo mưa: chạm đúp để kiểm tra");
+    }
+
+    String getRainDetail() {
+        return prefs.getString("w_rain_detail", "Chưa có dữ liệu mưa theo giờ.");
+    }
+
+    void refreshWeather(boolean force, final UpdateCallback cb) {
+        long now = System.currentTimeMillis();
+        if (!force && now - prefs.getLong("w_weather_ts", 0L) < TTL_WEATHER_MS) return;
+        executor.execute(() -> {
+            try {
+                double[] coords = resolveCoords();
+                String placeLabel = coords[2] > 0.5 ? "Vị trí hiện tại" : getSelectedCityName();
+                String url = String.format(Locale.US,
+                        "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+                                + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
+                                + "&hourly=precipitation_probability,precipitation,temperature_2m"
+                                + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+                                + "&timezone=auto&forecast_days=7",
+                        coords[0], coords[1]);
+                JSONObject root = new JSONObject(httpGet(url));
+                JSONObject cur = root.getJSONObject("current");
+                int temp = (int) Math.round(cur.optDouble("temperature_2m", 0));
+                int feels = (int) Math.round(cur.optDouble("apparent_temperature", temp));
+                int hum = (int) Math.round(cur.optDouble("relative_humidity_2m", 0));
+                int wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
+                String cond = weatherCodeVi(cur.optInt("weather_code", 0));
+
+                String summary = String.format(Locale.getDefault(),
+                        "Thời tiết %s: %d°C (cảm giác %d°C), %s, ẩm %d%%, gió %d km/h",
+                        placeLabel, temp, feels, cond, hum, wind);
+
+                // Hourly rain next 6 hours
+                JSONObject hourly = root.optJSONObject("hourly");
+                int maxProb6 = 0;
+                double totalMm6 = 0;
+                StringBuilder rainDet = new StringBuilder();
+                if (hourly != null) {
+                    JSONArray times = hourly.optJSONArray("time");
+                    JSONArray probs = hourly.optJSONArray("precipitation_probability");
+                    JSONArray precs = hourly.optJSONArray("precipitation");
+                    String curTime = cur.optString("time", "");
+                    int startIdx = 0;
+                    if (times != null && !curTime.isEmpty()) {
+                        String curHourPrefix = curTime.length() >= 13 ? curTime.substring(0, 13) : curTime;
+                        for (int i = 0; i < times.length(); i++) {
+                            if (times.optString(i, "").startsWith(curHourPrefix)) {
+                                startIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (times != null && probs != null && precs != null) {
+                        int end = Math.min(times.length(), startIdx + 6);
+                        for (int i = startIdx; i < end; i++) {
+                            int p = probs.optInt(i, 0);
+                            double mm = precs.optDouble(i, 0);
+                            if (p > maxProb6) maxProb6 = p;
+                            totalMm6 += mm;
+                            String t = times.optString(i, "");
+                            String hh = t.length() >= 16 ? t.substring(11, 16) : t;
+                            rainDet.append(hh).append(": xác suất ").append(p).append("%");
+                            if (mm > 0.05) {
+                                rainDet.append(String.format(Locale.US, ", %.1f mm", mm));
+                            }
+                            rainDet.append("\n");
+                        }
+                    }
+                }
+                String rainSummary;
+                if (maxProb6 >= 60 || totalMm6 >= 1.0) {
+                    rainSummary = String.format(Locale.getDefault(),
+                            "Cảnh báo mưa 6 giờ tới: có khả năng mưa (%d%%, khoảng %.1f mm)", maxProb6, totalMm6);
+                } else if (maxProb6 >= 30) {
+                    rainSummary = String.format(Locale.getDefault(),
+                            "Cảnh báo mưa 6 giờ tới: khả năng mưa nhẹ %d%%", maxProb6);
+                } else {
+                    rainSummary = String.format(Locale.getDefault(),
+                            "Cảnh báo mưa 6 giờ tới: ít khả năng mưa (%d%%)", maxProb6);
+                }
+
+                // 7-day forecast detail
+                StringBuilder det = new StringBuilder();
+                det.append(summary).append("\nCập nhật lúc ").append(nowHm()).append("\n\nDự báo 7 ngày tới:\n");
+                JSONObject daily = root.optJSONObject("daily");
+                if (daily != null) {
+                    JSONArray dates = daily.optJSONArray("time");
+                    JSONArray codes = daily.optJSONArray("weather_code");
+                    JSONArray tmax = daily.optJSONArray("temperature_2m_max");
+                    JSONArray tmin = daily.optJSONArray("temperature_2m_min");
+                    JSONArray rmax = daily.optJSONArray("precipitation_probability_max");
+                    if (dates != null) {
+                        for (int i = 0; i < dates.length(); i++) {
+                            String dStr = formatShortDate(dates.optString(i, ""));
+                            String cStr = codes != null ? weatherCodeVi(codes.optInt(i, 0)) : "";
+                            int hi = tmax != null ? (int) Math.round(tmax.optDouble(i, 0)) : 0;
+                            int lo = tmin != null ? (int) Math.round(tmin.optDouble(i, 0)) : 0;
+                            int rp = rmax != null ? rmax.optInt(i, 0) : 0;
+                            det.append("• ").append(dStr).append(": ").append(lo).append("–").append(hi)
+                                    .append("°C, ").append(cStr).append(", mưa ").append(rp).append("%\n");
+                        }
+                    }
+                }
+
+                prefs.edit()
+                        .putString("w_weather_summary", summary)
+                        .putString("w_weather_detail", det.toString().trim())
+                        .putString("w_rain_summary", rainSummary)
+                        .putString("w_rain_detail", rainSummary + "\n\nChi tiết từng giờ:\n" + rainDet.toString().trim())
+                        .putLong("w_weather_ts", System.currentTimeMillis())
+                        .apply();
+                notifyUi(cb, "#weather");
+                notifyUi(cb, "#rain");
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    // =========================================================================
+    //  CHẤT LƯỢNG KHÔNG KHÍ (OPEN-METEO AQI)
+    // =========================================================================
+
+    String getAqiSummary() {
+        return prefs.getString("w_aqi_summary", "Không khí (AQI): chạm đúp để kiểm tra");
+    }
+
+    void refreshAqi(boolean force, final UpdateCallback cb) {
+        long now = System.currentTimeMillis();
+        if (!force && now - prefs.getLong("w_aqi_ts", 0L) < TTL_AQI_MS) return;
+        executor.execute(() -> {
+            try {
+                double[] coords = resolveCoords();
+                String url = String.format(Locale.US,
+                        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f"
+                                + "&current=us_aqi,pm2_5,pm10&timezone=auto",
+                        coords[0], coords[1]);
+                JSONObject cur = new JSONObject(httpGet(url)).getJSONObject("current");
+                int aqi = cur.optInt("us_aqi", -1);
+                double pm25 = cur.optDouble("pm2_5", 0);
+                double pm10 = cur.optDouble("pm10", 0);
+                String level = aqiLevelVi(aqi);
+                String summary = String.format(Locale.getDefault(),
+                        "Không khí AQI %d (%s), bụi mịn PM2.5: %.1f, PM10: %.1f",
+                        aqi, level, pm25, pm10);
+                prefs.edit()
+                        .putString("w_aqi_summary", summary)
+                        .putLong("w_aqi_ts", System.currentTimeMillis())
+                        .apply();
+                notifyUi(cb, "#aqi");
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    // =========================================================================
+    //  TỶ GIÁ NGOẠI TỆ (OPEN.ER-API.COM)
+    // =========================================================================
+
+    String getFxSummary() {
+        return prefs.getString("w_fx_summary", "Tỷ giá ngoại tệ: chạm đúp để cập nhật");
+    }
+
+    double getRateToVnd(String code) {
+        return parseDouble(prefs.getString("w_fx_rate_" + code, "0"), 0);
+    }
+
+    void refreshFx(boolean force, final UpdateCallback cb) {
+        long now = System.currentTimeMillis();
+        if (!force && now - prefs.getLong("w_fx_ts", 0L) < TTL_FX_MS) return;
+        executor.execute(() -> {
+            try {
+                JSONObject root = new JSONObject(httpGet("https://open.er-api.com/v6/latest/USD"));
+                JSONObject rates = root.getJSONObject("rates");
+                double vnd = rates.getDouble("VND");
+                double eur = vnd / rates.getDouble("EUR");
+                double jpy = vnd / rates.getDouble("JPY");
+                double krw = vnd / rates.getDouble("KRW");
+                double cny = vnd / rates.getDouble("CNY");
+                DecimalFormat df = new DecimalFormat("#,###");
+                String summary = "Tỷ giá: 1 USD = " + df.format(Math.round(vnd))
+                        + "đ, EUR " + df.format(Math.round(eur))
+                        + "đ, JPY " + df.format(Math.round(jpy))
+                        + "đ, KRW " + String.format(Locale.US, "%.1fđ", krw)
+                        + ", CNY " + df.format(Math.round(cny)) + "đ";
+                prefs.edit()
+                        .putString("w_fx_summary", summary)
+                        .putString("w_fx_rate_USD", String.valueOf(vnd))
+                        .putString("w_fx_rate_EUR", String.valueOf(eur))
+                        .putString("w_fx_rate_JPY", String.valueOf(jpy))
+                        .putString("w_fx_rate_KRW", String.valueOf(krw))
+                        .putString("w_fx_rate_CNY", String.valueOf(cny))
+                        .putLong("w_fx_ts", System.currentTimeMillis())
+                        .apply();
+                notifyUi(cb, "#fx");
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    // =========================================================================
+    //  GIÁ VÀNG THẾ GIỚI QUY ĐỔI VND (XAU/USD)
+    // =========================================================================
+
+    String getGoldSummary() {
+        return prefs.getString("w_gold_summary", "Giá vàng thế giới: chạm đúp để cập nhật");
+    }
+
+    String getGoldDetail() {
+        return prefs.getString("w_gold_detail", "Chưa có dữ liệu giá vàng.");
+    }
+
+    void refreshGold(boolean force, final UpdateCallback cb) {
+        long now = System.currentTimeMillis();
+        if (!force && now - prefs.getLong("w_gold_ts", 0L) < TTL_GOLD_MS) return;
+        executor.execute(() -> {
+            try {
+                double usdVnd = getRateToVnd("USD");
+                if (usdVnd <= 0) {
+                    JSONObject fxRoot = new JSONObject(httpGet("https://open.er-api.com/v6/latest/USD"));
+                    usdVnd = fxRoot.getJSONObject("rates").getDouble("VND");
+                    prefs.edit().putString("w_fx_rate_USD", String.valueOf(usdVnd)).apply();
+                }
+                double xauUsd = 0;
+                double chgPct = Double.NaN;
+                try {
+                    JSONObject g = new JSONObject(httpGet("https://api.gold-api.com/price/XAU"));
+                    xauUsd = g.optDouble("price", 0);
+                } catch (Throwable ignored) {}
+                if (xauUsd <= 0) {
+                    JSONObject g2 = new JSONObject(httpGet("https://data-asg.goldprice.org/dbXRates/USD"));
+                    JSONArray items = g2.getJSONArray("items");
+                    if (items.length() > 0) {
+                        JSONObject item = items.getJSONObject(0);
+                        xauUsd = item.optDouble("xauPrice", 0);
+                        chgPct = item.optDouble("pcXau", Double.NaN);
+                    }
+                }
+                if (xauUsd > 0) {
+                    // 1 lượng vàng = 37.5g = 1.205653 troy oz
+                    double vndPerLuong = xauUsd * 1.205653 * usdVnd;
+                    double millionPerLuong = vndPerLuong / 1_000_000.0;
+                    DecimalFormat dfUsd = new DecimalFormat("#,##0.0");
+                    String chgStr = Double.isNaN(chgPct) ? "" : String.format(Locale.US, " (%+.2f%%)", chgPct);
+                    String summary = String.format(Locale.getDefault(),
+                            "Vàng thế giới: %s USD/oz%s, quy đổi ~%.2f triệu/lượng",
+                            dfUsd.format(xauUsd), chgStr, millionPerLuong);
+                    String detail = summary
+                            + "\nTỷ giá quy đổi: 1 USD = " + new DecimalFormat("#,###").format(Math.round(usdVnd)) + " đ"
+                            + "\nCập nhật lúc " + nowHm()
+                            + "\n(Giá vàng trong nước SJC/nhẫn thường chênh lệch tùy thương hiệu.)";
+                    prefs.edit()
+                            .putString("w_gold_summary", summary)
+                            .putString("w_gold_detail", detail)
+                            .putLong("w_gold_ts", System.currentTimeMillis())
+                            .apply();
+                    notifyUi(cb, "#gold");
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    // =========================================================================
+    //  NGÀY NÀY NĂM XƯA (WIKIPEDIA TIẾNG VIỆT)
+    // =========================================================================
+
+    String getOnThisDaySummary() {
+        return prefs.getString("w_otd_summary", "Ngày này năm xưa: chạm đúp để tải");
+    }
+
+    List<String> getOnThisDayList() {
+        List<String> out = new ArrayList<>();
+        String raw = prefs.getString("w_otd_list", "");
+        if (!raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                if (!line.trim().isEmpty()) out.add(line.trim());
+            }
+        }
+        return out;
+    }
+
+    void refreshOnThisDay(boolean force, final UpdateCallback cb) {
+        Calendar c = Calendar.getInstance();
+        String todayKey = (c.get(Calendar.MONTH) + 1) + "-" + c.get(Calendar.DAY_OF_MONTH);
+        long now = System.currentTimeMillis();
+        if (!force && todayKey.equals(prefs.getString("w_otd_day", ""))
+                && now - prefs.getLong("w_otd_ts", 0L) < TTL_OTD_MS) {
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                String url = String.format(Locale.US,
+                        "https://vi.wikipedia.org/api/rest_v1/feed/onthisday/events/%02d/%02d",
+                        c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+                JSONObject root = new JSONObject(httpGet(url));
+                JSONArray events = root.optJSONArray("events");
+                if (events != null && events.length() > 0) {
+                    StringBuilder all = new StringBuilder();
+                    String first = "";
+                    int limit = Math.min(events.length(), 15);
+                    for (int i = 0; i < limit; i++) {
+                        JSONObject ev = events.getJSONObject(i);
+                        int year = ev.optInt("year", 0);
+                        String text = ev.optString("text", "").replace('\n', ' ').trim();
+                        if (text.isEmpty()) continue;
+                        String item = (year > 0 ? "Năm " + year + ": " : "") + text;
+                        if (first.isEmpty()) first = item;
+                        all.append(item).append("\n");
+                    }
+                    if (!first.isEmpty()) {
+                        prefs.edit()
+                                .putString("w_otd_summary", "Ngày này năm xưa: " + first)
+                                .putString("w_otd_list", all.toString().trim())
+                                .putString("w_otd_day", todayKey)
+                                .putLong("w_otd_ts", System.currentTimeMillis())
+                                .apply();
+                        notifyUi(cb, "#onthisday");
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    // =========================================================================
+    //  ĐỊA CHỈ VỊ TRÍ HIỆN TẠI (GPS + GEOCODER / NOMINATIM)
+    // =========================================================================
+
+    String getAddressSummary() {
+        return prefs.getString("w_addr_summary", "Vị trí hiện tại: chạm đúp để định vị");
+    }
+
+    void refreshAddress(boolean force, final UpdateCallback cb) {
+        long now = System.currentTimeMillis();
+        if (!force && now - prefs.getLong("w_addr_ts", 0L) < TTL_ADDR_MS) return;
+        executor.execute(() -> {
+            try {
+                Location loc = getLastKnownLocationSafe();
+                if (loc == null) {
+                    prefs.edit().putString("w_addr_summary",
+                            "Vị trí hiện tại: chưa có quyền vị trí hoặc chưa bật GPS").apply();
+                    notifyUi(cb, "#address");
+                    return;
+                }
+                String resolved = "";
+                try {
+                    if (Geocoder.isPresent()) {
+                        Geocoder geo = new Geocoder(context, new Locale("vi", "VN"));
+                        List<Address> list = geo.getFromLocation(loc.getLatitude(), loc.getLongitude(), 1);
+                        if (list != null && !list.isEmpty()) {
+                            Address a = list.get(0);
+                            resolved = a.getAddressLine(0);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                if (resolved == null || resolved.trim().isEmpty()) {
+                    String nomUrl = String.format(Locale.US,
+                            "https://nominatim.openstreetmap.org/reverse?format=json&lat=%.6f&lon=%.6f&accept-language=vi",
+                            loc.getLatitude(), loc.getLongitude());
+                    JSONObject nom = new JSONObject(httpGet(nomUrl));
+                    resolved = nom.optString("display_name", "");
+                }
+                if (resolved == null || resolved.trim().isEmpty()) {
+                    resolved = String.format(Locale.US, "%.5f, %.5f", loc.getLatitude(), loc.getLongitude());
+                }
+                prefs.edit()
+                        .putString("w_addr_summary", "Vị trí: " + resolved.trim())
+                        .putLong("w_addr_ts", System.currentTimeMillis())
+                        .apply();
+                notifyUi(cb, "#address");
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    void searchCity(final String query, final java.util.function.Consumer<List<String[]>> onResult) {
+        executor.execute(() -> {
+            List<String[]> found = new ArrayList<>();
+            try {
+                String url = "https://geocoding-api.open-meteo.com/v1/search?name="
+                        + URLEncoder.encode(query, "UTF-8") + "&count=6&language=vi&format=json";
+                JSONObject root = new JSONObject(httpGet(url));
+                JSONArray arr = root.optJSONArray("results");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.getJSONObject(i);
+                        String name = o.optString("name", "");
+                        String admin = o.optString("admin1", "");
+                        String country = o.optString("country", "");
+                        String label = name + (admin.isEmpty() ? "" : ", " + admin)
+                                + (country.isEmpty() ? "" : ", " + country);
+                        found.add(new String[]{label, String.valueOf(o.optDouble("latitude", 0)),
+                                String.valueOf(o.optDouble("longitude", 0))});
+                    }
+                }
+            } catch (Throwable ignored) {}
+            mainHandler.post(() -> onResult.accept(found));
+        });
+    }
+
+    // =========================================================================
+    //  HELPERS
+    // =========================================================================
+
+    private void notifyUi(UpdateCallback cb, String key) {
+        if (cb != null) mainHandler.post(() -> cb.onUpdated(key));
+    }
+
+    private static String httpGet(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        conn.setRequestProperty("Accept", "application/json");
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                return sb.toString();
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static double parseDouble(String s, double fallback) {
+        try { return Double.parseDouble(s); } catch (Throwable e) { return fallback; }
+    }
+
+    private static String nowHm() {
+        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+    }
+
+    private static String formatShortDate(String iso) {
+        if (iso == null || iso.length() < 10) return iso;
+        return iso.substring(8, 10) + "/" + iso.substring(5, 7);
+    }
+
+    private static String weatherCodeVi(int code) {
+        switch (code) {
+            case 0: return "Trời quang";
+            case 1: return "Ít mây";
+            case 2: return "Mây rải rác";
+            case 3: return "Nhiều mây";
+            case 45: case 48: return "Sương mù";
+            case 51: case 53: case 55: return "Mưa phùn";
+            case 56: case 57: return "Mưa phùn lạnh";
+            case 61: return "Mưa nhẹ";
+            case 63: return "Mưa vừa";
+            case 65: return "Mưa to";
+            case 66: case 67: return "Mưa lạnh";
+            case 71: case 73: case 75: case 77: return "Tuyết rơi";
+            case 80: return "Mưa rào nhẹ";
+            case 81: return "Mưa rào vừa";
+            case 82: return "Mưa rào rất to";
+            case 95: return "Giông bão";
+            case 96: case 99: return "Giông kèm mưa đá";
+            default: return "Mây thay đổi";
+        }
+    }
+
+    private static String aqiLevelVi(int aqi) {
+        if (aqi < 0) return "Chưa rõ";
+        if (aqi <= 50) return "Tốt";
+        if (aqi <= 100) return "Trung bình";
+        if (aqi <= 150) return "Kém cho nhóm nhạy cảm";
+        if (aqi <= 200) return "Kém";
+        if (aqi <= 300) return "Rất xấu";
+        return "Nguy hại";
+    }
+}

@@ -258,6 +258,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private SharedPreferences prefs;
+    private LauncherWidgets widgets;
     private int batteryLevel = -1;
     private boolean charging = false;
 
@@ -703,6 +704,48 @@ public class LauncherActivity extends ContextWrapper {
 
     private void setupUi() {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        widgets = new LauncherWidgets(new LauncherWidgets.Host() {
+            @Override public Context getUiContext() { return LauncherActivity.this; }
+            @Override public SharedPreferences getPrefs() { return prefs; }
+            @Override public void say(String text) { LauncherActivity.this.say(text); }
+            @Override public void refreshInfoViews() { LauncherActivity.this.refreshInfoViews(); }
+            @Override public boolean addWidgetToScreen(String key, String title) { return addToScreen(key, title); }
+            @Override public void removeWidgetFromScreen(String key) {
+                for (List<String> p : screens.pages) removeFromScreenPage(p, key);
+                screens.save();
+                renderScreen();
+            }
+            @Override public boolean isWidgetOnCurrentPage(String key) {
+                return screens != null && screens.page().contains(key);
+            }
+            @Override public List<String> getAllPinnedWidgetKeys() {
+                List<String> out = new ArrayList<>();
+                if (screens == null) return out;
+                for (List<String> p : screens.pages) {
+                    for (String k : p) {
+                        if (isInfoKey(k) && !out.contains(k)) out.add(k);
+                    }
+                }
+                return out;
+            }
+            @Override public void showActions(String title, List<LauncherWidgets.Action> actions) {
+                List<QuickAction> qa = new ArrayList<>();
+                for (LauncherWidgets.Action a : actions) {
+                    qa.add(new QuickAction(a.label, a.run));
+                }
+                showActionDialog(title, qa);
+            }
+            @Override public void showSearchPinCommand() { showSearchPinCommandDialog(); }
+            @Override public void startActivitySafe(Intent intent, String failMsg) {
+                try {
+                    startActivity(intent);
+                } catch (Exception e) {
+                    LauncherActivity.this.say(failMsg);
+                }
+            }
+            @Override public String getBatteryText() { return batteryText(); }
+            @Override public String getCombinedStatusText() { return combinedStatusText(); }
+        });
         screens = new PageSet("screen", "screen_names", "Màn hình ", screenCap());
         docks = new PageSet("dock", "dock_names", "Trang ", DOCK_MAX);
 
@@ -1045,6 +1088,7 @@ public class LauncherActivity extends ContextWrapper {
         scheduleMeridianCommandSearch();
         shortcutCache.clear();
         placePendingItems();
+        if (widgets != null) widgets.onResume();
         refreshInfoViews();
         updateSelectionTexts(); // cập nhật số thông báo
         if (!uninstallQueue.isEmpty()) {
@@ -1247,6 +1291,7 @@ public class LauncherActivity extends ContextWrapper {
         resumed = false;
         destroyed = true;
         runtimeHandler.removeCallbacksAndMessages(null);
+        if (widgets != null) widgets.onDestroy();
         MeridianNotificationService.detach();
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(timeReceiver); } catch (Exception ignored) {}
@@ -1310,7 +1355,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private static boolean isInfoKey(String key) {
-        return INFO_TIME.equals(key) || INFO_BATTERY.equals(key) || INFO_STATUS.equals(key);
+        return LauncherWidgets.isWidgetKey(key);
     }
 
     private String networkStatusText() {
@@ -1351,12 +1396,14 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private String infoText(String key) {
+        if (widgets != null) return widgets.getDisplayText(key);
         if (INFO_TIME.equals(key)) return timeText();
         if (INFO_STATUS.equals(key)) return combinedStatusText();
         return batteryText();
     }
 
     private String infoName(String key) {
+        if (widgets != null) return widgets.getTitle(key);
         if (INFO_TIME.equals(key)) return "Giờ và ngày";
         if (INFO_STATUS.equals(key)) return "Trạng thái tổng hợp";
         return "Pin";
@@ -1708,8 +1755,11 @@ public class LauncherActivity extends ContextWrapper {
                         return;
                     }
                     if (isInfo) {
-                        refreshInfoViews();
-                        say(infoText(key));
+                        if (widgets != null) widgets.onWidgetClick(key);
+                        else {
+                            refreshInfoViews();
+                            say(infoText(key));
+                        }
                     } else if (isFolder) {
                         openFolder(folder.id);
                     } else if (selectMode) {
@@ -3237,8 +3287,7 @@ public class LauncherActivity extends ContextWrapper {
         int pos = dropIndex;
         while (page.size() <= pos) page.add(EMPTY);
         String occ = page.get(pos);
-        boolean occValid = !EMPTY.equals(occ) && (appsByKey.get(occ) != null || INFO_TIME.equals(occ)
-                || INFO_BATTERY.equals(occ) || INFO_STATUS.equals(occ)
+        boolean occValid = !EMPTY.equals(occ) && (appsByKey.get(occ) != null || isInfoKey(occ)
                 || (occ.startsWith(FOLDER_PREFIX) && folders.get(occ.substring(FOLDER_PREFIX.length())) != null));
         if (!occValid) occ = EMPTY;
         if (key.equals(occ)) {
@@ -3821,6 +3870,11 @@ public class LauncherActivity extends ContextWrapper {
             return acts;
         }
 
+        if (isInfo && widgets != null) {
+            for (LauncherWidgets.Action wa : widgets.getWidgetActions(key)) {
+                acts.add(new QuickAction(wa.label, wa.run));
+            }
+        }
         if (a != null) acts.addAll(quickActionsForApp(a));
         if (!layoutLocked()) {
             acts.add(moveAction(key, SRC_SCREEN, "Di chuyển"));
@@ -5792,10 +5846,12 @@ public class LauncherActivity extends ContextWrapper {
 
     private void showPageAndHomeManager() {
         final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Quản lý tiện ích màn hình chính", () -> {
+            if (widgets != null) widgets.showWidgetManager();
+        }));
         acts.add(new QuickAction("Quản lý trang màn hình chính", this::showScreenPagesMenu));
         acts.add(new QuickAction("Quản lý trang thanh dưới", this::showDockPagesMenu));
         acts.add(new QuickAction("Tạo thư mục mới", () -> showNewFolderDialog(false)));
-        acts.add(new QuickAction("Thêm tiện ích vào màn hình chính", this::showAddHomeWidgetMenu));
         acts.add(new QuickAction("Quản lý mã QR", this::showQrManagerDialog));
         showActionDialog("Quản lý trang và màn hình", acts);
     }
@@ -5847,6 +5903,9 @@ public class LauncherActivity extends ContextWrapper {
 
     private void showLauncherSettings() {
         final List<QuickAction> acts = new ArrayList<>();
+        acts.add(new QuickAction("Quản lý tiện ích màn hình chính", () -> {
+            if (widgets != null) widgets.showWidgetManager();
+        }));
         acts.add(new QuickAction("Giao diện và bố cục", this::showHomeLayoutSettings));
         acts.add(new QuickAction("Ứng dụng và thông báo", this::showAppsDisplaySettings));
         acts.add(new QuickAction("Sao lưu và khôi phục", this::showBackupRestoreMenu));
@@ -6009,7 +6068,8 @@ public class LauncherActivity extends ContextWrapper {
                 || "dock".equals(key) || "dock_names".equals(key)
                 || "folders".equals(key) || "screen_name".equals(key)
                 || KEY_GREETING.equals(key) || key.startsWith("folder_name_")
-                || key.startsWith("folder_items_") || key.startsWith(KEY_NAME_PREFIX);
+                || key.startsWith("folder_items_") || key.startsWith(KEY_NAME_PREFIX)
+                || key.startsWith("w_");
     }
 
     private void exportLayoutBackup(Uri uri) {
