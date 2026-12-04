@@ -33,6 +33,7 @@ public final class MeridianCallMonitor
     private final CallGate gate = new CallGate();
     private Context appContext;
     private String foreground = "";
+    private String stickyCallPackage = "";
     private long lastEvent;
     private long schedulePoll;
     private boolean tickerStarted;
@@ -118,7 +119,11 @@ public final class MeridianCallMonitor
             return;
         }
         String name = pkg.toString();
-        if (name.equals(this.appContext.getPackageName()) || "com.android.systemui".equals(name)) {
+        if (name.equals(this.appContext.getPackageName())
+                || "com.android.systemui".equals(name)
+                || name.contains("inputmethod")
+                || name.contains("keyboard")
+                || name.contains("gboard")) {
             return;
         }
         this.foreground = name;
@@ -156,10 +161,18 @@ public final class MeridianCallMonitor
                     }
                 }
                 boolean wasInCall = inCall;
-                activePackage = fg;
                 audioMode = currentMode;
                 inCall = currentMode == AudioManager.MODE_IN_CALL
                         || currentMode == AudioManager.MODE_IN_COMMUNICATION;
+                if (!inCall) {
+                    MeridianCallMonitor.this.stickyCallPackage = "";
+                } else if (selected && fg != null && !fg.isEmpty()) {
+                    MeridianCallMonitor.this.stickyCallPackage = fg;
+                } else if (!selected && !MeridianCallMonitor.this.stickyCallPackage.isEmpty()) {
+                    fg = MeridianCallMonitor.this.stickyCallPackage;
+                    selected = true;
+                }
+                activePackage = fg;
                 long now = SystemClock.elapsedRealtime();
                 if (now - MeridianCallMonitor.this.schedulePoll > 15000L) {
                     MeridianCallMonitor.this.schedulePoll = now;
@@ -199,7 +212,7 @@ public final class MeridianCallMonitor
                 if (wasInCall && mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_IN_COMMUNICATION) {
                     CallerNotices.clear();
                 }
-                if (!selected && RecordService.recording) {
+                if (suppressed && RecordService.recording && "call".equals(RecordService.activeKind)) {
                     c.startService(new Intent(c, RecordService.class).setAction(RecordService.STOP_CALL));
                 }
                 if (decision.startsWith("START:") && !RecordService.starting) {
