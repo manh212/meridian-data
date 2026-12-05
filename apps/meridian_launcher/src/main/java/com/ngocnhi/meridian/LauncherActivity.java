@@ -3821,7 +3821,11 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Giới hạn lối tắt trực tiếp tối đa 3 mục để vuốt lên/xuống gọn gàng. */
     private List<QuickAction> compactShortcuts(final AppItem a) {
-        if (a.packageName != null && isLockedKey("app:" + a.packageName)) {
+        if (a == null || a.shortcutId != null || a.meridianCommand != null
+                || a.packageName == null || a.packageName.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (isLockedKey("app:" + a.packageName)) {
             return Collections.emptyList();
         }
         List<QuickAction> all = appShortcuts(a);
@@ -3931,8 +3935,9 @@ public class LauncherActivity extends ContextWrapper {
 
     private List<QuickAction> systemActions(final AppItem a) {
         List<QuickAction> acts = new ArrayList<>();
-        if (a.shortcutId != null || a.meridianCommand != null) {
-            if (a.shortcutId != null) {
+        if (a == null || a.shortcutId != null || a.meridianCommand != null
+                || a.packageName == null || a.packageName.isEmpty()) {
+            if (a != null && a.shortcutId != null) {
                 acts.add(new QuickAction("Đổi tên lối tắt", () -> showRenameDialog(a)));
             }
             return acts;
@@ -4040,7 +4045,10 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Lối tắt riêng của ứng dụng (Telegram: đoạn chat gần nhất...). Cần là launcher mặc định. */
     private List<QuickAction> appShortcuts(final AppItem a) {
-        if (a.shortcutId != null) return new ArrayList<>();
+        if (a == null || a.shortcutId != null || a.meridianCommand != null
+                || a.packageName == null || a.packageName.isEmpty()) {
+            return new ArrayList<>();
+        }
         List<QuickAction> cached = shortcutCache.get(a.packageName);
         if (cached != null) return cached;
 
@@ -4142,6 +4150,7 @@ public class LauncherActivity extends ContextWrapper {
     // =====================================================================
 
     private boolean scBool(String what, String pkg, boolean def) {
+        if (pkg == null || pkg.isEmpty()) return false;
         return prefs.getBoolean("sc_" + what + "_" + pkg, def);
     }
 
@@ -4394,6 +4403,7 @@ public class LauncherActivity extends ContextWrapper {
     /** Thao tác tự tạo hiện đầu menu Thao tác của ứng dụng. */
     private List<QuickAction> customActions(final AppItem a) {
         List<QuickAction> acts = new ArrayList<>();
+        if (a == null || a.packageName == null || a.packageName.isEmpty()) return acts;
         for (final String[] c : loadCustomActions(a.packageName)) {
             acts.add(new QuickAction(c[1], new Runnable() {
                 public void run() { runCustomAction(a, c); }
@@ -4935,6 +4945,7 @@ public class LauncherActivity extends ContextWrapper {
     /** Lọc danh sách thông báo tin nhắn đang có của một ứng dụng (bỏ ongoing, non-clearable và summary dư). */
     private List<android.service.notification.StatusBarNotification> activePackageChatNotifications(String pkg) {
         List<android.service.notification.StatusBarNotification> raw = new ArrayList<>();
+        if (pkg == null || pkg.isEmpty()) return raw;
         boolean hasChild = false;
         for (android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
             if (sbn == null || !pkg.equals(sbn.getPackageName()) || sbn.isOngoing() || !sbn.isClearable()) continue;
