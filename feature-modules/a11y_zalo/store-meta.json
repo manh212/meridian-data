@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yZaloPlugin",
+  "name": "Hỗ trợ Zalo",
+  "summary": "Tối ưu trợ năng và thao tác nhanh cho Zalo.",
+  "description": "Lọc nhãn thừa, gom thẻ tin nhắn gọn gàng, bổ sung menu Thao tác nhanh (phản ứng, trả lời, chuyển tiếp) và hỗ trợ đọc thông minh cho Zalo.",
+  "highlights": "• Gom thẻ tin nhắn và ẩn khung rỗng.\n• Thêm menu Thao tác nhanh cho tin nhắn và cảm xúc.\n• Tối ưu tự động đọc nội dung trong Zalo."
+}
