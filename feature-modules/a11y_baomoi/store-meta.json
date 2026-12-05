@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yBaoMoiPlugin",
-  "name": "Hỗ trợ Báo Mới",
-  "summary": "Thu gọn danh sách tin tức trên Báo Mới.",
-  "description": "Gom tiêu đề, nguồn báo và thời gian đăng của mỗi bài viết trên Báo Mới thành một mục duy nhất để đọc báo nhanh hơn.",
-  "highlights": "• Gom thẻ bài viết Báo Mới thành 1 nhịp vuốt.\n• Đọc liền mạch tiêu đề, nguồn và thời gian."
+  "name": "Tối ưu Báo Mới",
+  "summary": "Gom tiêu đề, nguồn báo và thời gian đăng trên Báo Mới thành một nhịp vuốt duy nhất.",
+  "description": "Tối ưu Báo Mới giúp bạn lướt tin tức trên ứng dụng Báo Mới nhanh gấp nhiều lần với trình đọc màn hình.\n\nThay vì phải vuốt riêng qua ảnh thu nhỏ, tiêu đề, tên nguồn báo rồi thời gian đăng cho mỗi tin, gói gom toàn bộ thông tin của từng bài viết thành một mục duy nhất để bạn nghe liền mạch và chọn mở bài mình quan tâm ngay lập tức.\n\nLưu ý sử dụng: Tự động áp dụng khi bạn đọc tin trên ứng dụng Báo Mới.",
+  "highlights": "• Thu gọn toàn bộ thẻ bài viết trên Báo Mới thành 1 nhịp vuốt.\n• Đọc liền mạch tiêu đề, tên báo nguồn và thời gian đăng trong một lần nghe."
 }
