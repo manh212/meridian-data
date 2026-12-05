@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yShopeePlugin",
+  "name": "Hỗ trợ Shopee",
+  "summary": "Tối ưu tìm kiếm, giỏ hàng và trang sản phẩm Shopee.",
+  "description": "Gom thẻ sản phẩm, chuẩn hóa nhãn thanh điều hướng dưới cùng và ẩn các lớp phủ quảng cáo/biểu tượng rỗng trên Shopee.",
+  "highlights": "• Gom thông tin thẻ sản phẩm thành một mục rõ ràng.\n• Ẩn khung rỗng và nút đóng quảng cáo thừa.\n• Làm gọn lời đọc giá và trạng thái."
+}
