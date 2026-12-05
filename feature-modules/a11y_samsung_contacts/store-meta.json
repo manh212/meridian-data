@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11ySamsungContactsPlugin",
-  "name": "Hỗ trợ Danh bạ Samsung",
-  "summary": "Tối ưu trợ năng cho Danh bạ và Điện thoại Samsung.",
-  "description": "Thu gọn hàng nút mở rộng của liên hệ vào menu Thao tác nhanh (Gọi, Nhắn tin, Gọi video, Chi tiết, Sao chép số), đọc gộp số điện thoại và chuẩn hóa thanh tab dưới cùng.",
-  "highlights": "• Vuốt qua liên hệ đang mở rộng chỉ với 1 nhịp.\n• Thêm Gọi, Nhắn tin, Gọi video, Chi tiết, Sao chép số vào Thao tác.\n• Chuẩn hóa 3 tab Bàn phím, Gần đây, Danh bạ."
+  "name": "Tối ưu Danh bạ Samsung",
+  "summary": "Gom nút Gọi, Nhắn tin, Gọi video, Chi tiết, Sao chép số vào Thao tác nhanh trên Danh bạ & Điện thoại Samsung.",
+  "description": "Tối ưu Danh bạ Samsung giải quyết sự rườm rà khi duyệt danh bạ và lịch sử cuộc gọi trên điện thoại Samsung (One UI).\n\nKhi một liên hệ đang ở trạng thái mở rộng, gói thu gọn toàn bộ hàng nút con vào menu Thao tác nhanh gồm: Gọi, Nhắn tin, Gọi video, Chi tiết và Sao chép số điện thoại — nhờ đó bạn vẫn vuốt qua liên hệ đó chỉ bằng 1 nhịp. Gói cũng đọc gộp số điện thoại gọn hơn, loại bỏ các hậu tố thừa kiểu \"Phím\" và chuẩn hóa nhãn thanh 3 tab Bàn phím, Gần đây, Danh bạ ở đáy màn hình.\n\nLưu ý sử dụng: Dành riêng cho ứng dụng Danh bạ và Điện thoại mặc định trên thiết bị Samsung; tự động hoạt động sau khi cài.",
+  "highlights": "• Lướt qua liên hệ đang mở rộng chỉ với 1 nhịp vuốt thay vì phải đi qua cả hàng nút con.\n• Gom đủ 5 lệnh Gọi, Nhắn tin, Gọi video, Chi tiết và Sao chép số điện thoại vào menu Thao tác nhanh.\n• Đọc gộp số điện thoại mạch lạc, lọc hậu tố thừa và chuẩn hóa 3 tab Bàn phím, Gần đây, Danh bạ."
 }
