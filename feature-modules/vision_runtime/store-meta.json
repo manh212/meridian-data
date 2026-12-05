@@ -1,6 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.VisionRuntime",
-  "name": "Bộ xử lý nhận dạng hình ảnh",
-  "summary": "Thư viện dùng chung cho hướng dẫn chụp ảnh, tìm vật thể và nhận biết tiền."
+  "name": "Thư viện lõi nhận dạng hình ảnh",
+  "summary": "Thành phần nền bắt buộc để chạy các gói Đọc mệnh giá tiền, Căn khung chụp ảnh và Tìm đồ vật.",
+  "highlights": "• Cung cấp bộ thư viện xử lý thị giác máy tính dùng chung cho nhiều gói trong Meridian.\n• Tách riêng thành gói nền giúp giảm dung lượng tải lặp lại và cập nhật độc lập.\n• Tự động hoạt động ngầm, không cần thiết lập thủ công.",
+  "description": "Thư viện lõi nhận dạng hình ảnh là gói thành phần nền dùng chung cho các tính năng thị giác ngoại tuyến gồm: Đọc mệnh giá tiền Việt Nam, Căn khung chụp ảnh bằng giọng nói và Tìm đồ vật xung quanh.\n\nGói này không tạo biểu tượng hay mục mở riêng trong giao diện; thay vào đó, nó cung cấp nhân xử lý hình ảnh để các gói kể trên chạy mượt mà trên thiết bị mà không phải tải trùng lặp thư viện nặng cho từng gói.\n\nLưu ý sử dụng: Hãy giữ gói này được cài đặt nếu bạn đang sử dụng bất kỳ tính năng nào trong ba gói thị giác nêu trên."
 }
