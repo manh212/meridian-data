@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yBePlugin",
-  "name": "Hỗ trợ Be",
-  "summary": "Tối ưu đặt xe và BeFood trên ứng dụng Be.",
-  "description": "Gom thẻ điểm đón, loại xe, nhà hàng BeFood và bổ sung menu Thao tác nhanh cho ứng dụng Be.",
-  "highlights": "• Gom thẻ loại xe và món ăn BeFood.\n• Thêm menu Thao tác nhanh cho điểm đón và món.\n• Ẩn các nhãn kỹ thuật và khung rỗng."
+  "name": "Tối ưu Be",
+  "summary": "Gom thẻ điểm đón, loại xe, món ăn BeFood và bổ sung Thao tác nhanh trên ứng dụng Be.",
+  "description": "Tối ưu Be giúp bạn đặt xe và gọi đồ ăn BeFood trên ứng dụng Be thuận tiện hơn khi dùng trình đọc màn hình Meridian.\n\nGói gom các thẻ thông tin loại xe, điểm đón và món ăn thành từng mục dễ nghe, lọc bỏ các nhãn kỹ thuật và khung rỗng, đồng thời bổ sung menu Thao tác nhanh cho điểm đón và món ăn để giảm số lần vuốt qua lại.\n\nLưu ý sử dụng: Tự động kích hoạt khi bạn sử dụng ứng dụng Be.",
+  "highlights": "• Gom gọn thẻ điểm đón, lựa chọn loại xe và danh sách nhà hàng, món ăn BeFood.\n• Thêm menu Thao tác nhanh cho điểm đón và món ăn giúp thao tác đặt dịch vụ gọn hơn.\n• Ẩn các nhãn kỹ thuật khó hiểu và khung rỗng gây vướng khi vuốt."
 }
