@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yChatGptPlugin",
-  "name": "Hỗ trợ ChatGPT",
-  "summary": "Thu gọn tin nhắn và thao tác trên ChatGPT.",
-  "description": "Tối ưu cấu trúc hiển thị và thu gọn các khối thao tác lặp lại trong cuộc trò chuyện ChatGPT.",
-  "highlights": "• Thu gọn khung tin nhắn ChatGPT.\n• Giảm số lần vuốt qua các nút lặp lại."
+  "name": "Tối ưu ChatGPT",
+  "summary": "Thu gọn khung tin nhắn và giảm số lần vuốt qua các nút thao tác lặp lại trong ChatGPT.",
+  "description": "Tối ưu ChatGPT giúp việc đọc lại câu trả lời dài và theo dõi nhiều lượt hỏi – đáp trong ứng dụng ChatGPT trở nên mạch lạc hơn.\n\nGói tối ưu cấu trúc khung tin nhắn và thu gọn các khối nút thao tác lặp lại sau mỗi phản hồi, giảm số nhịp vuốt thừa để bạn tập trung đọc nội dung cuộc trò chuyện.\n\nLưu ý sử dụng: Tự động hoạt động khi mở ứng dụng ChatGPT cùng Meridian.",
+  "highlights": "• Thu gọn cấu trúc hiển thị của từng tin nhắn hỏi – đáp trong cuộc trò chuyện ChatGPT.\n• Hạn chế phải vuốt qua hàng loạt nút thao tác lặp lại ở cuối mỗi câu trả lời."
 }
