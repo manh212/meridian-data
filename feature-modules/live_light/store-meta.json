@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LiveLightPluginEngine",
-  "name": "Nhận biết ánh sáng",
-  "summary": "Dùng âm báo để so sánh độ sáng xung quanh.",
-  "description": "Hướng camera về nơi cần đo. Âm báo thay đổi theo độ sáng mà camera nhận được, giúp bạn tìm nguồn sáng hoặc phân biệt vùng sáng và tối.",
-  "highlights": "• Phản hồi độ sáng bằng âm thanh.\n• Cập nhật khi đổi hướng camera.\n• Hoạt động ngoại tuyến."
+  "name": "Cảm biến ánh sáng bằng âm thanh",
+  "summary": "Phát âm báo biến thiên theo độ sáng xung quanh để kiểm tra đèn, cửa sổ và vùng sáng tối.",
+  "description": "Cảm biến ánh sáng bằng âm thanh giúp bạn biết ngay căn phòng đang bật hay tắt đèn, tìm hướng cửa sổ hoặc kiểm tra xem màn hình, đèn báo thiết bị có đang sáng hay không.\n\nKhi bạn quét điện thoại xung quanh, âm báo sẽ thay đổi liên tục tương ứng với cường độ sáng mà camera thu được — vùng càng sáng âm thanh càng rõ sự khác biệt so với vùng tối, giúp bạn định vị nguồn sáng nhanh mà không cần nghe đọc dài dòng.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến, sử dụng trực tiếp camera thiết bị.",
+  "highlights": "• Chuyển đổi độ sáng camera ghi nhận thành tín hiệu âm thanh thay đổi trực quan theo thời gian thực.\n• Cập nhật tức thì khi bạn xoay điện thoại sang các hướng khác nhau.\n• Không cần kết nối mạng, gọn nhẹ và phản hồi nhanh."
 }
