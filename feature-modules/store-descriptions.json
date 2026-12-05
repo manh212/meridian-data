@@ -1,23 +1,212 @@
 {
+  "meridian_launcher": {
+    "name": "Meridian Launcher",
+    "summary": "Màn hình chính thiết kế riêng cho trình đọc màn hình, kèm 22 tiện ích đọc nhanh và ghi chuỗi thao tác.",
+    "highlights": "• Sắp xếp ứng dụng theo trang, thư mục và tìm mở nhanh không rườm rà.\n• Tích hợp 22 tiện ích đọc trực tiếp: Lịch Âm – Dương Việt Nam (Can Chi, tiết khí, ngày lễ), thời tiết, cảnh báo mưa 6 giờ tới, AQI, giá vàng, tỷ giá, nhắc uống nước/uống thuốc và gọi nhanh người thân.\n• Ghi lại và phát lại chuỗi thao tác (macro) cho các tác vụ lặp đi lặp lại hằng ngày.\n• Tùy biến phím âm lượng, phím nguồn, thanh điều hướng nổi và đọc số thông báo chưa đọc ngay trên màn hình chính.",
+    "description": "Meridian Launcher thay thế màn hình chính mặc định của Android bằng bố cục gọn gàng, tối ưu cho thao tác vuốt và phản hồi giọng nói của trình đọc màn hình Meridian.\n\nNgoài việc mở, tìm kiếm và phân nhóm ứng dụng vào từng trang hoặc thư mục, màn hình chính tích hợp sẵn 22 tiện ích (widget) không cần cài thêm ứng dụng ngoài:\n– Thời gian & lịch Việt: Giờ, ngày dương, Lịch Âm – Dương (Can Chi, 24 tiết khí, ngày lễ Tết, tra đổi ngày), đếm ngược sự kiện, báo thức, bấm giờ và hẹn giờ nhanh.\n– Thời tiết & vị trí: Thời tiết hiện tại, dự báo 7 ngày, cảnh báo mưa trong 6 giờ tới, chất lượng không khí (AQI) và đọc địa chỉ nơi đang đứng.\n– Đời sống & hệ thống: Lịch hẹn hôm nay, ghi chú nhanh, danh sách việc cần làm, nhắc uống nước/uống thuốc, nút gọi/nhắn nhanh hoặc mở Zalo cho người thân, trạng thái pin/mạng/thông báo, bật tắt đèn pin và chuyển chế độ chuông.\n– Thông tin tham khảo: Tỷ giá ngoại tệ quy đổi sang VND, giá vàng thế giới quy đổi theo lượng và mục Ngày này năm xưa.\n\nGói cũng hỗ trợ ghi lại chuỗi thao tác chạm trên ứng dụng để chạy lại nhanh khi cần, cùng khả năng gán lại phím cứng và nút điều hướng nổi.\n\nLưu ý sử dụng: Sau khi cài đặt, chọn Meridian Launcher làm ứng dụng Màn hình chính mặc định trong cài đặt Android. Các tiện ích thời tiết, AQI, địa chỉ, tỷ giá và giá vàng cần kết nối mạng để cập nhật dữ liệu; các tiện ích hệ thống và Lịch Âm hoạt động ngoại tuyến."
+  },
+  "meridian_recorder": {
+    "name": "Meridian Recorder",
+    "summary": "Ghi âm, ghi âm cuộc gọi tự động, quay màn hình/camera và biên tập âm thanh điều khiển trực tiếp qua Meridian.",
+    "highlights": "• Ghi âm chất lượng cao, tự động ghi âm cuộc gọi (có lọc theo danh bạ), quay màn hình, quay camera hoặc quay kết hợp cả hai.\n• Tích hợp 24 lệnh điều khiển qua cử chỉ, lệnh giọng nói và Menu Meridian: bắt đầu/dừng, tạm dừng, đọc trạng thái, tua ±10 giây, bỏ khoảng lặng và cắt đoạn A–B.\n• Kích hoạt ghi nhanh bằng lắc máy, gõ mặt lưng, chế độ im lặng kín đáo hoặc hẹn lịch ghi tự động hằng ngày.\n• Lọc nhiễu giọng nói DSP, đổi tốc độ phát không méo tiếng, khóa mã PIN cho từng bản ghi và gửi nhanh sang Trình soạn thảo.",
+    "description": "Meridian Recorder là bộ công cụ ghi âm, ghi hình và quản lý bản ghi được xây dựng để phối hợp trực tiếp với trình đọc màn hình Meridian — mọi thao tác ghi, phát lại và cắt ghép đều có phản hồi giọng nói rõ ràng.\n\nNhững điểm làm nên khác biệt khi dùng hằng ngày:\n– Ghi đa chế độ: Ghi âm thông thường, tự động ghi âm cuộc gọi kèm bộ quy tắc chọn lọc theo người gọi, quay màn hình, quay camera hoặc quay đồng thời màn hình và camera.\n– Điều khiển rảnh tay: Hỗ trợ sẵn 24 lệnh gắn trực tiếp vào cử chỉ, giọng nói và Menu TalkBack/Meridian (ghi nhanh, chuyển chế độ ghi, phát bản ghi gần nhất, chuyển loa/tai nghe, bỏ qua khoảng lặng). Có thêm kích hoạt bằng lắc máy, gõ mặt lưng và hẹn giờ ghi định kỳ.\n– Biên tập & bảo mật tại chỗ: Đánh dấu điểm đầu A – điểm cuối B ngay lúc nghe để cắt giữ hoặc xóa đoạn thừa, lọc nhiễu giọng nói DSP, điều chỉnh tốc độ phát không biến giọng, đặt khóa mã PIN riêng cho tệp nhạy cảm và sao lưu cài đặt.\n\nLưu ý sử dụng: Cần cấp quyền micro, bộ nhớ và các quyền hệ thống tương ứng (như hiển thị trên ứng dụng khác khi quay màn hình). Khả năng ghi âm cuộc gọi hai chiều có thể phụ thuộc vào giới hạn của từng dòng máy và phiên bản Android."
+  },
   "braille_keyboard": {
-    "summary": "Nhập chữ nổi bằng màn hình cảm ứng.",
-    "description": "Gõ bằng tổ hợp chấm chữ nổi trực tiếp trên điện thoại. Hỗ trợ đặt máy trên bàn hoặc cầm với màn hình hướng ra ngoài.",
-    "highlights": "• Bảng chữ nổi 6 chấm, 8 chấm và chữ nổi tiếng Việt.\n• Hiệu chỉnh vị trí chấm theo tư thế cầm.\n• Cử chỉ để nhập, xóa và di chuyển con trỏ.",
-    "name": "Bàn phím chữ nổi Meridian"
+    "name": "Bàn phím chữ nổi Meridian",
+    "summary": "Gõ chữ nổi 6 chấm, 8 chấm, tốc ký cấp 2–3, nhạc lý và khoa học ngay trên màn hình cảm ứng.",
+    "highlights": "• Hỗ trợ chữ nổi 6 chấm, 8 chấm, bảng chữ nổi tiếng Việt, chữ nổi tốc ký cấp độ 2–3, ký hiệu Âm nhạc, Khoa học và Emoji chữ nổi.\n• Hiệu chỉnh vị trí từng chấm theo kích thước tay và tư thế cầm (đặt trên bàn hoặc cầm màn hình hướng ra ngoài), lưu được nhiều hồ sơ bố cục.\n• Chế độ Luyện tập tích hợp sẵn: thực hành vị trí chấm, ký hiệu, cử chỉ và gõ văn bản có phản hồi giọng nói.\n• Bộ cử chỉ vuốt và nhấn giữ đầy đủ để xóa, di chuyển con trỏ, chọn/sửa văn bản và tinh chỉnh bán kính chạm, độ trễ nhập.",
+    "description": "Bàn phím chữ nổi Meridian biến màn hình cảm ứng thành bàn gõ chữ nổi chuyên dụng, phù hợp cả cho người mới tập gõ lẫn người dùng thành thạo cần tốc độ cao.\n\nThay vì chỉ dừng ở nhập văn bản cơ bản, gói hỗ trợ đầy đủ hệ thống bảng mã chuyên sâu: chữ nổi 6 chấm và 8 chấm, chữ nổi tiếng Việt, chữ nổi tốc ký cấp độ 2 và 3 (Grade 2/3), bảng ký hiệu Âm nhạc (Music Braille), ký hiệu Toán – Khoa học và bộ Emoji chữ nổi.\n\nĐiểm thực dụng nhất là khả năng cá nhân hóa cảm giác gõ: bạn có thể hiệu chỉnh lại vị trí từng chấm theo đúng đầu ngón tay ở cả hai tư thế (đặt máy trên mặt bàn hoặc cầm tay quay màn hình ra ngoài), lưu nhiều cấu hình bố cục, chỉnh bán kính nhận chạm, thời gian giữ phím và độ trễ chèn ký tự. Nếu mới làm quen, chế độ Luyện tập tích hợp sẵn giúp bạn tập định vị chấm, ký hiệu và cử chỉ ngay trong bàn phím.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến. Sau khi cài đặt, bật bàn phím trong Cài đặt ngôn ngữ & nhập liệu của Android hoặc chuyển nhanh từ Meridian."
   },
   "vietnamese_keyboard": {
-    "summary": "Gõ tiếng Việt với Telex, VNI và phản hồi đọc phím.",
-    "description": "Bàn phím có hàng số, ký tự đặc biệt và kiểm tra chính tả ngoại tuyến. Chọn cách nhập phù hợp với thói quen thao tác bằng trình đọc màn hình.",
-    "highlights": "• Hỗ trợ Telex, VNI và Telex kiểu máy tính.\n• Gõ trực tiếp, nhấc tay để nhập hoặc chạm đúp.\n• Vuốt trên phím cách để di chuyển con trỏ."
+    "name": "Bàn phím tiếng Việt Meridian",
+    "summary": "Gõ tiếng Việt Telex/VNI tối ưu cho trình đọc màn hình, sửa lỗi chính tả AI ngoại tuyến và gõ tắt.",
+    "highlights": "• Hỗ trợ Telex, VNI và Telex kiểu máy tính, kèm hàng số và bảng ký tự đặc biệt dễ truy cập.\n• Kiểm tra và sửa lỗi chính tả tiếng Việt ngoại tuyến bằng mô hình AI ONNX (BartPho) tích hợp.\n• Ba kiểu nhập linh hoạt cho trình đọc màn hình: gõ trực tiếp, nhấc tay để nhập hoặc chạm đúp, kèm âm thanh và giọng đọc phản hồi từng phím.\n• Vuốt trên phím cách để di chuyển con trỏ, tạo cụm gõ tắt cá nhân, tùy chỉnh kích thước/khoảng cách phím và nhập giọng nói ngay trên bàn phím.",
+    "description": "Bàn phím tiếng Việt Meridian được thiết kế để khắc phục những bất tiện thường gặp khi gõ tiếng Việt bằng trình đọc màn hình: bấm nhầm dấu, khó chỉnh con trỏ và thiếu phản hồi rõ ràng.\n\nGói hỗ trợ đầy đủ các kiểu gõ quen thuộc (Telex, VNI, Telex kiểu máy tính), cho phép chọn cơ chế chạm phù hợp với thói quen cá nhân (gõ trực tiếp, nhấc tay để nhập hoặc chạm đúp). Bạn có thể tùy chỉnh chiều cao bàn phím, khoảng cách giữa các phím, bật/tắt hàng số, chọn âm thanh gõ phím và quản lý danh sách từ gõ tắt.\n\nĐiểm nổi bật là bộ kiểm tra và gợi ý sửa lỗi chính tả tiếng Việt chạy ngoại tuyến (sử dụng mô hình ngôn ngữ ONNX và từ điển tiếng Việt), cùng thao tác vuốt trên phím cách để di chuyển con trỏ nhanh, menu thao tác văn bản và nút chuyển nhanh sang nhập liệu bằng giọng nói.\n\nLưu ý sử dụng: Hoạt động ngoại tuyến sau khi cài đặt. Cần bật Bàn phím tiếng Việt Meridian trong cài đặt phương thức nhập của Android để sử dụng."
   },
   "casio_calculator": {
-    "summary": "Máy tính khoa học với phản hồi tiếng Việt.",
-    "description": "Nhập biểu thức, tính giá trị hoặc giải phương trình trên giao diện có các phím chức năng quen thuộc. Có thể nghe biểu thức và kết quả trong lúc thao tác.",
-    "highlights": "• Tính biểu thức, hàm số và phân số.\n• Hỗ trợ SHIFT, ALPHA, CALC, SOLVE và S↔D.\n• Đọc biểu thức và kết quả bằng tiếng Việt."
+    "name": "Máy tính khoa học (Kiểu Casio)",
+    "summary": "Máy tính khoa học bố cục phím Casio quen thuộc, đọc rõ từng biểu thức và kết quả bằng tiếng Việt.",
+    "highlights": "• Bố cục và phím chức năng quen thuộc của máy tính khoa học: SHIFT, ALPHA, CALC, SOLVE và chuyển đổi phân số – thập phân (S↔D).\n• Tính toán biểu thức nhiều bước, phân số, hàm số và giải phương trình.\n• Phản hồi bằng tiếng Việt rõ ràng cho từng phím bấm, toàn bộ biểu thức đang nhập và kết quả tính.",
+    "description": "Máy tính khoa học (Kiểu Casio) mang lại trải nghiệm tính toán quen thuộc cho học sinh, sinh viên và người làm việc với số liệu, nhưng được tối ưu hoàn toàn cho phản hồi giọng nói tiếng Việt.\n\nGiao diện giữ logic thao tác của các dòng máy tính khoa học phổ biến với đầy đủ phím SHIFT, ALPHA, CALC, SOLVE và phím S↔D để chuyển qua lại giữa dạng phân số và số thập phân. Trong quá trình nhập, ứng dụng đọc rõ tên phím, đọc lại biểu thức để bạn kiểm tra sai sót trước khi bấm bằng, và công bố kết quả dễ nghe bằng tiếng Việt.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến, không cần kết nối mạng."
   },
   "vnspeak_tts": {
-    "summary": "Sáu giọng đọc tiếng Việt chạy ngoại tuyến.",
-    "description": "Chọn giọng đọc vnSpeak trong phần giọng nói. Gói đã kèm dữ liệu giọng và có thể đọc văn bản khi không có mạng.\n\nPhần mềm được viết bởi tác giả Lê Anh Tuấn. Bản quyền thuộc về Lê Anh Tuấn.\nvnSpeak là một đóng góp đáng trân trọng cho cộng đồng người khiếm thị, giúp nhiều người tiếp cận thông tin, học tập và sử dụng điện thoại bằng những giọng đọc tiếng Việt gần gũi, quen thuộc. Giá trị của bộ đọc không chỉ nằm ở công nghệ mà còn ở sự thuận tiện và khả năng tự chủ mà nó mang lại cho người dùng.\nKhi phiên bản vnSpeak TTS (Full) gốc chưa được cập nhật để tương thích với các thế hệ Android mới, tôi là Nguyễn Quyết Thắng đã viết lại phần ứng dụng và điều chỉnh khả năng tương thích, với mong muốn anh em tiếp tục sử dụng được những giọng đọc yêu thích trên điện thoại hiện nay.\nBản làm lại này được thực hiện với sự trân trọng đối với công sức của tác giả Lê Anh Tuấn, giữ gìn nguồn gốc và ghi nhận đầy đủ đóng góp của tác giả. Nguyễn Quyết Thắng là người thực hiện bản làm lại cho Android mới; quyền tác giả đối với phần mềm gốc vẫn thuộc về Lê Anh Tuấn.\nWebsite tác giả: http://www.vnspeak.com\nEmail: contact@vnspeak.com\nPhiên bản 3.5.4\nvnSpeak TTS chỉ miễn phí cho người dùng đầu cuối. Các công ty hoặc cá nhân muốn nhúng vnSpeak TTS vào sản phẩm thương mại phải được sự đồng ý bằng văn bản của tác giả!",
-    "highlights": "• Sáu giọng tiếng Việt trong một gói.\n• Đọc ngoại tuyến sau khi cài.\n• Chọn giọng đọc trong cài đặt."
+    "name": "Giọng đọc tiếng Việt vnSpeak",
+    "summary": "Bộ 6 giọng đọc tiếng Việt quen thuộc chạy ngoại tuyến, tương thích các phiên bản Android mới.",
+    "highlights": "• Bao gồm đầy đủ 6 giọng đọc tiếng Việt trong cùng một gói cài đặt.\n• Hoạt động hoàn toàn ngoại tuyến ngay sau khi cài, phản hồi nhanh và không phụ thuộc kết nối mạng.\n• Đã được điều chỉnh để vận hành ổn định trên các thế hệ Android mới, chọn trực tiếp trong phần cài đặt giọng nói của Meridian.",
+    "description": "Giọng đọc tiếng Việt vnSpeak tích hợp sẵn 6 giọng đọc tiếng Việt quen thuộc trong một gói duy nhất, hoạt động hoàn toàn ngoại tuyến để đọc màn hình, văn bản và thông báo mượt mà mà không cần mạng. Sau khi cài đặt, bạn chỉ cần chọn giọng vnSpeak trong phần cài đặt giọng nói của Meridian.\n\nThông tin tác giả và bản quyền:\nPhần mềm được viết bởi tác giả Lê Anh Tuấn. Bản quyền thuộc về Lê Anh Tuấn.\nvnSpeak là một đóng góp đáng trân trọng cho cộng đồng người khiếm thị, giúp nhiều người tiếp cận thông tin, học tập và sử dụng điện thoại bằng những giọng đọc tiếng Việt gần gũi, quen thuộc. Giá trị của bộ đọc không chỉ nằm ở công nghệ mà còn ở sự thuận tiện và khả năng tự chủ mà nó mang lại cho người dùng.\nKhi phiên bản vnSpeak TTS (Full) gốc chưa được cập nhật để tương thích với các thế hệ Android mới, tôi là Nguyễn Quyết Thắng đã viết lại phần ứng dụng và điều chỉnh khả năng tương thích, với mong muốn anh em tiếp tục sử dụng được những giọng đọc yêu thích trên điện thoại hiện nay.\nBản làm lại này được thực hiện với sự trân trọng đối với công sức của tác giả Lê Anh Tuấn, giữ gìn nguồn gốc và ghi nhận đầy đủ đóng góp của tác giả. Nguyễn Quyết Thắng là người thực hiện bản làm lại cho Android mới; quyền tác giả đối với phần mềm gốc vẫn thuộc về Lê Anh Tuấn.\nWebsite tác giả: http://www.vnspeak.com\nEmail: contact@vnspeak.com\nPhiên bản 3.5.4\nvnSpeak TTS chỉ miễn phí cho người dùng đầu cuối. Các công ty hoặc cá nhân muốn nhúng vnSpeak TTS vào sản phẩm thương mại phải được sự đồng ý bằng văn bản của tác giả!"
+  },
+  "meridian_assistant": {
+    "name": "Trợ lý giọng nói Meridian",
+    "summary": "Điều khiển điện thoại, gọi điện, nhắn tin và giao việc bằng giọng nói tiếng Việt qua quy trình 3 tầng.",
+    "highlights": "• Xử lý lệnh theo 3 tầng: câu lệnh nhanh cố định → gọi điện, nhắn SMS, mở tiện ích → giao việc cho AI trực tuyến hoặc ngoại tuyến.\n• Đặt làm Trợ lý kỹ thuật số mặc định của hệ thống Android để gọi nhanh bất cứ lúc nào.\n• Hỗ trợ chế độ nghe lệnh liên tục, tùy chỉnh câu nói cho từng lệnh và tạo từ khóa thay thế giọng nói.\n• Toàn bộ giao diện cài đặt và logic được cập nhật độc lập qua Kho Meridian, không cần cài lại ứng dụng chính.",
+    "description": "Trợ lý giọng nói Meridian gộp lệnh thoại điều khiển máy, thao tác liên lạc và khả năng giao việc cho AI vào một đầu mối duy nhất.\n\nKhi bạn nói, hệ thống xử lý theo quy trình 3 tầng để ưu tiên tốc độ và độ chính xác: các lệnh quen thuộc (mở ứng dụng, gọi điện, nhắn tin SMS, bật tiện ích) được thực thi ngay; những yêu cầu phức tạp hơn sẽ được chuyển sang mô hình AI trực tuyến hoặc AI chạy trên máy mà bạn đã cấu hình.\n\nBạn có thể đặt Meridian làm Trợ lý kỹ thuật số mặc định của Android, bật chế độ tự động nghe lệnh tiếp theo sau khi thực hiện xong, xem và sửa câu nói kích hoạt cho từng lệnh, cũng như thiết lập từ khóa thay thế cho những từ máy hay nhận nhầm.\n\nLưu ý sử dụng: Lệnh hệ thống và tiện ích hoạt động nhanh theo cấu hình nhận dạng giọng nói (có thể kết hợp gói Nhập liệu giọng nói ngoại tuyến). Các tác vụ giao việc AI trực tuyến cần kết nối mạng và dịch vụ AI đã cấu hình trong Meridian."
+  },
+  "local_llm": {
+    "name": "AI ngoại tuyến (Chạy trên máy)",
+    "summary": "Chạy mô hình ngôn ngữ AI ngay trên điện thoại để xử lý văn bản và mô tả ảnh không cần mạng.",
+    "highlights": "• Chạy mô hình AI trực tiếp trên thiết bị (nền tảng LiteRT-LM), không gửi dữ liệu lên máy chủ bên ngoài.\n• Hỗ trợ xử lý văn bản và mô tả hình ảnh (khi sử dụng mô hình đa phương thức tương thích).\n• Tự chọn, tải về và quản lý mô hình phù hợp với cấu hình máy ngay trong cài đặt AI của Meridian.",
+    "description": "AI ngoại tuyến (Chạy trên máy) cung cấp bộ thực thi để Meridian vận hành các mô hình ngôn ngữ ngay trên phần cứng điện thoại, giúp bạn vẫn dùng được AI khi không có Internet hoặc khi cần giữ riêng tư cho nội dung văn bản và hình ảnh.\n\nGói đóng vai trò là nhân chạy mô hình (dựa trên Google AI Edge LiteRT-LM). Sau khi cài đặt, bạn vào phần cài đặt AI trong Meridian để chọn và tải mô hình phù hợp với dung lượng lưu trữ và RAM của máy. Tùy mô hình đã tải, bạn có thể tóm tắt, hỏi đáp văn bản hoặc mô tả hình ảnh hoàn toàn ngoại tuyến.\n\nLưu ý sử dụng: Tốc độ phản hồi và khả năng mô tả ảnh phụ thuộc vào mô hình bạn chọn và cấu hình RAM/chip của điện thoại. Chỉ cần mạng lúc tải tệp mô hình ban đầu; quá trình sử dụng sau đó không cần mạng."
+  },
+  "offline_dictation": {
+    "name": "Nhập liệu giọng nói tiếng Việt ngoại tuyến",
+    "summary": "Đọc tiếng Việt thành văn bản không cần mạng, tự động thêm dấu câu và viết hoa bằng AI.",
+    "highlights": "• Chuyển giọng nói tiếng Việt thành văn bản trực tiếp trên máy bằng mô hình Zipformer, không cần Internet.\n• Tích hợp AI ViBERT ngoại tuyến tự động chèn dấu câu và viết hoa đúng ngữ cảnh sau khi đọc.\n• Dữ liệu Zipformer được tải chuẩn bị sẵn ngay trong quá trình cài đặt từ Kho Meridian.\n• Hỗ trợ thêm chế độ SODA thử nghiệm (tải dữ liệu riêng trong cài đặt nếu bạn muốn trải nghiệm).",
+    "description": "Nhập liệu giọng nói tiếng Việt ngoại tuyến giúp bạn soạn tin nhắn, ghi chú hoặc ra lệnh bằng giọng nói tiếng Việt ngay cả khi mất mạng hoặc ở nơi sóng yếu, đồng thời giữ âm thanh xử lý hoàn toàn trên điện thoại.\n\nĐiểm đáng giá của gói là không chỉ dừng ở việc chép lại chữ thường liền mạch: bên cạnh bộ nhận dạng giọng nói Zipformer tối ưu cho tiếng Việt, gói tích hợp thêm mô hình ViBERT ONNX chạy cục bộ để tự động đặt dấu chấm, dấu phẩy và viết hoa chữ cái đầu câu, giúp đoạn văn bản đọc ra gọn gàng và dễ đọc lại hơn hẳn.\n\nLưu ý sử dụng: Kho Meridian tự chuẩn bị dữ liệu Zipformer cùng lúc cài gói; sau khi cài xong, chọn Zipformer trong phần cài đặt nhập liệu giọng nói để sử dụng. Chế độ SODA là tùy chọn thử nghiệm có gói dữ liệu riêng."
+  },
+  "offline_ocr": {
+    "name": "Đọc chữ tiếng Việt ngoại tuyến (OCR)",
+    "summary": "Nhận dạng chữ tiếng Việt có dấu trên ảnh, màn hình và camera không cần mạng nhờ bộ đôi PP-OCRv6 và VietOCR.",
+    "highlights": "• Kết hợp 3 lớp nhận dạng: PP-OCRv6 phát hiện vùng chữ, VietOCR nhận dạng chuyên sâu dấu tiếng Việt và Tesseract hỗ trợ bổ sung.\n• Đọc chữ trực tiếp trên ảnh chụp màn hình, ảnh lưu trong máy và khung hình camera.\n• Xử lý hoàn toàn ngoại tuyến trên thiết bị, bảo mật cho giấy tờ cá nhân và văn bản riêng tư.",
+    "description": "Đọc chữ tiếng Việt ngoại tuyến (OCR) bổ sung khả năng đọc văn bản in trên hình ảnh, ứng dụng không có nhãn trợ năng và giấy tờ qua camera mà không cần gửi ảnh lên mạng.\n\nThay vì chỉ dùng một bộ đọc chữ phổ thông dễ sai dấu tiếng Việt, gói kết hợp quy trình phát hiện dòng chữ PP-OCRv6 cùng mô hình VietOCR chuyên biệt cho tiếng Việt và bộ dữ liệu Tesseract. Nhờ đó, độ chính xác với dấu thanh, chữ in nhỏ trên ảnh chụp màn hình, hóa đơn và tài liệu được cải thiện rõ rệt.\n\nLưu ý sử dụng: Toàn bộ dữ liệu mô hình được cài kèm theo gói và chạy ngoại tuyến trên thiết bị. Chất lượng nhận dạng qua camera vẫn phụ thuộc vào độ nét và ánh sáng của ảnh chụp."
+  },
+  "offline_translation": {
+    "name": "Dịch văn bản ngoại tuyến",
+    "summary": "Tự nhận diện ngôn ngữ và dịch văn bản ngay trên điện thoại khi không có Internet.",
+    "highlights": "• Tự động nhận diện ngôn ngữ nguồn của đoạn văn bản trước khi dịch.\n• Tải về, dùng lại và xóa từng gói ngôn ngữ linh hoạt ngay trong cài đặt dịch của Meridian.\n• Dịch nhanh trực tiếp trên máy, không tốn dung lượng mạng và không gửi nội dung ra ngoài.",
+    "description": "Dịch văn bản ngoại tuyến cho phép Meridian dịch nội dung trên màn hình hoặc đoạn văn bản bạn chọn ngay cả khi đang ở chế độ máy bay, đi nước ngoài hoặc không có kết nối mạng.\n\nGói tích hợp sẵn khả năng tự động nhận diện ngôn ngữ nguồn (dựa trên ML Kit) kết hợp với các bộ từ điển dịch ngoại tuyến tải theo nhu cầu. Bạn chỉ cần tải những ngôn ngữ mình thực sự dùng để tiết kiệm bộ nhớ máy, và có thể gỡ bỏ bất cứ lúc nào trong phần cài đặt dịch.\n\nLưu ý sử dụng: Cần kết nối mạng một lần duy nhất để tải từng gói ngôn ngữ; sau khi tải xong, mọi thao tác dịch giữa các ngôn ngữ đó hoạt động hoàn toàn ngoại tuyến."
+  },
+  "currency_reader": {
+    "name": "Đọc mệnh giá tiền Việt Nam",
+    "summary": "Soi camera đọc nhanh mệnh giá tiền giấy Việt Nam hoàn toàn ngoại tuyến.",
+    "highlights": "• Nhận dạng các mệnh giá tiền giấy Việt Nam bằng mô hình huấn luyện riêng đi kèm trong gói.\n• Tự động đọc to mệnh giá ngay khi nhận diện ổn định trong khung hình.\n• Hoạt động hoàn toàn ngoại tuyến — dùng được ngay khi thanh toán ngoài đường, trong chợ hay nơi không có sóng.",
+    "description": "Đọc mệnh giá tiền Việt Nam giúp bạn kiểm tra nhanh từng tờ tiền khi giao dịch hằng ngày mà không cần kết nối Internet.\n\nChỉ cần mở tính năng trong Meridian và đưa tờ tiền vào trước camera; mô hình nhận dạng tiền Việt Nam tích hợp sẵn sẽ phân tích trực tiếp trên máy và đọc to mệnh giá khi xác định được. Vì xử lý ngoại tuyến, tốc độ phản hồi nhanh và không phụ thuộc vào đường truyền mạng.\n\nLưu ý sử dụng: Để kết quả chính xác nhất, hãy trải phẳng tờ tiền, tránh bị gấp góc che mất chi tiết và đặt ở nơi đủ ánh sáng. Yêu cầu cài kèm gói Thư viện lõi nhận dạng hình ảnh."
+  },
+  "guided_photo": {
+    "name": "Căn khung chụp ảnh bằng giọng nói",
+    "summary": "Nhận diện khuôn mặt và hơn 80 đồ vật quen thuộc để dẫn hướng căn khung trước khi chụp.",
+    "highlights": "• Phát hiện khuôn mặt và hơn 80 loại vật thể quen thuộc (người, vật nuôi, đồ gia dụng, xe cộ...) ngay trong khung ngắm.\n• Thông báo vị trí chủ thể bằng giọng nói theo thời gian thực để bạn chỉnh góc máy trước khi bấm chụp.\n• Mô hình nhận dạng đi kèm sẵn trong gói, xử lý ngoại tuyến trên điện thoại.",
+    "description": "Căn khung chụp ảnh bằng giọng nói giúp bạn tự chụp ảnh chân dung, người thân hoặc đồ vật cân đối hơn mà không cần nhờ người khác nhìn hộ màn hình.\n\nKhi hướng camera về phía chủ thể, Meridian liên tục nhận dạng khuôn mặt và các vật thể quen thuộc trong khung hình, sau đó đọc hướng dẫn điều chỉnh vị trí để chủ thể không bị lệch hoặc cắt mất góc. Toàn bộ quá trình nhận dạng chạy trực tiếp trên máy bằng mô hình đi kèm.\n\nLưu ý sử dụng: Hoạt động ngoại tuyến. Yêu cầu cài kèm gói Thư viện lõi nhận dạng hình ảnh; ánh sáng đủ sẽ giúp camera bám khuôn mặt và vật thể ổn định hơn."
+  },
+  "object_finder": {
+    "name": "Tìm đồ vật xung quanh",
+    "summary": "Chọn món đồ cần tìm và quét camera để nghe báo vị trí tương đối trong phòng, không cần mạng.",
+    "highlights": "• Chọn trực tiếp đồ vật cần tìm từ danh mục hàng chục vật thể quen thuộc (ghế, bàn, chai nước, điện thoại, ba lô, điều khiển...).\n• Thông báo bằng giọng nói ngay khi vật thể xuất hiện kèm vị trí tương đối trong khung hình.\n• Xử lý ngoại tuyến trực tiếp trên điện thoại bằng mô hình nhận dạng đi kèm.",
+    "description": "Tìm đồ vật xung quanh hỗ trợ bạn định vị nhanh những món đồ quen thuộc bị để quên trên bàn, ghế hoặc quanh phòng.\n\nBạn chỉ cần chọn tên đồ vật trong danh sách hỗ trợ rồi di chuyển camera chậm rãi quanh khu vực cần tìm. Khi phát hiện đúng vật thể, Meridian sẽ thông báo ngay và cho biết vị trí tương đối trong khung hình để bạn dễ dàng với tới.\n\nLưu ý sử dụng: Hoạt động ngoại tuyến, yêu cầu cài kèm gói Thư viện lõi nhận dạng hình ảnh. Độ chính xác phụ thuộc vào góc nhìn không bị che khuất và ánh sáng môi trường."
+  },
+  "live_document_label": {
+    "name": "Đọc nhãn sản phẩm & Hạn sử dụng",
+    "summary": "Soi bao bì đọc chữ ngoại tuyến, tự động tách và đọc trước Ngày sản xuất cùng Hạn sử dụng.",
+    "highlights": "• Tự động nhận diện và ưu tiên đọc trước Hạn sử dụng (HSD, EXP, Best Before, Use By) và Ngày sản xuất (NSX, MFG).\n• Hỗ trợ giọng nói dẫn hướng căn khung nhãn để camera bắt trọn vùng chữ.\n• Tích hợp sẵn bộ đọc chữ tiếng Việt (PP-OCRv6 & Tesseract), hoạt động hoàn toàn ngoại tuyến.",
+    "description": "Đọc nhãn sản phẩm & Hạn sử dụng giải quyết đúng nhu cầu khó nhất khi kiểm tra thực phẩm, thuốc men hoặc đồ gia dụng: tìm nhanh ngày hết hạn giữa một rừng chữ nhỏ trên bao bì.\n\nKhi bạn hướng camera vào nhãn hoặc hộp sản phẩm, Meridian hướng dẫn căn khung, đọc nội dung chữ trực tiếp trên máy bằng bộ OCR đi kèm, đồng thời lọc riêng các mốc HSD/EXP và NSX/MFG để đọc lên đầu tiên thay vì bắt bạn nghe hết toàn bộ bao bì.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến. Với chữ in dập nổi hoặc in mờ trên nền bóng, hãy xoay nhẹ góc hộp để tránh lóa đèn."
+  },
+  "live_qr_barcode": {
+    "name": "Quét mã QR, mã vạch & Giấy tờ",
+    "summary": "Giải mã nhanh QR, mã vạch sản phẩm và mã trên giấy tờ ngoại tuyến bằng nhân ZXing-C++.",
+    "highlights": "• Quét tốc độ cao nhiều chuẩn mã phổ biến: QR Code, EAN-13/EAN-8, UPC-A/UPC-E, Code 128, Code 39, Data Matrix, PDF417 và Aztec.\n• Hỗ trợ đọc thông tin từ mã trên các loại giấy tờ phù hợp và đọc thêm chữ in cạnh mã khi bật quyền OCR.\n• Giải mã trực tiếp trên thiết bị, không cần kết nối mạng.",
+    "description": "Quét mã QR, mã vạch & Giấy tờ dùng nhân giải mã gốc ZXing-C++ chạy trực tiếp trên điện thoại để nhận diện nhanh mã QR chuyển khoản, liên kết, mã vạch hàng hóa và mã tích hợp trên giấy tờ.\n\nChỉ cần hướng camera về phía mã, Meridian đọc ngay nội dung giải mã được. Với các loại giấy tờ phù hợp có kèm chữ in xung quanh mã, gói tích hợp sẵn bộ đọc chữ để bổ sung thông tin khi bạn cấp quyền sử dụng OCR.\n\nLưu ý sử dụng: Quá trình quét và giải mã diễn ra hoàn toàn ngoại tuyến. Việc mở đường dẫn web sau khi quét mã QR mới cần kết nối mạng."
+  },
+  "live_lottery": {
+    "name": "Dò vé số tự động",
+    "summary": "Soi camera đọc số vé, đài, ngày quay và tự động đối chiếu kết quả XSKT cùng Vietlott.",
+    "highlights": "• Tự động đọc dãy số, ngày mở thưởng và tên đài/kỳ quay trên tờ vé qua camera.\n• Hỗ trợ cả Xổ số kiến thiết truyền thống các miền lẫn Vietlott (Mega 6/45, Power 6/55, Max 3D).\n• Tự động tra kết quả đã công bố, thông báo rõ giải trúng và ước tính tổng tiền thưởng.",
+    "description": "Dò vé số tự động giúp bạn tự kiểm tra tờ vé số của mình chỉ trong vài giây mà không phải đọc dò từng dãy số trên mạng hay nhờ người khác xem hộ.\n\nKhi đưa tờ vé vào trước camera, Meridian dùng dịch vụ AI đã cấu hình để trích xuất số vé, ngày quay và đài mở thưởng (đối với vé truyền thống) hoặc bộ số dự thưởng (đối với Vietlott Mega 6/45, Power 6/55, Max 3D). Sau đó, gói tự động tra cứu kết quả mở thưởng đã công bố, đối chiếu từng hạng giải và đọc rõ kết quả kèm mức thưởng ước tính.\n\nLưu ý sử dụng: Cần kết nối mạng để tra cứu và đối chiếu kết quả (cũng như khi dùng dịch vụ AI trực tuyến để đọc vé). Kết quả đối chiếu mang tính hỗ trợ kiểm tra nhanh — hãy luôn đối chiếu lại với bảng kết quả chính thức của công ty xổ số trước khi lĩnh thưởng."
+  },
+  "live_color": {
+    "name": "Nhận biết màu sắc",
+    "summary": "Đọc tên màu sắc và sắc độ sáng/đậm/nhạt tại tâm khung hình, tự báo khi thiếu sáng.",
+    "highlights": "• Lấy mẫu chính xác tại vùng tâm khung hình để giảm nhiễu từ vật thể xung quanh.\n• Đọc tên màu phổ biến bằng tiếng Việt kèm sắc độ (sáng, đậm, nhạt).\n• Tự phát hiện và thông báo khi môi trường quá tối, hoạt động hoàn toàn ngoại tuyến.",
+    "description": "Nhận biết màu sắc hỗ trợ các tình huống hằng ngày như chọn phối quần áo, phân biệt hai món đồ giống hình dáng hoặc kiểm tra màu bề mặt vật dụng.\n\nBạn chỉ cần đưa camera lại gần và hướng tâm khung hình vào bề mặt cần kiểm tra. Gói phân tích trực tiếp vùng trung tâm để tránh lẫn màu nền xung quanh, đọc tên màu cùng sắc độ rõ ràng bằng tiếng Việt và tự cảnh báo nếu ánh sáng quá yếu khiến màu dễ sai lệch.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến. Màu sắc nhận dạng phụ thuộc nhiều vào nguồn sáng (ánh sáng trắng tự nhiên cho kết quả sát thực tế hơn ánh đèn vàng gắt)."
+  },
+  "live_light": {
+    "name": "Cảm biến ánh sáng bằng âm thanh",
+    "summary": "Phát âm báo biến thiên theo độ sáng xung quanh để kiểm tra đèn, cửa sổ và vùng sáng tối.",
+    "highlights": "• Chuyển đổi độ sáng camera ghi nhận thành tín hiệu âm thanh thay đổi trực quan theo thời gian thực.\n• Cập nhật tức thì khi bạn xoay điện thoại sang các hướng khác nhau.\n• Không cần kết nối mạng, gọn nhẹ và phản hồi nhanh.",
+    "description": "Cảm biến ánh sáng bằng âm thanh giúp bạn biết ngay căn phòng đang bật hay tắt đèn, tìm hướng cửa sổ hoặc kiểm tra xem màn hình, đèn báo thiết bị có đang sáng hay không.\n\nKhi bạn quét điện thoại xung quanh, âm báo sẽ thay đổi liên tục tương ứng với cường độ sáng mà camera thu được — vùng càng sáng âm thanh càng rõ sự khác biệt so với vùng tối, giúp bạn định vị nguồn sáng nhanh mà không cần nghe đọc dài dòng.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến, sử dụng trực tiếp camera thiết bị."
+  },
+  "live_doors": {
+    "name": "Nhận biết cửa & Biển báo lối đi",
+    "summary": "Mô tả vị trí cửa trái/giữa/phải, trạng thái đóng mở, tay nắm và biển chữ quanh cửa qua AI.",
+    "highlights": "• Xác định vị trí tương đối của cửa (trái, giữa, phải) trong khung hình.\n• Cho biết cửa đang mở hay đóng (khi nhìn rõ) và vị trí tay nắm cửa.\n• Đọc thêm biển tên phòng hoặc biển chữ gắn quanh khu vực cửa.",
+    "description": "Nhận biết cửa & Biển báo lối đi hỗ trợ bạn định hình nhanh cánh cửa phía trước khi tìm phòng làm việc, cửa hàng hoặc lối ra vào.\n\nHướng camera về phía lối đi, Meridian sẽ gửi khung hình qua dịch vụ AI bạn đã cấu hình để mô tả ngắn gọn có cửa hay không, cửa nằm lệch trái/giữa/phải, đang đóng hay mở, tay nắm nằm ở đâu và đọc các biển chữ dễ thấy gần cửa.\n\nLưu ý sử dụng: Tính năng dùng dịch vụ AI đã cấu hình trong Meridian (cần kết nối mạng nếu dùng AI trực tuyến). Công cụ chỉ mô tả hình ảnh quan sát được, không đưa ra chỉ dẫn bước đi và không thay thế gậy dò đường hay các biện pháp di chuyển an toàn."
+  },
+  "live_people": {
+    "name": "Nhận biết người trong khung hình",
+    "summary": "Ước lượng số người và mô tả vị trí trái/giữa/phải trước camera qua dịch vụ AI.",
+    "highlights": "• Ước lượng số lượng người đang xuất hiện trong khung hình.\n• Mô tả vị trí tương đối (trái, giữa, phải) để bạn dễ định hướng giao tiếp hoặc quan sát.\n• Sử dụng linh hoạt dịch vụ AI mà bạn đã chọn trong cài đặt Meridian.",
+    "description": "Nhận biết người trong khung hình giúp bạn nhanh chóng biết trước mặt có ai không, có khoảng bao nhiêu người và họ đang đứng ở phía nào trong góc nhìn camera.\n\nKhi kích hoạt và hướng camera về khu vực cần quan sát, tính năng phân tích khung hình thông qua dịch vụ AI đã thiết lập trong Meridian rồi đọc ngắn gọn số lượng cùng vị trí tương đối của từng người.\n\nLưu ý sử dụng: Cần kết nối mạng nếu bạn đang chọn dịch vụ AI trực tuyến trong cài đặt Meridian. Kết quả phụ thuộc vào khoảng cách, góc chụp và ánh sáng."
+  },
+  "vision_runtime": {
+    "name": "Thư viện lõi nhận dạng hình ảnh",
+    "summary": "Thành phần nền bắt buộc để chạy các gói Đọc mệnh giá tiền, Căn khung chụp ảnh và Tìm đồ vật.",
+    "highlights": "• Cung cấp bộ thư viện xử lý thị giác máy tính dùng chung cho nhiều gói trong Meridian.\n• Tách riêng thành gói nền giúp giảm dung lượng tải lặp lại và cập nhật độc lập.\n• Tự động hoạt động ngầm, không cần thiết lập thủ công.",
+    "description": "Thư viện lõi nhận dạng hình ảnh là gói thành phần nền dùng chung cho các tính năng thị giác ngoại tuyến gồm: Đọc mệnh giá tiền Việt Nam, Căn khung chụp ảnh bằng giọng nói và Tìm đồ vật xung quanh.\n\nGói này không tạo biểu tượng hay mục mở riêng trong giao diện; thay vào đó, nó cung cấp nhân xử lý hình ảnh để các gói kể trên chạy mượt mà trên thiết bị mà không phải tải trùng lặp thư viện nặng cho từng gói.\n\nLưu ý sử dụng: Hãy giữ gói này được cài đặt nếu bạn đang sử dụng bất kỳ tính năng nào trong ba gói thị giác nêu trên."
+  },
+  "a11y_zalo": {
+    "name": "Tối ưu Zalo",
+    "summary": "Gom thẻ tin nhắn gọn gàng, lọc nhãn thừa và thêm menu Thao tác nhanh (trả lời, cảm xúc, chuyển tiếp) trên Zalo.",
+    "highlights": "• Gom mỗi tin nhắn thành một mục gọn gàng, ẩn các khung bọc rỗng và nhãn đọc lặp.\n• Bổ sung menu Thao tác nhanh trực tiếp trên tin nhắn: thả cảm xúc, trả lời, chuyển tiếp không cần chạm giữ phức tạp.\n• Tối ưu cơ chế tự động đọc nội dung mới khi trò chuyện trên Zalo.",
+    "description": "Tối ưu Zalo cải thiện trực tiếp trải nghiệm đọc và nhắn tin trên Zalo bằng trình đọc màn hình Meridian, giảm hẳn số nhịp vuốt thừa qua ảnh đại diện, khung rỗng và nhãn trùng lặp.\n\nMỗi tin nhắn và hội thoại được gom lại mạch lạc hơn để bạn nắm nội dung trong một lần vuốt. Đồng thời, gói đưa các hành động hay dùng như thả cảm xúc, trả lời hay chuyển tiếp ngay vào menu Thao tác nhanh, giúp bạn phản hồi cuộc trò chuyện nhanh và ít thao tác lỗi hơn.\n\nLưu ý sử dụng: Tự động kích hoạt khi bạn mở Zalo, không cần cấu hình thêm và không can thiệp vào dữ liệu tài khoản Zalo."
+  },
+  "a11y_facebook": {
+    "name": "Tối ưu Facebook",
+    "summary": "Thu gọn bài viết, tin, lời mời kết bạn và thông báo Facebook thành từng thẻ dễ lướt kèm Thao tác nhanh.",
+    "highlights": "• Gom gọn bài viết bảng tin, tin (Stories), lời mời/gợi ý kết bạn và thông báo để lướt nhanh hơn nhiều lần.\n• Đưa các tương tác chính của từng mục vào menu Thao tác nhanh thay vì phải vuốt qua hàng loạt nút lặp.\n• Lọc bỏ các khung rỗng và nút trùng lặp gây vướng tiêu điểm.",
+    "description": "Tối ưu Facebook xử lý tình trạng bảng tin Facebook có quá nhiều nút nhỏ và khung lồng nhau khiến việc lướt tin bằng trình đọc màn hình chậm và mỏi tay.\n\nSau khi cài đặt, các bài viết trên bảng tin, mục tin (Stories), danh sách lời mời kết bạn, gợi ý kết bạn và thông báo đều được thu gọn thành từng thẻ rõ ràng. Những thao tác đi kèm từng mục được đưa gọn vào menu Thao tác nhanh, giúp bạn duyệt tin mượt mà và tập trung vào nội dung chính.\n\nLưu ý sử dụng: Hoạt động tự động khi sử dụng ứng dụng Facebook cùng Meridian."
+  },
+  "a11y_messenger": {
+    "name": "Tối ưu Messenger",
+    "summary": "Thu gọn danh sách hội thoại, bỏ nhãn đọc lặp và thêm Thao tác nhanh ngay trên tin nhắn Messenger.",
+    "highlights": "• Gom từng dòng hội thoại gọn gàng để duyệt danh sách tin nhắn nhanh trong một nhịp vuốt.\n• Bổ sung menu Thao tác nhanh trực tiếp trên từng tin nhắn trong cuộc trò chuyện.\n• Ẩn các khung bọc rỗng và lọc bớt nhãn lặp gây rối khi đọc.",
+    "description": "Tối ưu Messenger làm sạch cây giao diện khi dùng Messenger với trình đọc màn hình Meridian.\n\nỞ màn hình danh sách chat, mỗi hội thoại được gom gọn thông tin thay vì tách rời từng thành phần nhỏ; bên trong khung chat, các nhãn lặp và khung rỗng được lược bỏ, đồng thời bổ sung menu Thao tác nhanh ngay trên tin nhắn để bạn xử lý hội thoại thuận tiện hơn.\n\nLưu ý sử dụng: Tự động áp dụng mỗi khi bạn mở Messenger."
+  },
+  "a11y_tiktok": {
+    "name": "Tối ưu TikTok",
+    "summary": "Đặt tiêu điểm thông minh khi lướt video, gắn nhãn các nút thiếu mô tả và tối ưu TikTok Live, TikTok Shop.",
+    "highlights": "• Tự động bỏ qua lớp phủ rỗng và đặt tiêu điểm hợp lý ngay khi chuyển sang video mới.\n• Gắn nhãn tiếng Việt rõ ràng cho các nút biểu tượng vốn không có mô tả trên TikTok.\n• Ẩn ảnh đại diện và khung rỗng gây vướng, tối ưu điều hướng cả trong video, livestream và TikTok Shop.",
+    "description": "Tối ưu TikTok khắc phục những điểm khó dùng nhất của TikTok với trình đọc màn hình: nút bấm không nhãn, lớp phủ che tiêu điểm và thao tác rườm rà khi xem Live hoặc mua sắm.\n\nKhi bạn lướt sang video mới, Meridian tự bỏ qua các lớp phủ không cần thiết để đặt tiêu điểm đúng chỗ. Các nút chức năng bị thiếu mô tả được gắn nhãn rõ ràng, đồng thời dọn bớt các thành phần rỗng trên giao diện video, phiên livestream và TikTok Shop.\n\nLưu ý sử dụng: Tự động hoạt động khi mở TikTok cùng Meridian."
+  },
+  "a11y_youtube": {
+    "name": "Tối ưu YouTube",
+    "summary": "Gom gọn thẻ video trên trang chủ và kết quả tìm kiếm YouTube để lướt nhanh hơn.",
+    "highlights": "• Thu gọn thông tin mỗi thẻ video thành một mục mạch lạc thay vì tách vụn nhiều lần vuốt.\n• Giảm đáng kể số thao tác vuốt khi duyệt trang chủ, danh sách phát và kết quả tìm kiếm.",
+    "description": "Tối ưu YouTube giúp việc tìm và chọn video trên YouTube bằng trình đọc màn hình nhanh và đỡ mỏi tay hơn.\n\nGói gom các thành phần rời rạc trong mỗi thẻ video (tiêu đề, kênh, thông tin phụ) thành từng mục gọn gàng, giúp bạn lướt nhanh qua trang chủ, kết quả tìm kiếm và danh sách video mà không bị vướng vào các thành phần vụn lặp đi lặp lại.\n\nLưu ý sử dụng: Tự động hoạt động khi sử dụng ứng dụng YouTube cùng Meridian."
+  },
+  "a11y_shopee": {
+    "name": "Tối ưu Shopee",
+    "summary": "Gom thẻ sản phẩm, làm gọn lời đọc giá và ẩn lớp phủ quảng cáo thừa trên Shopee.",
+    "highlights": "• Gom tên sản phẩm, giá bán và trạng thái thành một mục rõ ràng khi tìm kiếm và duyệt hàng.\n• Chuẩn hóa nhãn thanh điều hướng dưới cùng để chuyển tab chính xác.\n• Ẩn khung rỗng, biểu tượng vô nghĩa và lớp phủ/nút đóng quảng cáo gây vướng trên trang sản phẩm và giỏ hàng.",
+    "description": "Tối ưu Shopee giúp trải nghiệm tìm kiếm, xem chi tiết sản phẩm và quản lý giỏ hàng trên Shopee trở nên gọn gàng và dễ kiểm soát hơn với trình đọc màn hình.\n\nThay vì phải vuốt qua hàng loạt tem nhãn rời rạc và khung quảng cáo chồng lấn, mỗi thẻ sản phẩm được gom thông tin mạch lạc, lời đọc giá và trạng thái được làm gọn, thanh điều hướng dưới cùng có nhãn thống nhất và các lớp phủ thừa được ẩn đi.\n\nLưu ý sử dụng: Tự động kích hoạt khi bạn mở ứng dụng Shopee."
+  },
+  "a11y_grab": {
+    "name": "Tối ưu Grab",
+    "summary": "Gom thẻ chọn xe, nhà hàng, món ăn và thêm Thao tác nhanh tăng/giảm số lượng trên Grab.",
+    "highlights": "• Gom gọn thẻ loại xe, danh sách nhà hàng, món ăn và mục giỏ hàng thành từng thẻ dễ duyệt.\n• Bổ sung menu Thao tác nhanh để tăng/giảm số lượng món và chọn địa điểm thuận tiện hơn.\n• Ẩn các khung chồng lấn không cần thiết gây lạc tiêu điểm khi đặt xe hoặc GrabFood.",
+    "description": "Tối ưu Grab rút gọn các bước vuốt phức tạp khi bạn đặt xe hoặc đặt đồ ăn trên Grab bằng trình đọc màn hình.\n\nCác thẻ chọn loại xe, quán ăn, món ăn và giỏ hàng được gom thành từng mục rõ ràng; những thao tác hay vướng như tăng/giảm số lượng món hay chọn địa điểm được đưa vào menu Thao tác nhanh, đồng thời ẩn các khung chồng lấn thừa trên màn hình.\n\nLưu ý sử dụng: Tự động hoạt động khi mở ứng dụng Grab cùng Meridian."
+  },
+  "a11y_be": {
+    "name": "Tối ưu Be",
+    "summary": "Gom thẻ điểm đón, loại xe, món ăn BeFood và bổ sung Thao tác nhanh trên ứng dụng Be.",
+    "highlights": "• Gom gọn thẻ điểm đón, lựa chọn loại xe và danh sách nhà hàng, món ăn BeFood.\n• Thêm menu Thao tác nhanh cho điểm đón và món ăn giúp thao tác đặt dịch vụ gọn hơn.\n• Ẩn các nhãn kỹ thuật khó hiểu và khung rỗng gây vướng khi vuốt.",
+    "description": "Tối ưu Be giúp bạn đặt xe và gọi đồ ăn BeFood trên ứng dụng Be thuận tiện hơn khi dùng trình đọc màn hình Meridian.\n\nGói gom các thẻ thông tin loại xe, điểm đón và món ăn thành từng mục dễ nghe, lọc bỏ các nhãn kỹ thuật và khung rỗng, đồng thời bổ sung menu Thao tác nhanh cho điểm đón và món ăn để giảm số lần vuốt qua lại.\n\nLưu ý sử dụng: Tự động kích hoạt khi bạn sử dụng ứng dụng Be."
+  },
+  "a11y_baomoi": {
+    "name": "Tối ưu Báo Mới",
+    "summary": "Gom tiêu đề, nguồn báo và thời gian đăng trên Báo Mới thành một nhịp vuốt duy nhất.",
+    "highlights": "• Thu gọn toàn bộ thẻ bài viết trên Báo Mới thành 1 nhịp vuốt.\n• Đọc liền mạch tiêu đề, tên báo nguồn và thời gian đăng trong một lần nghe.",
+    "description": "Tối ưu Báo Mới giúp bạn lướt tin tức trên ứng dụng Báo Mới nhanh gấp nhiều lần với trình đọc màn hình.\n\nThay vì phải vuốt riêng qua ảnh thu nhỏ, tiêu đề, tên nguồn báo rồi thời gian đăng cho mỗi tin, gói gom toàn bộ thông tin của từng bài viết thành một mục duy nhất để bạn nghe liền mạch và chọn mở bài mình quan tâm ngay lập tức.\n\nLưu ý sử dụng: Tự động áp dụng khi bạn đọc tin trên ứng dụng Báo Mới."
+  },
+  "a11y_chatgpt": {
+    "name": "Tối ưu ChatGPT",
+    "summary": "Thu gọn khung tin nhắn và giảm số lần vuốt qua các nút thao tác lặp lại trong ChatGPT.",
+    "highlights": "• Thu gọn cấu trúc hiển thị của từng tin nhắn hỏi – đáp trong cuộc trò chuyện ChatGPT.\n• Hạn chế phải vuốt qua hàng loạt nút thao tác lặp lại ở cuối mỗi câu trả lời.",
+    "description": "Tối ưu ChatGPT giúp việc đọc lại câu trả lời dài và theo dõi nhiều lượt hỏi – đáp trong ứng dụng ChatGPT trở nên mạch lạc hơn.\n\nGói tối ưu cấu trúc khung tin nhắn và thu gọn các khối nút thao tác lặp lại sau mỗi phản hồi, giảm số nhịp vuốt thừa để bạn tập trung đọc nội dung cuộc trò chuyện.\n\nLưu ý sử dụng: Tự động hoạt động khi mở ứng dụng ChatGPT cùng Meridian."
+  },
+  "a11y_play_store": {
+    "name": "Tối ưu Cửa hàng Play",
+    "summary": "Gom thẻ ứng dụng, điểm đánh giá và dung lượng trên Google Play Store để duyệt nhanh hơn.",
+    "highlights": "• Thu gọn mỗi thẻ ứng dụng trên Cửa hàng Play thành một mục rõ ràng.\n• Đọc tập trung tên ứng dụng, xếp hạng sao và dung lượng tải về, giảm nhịp vuốt thừa.",
+    "description": "Tối ưu Cửa hàng Play giúp bạn tìm kiếm và so sánh ứng dụng trên Google Play Store nhanh gọn hơn bằng trình đọc màn hình.\n\nCác thành phần rời rạc trên thẻ ứng dụng được gom lại thành từng mục thống nhất, ưu tiên đọc rõ tên ứng dụng, đánh giá và dung lượng để bạn dễ quyết định trước khi mở trang chi tiết.\n\nLưu ý sử dụng: Tự động áp dụng khi bạn duyệt ứng dụng trên Google Play Store."
+  },
+  "a11y_samsung_contacts": {
+    "name": "Tối ưu Danh bạ Samsung",
+    "summary": "Gom nút Gọi, Nhắn tin, Gọi video, Chi tiết, Sao chép số vào Thao tác nhanh trên Danh bạ & Điện thoại Samsung.",
+    "highlights": "• Lướt qua liên hệ đang mở rộng chỉ với 1 nhịp vuốt thay vì phải đi qua cả hàng nút con.\n• Gom đủ 5 lệnh Gọi, Nhắn tin, Gọi video, Chi tiết và Sao chép số điện thoại vào menu Thao tác nhanh.\n• Đọc gộp số điện thoại mạch lạc, lọc hậu tố thừa và chuẩn hóa 3 tab Bàn phím, Gần đây, Danh bạ.",
+    "description": "Tối ưu Danh bạ Samsung giải quyết sự rườm rà khi duyệt danh bạ và lịch sử cuộc gọi trên điện thoại Samsung (One UI).\n\nKhi một liên hệ đang ở trạng thái mở rộng, gói thu gọn toàn bộ hàng nút con vào menu Thao tác nhanh gồm: Gọi, Nhắn tin, Gọi video, Chi tiết và Sao chép số điện thoại — nhờ đó bạn vẫn vuốt qua liên hệ đó chỉ bằng 1 nhịp. Gói cũng đọc gộp số điện thoại gọn hơn, loại bỏ các hậu tố thừa kiểu \"Phím\" và chuẩn hóa nhãn thanh 3 tab Bàn phím, Gần đây, Danh bạ ở đáy màn hình.\n\nLưu ý sử dụng: Dành riêng cho ứng dụng Danh bạ và Điện thoại mặc định trên thiết bị Samsung; tự động hoạt động sau khi cài."
+  },
+  "a11y_xiaomi_recents": {
+    "name": "Tối ưu Tổng quan Xiaomi",
+    "summary": "Đặt tiêu điểm thẳng vào thẻ ứng dụng gần đây trên MIUI / HyperOS, thêm lệnh Đóng/Khóa và bỏ độ trễ.",
+    "highlights": "• Bỏ qua thanh thông số RAM, đưa tiêu điểm thẳng vào thẻ ứng dụng ngay khi mở màn hình Tổng quan.\n• Bổ sung thao tác Đóng ứng dụng, Tùy chọn (Khóa/chia đôi) và Xóa tất cả ngay trong menu.\n• Ẩn khung rỗng, bỏ hậu tố thừa \"Đã mở khóa\", chuẩn hóa nút Đóng tất cả, giảm độ trễ cuối danh sách và chặn đọc nhầm khi mở lại ứng dụng.",
+    "description": "Tối ưu Tổng quan Xiaomi khắc phục hàng loạt lỗi khó chịu trên màn hình ứng dụng gần đây của điện thoại Xiaomi, Redmi và POCO (MIUI / HyperOS) khi dùng trình đọc màn hình.\n\nNgay khi bạn mở Tổng quan, tiêu điểm được đặt thẳng vào thẻ ứng dụng thay vì mắc kẹt ở thanh báo RAM. Gói loại bỏ các khung rỗng, bỏ hậu tố thừa \"Đã mở khóa\", chuẩn hóa nút Đóng tất cả, rút ngắn độ trễ khi cuộn đến cuối danh sách, chặn tình trạng đọc nhầm thông tin cũ khi vừa chuyển ứng dụng và bổ sung đầy đủ lệnh Đóng ứng dụng, Tùy chọn và Xóa tất cả.\n\nLưu ý sử dụng: Dành riêng cho thiết bị Xiaomi / Redmi / POCO chạy MIUI hoặc HyperOS; tự động hoạt động sau khi cài đặt."
   }
 }
