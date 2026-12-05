@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yYouTubePlugin",
+  "name": "Hỗ trợ YouTube",
+  "summary": "Thu gọn thẻ video và danh sách trên YouTube.",
+  "description": "Gom thông tin thẻ video trên YouTube thành từng mục gọn gàng để lướt nhanh hơn bằng trình đọc màn hình.",
+  "highlights": "• Thu gọn thẻ video YouTube gọn gàng.\n• Giảm số lần vuốt khi duyệt trang chủ và tìm kiếm."
+}
