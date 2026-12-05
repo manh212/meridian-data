@@ -110,6 +110,13 @@ dependencies {
     if (feature == 'live_lottery') {
         compileOnly 'com.squareup.okhttp3:okhttp:3.12.13'
     }
+    if (feature == 'a11y_samsung_contacts') {
+        compileOnly 'androidx.core:core:1.19.1'
+    }
+    if (feature == 'meridian_assistant') {
+        compileOnly 'androidx.core:core:1.19.1'
+        compileOnly 'androidx.preference:preference:1.2.1'
+    }
     if (feature == 'offline_dictation') {
         compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
     }
