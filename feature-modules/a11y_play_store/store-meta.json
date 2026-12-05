@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yPlayStorePlugin",
+  "name": "Hỗ trợ Cửa hàng Play",
+  "summary": "Thu gọn danh sách ứng dụng trên Google Play Store.",
+  "description": "Gom thẻ ứng dụng, đánh giá và thông tin chi tiết trên Cửa hàng Play để duyệt nhanh và rõ ràng hơn.",
+  "highlights": "• Thu gọn thẻ ứng dụng trên Cửa hàng Play.\n• Đọc tập trung tên, đánh giá và dung lượng."
+}
