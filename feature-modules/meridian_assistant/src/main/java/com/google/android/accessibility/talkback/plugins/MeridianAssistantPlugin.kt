@@ -141,6 +141,18 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       }
     catAi.addPreference(offlineVoicePref)
 
+    val assistantVoicePref =
+      Preference(ctx).apply {
+        key = "assistant_voice"
+        title = "Giọng nói trợ lý"
+        summary = host.getAssistantVoiceSummary(ctx)
+        setOnPreferenceClickListener {
+          host.handleAssistantVoiceClick(ctx) { summary = host.getAssistantVoiceSummary(ctx) }
+          true
+        }
+      }
+    catAi.addPreference(assistantVoicePref)
+
     // Group 4: Command Customization & Help
     val catCmds = PreferenceCategory(ctx).apply { title = "Tùy chỉnh lệnh và trợ giúp" }
     screen.addPreference(catCmds)
@@ -199,6 +211,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     fragment.findPreference<Preference>("task_assistant_ai")?.summary = host.getAiSummary(ctx)
     fragment.findPreference<Preference>("assistant_offline_voice")?.summary =
       host.getOfflineVoiceSummary(ctx)
+    fragment.findPreference<Preference>("assistant_voice")?.summary =
+      host.getAssistantVoiceSummary(ctx)
   }
 
   override fun handleAssistantTrigger(
