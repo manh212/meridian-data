@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yFacebookPlugin",
+  "name": "Hỗ trợ Facebook",
+  "summary": "Tối ưu trợ năng bảng tin và thông báo Facebook.",
+  "description": "Thu gọn bài viết trên bảng tin, lời mời kết bạn, gợi ý kết bạn, tin và thông báo Facebook thành từng thẻ dễ vuốt kèm menu Thao tác nhanh.",
+  "highlights": "• Thu gọn bài viết, tin và thông báo.\n• Bổ sung menu Thao tác nhanh cho từng mục.\n• Lọc bớt các nút lặp và khung rỗng."
+}
