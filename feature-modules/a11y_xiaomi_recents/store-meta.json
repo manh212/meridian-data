@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yXiaomiRecentsPlugin",
+  "name": "Hỗ trợ Tổng quan Xiaomi",
+  "summary": "Tối ưu màn hình ứng dụng gần đây trên MIUI / HyperOS.",
+  "description": "Bỏ qua thanh RAM khi mở Tổng quan, ẩn khung rỗng, rút ngắn độ trễ cuối danh sách, chặn đọc nhầm khi mở ứng dụng và thêm menu đóng/khóa ứng dụng.",
+  "highlights": "• Đặt tiêu điểm thẳng vào thẻ ứng dụng khi mở Tổng quan.\n• Bỏ hậu tố thừa \"Đã mở khóa\" và chuẩn hóa nút Đóng tất cả.\n• Thêm thao tác Đóng ứng dụng, Tùy chọn và Xóa tất cả."
+}
