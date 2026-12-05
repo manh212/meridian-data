@@ -1065,6 +1065,8 @@ public class LauncherActivity extends ContextWrapper {
         };
         screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
         docks.load(defaultDockPage(), "");
+        addPinnedShortcutItems();
+        addPinnedCommandItems();
         renderScreen();
         renderDock();
         if (getIntent() != null && ACTION_OPEN_APPS.equals(getIntent().getAction())) {
@@ -4833,6 +4835,12 @@ public class LauncherActivity extends ContextWrapper {
         if (screens != null) for (List<String> p : screens.pages) keys.addAll(p);
         if (docks != null) for (List<String> p : docks.pages) keys.addAll(p);
         if (folders != null) for (Folder f : folders.values()) keys.addAll(f.items);
+        for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            String pk = e.getKey();
+            if (pk != null && pk.startsWith("pin_label_" + SHORTCUT_PREFIX)) {
+                keys.add(pk.substring("pin_label_".length()));
+            }
+        }
         for (String k : keys) {
             if (k == null || !k.startsWith(SHORTCUT_PREFIX)) continue;
             String rest = k.substring(SHORTCUT_PREFIX.length());
