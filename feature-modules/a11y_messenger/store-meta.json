@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yMessengerPlugin",
-  "name": "Hỗ trợ Messenger",
-  "summary": "Tối ưu trợ năng và thao tác nhanh cho Messenger.",
-  "description": "Thu gọn danh sách hội thoại, lọc nhãn lặp và bổ sung menu Thao tác nhanh trực tiếp trên tin nhắn Messenger.",
-  "highlights": "• Gom dòng hội thoại gọn gàng khi vuốt.\n• Thêm menu Thao tác nhanh trên tin nhắn.\n• Ẩn các khung bọc rỗng gây vướng."
+  "name": "Tối ưu Messenger",
+  "summary": "Thu gọn danh sách hội thoại, bỏ nhãn đọc lặp và thêm Thao tác nhanh ngay trên tin nhắn Messenger.",
+  "description": "Tối ưu Messenger làm sạch cây giao diện khi dùng Messenger với trình đọc màn hình Meridian.\n\nỞ màn hình danh sách chat, mỗi hội thoại được gom gọn thông tin thay vì tách rời từng thành phần nhỏ; bên trong khung chat, các nhãn lặp và khung rỗng được lược bỏ, đồng thời bổ sung menu Thao tác nhanh ngay trên tin nhắn để bạn xử lý hội thoại thuận tiện hơn.\n\nLưu ý sử dụng: Tự động áp dụng mỗi khi bạn mở Messenger.",
+  "highlights": "• Gom từng dòng hội thoại gọn gàng để duyệt danh sách tin nhắn nhanh trong một nhịp vuốt.\n• Bổ sung menu Thao tác nhanh trực tiếp trên từng tin nhắn trong cuộc trò chuyện.\n• Ẩn các khung bọc rỗng và lọc bớt nhãn lặp gây rối khi đọc."
 }
