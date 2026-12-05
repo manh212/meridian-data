@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.CurrencyReaderPluginEngine",
-  "name": "Nhận biết tiền",
-  "summary": "Nghe mệnh giá tiền giấy Việt Nam qua camera.",
-  "description": "Đưa tờ tiền vào khung hình, giữ phẳng và đủ sáng. Meridian đọc mệnh giá khi nhận dạng được bằng mô hình đi kèm.",
-  "highlights": "• Nhận dạng mệnh giá tiền giấy Việt Nam.\n• Đọc kết quả thành tiếng.\n• Xử lý ngoại tuyến trên thiết bị."
+  "name": "Đọc mệnh giá tiền Việt Nam",
+  "summary": "Soi camera đọc nhanh mệnh giá tiền giấy Việt Nam hoàn toàn ngoại tuyến.",
+  "description": "Đọc mệnh giá tiền Việt Nam giúp bạn kiểm tra nhanh từng tờ tiền khi giao dịch hằng ngày mà không cần kết nối Internet.\n\nChỉ cần mở tính năng trong Meridian và đưa tờ tiền vào trước camera; mô hình nhận dạng tiền Việt Nam tích hợp sẵn sẽ phân tích trực tiếp trên máy và đọc to mệnh giá khi xác định được. Vì xử lý ngoại tuyến, tốc độ phản hồi nhanh và không phụ thuộc vào đường truyền mạng.\n\nLưu ý sử dụng: Để kết quả chính xác nhất, hãy trải phẳng tờ tiền, tránh bị gấp góc che mất chi tiết và đặt ở nơi đủ ánh sáng. Yêu cầu cài kèm gói Thư viện lõi nhận dạng hình ảnh.",
+  "highlights": "• Nhận dạng các mệnh giá tiền giấy Việt Nam bằng mô hình huấn luyện riêng đi kèm trong gói.\n• Tự động đọc to mệnh giá ngay khi nhận diện ổn định trong khung hình.\n• Hoạt động hoàn toàn ngoại tuyến — dùng được ngay khi thanh toán ngoài đường, trong chợ hay nơi không có sóng."
 }
