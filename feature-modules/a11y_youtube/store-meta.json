@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yYouTubePlugin",
-  "name": "Hỗ trợ YouTube",
-  "summary": "Thu gọn thẻ video và danh sách trên YouTube.",
-  "description": "Gom thông tin thẻ video trên YouTube thành từng mục gọn gàng để lướt nhanh hơn bằng trình đọc màn hình.",
-  "highlights": "• Thu gọn thẻ video YouTube gọn gàng.\n• Giảm số lần vuốt khi duyệt trang chủ và tìm kiếm."
+  "name": "Tối ưu YouTube",
+  "summary": "Gom gọn thẻ video trên trang chủ và kết quả tìm kiếm YouTube để lướt nhanh hơn.",
+  "description": "Tối ưu YouTube giúp việc tìm và chọn video trên YouTube bằng trình đọc màn hình nhanh và đỡ mỏi tay hơn.\n\nGói gom các thành phần rời rạc trong mỗi thẻ video (tiêu đề, kênh, thông tin phụ) thành từng mục gọn gàng, giúp bạn lướt nhanh qua trang chủ, kết quả tìm kiếm và danh sách video mà không bị vướng vào các thành phần vụn lặp đi lặp lại.\n\nLưu ý sử dụng: Tự động hoạt động khi sử dụng ứng dụng YouTube cùng Meridian.",
+  "highlights": "• Thu gọn thông tin mỗi thẻ video thành một mục mạch lạc thay vì tách vụn nhiều lần vuốt.\n• Giảm đáng kể số thao tác vuốt khi duyệt trang chủ, danh sách phát và kết quả tìm kiếm."
 }
