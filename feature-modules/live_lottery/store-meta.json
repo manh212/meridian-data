@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LotteryPluginEngine",
-  "name": "Nhận biết vé số",
-  "summary": "Đọc thông tin vé số và tra kết quả đã công bố.",
-  "description": "Hướng camera vào vé để đọc thông tin bằng dịch vụ AI đã cấu hình trong Meridian. Việc tra và đối chiếu kết quả cần mạng.",
-  "highlights": "• Đọc số vé, ngày và đài hoặc kỳ quay khi nhận dạng được.\n• Hỗ trợ vé truyền thống và một số loại Vietlott.\n• Đối chiếu với kết quả công bố qua mạng."
+  "name": "Dò vé số tự động",
+  "summary": "Soi camera đọc số vé, đài, ngày quay và tự động đối chiếu kết quả XSKT cùng Vietlott.",
+  "description": "Dò vé số tự động giúp bạn tự kiểm tra tờ vé số của mình chỉ trong vài giây mà không phải đọc dò từng dãy số trên mạng hay nhờ người khác xem hộ.\n\nKhi đưa tờ vé vào trước camera, Meridian dùng dịch vụ AI đã cấu hình để trích xuất số vé, ngày quay và đài mở thưởng (đối với vé truyền thống) hoặc bộ số dự thưởng (đối với Vietlott Mega 6/45, Power 6/55, Max 3D). Sau đó, gói tự động tra cứu kết quả mở thưởng đã công bố, đối chiếu từng hạng giải và đọc rõ kết quả kèm mức thưởng ước tính.\n\nLưu ý sử dụng: Cần kết nối mạng để tra cứu và đối chiếu kết quả (cũng như khi dùng dịch vụ AI trực tuyến để đọc vé). Kết quả đối chiếu mang tính hỗ trợ kiểm tra nhanh — hãy luôn đối chiếu lại với bảng kết quả chính thức của công ty xổ số trước khi lĩnh thưởng.",
+  "highlights": "• Tự động đọc dãy số, ngày mở thưởng và tên đài/kỳ quay trên tờ vé qua camera.\n• Hỗ trợ cả Xổ số kiến thiết truyền thống các miền lẫn Vietlott (Mega 6/45, Power 6/55, Max 3D).\n• Tự động tra kết quả đã công bố, thông báo rõ giải trúng và ước tính tổng tiền thưởng."
 }
