@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.QrBarcodePluginEngine",
-  "name": "Quét QR và mã vạch",
-  "summary": "Đọc mã QR và mã vạch qua camera.",
-  "description": "Hướng camera vào mã để Meridian đọc nội dung. Với mã giấy tờ phù hợp, gói có thể đọc thêm chữ in cạnh mã khi được cấp quyền sử dụng OCR.",
-  "highlights": "• Quét mã QR và mã vạch.\n• Đọc thông tin từ mã giấy tờ phù hợp.\n• Nhận dạng trực tiếp trên thiết bị."
+  "name": "Quét mã QR, mã vạch & Giấy tờ",
+  "summary": "Giải mã nhanh QR, mã vạch sản phẩm và mã trên giấy tờ ngoại tuyến bằng nhân ZXing-C++.",
+  "description": "Quét mã QR, mã vạch & Giấy tờ dùng nhân giải mã gốc ZXing-C++ chạy trực tiếp trên điện thoại để nhận diện nhanh mã QR chuyển khoản, liên kết, mã vạch hàng hóa và mã tích hợp trên giấy tờ.\n\nChỉ cần hướng camera về phía mã, Meridian đọc ngay nội dung giải mã được. Với các loại giấy tờ phù hợp có kèm chữ in xung quanh mã, gói tích hợp sẵn bộ đọc chữ để bổ sung thông tin khi bạn cấp quyền sử dụng OCR.\n\nLưu ý sử dụng: Quá trình quét và giải mã diễn ra hoàn toàn ngoại tuyến. Việc mở đường dẫn web sau khi quét mã QR mới cần kết nối mạng.",
+  "highlights": "• Quét tốc độ cao nhiều chuẩn mã phổ biến: QR Code, EAN-13/EAN-8, UPC-A/UPC-E, Code 128, Code 39, Data Matrix, PDF417 và Aztec.\n• Hỗ trợ đọc thông tin từ mã trên các loại giấy tờ phù hợp và đọc thêm chữ in cạnh mã khi bật quyền OCR.\n• Giải mã trực tiếp trên thiết bị, không cần kết nối mạng."
 }
