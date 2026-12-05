@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.MeridianAssistantPlugin",
-  "name": "Trợ lý Meridian",
-  "summary": "Trợ lý giọng nói, giao việc AI và toàn bộ giao diện cài đặt Trợ lý Meridian.",
-  "description": "Gói Trợ lý Meridian hợp nhất lệnh thoại, gọi tiện ích, gọi điện/nhắn tin và giao việc AI trực tuyến/ngoại tuyến cùng toàn bộ giao diện cài đặt. Cập nhật độc lập qua Kho ứng dụng không cần cài lại ứng dụng chính.",
-  "highlights": "• Hợp nhất lệnh thoại và giao việc AI trong một quy trình 3 tầng.\n• Chạy như trợ lý mặc định của hệ thống Android.\n• Toàn bộ giao diện cài đặt và logic cập nhật độc lập qua Kho ứng dụng."
+  "name": "Trợ lý giọng nói Meridian",
+  "summary": "Điều khiển điện thoại, gọi điện, nhắn tin và giao việc bằng giọng nói tiếng Việt qua quy trình 3 tầng.",
+  "description": "Trợ lý giọng nói Meridian gộp lệnh thoại điều khiển máy, thao tác liên lạc và khả năng giao việc cho AI vào một đầu mối duy nhất.\n\nKhi bạn nói, hệ thống xử lý theo quy trình 3 tầng để ưu tiên tốc độ và độ chính xác: các lệnh quen thuộc (mở ứng dụng, gọi điện, nhắn tin SMS, bật tiện ích) được thực thi ngay; những yêu cầu phức tạp hơn sẽ được chuyển sang mô hình AI trực tuyến hoặc AI chạy trên máy mà bạn đã cấu hình.\n\nBạn có thể đặt Meridian làm Trợ lý kỹ thuật số mặc định của Android, bật chế độ tự động nghe lệnh tiếp theo sau khi thực hiện xong, xem và sửa câu nói kích hoạt cho từng lệnh, cũng như thiết lập từ khóa thay thế cho những từ máy hay nhận nhầm.\n\nLưu ý sử dụng: Lệnh hệ thống và tiện ích hoạt động nhanh theo cấu hình nhận dạng giọng nói (có thể kết hợp gói Nhập liệu giọng nói ngoại tuyến). Các tác vụ giao việc AI trực tuyến cần kết nối mạng và dịch vụ AI đã cấu hình trong Meridian.",
+  "highlights": "• Xử lý lệnh theo 3 tầng: câu lệnh nhanh cố định → gọi điện, nhắn SMS, mở tiện ích → giao việc cho AI trực tuyến hoặc ngoại tuyến.\n• Đặt làm Trợ lý kỹ thuật số mặc định của hệ thống Android để gọi nhanh bất cứ lúc nào.\n• Hỗ trợ chế độ nghe lệnh liên tục, tùy chỉnh câu nói cho từng lệnh và tạo từ khóa thay thế giọng nói.\n• Toàn bộ giao diện cài đặt và logic được cập nhật độc lập qua Kho Meridian, không cần cài lại ứng dụng chính."
 }
