@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11ySamsungContactsPlugin",
+  "name": "Hỗ trợ Danh bạ Samsung",
+  "summary": "Tối ưu trợ năng cho Danh bạ và Điện thoại Samsung.",
+  "description": "Thu gọn hàng nút mở rộng của liên hệ vào menu Thao tác nhanh (Gọi, Nhắn tin, Gọi video, Chi tiết, Sao chép số), đọc gộp số điện thoại và chuẩn hóa thanh tab dưới cùng.",
+  "highlights": "• Vuốt qua liên hệ đang mở rộng chỉ với 1 nhịp.\n• Thêm Gọi, Nhắn tin, Gọi video, Chi tiết, Sao chép số vào Thao tác.\n• Chuẩn hóa 3 tab Bàn phím, Gần đây, Danh bạ."
+}
