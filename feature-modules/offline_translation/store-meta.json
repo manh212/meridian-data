@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.OfflineTranslationPlugin",
-  "name": "Dịch ngoại tuyến",
-  "summary": "Dịch văn bản bằng các mô hình đã tải về.",
-  "description": "Tải ngôn ngữ cần dùng trong cài đặt dịch. Sau khi chuẩn bị ngôn ngữ, Meridian có thể dịch văn bản trên thiết bị khi không có mạng.",
-  "highlights": "• Dịch văn bản trực tiếp trên điện thoại.\n• Tải và quản lý từng ngôn ngữ.\n• Dùng lại ngôn ngữ đã tải khi ngoại tuyến."
+  "name": "Dịch văn bản ngoại tuyến",
+  "summary": "Tự nhận diện ngôn ngữ và dịch văn bản ngay trên điện thoại khi không có Internet.",
+  "description": "Dịch văn bản ngoại tuyến cho phép Meridian dịch nội dung trên màn hình hoặc đoạn văn bản bạn chọn ngay cả khi đang ở chế độ máy bay, đi nước ngoài hoặc không có kết nối mạng.\n\nGói tích hợp sẵn khả năng tự động nhận diện ngôn ngữ nguồn (dựa trên ML Kit) kết hợp với các bộ từ điển dịch ngoại tuyến tải theo nhu cầu. Bạn chỉ cần tải những ngôn ngữ mình thực sự dùng để tiết kiệm bộ nhớ máy, và có thể gỡ bỏ bất cứ lúc nào trong phần cài đặt dịch.\n\nLưu ý sử dụng: Cần kết nối mạng một lần duy nhất để tải từng gói ngôn ngữ; sau khi tải xong, mọi thao tác dịch giữa các ngôn ngữ đó hoạt động hoàn toàn ngoại tuyến.",
+  "highlights": "• Tự động nhận diện ngôn ngữ nguồn của đoạn văn bản trước khi dịch.\n• Tải về, dùng lại và xóa từng gói ngôn ngữ linh hoạt ngay trong cài đặt dịch của Meridian.\n• Dịch nhanh trực tiếp trên máy, không tốn dung lượng mạng và không gửi nội dung ra ngoài."
 }
