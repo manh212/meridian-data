@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yChatGptPlugin",
+  "name": "Hỗ trợ ChatGPT",
+  "summary": "Thu gọn tin nhắn và thao tác trên ChatGPT.",
+  "description": "Tối ưu cấu trúc hiển thị và thu gọn các khối thao tác lặp lại trong cuộc trò chuyện ChatGPT.",
+  "highlights": "• Thu gọn khung tin nhắn ChatGPT.\n• Giảm số lần vuốt qua các nút lặp lại."
+}
