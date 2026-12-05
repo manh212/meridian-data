@@ -26,6 +26,8 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,7 +42,7 @@ final class OnlineWidgetClient {
         void onUpdated(String widgetKey);
     }
 
-    private static final String USER_AGENT = "MeridianLauncher/1.1 (Android)";
+    private static final String USER_AGENT = "MeridianLauncher/1.2 (https://github.com/aaron-gh/meridian; Android)";
     private static final long TTL_WEATHER_MS = 30 * 60_000L;
     private static final long TTL_AQI_MS = 30 * 60_000L;
     private static final long TTL_FX_MS = 60 * 60_000L;
@@ -103,16 +105,82 @@ final class OnlineWidgetClient {
                 .apply();
     }
 
+    private void saveLastGpsLocation(double lat, double lon) {
+        double prevLat = parseDouble(prefs.getString("w_last_gps_lat", ""), Double.NaN);
+        double prevLon = parseDouble(prefs.getString("w_last_gps_lon", ""), Double.NaN);
+        boolean movedFar = Double.isNaN(prevLat) || Double.isNaN(prevLon)
+                || Math.abs(prevLat - lat) > 0.02 || Math.abs(prevLon - lon) > 0.02;
+        SharedPreferences.Editor ed = prefs.edit()
+                .putString("w_last_gps_lat", String.valueOf(lat))
+                .putString("w_last_gps_lon", String.valueOf(lon))
+                .putLong("w_last_gps_ts", System.currentTimeMillis());
+        if (movedFar) {
+            ed.remove("w_last_gps_place");
+        }
+        ed.apply();
+    }
+
+    boolean hasSavedGpsLocation() {
+        return !prefs.getString("w_last_gps_lat", "").isEmpty()
+                && !prefs.getString("w_last_gps_lon", "").isEmpty();
+    }
+
     double[] resolveCoords() {
         if (isUseGps()) {
             Location loc = getLastKnownLocationSafe();
             if (loc != null) {
+                saveLastGpsLocation(loc.getLatitude(), loc.getLongitude());
                 return new double[]{loc.getLatitude(), loc.getLongitude(), 1.0};
+            }
+            // Keep using the last remembered user location even when GPS/location is turned off.
+            if (hasSavedGpsLocation()) {
+                double savedLat = parseDouble(prefs.getString("w_last_gps_lat", ""), Double.NaN);
+                double savedLon = parseDouble(prefs.getString("w_last_gps_lon", ""), Double.NaN);
+                if (!Double.isNaN(savedLat) && !Double.isNaN(savedLon)) {
+                    return new double[]{savedLat, savedLon, 1.0};
+                }
             }
         }
         double lat = parseDouble(prefs.getString("w_city_lat", "21.0285"), 21.0285);
         double lon = parseDouble(prefs.getString("w_city_lon", "105.8542"), 105.8542);
         return new double[]{lat, lon, 0.0};
+    }
+
+    private String resolvePlaceLabel(double[] coords) {
+        if (coords[2] <= 0.5) {
+            return getSelectedCityName();
+        }
+        String cached = prefs.getString("w_last_gps_place", "").trim();
+        if (!cached.isEmpty()) {
+            return cached;
+        }
+        String label = reverseGeocodeShort(coords[0], coords[1]);
+        if (label != null && !label.trim().isEmpty()) {
+            prefs.edit().putString("w_last_gps_place", label.trim()).apply();
+            return label.trim();
+        }
+        return "Vị trí gần nhất";
+    }
+
+    private String reverseGeocodeShort(double lat, double lon) {
+        try {
+            if (Geocoder.isPresent()) {
+                Geocoder geo = new Geocoder(context, new Locale("vi", "VN"));
+                List<Address> list = geo.getFromLocation(lat, lon, 1);
+                if (list != null && !list.isEmpty()) {
+                    Address a = list.get(0);
+                    String sub = a.getSubAdminArea();
+                    String admin = a.getAdminArea();
+                    String loc = a.getLocality();
+                    if (sub != null && !sub.isEmpty() && admin != null && !admin.isEmpty() && !sub.equals(admin)) {
+                        return sub + ", " + admin;
+                    }
+                    if (loc != null && !loc.isEmpty()) return loc;
+                    if (admin != null && !admin.isEmpty()) return admin;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     private Location getLastKnownLocationSafe() {
@@ -129,6 +197,13 @@ final class OnlineWidgetClient {
                 Location l = lm.getLastKnownLocation(p);
                 if (l == null) continue;
                 if (best == null || l.getTime() > best.getTime()) best = l;
+            }
+            if (best == null) {
+                for (String p : lm.getProviders(false)) {
+                    Location l = lm.getLastKnownLocation(p);
+                    if (l == null) continue;
+                    if (best == null || l.getTime() > best.getTime()) best = l;
+                }
             }
             return best;
         } catch (Throwable ignored) {
@@ -162,7 +237,7 @@ final class OnlineWidgetClient {
         executor.execute(() -> {
             try {
                 double[] coords = resolveCoords();
-                String placeLabel = coords[2] > 0.5 ? "Vị trí hiện tại" : getSelectedCityName();
+                String placeLabel = resolvePlaceLabel(coords);
                 String url = String.format(Locale.US,
                         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
                                 + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
@@ -429,7 +504,9 @@ final class OnlineWidgetClient {
 
     void refreshOnThisDay(boolean force, final UpdateCallback cb) {
         Calendar c = Calendar.getInstance();
-        String todayKey = (c.get(Calendar.MONTH) + 1) + "-" + c.get(Calendar.DAY_OF_MONTH);
+        int day = c.get(Calendar.DAY_OF_MONTH);
+        int month = c.get(Calendar.MONTH) + 1;
+        String todayKey = month + "-" + day;
         long now = System.currentTimeMillis();
         if (!force && todayKey.equals(prefs.getString("w_otd_day", ""))
                 && now - prefs.getLong("w_otd_ts", 0L) < TTL_OTD_MS) {
@@ -437,36 +514,78 @@ final class OnlineWidgetClient {
         }
         executor.execute(() -> {
             try {
-                String url = String.format(Locale.US,
-                        "https://vi.wikipedia.org/api/rest_v1/feed/onthisday/events/%02d/%02d",
-                        c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+                // Wikimedia REST feed/onthisday does not support Vietnamese (returns HTTP 404).
+                // Fetch the Vietnamese Wikipedia date page via the MediaWiki Action API instead.
+                String pageTitle = URLEncoder.encode(day + "_tháng_" + month, "UTF-8");
+                String url = "https://vi.wikipedia.org/w/api.php?action=parse&page="
+                        + pageTitle + "&prop=wikitext&format=json&redirects=1";
                 JSONObject root = new JSONObject(httpGet(url));
-                JSONArray events = root.optJSONArray("events");
-                if (events != null && events.length() > 0) {
+                JSONObject parse = root.optJSONObject("parse");
+                JSONObject wtObj = parse != null ? parse.optJSONObject("wikitext") : null;
+                String wikitext = wtObj != null ? wtObj.optString("*", "") : "";
+                List<String> items = parseViOnThisDayEvents(wikitext, 15);
+                if (!items.isEmpty()) {
                     StringBuilder all = new StringBuilder();
-                    String first = "";
-                    int limit = Math.min(events.length(), 15);
-                    for (int i = 0; i < limit; i++) {
-                        JSONObject ev = events.getJSONObject(i);
-                        int year = ev.optInt("year", 0);
-                        String text = ev.optString("text", "").replace('\n', ' ').trim();
-                        if (text.isEmpty()) continue;
-                        String item = (year > 0 ? "Năm " + year + ": " : "") + text;
-                        if (first.isEmpty()) first = item;
+                    for (String item : items) {
                         all.append(item).append("\n");
                     }
-                    if (!first.isEmpty()) {
-                        prefs.edit()
-                                .putString("w_otd_summary", "Ngày này năm xưa: " + first)
-                                .putString("w_otd_list", all.toString().trim())
-                                .putString("w_otd_day", todayKey)
-                                .putLong("w_otd_ts", System.currentTimeMillis())
-                                .apply();
-                        notifyUi(cb, "#onthisday");
-                    }
+                    prefs.edit()
+                            .putString("w_otd_summary", "Ngày này năm xưa: " + items.get(0))
+                            .putString("w_otd_list", all.toString().trim())
+                            .putString("w_otd_day", todayKey)
+                            .putLong("w_otd_ts", System.currentTimeMillis())
+                            .apply();
+                    notifyUi(cb, "#onthisday");
                 }
             } catch (Throwable ignored) {}
         });
+    }
+
+    static List<String> parseViOnThisDayEvents(String wikitext, int maxItems) {
+        List<String> out = new ArrayList<>();
+        if (wikitext == null || wikitext.isEmpty()) return out;
+        Matcher sec = Pattern.compile("(?m)^==\\s*Sự kiện\\s*==").matcher(wikitext);
+        if (!sec.find()) return out;
+        String tail = wikitext.substring(sec.end());
+        Matcher nextSec = Pattern.compile("(?m)^==[^=].*==").matcher(tail);
+        String section = nextSec.find() ? tail.substring(0, nextSec.start()) : tail;
+
+        String[] lines = section.split("\\r?\\n");
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
+            if (!line.startsWith("*")) continue;
+            line = line.replaceFirst("^\\*+\\s*", "");
+            String cleaned = cleanWikiLine(line);
+            if (cleaned.length() < 10) continue;
+            Matcher ym = Pattern.compile("^(\\d{1,4}(?:\\s*TCN)?)\\s*[–\\-—:]\\s*(.+)$").matcher(cleaned);
+            String formatted;
+            if (ym.matches()) {
+                formatted = "Năm " + ym.group(1).trim() + ": " + ym.group(2).trim();
+            } else {
+                formatted = cleaned;
+            }
+            out.add(formatted);
+            if (out.size() >= maxItems) break;
+        }
+        return out;
+    }
+
+    private static String cleanWikiLine(String s) {
+        String r = s;
+        r = r.replaceAll("(?s)<!--.*?-->", "");
+        r = r.replaceAll("(?is)<ref[^>]*>.*?</ref>", "");
+        r = r.replaceAll("(?i)<ref[^/]*/\\s*>", "");
+        for (int pass = 0; pass < 3; pass++) {
+            String next = r.replaceAll("\\{\\{[^{}]*\\}\\}", "");
+            if (next.equals(r)) break;
+            r = next;
+        }
+        r = r.replaceAll("\\[\\[[^|\\]]+\\|([^\\]]+)\\]\\]", "$1");
+        r = r.replaceAll("\\[\\[([^\\]]+)\\]\\]", "$1");
+        r = r.replace("'''", "").replace("''", "");
+        r = r.replaceAll("<[^>]+>", "");
+        r = r.replaceAll("\\s+", " ").trim();
+        return r;
     }
 
     // =========================================================================
@@ -483,35 +602,63 @@ final class OnlineWidgetClient {
         executor.execute(() -> {
             try {
                 Location loc = getLastKnownLocationSafe();
-                if (loc == null) {
-                    prefs.edit().putString("w_addr_summary",
-                            "Vị trí hiện tại: chưa có quyền vị trí hoặc chưa bật GPS").apply();
-                    notifyUi(cb, "#address");
+                double lat;
+                double lon;
+                boolean fromLiveGps = false;
+                if (loc != null) {
+                    lat = loc.getLatitude();
+                    lon = loc.getLongitude();
+                    saveLastGpsLocation(lat, lon);
+                    fromLiveGps = true;
+                } else if (hasSavedGpsLocation()) {
+                    // GPS is off: keep the existing remembered address if already present,
+                    // or reverse-geocode the last saved coordinates.
+                    String existing = prefs.getString("w_addr_summary", "");
+                    if (!force && (existing.startsWith("Vị trí: ") || existing.startsWith("Vị trí gần nhất: "))) {
+                        return;
+                    }
+                    lat = parseDouble(prefs.getString("w_last_gps_lat", ""), Double.NaN);
+                    lon = parseDouble(prefs.getString("w_last_gps_lon", ""), Double.NaN);
+                    if (Double.isNaN(lat) || Double.isNaN(lon)) {
+                        return;
+                    }
+                } else {
+                    String existing = prefs.getString("w_addr_summary", "");
+                    if (!existing.startsWith("Vị trí: ") && !existing.startsWith("Vị trí gần nhất: ")) {
+                        prefs.edit().putString("w_addr_summary",
+                                "Vị trí hiện tại: chưa có quyền vị trí hoặc chưa bật GPS").apply();
+                        notifyUi(cb, "#address");
+                    }
                     return;
                 }
                 String resolved = "";
                 try {
                     if (Geocoder.isPresent()) {
                         Geocoder geo = new Geocoder(context, new Locale("vi", "VN"));
-                        List<Address> list = geo.getFromLocation(loc.getLatitude(), loc.getLongitude(), 1);
+                        List<Address> list = geo.getFromLocation(lat, lon, 1);
                         if (list != null && !list.isEmpty()) {
                             Address a = list.get(0);
                             resolved = a.getAddressLine(0);
+                            String shortPlace = reverseGeocodeShort(lat, lon);
+                            if (shortPlace != null && !shortPlace.isEmpty()) {
+                                prefs.edit().putString("w_last_gps_place", shortPlace).apply();
+                            }
                         }
                     }
                 } catch (Throwable ignored) {}
                 if (resolved == null || resolved.trim().isEmpty()) {
                     String nomUrl = String.format(Locale.US,
                             "https://nominatim.openstreetmap.org/reverse?format=json&lat=%.6f&lon=%.6f&accept-language=vi",
-                            loc.getLatitude(), loc.getLongitude());
+                            lat, lon);
                     JSONObject nom = new JSONObject(httpGet(nomUrl));
                     resolved = nom.optString("display_name", "");
                 }
                 if (resolved == null || resolved.trim().isEmpty()) {
-                    resolved = String.format(Locale.US, "%.5f, %.5f", loc.getLatitude(), loc.getLongitude());
+                    resolved = String.format(Locale.US, "%.5f, %.5f", lat, lon);
                 }
+                String prefix = fromLiveGps ? "Vị trí: " : "Vị trí gần nhất: ";
                 prefs.edit()
-                        .putString("w_addr_summary", "Vị trí: " + resolved.trim())
+                        .putString("w_addr_summary", prefix + resolved.trim())
                         .putLong("w_addr_ts", System.currentTimeMillis())
                         .apply();
                 notifyUi(cb, "#address");

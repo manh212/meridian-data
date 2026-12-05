@@ -607,23 +607,53 @@ final class LauncherWidgets {
         showTextDialog("Lịch âm 7 ngày tới", sb.toString().trim(), null);
     }
 
+    /**
+     * Parses a Vietnamese date entered either as 8 digits (ddMMyyyy, e.g. 20011999)
+     * or separated by /, -, ., or space (e.g. 20/01/1999).
+     */
+    private static int[] parseDateInput(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        String digitsOnly = trimmed.replaceAll("\\s+", "");
+        int d;
+        int m;
+        int y;
+        try {
+            if (digitsOnly.matches("\\d{8}")) {
+                d = Integer.parseInt(digitsOnly.substring(0, 2));
+                m = Integer.parseInt(digitsOnly.substring(2, 4));
+                y = Integer.parseInt(digitsOnly.substring(4, 8));
+            } else {
+                String[] p = trimmed.split("[/\\-.\\s]+");
+                if (p.length != 3) return null;
+                d = Integer.parseInt(p[0].trim());
+                m = Integer.parseInt(p[1].trim());
+                y = Integer.parseInt(p[2].trim());
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (d < 1 || d > 31 || m < 1 || m > 12 || y < 1800 || y > 2200) return null;
+        return new int[]{d, m, y};
+    }
+
     private void showLunarConvertDialog(final boolean solarToLunar) {
         final EditText input = new EditText(host.getUiContext());
-        input.setHint("Nhập dạng dd/MM/yyyy, ví dụ 15/08/2026");
+        input.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
+        input.setHint("Nhập 8 số (vd: 20011999) hoặc 20/01/1999");
         new AlertDialog.Builder(host.getUiContext())
                 .setTitle(solarToLunar ? "Đổi ngày Dương sang Âm" : "Đổi ngày Âm sang Dương")
                 .setView(input)
                 .setPositiveButton("Tra cứu", (dlg, which) -> {
-                    String raw = input.getText().toString().trim();
-                    String[] p = raw.split("[/\\-.]");
-                    if (p.length != 3) {
-                        host.say("Hãy nhập đúng định dạng ngày/tháng/năm");
+                    int[] parsed = parseDateInput(input.getText().toString());
+                    if (parsed == null) {
+                        host.say("Hãy nhập 8 chữ số ngày tháng năm, ví dụ 20011999 hoặc 20/01/1999");
                         return;
                     }
+                    int d = parsed[0];
+                    int m = parsed[1];
+                    int y = parsed[2];
                     try {
-                        int d = Integer.parseInt(p[0].trim());
-                        int m = Integer.parseInt(p[1].trim());
-                        int y = Integer.parseInt(p[2].trim());
                         if (solarToLunar) {
                             String res = "Dương " + d + "/" + m + "/" + y + " là " + VietnameseLunar.summaryForDate(d, m, y);
                             showTextDialog("Kết quả đổi lịch", res, null);
@@ -696,7 +726,8 @@ final class LauncherWidgets {
         etTitle.setHint("Tên sự kiện (ví dụ: Sinh nhật, Kỳ thi)");
         etTitle.setText(host.getPrefs().getString("w_cd_title", ""));
         final EditText etDate = new EditText(host.getUiContext());
-        etDate.setHint("Ngày dương dd/MM/yyyy (ví dụ: 20/10/2026)");
+        etDate.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
+        etDate.setHint("Nhập 8 số (vd: 20102026) hoặc 20/10/2026");
         etDate.setText(host.getPrefs().getString("w_cd_date", ""));
         box.addView(etTitle);
         box.addView(etDate);
@@ -705,12 +736,13 @@ final class LauncherWidgets {
                 .setView(box)
                 .setPositiveButton("Lưu", (d, w) -> {
                     String t = etTitle.getText().toString().trim();
-                    String dt = etDate.getText().toString().trim();
-                    if (t.isEmpty() || dt.split("/").length != 3) {
-                        host.say("Hãy nhập đủ tên và ngày dạng ngày/tháng/năm");
+                    int[] parsed = parseDateInput(etDate.getText().toString());
+                    if (t.isEmpty() || parsed == null) {
+                        host.say("Hãy nhập đủ tên và ngày 8 chữ số (vd 20102026) hoặc ngày/tháng/năm");
                         return;
                     }
-                    host.getPrefs().edit().putString("w_cd_title", t).putString("w_cd_date", dt).apply();
+                    String normalized = String.format(Locale.US, "%02d/%02d/%04d", parsed[0], parsed[1], parsed[2]);
+                    host.getPrefs().edit().putString("w_cd_title", t).putString("w_cd_date", normalized).apply();
                     host.refreshInfoViews();
                     host.say(countdownText());
                 })
