@@ -55,6 +55,7 @@ class LocalLlmPluginEngine(
       Thread(runnable, "on-device-ai-unload").apply { isDaemon = true }
     }
   private var engine: Engine? = null
+  private var engineHasVision = false
   private var unloadTask: ScheduledFuture<*>? = null
   @Volatile private var conversation: Conversation? = null
   @Volatile private var cancelRequested = false
@@ -77,7 +78,7 @@ class LocalLlmPluginEngine(
       try {
         if (isCancelled()) throw LocalLlmCancelledException()
         val started = SystemClock.elapsedRealtime()
-        val loaded = loadEngine()
+        val loaded = loadEngine(needsVision = jpeg != null)
         val loadMs = SystemClock.elapsedRealtime() - started
         val contents =
           if (jpeg != null) Contents.of(Content.ImageBytes(jpeg), Content.Text(prompt))
@@ -123,9 +124,10 @@ class LocalLlmPluginEngine(
     unloader.shutdown()
   }
 
-  private fun loadEngine(): Engine {
-    engine?.let {
-      return it
+  private fun loadEngine(needsVision: Boolean): Engine {
+    engine?.let { existing ->
+      if (!needsVision || engineHasVision) return existing
+      unload()
     }
     beforeLoad()
     val backend = if (useGpu) Backend.GPU() else Backend.CPU()
@@ -133,14 +135,15 @@ class LocalLlmPluginEngine(
       EngineConfig(
         modelPath = modelFile.path,
         backend = backend,
-        visionBackend = backend,
+        visionBackend = if (needsVision) backend else null,
         maxNumTokens = maxTokens,
-        maxNumImages = 1,
+        maxNumImages = if (needsVision) 1 else 0,
         cacheDir = cacheDir,
       )
     return Engine(config).also {
       it.initialize()
       engine = it
+      engineHasVision = needsVision
     }
   }
 
