@@ -207,7 +207,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     host: AssistantHostCallbacks,
   ): Boolean {
     if (!initialQuery.isNullOrBlank()) {
-      return handleVoiceCommand(context, initialQuery, host)
+      return handleVoiceCommand(context, initialQuery, host) ||
+        host.runHostVoiceCommand(context, initialQuery.trim())
     }
     host.openAssistantDialog(context)
     return true
@@ -220,7 +221,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   ): Boolean {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return false
-    return host.runHostVoiceCommand(context, trimmed)
+    // Dynamic assistant commands can be added or patched directly in meridian_assistant.mpk
+    // using PluginHostBridge (screen tree, QuickControls, AI, contacts, multi-turn speech)
+    // with zero main-app APK update required. Return false to let the host handle built-ins.
+    return false
   }
 
   override fun stop(context: Context) {}
