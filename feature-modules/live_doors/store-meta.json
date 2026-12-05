@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.DoorsPluginEngine",
-  "name": "Nhận biết cửa",
-  "summary": "Nghe mô tả vị trí và trạng thái cửa qua camera.",
-  "description": "Hướng camera về phía lối đi. Tính năng dùng dịch vụ AI đã cấu hình trong Meridian để mô tả cửa và biển chữ có thể đọc được. Dịch vụ trực tuyến cần mạng.",
-  "highlights": "• Cho biết vị trí tương đối của cửa.\n• Mô tả cửa đang mở hay đóng nếu nhìn rõ.\n• Đọc biển chữ thấy được quanh cửa."
+  "name": "Nhận biết cửa & Biển báo lối đi",
+  "summary": "Mô tả vị trí cửa trái/giữa/phải, trạng thái đóng mở, tay nắm và biển chữ quanh cửa qua AI.",
+  "description": "Nhận biết cửa & Biển báo lối đi hỗ trợ bạn định hình nhanh cánh cửa phía trước khi tìm phòng làm việc, cửa hàng hoặc lối ra vào.\n\nHướng camera về phía lối đi, Meridian sẽ gửi khung hình qua dịch vụ AI bạn đã cấu hình để mô tả ngắn gọn có cửa hay không, cửa nằm lệch trái/giữa/phải, đang đóng hay mở, tay nắm nằm ở đâu và đọc các biển chữ dễ thấy gần cửa.\n\nLưu ý sử dụng: Tính năng dùng dịch vụ AI đã cấu hình trong Meridian (cần kết nối mạng nếu dùng AI trực tuyến). Công cụ chỉ mô tả hình ảnh quan sát được, không đưa ra chỉ dẫn bước đi và không thay thế gậy dò đường hay các biện pháp di chuyển an toàn.",
+  "highlights": "• Xác định vị trí tương đối của cửa (trái, giữa, phải) trong khung hình.\n• Cho biết cửa đang mở hay đóng (khi nhìn rõ) và vị trí tay nắm cửa.\n• Đọc thêm biển tên phòng hoặc biển chữ gắn quanh khu vực cửa."
 }
