@@ -5,3 +5,8 @@
 - Vietnamese Tesseract trained data, copyright Tesseract contributors, is published at https://github.com/tesseract-ocr/tessdata_best under Apache 2.0.
 - VietOCR, copyright Pham Nam Tuan, and its ONNX export are licensed under Apache 2.0. Sources and notices: https://github.com/pbcquoc/vietocr and https://github.com/duchoa1297/vietocr-onnx.
 - The Vietnamese banknote model is distributed by Meridian at https://github.com/manh212/meridian-data/tree/master/models.
+
+## Assistant Voice Runtime
+- Kokoro-Vietnamese (`contextboxai/Kokoro-Vietnamese`, `iamdinhthuan/Kokoro-Vietnamese`): Apache License 2.0.
+- SEA G2P (`pnnbao97/sea-g2p`): Apache License 2.0.
+- vig2p compatibility phoneme mapping (`vig2p`): MIT / Apache-2.0 upstream reference.
