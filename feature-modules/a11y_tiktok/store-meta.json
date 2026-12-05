@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yTikTokPlugin",
-  "name": "Hỗ trợ TikTok",
-  "summary": "Tối ưu điều hướng video, live và TikTok Shop.",
-  "description": "Tự động bỏ qua lớp phủ khi vào video, gắn nhãn rõ các nút chưa có nhãn và tối ưu điều hướng trong video, livestream và TikTok Shop.",
-  "highlights": "• Đặt tiêu điểm thông minh khi lướt video.\n• Gắn nhãn rõ các nút thiếu mô tả.\n• Ẩn ảnh đại diện và lớp phủ rỗng gây vướng."
+  "name": "Tối ưu TikTok",
+  "summary": "Đặt tiêu điểm thông minh khi lướt video, gắn nhãn các nút thiếu mô tả và tối ưu TikTok Live, TikTok Shop.",
+  "description": "Tối ưu TikTok khắc phục những điểm khó dùng nhất của TikTok với trình đọc màn hình: nút bấm không nhãn, lớp phủ che tiêu điểm và thao tác rườm rà khi xem Live hoặc mua sắm.\n\nKhi bạn lướt sang video mới, Meridian tự bỏ qua các lớp phủ không cần thiết để đặt tiêu điểm đúng chỗ. Các nút chức năng bị thiếu mô tả được gắn nhãn rõ ràng, đồng thời dọn bớt các thành phần rỗng trên giao diện video, phiên livestream và TikTok Shop.\n\nLưu ý sử dụng: Tự động hoạt động khi mở TikTok cùng Meridian.",
+  "highlights": "• Tự động bỏ qua lớp phủ rỗng và đặt tiêu điểm hợp lý ngay khi chuyển sang video mới.\n• Gắn nhãn tiếng Việt rõ ràng cho các nút biểu tượng vốn không có mô tả trên TikTok.\n• Ẩn ảnh đại diện và khung rỗng gây vướng, tối ưu điều hướng cả trong video, livestream và TikTok Shop."
 }
