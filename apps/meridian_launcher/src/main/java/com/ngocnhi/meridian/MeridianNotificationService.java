@@ -17,7 +17,7 @@ public final class MeridianNotificationService {
     }
 
     public static final Map<String, Integer> counts = new HashMap<>();
-    private static final Map<String, Long> acknowledgedAt = new HashMap<>();
+    private static final Map<String, String> acknowledged = new HashMap<>();
     public static Listener listener;
     public static boolean connected;
     public static List<StatusBarNotification> active = new ArrayList<>();
@@ -37,16 +37,54 @@ public final class MeridianNotificationService {
 
     public static void acknowledgePackage(String pkg) {
         if (pkg == null || pkg.isEmpty()) return;
-        long maxTime = System.currentTimeMillis();
+        // Remember each notification's current content: apps like Telegram update one
+        // notification per chat in place without changing getPostTime(), so a timestamp
+        // watermark would hide every later message until the notification is reposted.
         for (StatusBarNotification sbn : active) {
-            if (pkg.equals(sbn.getPackageName()) && sbn.getPostTime() > maxTime) {
-                maxTime = sbn.getPostTime();
+            if (sbn != null && pkg.equals(sbn.getPackageName())) {
+                acknowledged.put(sbn.getKey(), fingerprint(sbn));
             }
         }
-        acknowledgedAt.put(pkg, maxTime);
         if (counts.remove(pkg) != null && listener != null) {
             listener.onCountsChanged();
         }
+    }
+
+    /** True when this notification carries content the user has not acknowledged yet. */
+    public static boolean countsAsUnread(StatusBarNotification sbn) {
+        if (sbn == null) return false;
+        String seen = acknowledged.get(sbn.getKey());
+        return seen == null || !seen.equals(fingerprint(sbn));
+    }
+
+    private static String fingerprint(StatusBarNotification sbn) {
+        Notification notice = sbn.getNotification();
+        if (notice == null) return sbn.getPostTime() + ":0:0:0";
+        Parcelable[] messages;
+        try {
+            messages = readMessages(notice.extras);
+        } catch (RuntimeException e) {
+            return sbn.getPostTime() + ":0:0:" + notice.number;
+        }
+        return sbn.getPostTime() + ":" + messageCount(notice, messages) + ":"
+                + latestMessageTime(messages) + ":" + notice.number;
+    }
+
+    private static int messageCount(Notification notice, Parcelable[] messages) {
+        return messages != null && messages.length > 0
+                ? messages.length : Math.max(notice.number, 1);
+    }
+
+    private static long latestMessageTime(Parcelable[] messages) {
+        long latest = 0L;
+        if (messages == null) return latest;
+        for (Parcelable item : messages) {
+            if (item instanceof Bundle) {
+                long time = ((Bundle) item).getLong("time", 0L);
+                if (time > latest) latest = time;
+            }
+        }
+        return latest;
     }
 
     public static void updateCounts(boolean ready, Bundle countsBundle) {
@@ -57,21 +95,26 @@ public final class MeridianNotificationService {
                 if (count > 0) fresh.put(pkg, count);
             }
         }
-        boolean changed = connected != ready || !counts.equals(fresh) || !active.isEmpty();
+        boolean changed = connected != ready || !counts.equals(fresh) || (!ready && !active.isEmpty());
         connected = ready;
         counts.clear();
         counts.putAll(fresh);
-        active = new ArrayList<>();
+        if (!ready) {
+            active = new ArrayList<>();
+        }
         if (changed && listener != null) listener.onCountsChanged();
     }
 
     public static void update(boolean ready, List<StatusBarNotification> snapshot) {
         Map<String, Integer> fresh = new HashMap<>();
         Map<String, Integer> summaryOnly = new HashMap<>();
+        java.util.Set<String> packagesWithChildren = new java.util.HashSet<>();
+        java.util.Set<String> snapshotKeys = new java.util.HashSet<>();
         List<StatusBarNotification> messages = new ArrayList<>();
         if (ready) {
             for (StatusBarNotification item : snapshot) {
                 if (item == null || item.getNotification() == null) continue;
+                snapshotKeys.add(item.getKey());
                 String pkg = item.getPackageName();
                 Notification notice = item.getNotification();
                 Parcelable[] extras;
@@ -84,17 +127,22 @@ public final class MeridianNotificationService {
                 boolean summary = (notice.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
                 messages.add(item);
                 if ("android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
-                long ack = acknowledgedAt.containsKey(pkg) ? acknowledgedAt.get(pkg) : 0L;
-                if (item.getPostTime() <= ack) continue;
+                if (!summary) packagesWithChildren.add(pkg);
+                if (!countsAsUnread(item)) continue;
                 if (summary) {
                     if (notice.number > 0) summaryOnly.merge(pkg, notice.number, Math::max);
                     continue;
                 }
-                int number = extras != null && extras.length > 0 ? extras.length : Math.max(notice.number, 1);
-                fresh.merge(pkg, number, Integer::sum);
+                fresh.merge(pkg, messageCount(notice, extras), Integer::sum);
             }
+            acknowledged.keySet().retainAll(snapshotKeys);
         }
-        summaryOnly.forEach(fresh::putIfAbsent);
+        // The group summary number is only a fallback for packages whose individual
+        // notifications are not visible at all; when children exist they are the truth,
+        // even when every child was already acknowledged.
+        summaryOnly.forEach((pkg, number) -> {
+            if (!packagesWithChildren.contains(pkg)) fresh.putIfAbsent(pkg, number);
+        });
         messages.sort((a, b) -> a.isOngoing() != b.isOngoing()
                 ? (a.isOngoing() ? 1 : -1) : Long.compare(b.getPostTime(), a.getPostTime()));
         boolean changed = connected != ready || !counts.equals(fresh) || !sameSnapshot(messages);

@@ -4090,6 +4090,7 @@ public class LauncherActivity extends ContextWrapper {
             for (final android.service.notification.StatusBarNotification sbn : pkgNotifs) {
                 android.app.Notification n = sbn.getNotification();
                 if (n == null || n.extras == null) continue;
+                if (!MeridianNotificationService.countsAsUnread(sbn)) continue;
                 if (Build.VERSION.SDK_INT >= 29 && n.getShortcutId() != null
                         && matchedShortcutIds.contains(n.getShortcutId())) {
                     continue;
@@ -5068,7 +5069,7 @@ public class LauncherActivity extends ContextWrapper {
                             && (nt.equals(nl) || nt.startsWith(nl + " (") || nt.startsWith(nl + ":"));
                 }
                 if (!match) continue;
-                int c = notificationMessageCount(n);
+                int c = MeridianNotificationService.countsAsUnread(sbn) ? notificationMessageCount(n) : 0;
                 e.unread += c;
                 if (isGroupChatNotification(n, cleanedTitle)) e.isGroup = true;
                 if (n.contentIntent != null && sbn.getPostTime() >= e.unreadTime) e.notifIntent = n.contentIntent;
