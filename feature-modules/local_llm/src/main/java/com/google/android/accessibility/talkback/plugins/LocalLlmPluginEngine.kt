@@ -137,7 +137,7 @@ class LocalLlmPluginEngine(
         backend = backend,
         visionBackend = if (needsVision) backend else null,
         maxNumTokens = maxTokens,
-        maxNumImages = if (needsVision) 1 else 0,
+        maxNumImages = if (needsVision) 1 else null,
         cacheDir = cacheDir,
       )
     return Engine(config).also {
