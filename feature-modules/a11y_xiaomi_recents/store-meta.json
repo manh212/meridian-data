@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yXiaomiRecentsPlugin",
-  "name": "Hỗ trợ Tổng quan Xiaomi",
-  "summary": "Tối ưu màn hình ứng dụng gần đây trên MIUI / HyperOS.",
-  "description": "Bỏ qua thanh RAM khi mở Tổng quan, ẩn khung rỗng, rút ngắn độ trễ cuối danh sách, chặn đọc nhầm khi mở ứng dụng và thêm menu đóng/khóa ứng dụng.",
-  "highlights": "• Đặt tiêu điểm thẳng vào thẻ ứng dụng khi mở Tổng quan.\n• Bỏ hậu tố thừa \"Đã mở khóa\" và chuẩn hóa nút Đóng tất cả.\n• Thêm thao tác Đóng ứng dụng, Tùy chọn và Xóa tất cả."
+  "name": "Tối ưu Tổng quan Xiaomi",
+  "summary": "Đặt tiêu điểm thẳng vào thẻ ứng dụng gần đây trên MIUI / HyperOS, thêm lệnh Đóng/Khóa và bỏ độ trễ.",
+  "description": "Tối ưu Tổng quan Xiaomi khắc phục hàng loạt lỗi khó chịu trên màn hình ứng dụng gần đây của điện thoại Xiaomi, Redmi và POCO (MIUI / HyperOS) khi dùng trình đọc màn hình.\n\nNgay khi bạn mở Tổng quan, tiêu điểm được đặt thẳng vào thẻ ứng dụng thay vì mắc kẹt ở thanh báo RAM. Gói loại bỏ các khung rỗng, bỏ hậu tố thừa \"Đã mở khóa\", chuẩn hóa nút Đóng tất cả, rút ngắn độ trễ khi cuộn đến cuối danh sách, chặn tình trạng đọc nhầm thông tin cũ khi vừa chuyển ứng dụng và bổ sung đầy đủ lệnh Đóng ứng dụng, Tùy chọn và Xóa tất cả.\n\nLưu ý sử dụng: Dành riêng cho thiết bị Xiaomi / Redmi / POCO chạy MIUI hoặc HyperOS; tự động hoạt động sau khi cài đặt.",
+  "highlights": "• Bỏ qua thanh thông số RAM, đưa tiêu điểm thẳng vào thẻ ứng dụng ngay khi mở màn hình Tổng quan.\n• Bổ sung thao tác Đóng ứng dụng, Tùy chọn (Khóa/chia đôi) và Xóa tất cả ngay trong menu.\n• Ẩn khung rỗng, bỏ hậu tố thừa \"Đã mở khóa\", chuẩn hóa nút Đóng tất cả, giảm độ trễ cuối danh sách và chặn đọc nhầm khi mở lại ứng dụng."
 }
