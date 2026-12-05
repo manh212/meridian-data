@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yGrabPlugin",
+  "name": "Hỗ trợ Grab",
+  "summary": "Tối ưu đặt xe và đặt đồ ăn trên Grab.",
+  "description": "Gom thẻ món ăn, chọn xe, giỏ hàng và bổ sung menu Thao tác nhanh (tăng/giảm số lượng, chọn địa điểm) trên Grab.",
+  "highlights": "• Gom thẻ nhà hàng, món ăn và loại xe.\n• Thêm thao tác nhanh tăng/giảm số lượng món.\n• Ẩn các khung chồng lấn không cần thiết."
+}
