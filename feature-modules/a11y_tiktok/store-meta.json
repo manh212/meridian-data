@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yTikTokPlugin",
+  "name": "Hỗ trợ TikTok",
+  "summary": "Tối ưu điều hướng video, live và TikTok Shop.",
+  "description": "Tự động bỏ qua lớp phủ khi vào video, gắn nhãn rõ các nút chưa có nhãn và tối ưu điều hướng trong video, livestream và TikTok Shop.",
+  "highlights": "• Đặt tiêu điểm thông minh khi lướt video.\n• Gắn nhãn rõ các nút thiếu mô tả.\n• Ẩn ảnh đại diện và lớp phủ rỗng gây vướng."
+}
