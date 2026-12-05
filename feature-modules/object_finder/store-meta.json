@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.ObjectFinderPluginEngine",
-  "name": "Tìm vật thể",
-  "summary": "Tìm đồ vật quen thuộc bằng camera.",
-  "description": "Chọn vật thể cần tìm rồi hướng camera quanh khu vực. Meridian thông báo khi phát hiện và cho biết vị trí tương đối trong khung hình.",
-  "highlights": "• Chọn vật thể trong danh sách hỗ trợ.\n• Nghe hướng dẫn về vị trí tương đối.\n• Nhận dạng ngoại tuyến."
+  "name": "Tìm đồ vật xung quanh",
+  "summary": "Chọn món đồ cần tìm và quét camera để nghe báo vị trí tương đối trong phòng, không cần mạng.",
+  "description": "Tìm đồ vật xung quanh hỗ trợ bạn định vị nhanh những món đồ quen thuộc bị để quên trên bàn, ghế hoặc quanh phòng.\n\nBạn chỉ cần chọn tên đồ vật trong danh sách hỗ trợ rồi di chuyển camera chậm rãi quanh khu vực cần tìm. Khi phát hiện đúng vật thể, Meridian sẽ thông báo ngay và cho biết vị trí tương đối trong khung hình để bạn dễ dàng với tới.\n\nLưu ý sử dụng: Hoạt động ngoại tuyến, yêu cầu cài kèm gói Thư viện lõi nhận dạng hình ảnh. Độ chính xác phụ thuộc vào góc nhìn không bị che khuất và ánh sáng môi trường.",
+  "highlights": "• Chọn trực tiếp đồ vật cần tìm từ danh mục hàng chục vật thể quen thuộc (ghế, bàn, chai nước, điện thoại, ba lô, điều khiển...).\n• Thông báo bằng giọng nói ngay khi vật thể xuất hiện kèm vị trí tương đối trong khung hình.\n• Xử lý ngoại tuyến trực tiếp trên điện thoại bằng mô hình nhận dạng đi kèm."
 }
