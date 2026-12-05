@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.TesseractPluginEngine",
-  "name": "Đọc chữ ngoại tuyến",
-  "summary": "Đọc chữ tiếng Việt trên ảnh và màn hình khi ngoại tuyến.",
-  "description": "Nhận dạng chữ tiếng Việt trong ảnh, ảnh chụp màn hình và khung hình camera. Gói đi kèm dữ liệu đọc chữ Tesseract và VietOCR.",
-  "highlights": "• Đọc chữ tiếng Việt trên màn hình và ảnh.\n• Dùng với chế độ đọc chữ qua camera.\n• Nhận dạng trực tiếp trên thiết bị."
+  "name": "Đọc chữ tiếng Việt ngoại tuyến (OCR)",
+  "summary": "Nhận dạng chữ tiếng Việt có dấu trên ảnh, màn hình và camera không cần mạng nhờ bộ đôi PP-OCRv6 và VietOCR.",
+  "description": "Đọc chữ tiếng Việt ngoại tuyến (OCR) bổ sung khả năng đọc văn bản in trên hình ảnh, ứng dụng không có nhãn trợ năng và giấy tờ qua camera mà không cần gửi ảnh lên mạng.\n\nThay vì chỉ dùng một bộ đọc chữ phổ thông dễ sai dấu tiếng Việt, gói kết hợp quy trình phát hiện dòng chữ PP-OCRv6 cùng mô hình VietOCR chuyên biệt cho tiếng Việt và bộ dữ liệu Tesseract. Nhờ đó, độ chính xác với dấu thanh, chữ in nhỏ trên ảnh chụp màn hình, hóa đơn và tài liệu được cải thiện rõ rệt.\n\nLưu ý sử dụng: Toàn bộ dữ liệu mô hình được cài kèm theo gói và chạy ngoại tuyến trên thiết bị. Chất lượng nhận dạng qua camera vẫn phụ thuộc vào độ nét và ánh sáng của ảnh chụp.",
+  "highlights": "• Kết hợp 3 lớp nhận dạng: PP-OCRv6 phát hiện vùng chữ, VietOCR nhận dạng chuyên sâu dấu tiếng Việt và Tesseract hỗ trợ bổ sung.\n• Đọc chữ trực tiếp trên ảnh chụp màn hình, ảnh lưu trong máy và khung hình camera.\n• Xử lý hoàn toàn ngoại tuyến trên thiết bị, bảo mật cho giấy tờ cá nhân và văn bản riêng tư."
 }
