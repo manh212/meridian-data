@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.DocumentLabelPluginEngine",
-  "name": "Đọc nhãn tài liệu",
-  "summary": "Đọc chữ và thông tin ngày trên nhãn.",
-  "description": "Hướng camera vào nhãn. Meridian hỗ trợ căn khung, đọc chữ và ưu tiên thông báo ngày sản xuất, hạn sử dụng nếu nhận ra. Gói đã kèm bộ đọc chữ.",
-  "highlights": "• Hướng dẫn căn khung nhãn.\n• Đọc chữ trực tiếp trên thiết bị.\n• Ưu tiên ngày sản xuất và hạn sử dụng."
+  "name": "Đọc nhãn sản phẩm & Hạn sử dụng",
+  "summary": "Soi bao bì đọc chữ ngoại tuyến, tự động tách và đọc trước Ngày sản xuất cùng Hạn sử dụng.",
+  "description": "Đọc nhãn sản phẩm & Hạn sử dụng giải quyết đúng nhu cầu khó nhất khi kiểm tra thực phẩm, thuốc men hoặc đồ gia dụng: tìm nhanh ngày hết hạn giữa một rừng chữ nhỏ trên bao bì.\n\nKhi bạn hướng camera vào nhãn hoặc hộp sản phẩm, Meridian hướng dẫn căn khung, đọc nội dung chữ trực tiếp trên máy bằng bộ OCR đi kèm, đồng thời lọc riêng các mốc HSD/EXP và NSX/MFG để đọc lên đầu tiên thay vì bắt bạn nghe hết toàn bộ bao bì.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến. Với chữ in dập nổi hoặc in mờ trên nền bóng, hãy xoay nhẹ góc hộp để tránh lóa đèn.",
+  "highlights": "• Tự động nhận diện và ưu tiên đọc trước Hạn sử dụng (HSD, EXP, Best Before, Use By) và Ngày sản xuất (NSX, MFG).\n• Hỗ trợ giọng nói dẫn hướng căn khung nhãn để camera bắt trọn vùng chữ.\n• Tích hợp sẵn bộ đọc chữ tiếng Việt (PP-OCRv6 & Tesseract), hoạt động hoàn toàn ngoại tuyến."
 }
