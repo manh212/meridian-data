@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yBePlugin",
+  "name": "Hỗ trợ Be",
+  "summary": "Tối ưu đặt xe và BeFood trên ứng dụng Be.",
+  "description": "Gom thẻ điểm đón, loại xe, nhà hàng BeFood và bổ sung menu Thao tác nhanh cho ứng dụng Be.",
+  "highlights": "• Gom thẻ loại xe và món ăn BeFood.\n• Thêm menu Thao tác nhanh cho điểm đón và món.\n• Ẩn các nhãn kỹ thuật và khung rỗng."
+}
