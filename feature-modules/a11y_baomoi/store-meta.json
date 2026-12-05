@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yBaoMoiPlugin",
+  "name": "Hỗ trợ Báo Mới",
+  "summary": "Thu gọn danh sách tin tức trên Báo Mới.",
+  "description": "Gom tiêu đề, nguồn báo và thời gian đăng của mỗi bài viết trên Báo Mới thành một mục duy nhất để đọc báo nhanh hơn.",
+  "highlights": "• Gom thẻ bài viết Báo Mới thành 1 nhịp vuốt.\n• Đọc liền mạch tiêu đề, nguồn và thời gian."
+}
