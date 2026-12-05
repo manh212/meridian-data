@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.MeridianAssistantPlugin",
+  "name": "Trợ lý Meridian",
+  "summary": "Trợ lý giọng nói, giao việc AI và toàn bộ giao diện cài đặt Trợ lý Meridian.",
+  "description": "Gói Trợ lý Meridian hợp nhất lệnh thoại, gọi tiện ích, gọi điện/nhắn tin và giao việc AI trực tuyến/ngoại tuyến cùng toàn bộ giao diện cài đặt. Cập nhật độc lập qua Kho ứng dụng không cần cài lại ứng dụng chính.",
+  "highlights": "• Hợp nhất lệnh thoại và giao việc AI trong một quy trình 3 tầng.\n• Chạy như trợ lý mặc định của hệ thống Android.\n• Toàn bộ giao diện cài đặt và logic cập nhật độc lập qua Kho ứng dụng."
+}
