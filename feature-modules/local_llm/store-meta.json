@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LocalLlmPluginEngine",
-  "name": "AI chạy trên máy",
-  "summary": "Chạy mô hình AI ngay trên thiết bị.",
-  "description": "Dùng mô hình tương thích để mô tả ảnh và xử lý văn bản bằng Meridian. Chọn và tải mô hình trong phần cài đặt AI. Khả năng xử lý ảnh phụ thuộc vào mô hình đã chọn.",
-  "highlights": "• Mô tả ảnh với mô hình hỗ trợ hình ảnh.\n• Xử lý văn bản trên máy.\n• Tự chọn và quản lý mô hình."
+  "name": "AI ngoại tuyến (Chạy trên máy)",
+  "summary": "Chạy mô hình ngôn ngữ AI ngay trên điện thoại để xử lý văn bản và mô tả ảnh không cần mạng.",
+  "description": "AI ngoại tuyến (Chạy trên máy) cung cấp bộ thực thi để Meridian vận hành các mô hình ngôn ngữ ngay trên phần cứng điện thoại, giúp bạn vẫn dùng được AI khi không có Internet hoặc khi cần giữ riêng tư cho nội dung văn bản và hình ảnh.\n\nGói đóng vai trò là nhân chạy mô hình (dựa trên Google AI Edge LiteRT-LM). Sau khi cài đặt, bạn vào phần cài đặt AI trong Meridian để chọn và tải mô hình phù hợp với dung lượng lưu trữ và RAM của máy. Tùy mô hình đã tải, bạn có thể tóm tắt, hỏi đáp văn bản hoặc mô tả hình ảnh hoàn toàn ngoại tuyến.\n\nLưu ý sử dụng: Tốc độ phản hồi và khả năng mô tả ảnh phụ thuộc vào mô hình bạn chọn và cấu hình RAM/chip của điện thoại. Chỉ cần mạng lúc tải tệp mô hình ban đầu; quá trình sử dụng sau đó không cần mạng.",
+  "highlights": "• Chạy mô hình AI trực tiếp trên thiết bị (nền tảng LiteRT-LM), không gửi dữ liệu lên máy chủ bên ngoài.\n• Hỗ trợ xử lý văn bản và mô tả hình ảnh (khi sử dụng mô hình đa phương thức tương thích).\n• Tự chọn, tải về và quản lý mô hình phù hợp với cấu hình máy ngay trong cài đặt AI của Meridian."
 }
