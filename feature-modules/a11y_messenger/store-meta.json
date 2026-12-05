@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yMessengerPlugin",
+  "name": "Hỗ trợ Messenger",
+  "summary": "Tối ưu trợ năng và thao tác nhanh cho Messenger.",
+  "description": "Thu gọn danh sách hội thoại, lọc nhãn lặp và bổ sung menu Thao tác nhanh trực tiếp trên tin nhắn Messenger.",
+  "highlights": "• Gom dòng hội thoại gọn gàng khi vuốt.\n• Thêm menu Thao tác nhanh trên tin nhắn.\n• Ẩn các khung bọc rỗng gây vướng."
+}
