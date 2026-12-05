@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yZaloPlugin",
-  "name": "Hỗ trợ Zalo",
-  "summary": "Tối ưu trợ năng và thao tác nhanh cho Zalo.",
-  "description": "Lọc nhãn thừa, gom thẻ tin nhắn gọn gàng, bổ sung menu Thao tác nhanh (phản ứng, trả lời, chuyển tiếp) và hỗ trợ đọc thông minh cho Zalo.",
-  "highlights": "• Gom thẻ tin nhắn và ẩn khung rỗng.\n• Thêm menu Thao tác nhanh cho tin nhắn và cảm xúc.\n• Tối ưu tự động đọc nội dung trong Zalo."
+  "name": "Tối ưu Zalo",
+  "summary": "Gom thẻ tin nhắn gọn gàng, lọc nhãn thừa và thêm menu Thao tác nhanh (trả lời, cảm xúc, chuyển tiếp) trên Zalo.",
+  "description": "Tối ưu Zalo cải thiện trực tiếp trải nghiệm đọc và nhắn tin trên Zalo bằng trình đọc màn hình Meridian, giảm hẳn số nhịp vuốt thừa qua ảnh đại diện, khung rỗng và nhãn trùng lặp.\n\nMỗi tin nhắn và hội thoại được gom lại mạch lạc hơn để bạn nắm nội dung trong một lần vuốt. Đồng thời, gói đưa các hành động hay dùng như thả cảm xúc, trả lời hay chuyển tiếp ngay vào menu Thao tác nhanh, giúp bạn phản hồi cuộc trò chuyện nhanh và ít thao tác lỗi hơn.\n\nLưu ý sử dụng: Tự động kích hoạt khi bạn mở Zalo, không cần cấu hình thêm và không can thiệp vào dữ liệu tài khoản Zalo.",
+  "highlights": "• Gom mỗi tin nhắn thành một mục gọn gàng, ẩn các khung bọc rỗng và nhãn đọc lặp.\n• Bổ sung menu Thao tác nhanh trực tiếp trên tin nhắn: thả cảm xúc, trả lời, chuyển tiếp không cần chạm giữ phức tạp.\n• Tối ưu cơ chế tự động đọc nội dung mới khi trò chuyện trên Zalo."
 }
