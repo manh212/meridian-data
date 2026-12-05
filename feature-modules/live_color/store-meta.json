@@ -2,7 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.LiveColorPluginEngine",
   "name": "Nhận biết màu sắc",
-  "summary": "Nghe tên màu tại vùng giữa khung hình.",
-  "description": "Hướng camera vào bề mặt cần xem màu. Kết quả mô tả vùng giữa khung hình và có thể thay đổi tùy ánh sáng.",
-  "highlights": "• Đọc tên màu phổ biến.\n• Lấy mẫu ở vùng giữa khung hình.\n• Nhận biết khi khung hình thiếu sáng."
+  "summary": "Đọc tên màu sắc và sắc độ sáng/đậm/nhạt tại tâm khung hình, tự báo khi thiếu sáng.",
+  "description": "Nhận biết màu sắc hỗ trợ các tình huống hằng ngày như chọn phối quần áo, phân biệt hai món đồ giống hình dáng hoặc kiểm tra màu bề mặt vật dụng.\n\nBạn chỉ cần đưa camera lại gần và hướng tâm khung hình vào bề mặt cần kiểm tra. Gói phân tích trực tiếp vùng trung tâm để tránh lẫn màu nền xung quanh, đọc tên màu cùng sắc độ rõ ràng bằng tiếng Việt và tự cảnh báo nếu ánh sáng quá yếu khiến màu dễ sai lệch.\n\nLưu ý sử dụng: Hoạt động hoàn toàn ngoại tuyến. Màu sắc nhận dạng phụ thuộc nhiều vào nguồn sáng (ánh sáng trắng tự nhiên cho kết quả sát thực tế hơn ánh đèn vàng gắt).",
+  "highlights": "• Lấy mẫu chính xác tại vùng tâm khung hình để giảm nhiễu từ vật thể xung quanh.\n• Đọc tên màu phổ biến bằng tiếng Việt kèm sắc độ (sáng, đậm, nhạt).\n• Tự phát hiện và thông báo khi môi trường quá tối, hoạt động hoàn toàn ngoại tuyến."
 }
