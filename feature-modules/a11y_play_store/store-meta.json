@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yPlayStorePlugin",
-  "name": "Hỗ trợ Cửa hàng Play",
-  "summary": "Thu gọn danh sách ứng dụng trên Google Play Store.",
-  "description": "Gom thẻ ứng dụng, đánh giá và thông tin chi tiết trên Cửa hàng Play để duyệt nhanh và rõ ràng hơn.",
-  "highlights": "• Thu gọn thẻ ứng dụng trên Cửa hàng Play.\n• Đọc tập trung tên, đánh giá và dung lượng."
+  "name": "Tối ưu Cửa hàng Play",
+  "summary": "Gom thẻ ứng dụng, điểm đánh giá và dung lượng trên Google Play Store để duyệt nhanh hơn.",
+  "description": "Tối ưu Cửa hàng Play giúp bạn tìm kiếm và so sánh ứng dụng trên Google Play Store nhanh gọn hơn bằng trình đọc màn hình.\n\nCác thành phần rời rạc trên thẻ ứng dụng được gom lại thành từng mục thống nhất, ưu tiên đọc rõ tên ứng dụng, đánh giá và dung lượng để bạn dễ quyết định trước khi mở trang chi tiết.\n\nLưu ý sử dụng: Tự động áp dụng khi bạn duyệt ứng dụng trên Google Play Store.",
+  "highlights": "• Thu gọn mỗi thẻ ứng dụng trên Cửa hàng Play thành một mục rõ ràng.\n• Đọc tập trung tên ứng dụng, xếp hạng sao và dung lượng tải về, giảm nhịp vuốt thừa."
 }
