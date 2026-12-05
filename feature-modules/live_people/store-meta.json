@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.PeoplePluginEngine",
-  "name": "Nhận biết người",
-  "summary": "Nghe số người và vị trí tương đối trong khung hình.",
-  "description": "Hướng camera về phía cần quan sát. Tính năng mô tả người đang xuất hiện trong khung hình qua dịch vụ AI được cấu hình trong Meridian. Dịch vụ trực tuyến cần mạng.",
-  "highlights": "• Ước lượng số người trong khung hình.\n• Mô tả vị trí tương đối.\n• Dùng dịch vụ AI đã chọn trong Meridian."
+  "name": "Nhận biết người trong khung hình",
+  "summary": "Ước lượng số người và mô tả vị trí trái/giữa/phải trước camera qua dịch vụ AI.",
+  "description": "Nhận biết người trong khung hình giúp bạn nhanh chóng biết trước mặt có ai không, có khoảng bao nhiêu người và họ đang đứng ở phía nào trong góc nhìn camera.\n\nKhi kích hoạt và hướng camera về khu vực cần quan sát, tính năng phân tích khung hình thông qua dịch vụ AI đã thiết lập trong Meridian rồi đọc ngắn gọn số lượng cùng vị trí tương đối của từng người.\n\nLưu ý sử dụng: Cần kết nối mạng nếu bạn đang chọn dịch vụ AI trực tuyến trong cài đặt Meridian. Kết quả phụ thuộc vào khoảng cách, góc chụp và ánh sáng.",
+  "highlights": "• Ước lượng số lượng người đang xuất hiện trong khung hình.\n• Mô tả vị trí tương đối (trái, giữa, phải) để bạn dễ định hướng giao tiếp hoặc quan sát.\n• Sử dụng linh hoạt dịch vụ AI mà bạn đã chọn trong cài đặt Meridian."
 }
