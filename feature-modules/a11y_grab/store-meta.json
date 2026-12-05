@@ -1,8 +1,8 @@
 {
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yGrabPlugin",
-  "name": "Hỗ trợ Grab",
-  "summary": "Tối ưu đặt xe và đặt đồ ăn trên Grab.",
-  "description": "Gom thẻ món ăn, chọn xe, giỏ hàng và bổ sung menu Thao tác nhanh (tăng/giảm số lượng, chọn địa điểm) trên Grab.",
-  "highlights": "• Gom thẻ nhà hàng, món ăn và loại xe.\n• Thêm thao tác nhanh tăng/giảm số lượng món.\n• Ẩn các khung chồng lấn không cần thiết."
+  "name": "Tối ưu Grab",
+  "summary": "Gom thẻ chọn xe, nhà hàng, món ăn và thêm Thao tác nhanh tăng/giảm số lượng trên Grab.",
+  "description": "Tối ưu Grab rút gọn các bước vuốt phức tạp khi bạn đặt xe hoặc đặt đồ ăn trên Grab bằng trình đọc màn hình.\n\nCác thẻ chọn loại xe, quán ăn, món ăn và giỏ hàng được gom thành từng mục rõ ràng; những thao tác hay vướng như tăng/giảm số lượng món hay chọn địa điểm được đưa vào menu Thao tác nhanh, đồng thời ẩn các khung chồng lấn thừa trên màn hình.\n\nLưu ý sử dụng: Tự động hoạt động khi mở ứng dụng Grab cùng Meridian.",
+  "highlights": "• Gom gọn thẻ loại xe, danh sách nhà hàng, món ăn và mục giỏ hàng thành từng thẻ dễ duyệt.\n• Bổ sung menu Thao tác nhanh để tăng/giảm số lượng món và chọn địa điểm thuận tiện hơn.\n• Ẩn các khung chồng lấn không cần thiết gây lạc tiêu điểm khi đặt xe hoặc GrabFood."
 }
