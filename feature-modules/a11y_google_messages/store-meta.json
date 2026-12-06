@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yGoogleMessagesPlugin",
+  "name": "Tối ưu Google Tin nhắn",
+  "summary": "Đọc gọn tin nhắn SMS/OTP, lọc mã rác, và bổ sung menu Thao tác nhanh (Sao chép OTP, Chuyển tiếp, Sao chép, Gắn sao, Ghim, Lưu trữ, Xoá) cho Google Tin nhắn.",
+  "description": "Tối ưu Google Tin nhắn giúp bạn duyệt danh sách cuộc trò chuyện và đọc tin nhắn SMS/OTP trên ứng dụng Google Tin nhắn (Messages) nhanh gọn hơn với trình đọc màn hình Meridian.\n\nGói tự động làm gọn cách đọc từng cuộc trò chuyện và bong bóng tin nhắn (loại bỏ lặp tên người gửi \"đã nói\", đuôi \"Không được mã hoá hai đầu\", thẻ <#> và mã hash rác cuối tin OTP, đồng thời rút gọn đường dẫn dài), sửa tiêu điểm khi mở trình đơn nhấn giữ và bổ sung đầy đủ menu Thao tác nhanh gồm: Sao chép mã OTP, Ghim lên đầu danh sách, Tạm hoãn thông báo, Lưu trữ, Chuyển vào thùng rác (ngoài danh sách) và Chuyển tiếp, Sao chép, Gắn sao, Xoá, Chọn thêm, Thông tin (trong cuộc trò chuyện).\n\nLưu ý sử dụng: Tự động hoạt động khi bạn sử dụng ứng dụng Google Tin nhắn.",
+  "highlights": "• Bổ sung menu Thao tác nhanh cho từng cuộc trò chuyện (Ghim, Tạm hoãn, Lưu trữ, Xoá) và từng tin nhắn (Chuyển tiếp, Sao chép, Gắn sao, Xoá, Chọn thêm, Thông tin).\n• Tự nhận diện và thêm lệnh Sao chép mã OTP trực tiếp vào bộ nhớ tạm.\n• Đọc gọn nội dung tin nhắn: lọc thẻ <#>, mã hash OTP, đường dẫn dài và cụm thừa \"Không được mã hoá hai đầu\".\n• Tự đưa tiêu điểm vào danh sách lệnh khi nhấn giữ tin nhắn và bổ sung vai trò Nút cho các nút điều hướng."
+}
