@@ -31,8 +31,11 @@ jobs:
           mkdir -p "$test_dir"
           javac --release 17 -d "$test_dir" \
             apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherUnreadState.java \
-            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherUnreadStateTest.java
+            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherUnreadStateTest.java \
+            apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherLayoutPlacement.java \
+            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherLayoutPlacementTest.java
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadStateTest
+          java -cp "$test_dir" com.ngocnhi.meridian.LauncherLayoutPlacementTest
       - name: Download and verify the launcher host ABI
         env:
           GH_TOKEN: ${{ github.token }}

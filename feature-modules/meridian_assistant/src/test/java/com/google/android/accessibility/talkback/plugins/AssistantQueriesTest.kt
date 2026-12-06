@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantQueriesTest {
+  @Test fun calendarAndLocationQuestionsLeaveTheWeatherTopic() {
+    val weather = AssistantQueries.weather("Thời tiết Kon Tum hôm nay bao nhiêu độ")!!
+    assertEquals("kon tum", weather.location)
+    assertEquals("quang ngai", AssistantQueries.weather("thời tiết Quảng Ngãi")!!.location)
+    for (query in listOf("Hôm nay là ngày bao nhiêu", "Hôm nay thứ mấy", "Ngày mai là ngày mấy")) {
+      assertTrue(query, AssistantQueries.calendarQuery(query))
+      assertNull(query, AssistantQueries.weather(query, weather))
+    }
+    assertTrue(AssistantQueries.addressQuery("Vị trí của tôi hiện tại"))
+    assertTrue(AssistantQueries.addressQuery("Tôi đang ở đâu"))
+    assertNull(AssistantQueries.weather("Vị trí của tôi hiện tại", weather))
+    assertFalse(AssistantQueries.calendarQuery("Thời tiết hôm nay thế nào"))
+    assertFalse(AssistantQueries.calendarQuery("Âm lịch hôm nay là ngày mấy"))
+  }
+
   @Test fun namedCitiesAndCorrectionsPreserveTheWeatherTopic() {
     val first = AssistantQueries.weather("Thời tiết ở thành phố Hồ Chí Minh hôm nay thế nào")!!
     assertEquals("TP. Hồ Chí Minh", first.location)

@@ -43,6 +43,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   private val requestGeneration = AtomicLong()
   @Volatile private var activeConnection: HttpURLConnection? = null
   private var activeFetchToken = 0L
+  @Volatile private var pendingDataToken = 0L
   private var lastWeatherQuery: AssistantQueries.WeatherQuery? = null
   private var weatherQueryAt = 0L
   private var awaitingWeatherPlace = false
@@ -271,6 +272,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // (e.g. "về màn hình chính và di chuyển tiêu điểm đến lịch âm").
     val norm = normalize(trimmed)
     val token = requestGeneration.incrementAndGet()
+    pendingDataToken = 0L
     activeConnection?.disconnect()
     if (isScreenNavigationCommand(norm)) {
       lastWeatherQuery = null
@@ -281,6 +283,15 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
     val appCtx = context.applicationContext
     val launcherPrefs = appCtx.getSharedPreferences(LAUNCHER_PREFS, Context.MODE_PRIVATE)
+    if (AssistantQueries.calendarQuery(trimmed)) {
+      lastWeatherQuery = null
+      awaitingWeatherPlace = false
+      lastExchange = null
+      val date = AssistantQueries.calendarDate(trimmed)
+      host.speak(appCtx, date.format(java.time.format.DateTimeFormatter.ofPattern(
+        "EEEE, 'ngày' d 'tháng' M 'năm' yyyy", Locale("vi", "VN"))))
+      return true
+    }
     val previous = lastWeatherQuery.takeIf { System.currentTimeMillis() - weatherQueryAt < 5 * 60_000L }
     val weather = try {
       AssistantQueries.weather(trimmed, previous, awaitingWeatherPlace && previous != null)
@@ -378,7 +389,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     return false
   }
 
+  fun hasPendingWork(): Boolean = pendingDataToken != 0L
+
   override fun stop(context: Context) {
+    pendingDataToken = 0L
     requestGeneration.incrementAndGet()
     activeConnection?.disconnect()
   }
@@ -418,8 +432,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
   private fun isGoldQuery(norm: String): Boolean = norm.contains("gia vang")
 
-  private fun isAddressQuery(norm: String): Boolean =
-    norm.contains("toi dang o dau") || norm.contains("dia chi hien tai") || norm.contains("vi tri hien tai")
+  private fun isAddressQuery(norm: String): Boolean = AssistantQueries.addressQuery(norm)
 
   private fun isOnThisDayQuery(norm: String): Boolean =
     norm.contains("ngay nay nam xua") || norm.contains("hom nay trong lich su")
@@ -505,6 +518,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       host.speak(ctx, cached)
       return
     }
+    pendingDataToken = token
     ioExecutor.execute {
       if (requestGeneration.get() != token) return@execute
       activeFetchToken = token
@@ -520,6 +534,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       if (result.isSuccess) prefs.edit().putString(cacheKey, response).putLong("${cacheKey}_time", System.currentTimeMillis()).apply()
       mainHandler.post {
         if (requestGeneration.get() == token) {
+          pendingDataToken = 0L
           if (key.startsWith("weather_") && result.exceptionOrNull() is IllegalArgumentException) awaitingWeatherPlace = true
           host.speak(ctx, response)
         }

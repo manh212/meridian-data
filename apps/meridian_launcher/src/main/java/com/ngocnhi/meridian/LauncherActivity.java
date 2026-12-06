@@ -108,6 +108,8 @@ public class LauncherActivity extends ContextWrapper {
                             if (resumed && layoutImportResult == 0) reviewPendingRecording();
                         }
                         if (!resumed) return;
+                        Bundle layout = data.getBundle("launcher_voice_layout");
+                        if (layout != null) applyVoiceLayout(layout);
                         String ts = data.getString("timer_status", "");
                         if (ts != null && !ts.equals(timerStatus)) {
                             timerStatus = ts;
@@ -1353,6 +1355,10 @@ public class LauncherActivity extends ContextWrapper {
 
     void onNewIntent(Intent intent) {
         if (home == null || screens == null) return;
+        if (intent != null && "com.ngocnhi.meridian.APPLY_VOICE_LAYOUT".equals(intent.getAction())) {
+            runtimeHandler.post(refreshRuntime);
+            return;
+        }
         if (intent != null && ACTION_OPEN_APPS.equals(intent.getAction())) {
             openDrawer();
             return;
@@ -2640,6 +2646,52 @@ public class LauncherActivity extends ContextWrapper {
         for (List<String> page : screens.pages) removeFromScreenPage(page, key);
         for (List<String> page : docks.pages) page.remove(key);
         for (Folder f : folders.values()) f.items.remove(key);
+    }
+
+    private void applyVoiceLayout(Bundle request) {
+        if (!resumed || layoutLocked()) { say("Bố cục đang khóa. Hãy mở khóa bố cục trước"); return; }
+        String label = normalize(request.getString("label", ""));
+        if (label.isEmpty()) return;
+        List<AppItem> matches = new ArrayList<>();
+        for (AppItem item : appsByKey.values()) {
+            if (label.equals(normalize(item.label)) || label.equals(normalize(item.origLabel))
+                    || label.equals(item.packageName)) matches.add(item);
+        }
+        if (matches.size() != 1) {
+            say(matches.isEmpty() ? "Không tìm thấy ứng dụng " + request.getString("label", "")
+                    : "Có nhiều ứng dụng cùng tên. Hãy đổi tên để phân biệt trước khi di chuyển");
+            return;
+        }
+        AppItem item = matches.get(0);
+        int row = request.getInt("row", 0), column = request.getInt("column", 0);
+        int columns = gridMode() ? Math.max(1, gridCols()) : 1;
+        int rows = gridMode() ? Math.max(1, gridRows()) : screenCap();
+        if (row < 0 || column < 0 || row > rows || column > columns || (row == 0) != (column == 0)) {
+            say("Hàng hoặc cột nằm ngoài bố cục hiện tại");
+            return;
+        }
+        int page = request.getInt("page", 0);
+        page = page == 0 ? screens.current : page - 1;
+        int position = row == 0 ? -1 : (row - 1) * columns + column - 1;
+        boolean move = request.getBoolean("move", false);
+        LauncherLayoutPlacement.Result result = LauncherLayoutPlacement.plan(
+                screens.pages, item.key, page, position, screenCap(), move, EMPTY);
+        if (result.error != null) { say(result.error); return; }
+        if (move) {
+            for (List<String> dockPage : docks.pages) dockPage.remove(item.key);
+            for (Folder folder : folders.values()) folder.items.remove(item.key);
+        }
+        screens.pages.clear();
+        screens.pages.addAll(result.pages);
+        screens.current = result.page;
+        screens.save();
+        docks.save();
+        saveFolders();
+        closeDrawer(false);
+        renderScreen();
+        renderDock();
+        applyFilter();
+        say("Đã đặt " + item.label + " ở " + screens.title() + ", " + posText(result.position));
     }
 
     private void afterBulkMove(String message) {

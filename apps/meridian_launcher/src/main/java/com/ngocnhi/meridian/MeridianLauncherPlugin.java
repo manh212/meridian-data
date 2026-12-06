@@ -17,6 +17,8 @@ import com.google.android.accessibility.talkback.appstore.MeridianLauncherHost;
  * {@code MeridianLauncherActivity} and {@code MeridianLauncherPinShortcutActivity}.
  */
 public class MeridianLauncherPlugin implements MeridianLauncherHost {
+    public boolean supportsVoiceLayout() { return true; }
+
 
     private LauncherActivity launcher;
 
