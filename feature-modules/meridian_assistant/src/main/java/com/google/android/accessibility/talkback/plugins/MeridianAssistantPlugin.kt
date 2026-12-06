@@ -78,8 +78,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     catGeneral.addPreference(
       Preference(ctx).apply {
         key = "assistant_default_system"
-        title = "Đặt làm trợ lý mặc định của điện thoại"
-        summary = "Mở cài đặt hệ thống để chọn Meridian làm trợ lý kỹ thuật số"
+        title = "Trợ lý hệ thống và đánh thức"
+        summary = "Chọn trợ lý mặc định, từ đánh thức và AI hỏi đáp"
         setOnPreferenceClickListener {
           host.openSystemAssistantSettings(ctx)
           true
