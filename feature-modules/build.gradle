@@ -110,7 +110,7 @@ dependencies {
     if (feature == 'live_lottery') {
         compileOnly 'com.squareup.okhttp3:okhttp:3.12.13'
     }
-    if (feature == 'a11y_samsung_contacts') {
+    if (feature in ['a11y_samsung_contacts', 'a11y_be']) {
         compileOnly 'androidx.core:core:1.19.1'
     }
     if (feature == 'meridian_assistant') {
