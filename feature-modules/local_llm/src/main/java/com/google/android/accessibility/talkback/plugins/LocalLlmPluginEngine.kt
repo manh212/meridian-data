@@ -35,9 +35,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Runs a Gemma 4 `.litertlm` file with LiteRT-LM. The engine takes seconds to load and holds about
- * a gigabyte or more of memory, so it loads on the first request and unloads after two minutes
- * without one.
+ * Runs a `.litertlm` model file with LiteRT-LM. Automatically falls back from GPU to CPU if the
+ * device GPU delegate fails to initialize.
  */
 class LocalLlmPluginEngine(
   context: Context,
@@ -66,12 +65,6 @@ class LocalLlmPluginEngine(
       generate(prompt, jpeg) { cancelRequested }
     }
 
-  /**
-   * Like [generate], but stops when [isCancelled] returns true, instead of using the flag that
-   * [cancel] sets and [generate] clears. A cancel that comes before this starts, while the engine
-   * waits for an earlier answer or loads, is then not lost. [cancel] still stops an answer that has
-   * started.
-   */
   override fun generate(prompt: String, jpeg: ByteArray?, isCancelled: () -> Boolean): String =
     synchronized(generateLock) {
       unloadTask?.cancel(false)
@@ -97,7 +90,6 @@ class LocalLlmPluginEngine(
         throw e
       } catch (e: Throwable) {
         if (isCancelled()) throw LocalLlmCancelledException()
-        // A failed engine may be half loaded, so drop it and load afresh next time.
         unload()
         throw LocalLlmException(e.message ?: e.javaClass.simpleName, e)
       } finally {
@@ -130,7 +122,17 @@ class LocalLlmPluginEngine(
       unload()
     }
     beforeLoad()
-    val backend = if (useGpu) Backend.GPU() else Backend.CPU()
+    val preferred = if (useGpu) Backend.GPU() else Backend.CPU()
+    return try {
+      initWithBackend(preferred, needsVision)
+    } catch (gpuError: Throwable) {
+      if (!useGpu) throw gpuError
+      Log.w(TAG, "GPU backend failed to initialize; falling back to CPU", gpuError)
+      initWithBackend(Backend.CPU(), needsVision)
+    }
+  }
+
+  private fun initWithBackend(backend: Backend, needsVision: Boolean): Engine {
     val config =
       EngineConfig(
         modelPath = modelFile.path,
