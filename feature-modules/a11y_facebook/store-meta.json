@@ -2,7 +2,7 @@
   "type": "feature",
   "entryClass": "com.google.android.accessibility.talkback.plugins.A11yFacebookPlugin",
   "name": "Tối ưu Facebook",
-  "summary": "Thu gọn bài viết, tin, lời mời kết bạn và thông báo Facebook thành từng thẻ dễ lướt kèm Thao tác nhanh.",
-  "description": "Tối ưu Facebook xử lý tình trạng bảng tin Facebook có quá nhiều nút nhỏ và khung lồng nhau khiến việc lướt tin bằng trình đọc màn hình chậm và mỏi tay.\n\nSau khi cài đặt, các bài viết trên bảng tin, mục tin (Stories), danh sách lời mời kết bạn, gợi ý kết bạn và thông báo đều được thu gọn thành từng thẻ rõ ràng. Những thao tác đi kèm từng mục được đưa gọn vào menu Thao tác nhanh, giúp bạn duyệt tin mượt mà và tập trung vào nội dung chính.\n\nLưu ý sử dụng: Hoạt động tự động khi sử dụng ứng dụng Facebook cùng Meridian.",
-  "highlights": "• Gom gọn bài viết bảng tin, tin (Stories), lời mời/gợi ý kết bạn và thông báo để lướt nhanh hơn nhiều lần.\n• Đưa các tương tác chính của từng mục vào menu Thao tác nhanh thay vì phải vuốt qua hàng loạt nút lặp.\n• Lọc bỏ các khung rỗng và nút trùng lặp gây vướng tiêu điểm."
+  "summary": "Thu gọn bài viết, bình luận, tin, lời mời kết bạn và thông báo Facebook thành từng thẻ dễ lướt kèm Thao tác nhanh.",
+  "description": "Tối ưu Facebook xử lý tình trạng bảng tin Facebook có quá nhiều nút nhỏ và khung lồng nhau khiến việc lướt tin bằng trình đọc màn hình chậm và mỏi tay.\n\nSau khi cài đặt, các bài viết trên bảng tin, bình luận, mục tin (Stories), danh sách lời mời kết bạn, gợi ý kết bạn và thông báo đều được thu gọn thành từng thẻ rõ ràng. Những thao tác đi kèm từng mục được đưa gọn vào menu Thao tác nhanh, giúp bạn duyệt tin mượt mà và tập trung vào nội dung chính.\n\nLưu ý sử dụng: Hoạt động tự động khi sử dụng ứng dụng Facebook cùng Meridian.",
+  "highlights": "• Gom gọn bài viết bảng tin, bình luận, tin (Stories), lời mời/gợi ý kết bạn và thông báo để lướt nhanh hơn nhiều lần.\n• Đưa các tương tác chính của từng mục vào menu Thao tác nhanh thay vì phải vuốt qua hàng loạt nút lặp.\n• Lọc bỏ các khung rỗng và nút trùng lặp gây vướng tiêu điểm."
 }
