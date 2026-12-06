@@ -281,7 +281,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val token = requestGeneration.incrementAndGet()
     pendingDataToken = 0L
     activeConnection?.disconnect()
-    if (isScreenNavigationCommand(norm) && !trimmed.lowercase(Locale.ROOT).startsWith("mưa") || AssistantQueries.actionCommand(trimmed)) {
+    if (isScreenNavigationCommand(norm) && !trimmed.lowercase(Locale.ROOT).startsWith("mưa") &&
+        !norm.startsWith("nhan dan te") || AssistantQueries.actionCommand(trimmed)) {
       lastWeatherQuery = null
       lastExchange = null
       awaitingWeatherPlace = false

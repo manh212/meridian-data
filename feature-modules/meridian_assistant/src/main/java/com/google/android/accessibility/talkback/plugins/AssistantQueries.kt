@@ -192,10 +192,18 @@ internal object AssistantQueries {
   private fun containsWords(text: String, words: String): Boolean =
     Regex("(?:^| )${Regex.escape(words)}(?:$| )").containsMatchIn(text)
 
-  fun cancelCommand(text: String): Boolean = Regex("^(huy|dung|thoi|xong)( (lai|yeu cau|tac vu|tro ly))?$|^khong lam nua$")
-    .matches(normalize(text))
+  fun cancelCommand(text: String): Boolean {
+    val value = normalize(text).replace(Regex("\\b(ban|hay|vui long|lam on|giup|ho|gium|toi|minh|nhe|voi)\\b"), " ")
+      .replace(Regex("\\s+"), " ").trim()
+    return Regex("^(huy|dung|thoi|xong)( (lai|yeu cau|tac vu|nhiem vu|tro ly|tin nhan|cuoc goi|nghe))?$|^khong lam nua$")
+      .matches(value)
+  }
 
-  fun actionCommand(text: String): Boolean =
-    Regex("^(tim|mo|vao|doc|nhap|viet|soan|gui|goi|bam|nhan|cham|chon|cuon|vuot|tang|giam|bat|tat)\\b")
-      .containsMatchIn(normalize(text))
+  fun actionCommand(text: String): Boolean {
+    val value = normalize(text)
+    if (value.startsWith("nhan dan te")) return false
+    return Regex("^(tim|mo|vao|nhap|viet|soan|gui|goi|bam|nhan|cham|chon|cuon|vuot|tang|giam|bat|tat)\\b")
+      .containsMatchIn(value) || Regex("^doc (?:(?:giup|ho)(?: toi|minh)? )?(muc|noi dung|dong|trang|o|tu|ky tu)\\b")
+      .containsMatchIn(value)
+  }
 }

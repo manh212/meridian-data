@@ -16,6 +16,9 @@ class AssistantQueriesTest {
     assertNull(AssistantQueries.weather("hủy", previous, awaitingPlace = true))
     assertNull(AssistantQueries.weather("không làm nữa", previous, awaitingPlace = true))
     assertEquals("kon tum", AssistantQueries.weather("Kon Tum", previous, awaitingPlace = true)!!.location)
+    assertNotNull(AssistantQueries.weather("Đọc thời tiết Hà Nội"))
+    assertNull(AssistantQueries.weather("Đọc nội dung thời tiết Hà Nội"))
+    assertEquals("CNY", AssistantQueries.exchange("Nhân dân tệ bằng bao nhiêu")!!.from)
   }
 
   @Test fun unfinishedQuestionsAskForTheMissingIntent() {
