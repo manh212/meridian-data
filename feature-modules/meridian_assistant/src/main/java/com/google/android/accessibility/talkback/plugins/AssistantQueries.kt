@@ -42,6 +42,12 @@ internal object AssistantQueries {
       .replace(Regex("\\p{M}+"), "").replace('đ', 'd')
       .replace(Regex("[?!.]+$"), "").replace(Regex("\\s+"), " ").trim()
 
+  fun incompleteQuestion(text: String): Boolean {
+    val words = normalize(text).split(' ')
+    return words.size in 3..4 && words.take(2) == listOf("hom", "nay") &&
+      words.drop(2).all { it in setOf("la", "ngay", "thu") }
+  }
+
   fun calendarQuery(text: String): Boolean {
     val normalized = normalize(text)
     if (Regex("\\b(thoi tiet|nhiet do|mua|am lich|lich am|lich su|ngay nay nam xua)\\b").containsMatchIn(normalized)) return false

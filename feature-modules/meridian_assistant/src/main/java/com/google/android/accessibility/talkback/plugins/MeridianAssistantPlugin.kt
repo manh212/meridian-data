@@ -283,6 +283,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
     val appCtx = context.applicationContext
     val launcherPrefs = appCtx.getSharedPreferences(LAUNCHER_PREFS, Context.MODE_PRIVATE)
+    if (AssistantQueries.incompleteQuestion(trimmed)) {
+      host.speak(appCtx, "Bạn muốn hỏi ngày tháng hay thông tin nào khác?")
+      return true
+    }
     if (AssistantQueries.calendarQuery(trimmed)) {
       lastWeatherQuery = null
       awaitingWeatherPlace = false

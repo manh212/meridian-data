@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantQueriesTest {
+  @Test fun unfinishedQuestionsAskForTheMissingIntent() {
+    assertTrue(AssistantQueries.incompleteQuestion("hôm nay là"))
+    assertTrue(AssistantQueries.incompleteQuestion("hôm nay là ngày"))
+    assertFalse(AssistantQueries.incompleteQuestion("hôm nay là ngày bao nhiêu"))
+    assertFalse(AssistantQueries.incompleteQuestion("hôm nay thì sao"))
+    assertFalse(AssistantQueries.incompleteQuestion("nhắn cho An hôm nay là"))
+  }
+
   @Test fun calendarAndLocationQuestionsLeaveTheWeatherTopic() {
     val weather = AssistantQueries.weather("Thời tiết Kon Tum hôm nay bao nhiêu độ")!!
     assertEquals("kon tum", weather.location)
