@@ -44,11 +44,20 @@ jobs:
             changed=$(git diff --name-only "$BEFORE" HEAD)
           fi
           all=false
-          if [[ -z "$changed" ]] || grep -Eq '^feature-modules/[^/]+$|^scripts/(package_mpk|stage_feature_assets).py$|^\.github/workflows/build-features.yml$' <<< "$changed"; then
+          gradle_named=''
+          if [[ -z "$changed" ]] || grep -Eq '^scripts/(package_mpk|stage_feature_assets)\.py$|^\.github/workflows/build-features\.yml$' <<< "$changed"; then
+            all=true
+          elif grep -qx 'feature-modules/build.gradle' <<< "$changed"; then
+            gradle_named=$(git diff "$BEFORE" HEAD -- feature-modules/build.gradle | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' || true)
+            if ! grep -Eq 'local_llm|live_qr_barcode|offline_ocr|offline_translation|guided_photo|object_finder|currency_reader|live_color|live_light|offline_dictation|live_document_label|live_lottery|live_people|live_doors|a11y_zalo|a11y_messenger|a11y_facebook|a11y_tiktok|a11y_shopee|a11y_grab|a11y_be|a11y_xiaomi_recents|a11y_samsung_contacts|a11y_youtube|a11y_play_store|a11y_chatgpt|a11y_baomoi|meridian_assistant' <<< "$gradle_named"; then
+              all=true
+            fi
+          elif grep -Eq '^feature-modules/[^/]+$' <<< "$changed"; then
             all=true
           fi
           for id in local_llm live_qr_barcode offline_ocr offline_translation guided_photo object_finder currency_reader live_color live_light offline_dictation live_document_label live_lottery live_people live_doors a11y_zalo a11y_messenger a11y_facebook a11y_tiktok a11y_shopee a11y_grab a11y_be a11y_xiaomi_recents a11y_samsung_contacts a11y_youtube a11y_play_store a11y_chatgpt a11y_baomoi meridian_assistant; do
             if "$all" || grep -q "^feature-modules/$id/" <<< "$changed" ||
+                { [[ -n "$gradle_named" ]] && grep -q "$id" <<< "$gradle_named"; } ||
                 { [[ "$id" == guided_photo || "$id" == offline_translation ]] &&
                   grep -q '^feature-modules/mlkit-common/' <<< "$changed"; } ||
                 { [[ "$id" == live_document_label || "$id" == live_qr_barcode ]] &&
