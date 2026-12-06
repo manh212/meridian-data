@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantQueriesTest {
+  @Test fun commandsAndCancellationCannotBecomeDataQueryPayloads() {
+    val previous = AssistantQueries.weather("thời tiết hôm nay")!!
+    for (command in listOf("Tìm trên Google thời tiết Hà Nội", "Mở thời tiết", "Nhắn An hôm nay là ngày bao nhiêu")) {
+      assertNull(command, AssistantQueries.weather(command, previous, awaitingPlace = true))
+      assertFalse(command, AssistantQueries.calendarQuery(command))
+    }
+    assertNull(AssistantQueries.exchange("Tìm tỷ giá 100 USD"))
+    assertNull(AssistantQueries.weather("hủy", previous, awaitingPlace = true))
+    assertNull(AssistantQueries.weather("không làm nữa", previous, awaitingPlace = true))
+    assertEquals("kon tum", AssistantQueries.weather("Kon Tum", previous, awaitingPlace = true)!!.location)
+  }
+
   @Test fun unfinishedQuestionsAskForTheMissingIntent() {
     assertTrue(AssistantQueries.incompleteQuestion("hôm nay là"))
     assertTrue(AssistantQueries.incompleteQuestion("hôm nay là ngày"))

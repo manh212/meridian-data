@@ -49,6 +49,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   private var awaitingWeatherPlace = false
   private var lastExchange: AssistantQueries.ExchangeQuery? = null
   private var exchangeAt = 0L
+  private var dataTimeout: Runnable? = null
 
   override fun buildSettingsScreen(
     fragment: PreferenceFragmentCompat,
@@ -271,10 +272,16 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // Do not intercept explicit screen navigation / click / focus commands
     // (e.g. "về màn hình chính và di chuyển tiêu điểm đến lịch âm").
     val norm = normalize(trimmed)
+    if (AssistantQueries.cancelCommand(trimmed)) {
+      stop(context)
+      clearConversation()
+      host.speak(context, "Đã hủy yêu cầu")
+      return true
+    }
     val token = requestGeneration.incrementAndGet()
     pendingDataToken = 0L
     activeConnection?.disconnect()
-    if (isScreenNavigationCommand(norm)) {
+    if (isScreenNavigationCommand(norm) && !trimmed.lowercase(Locale.ROOT).startsWith("mưa") || AssistantQueries.actionCommand(trimmed)) {
       lastWeatherQuery = null
       lastExchange = null
       awaitingWeatherPlace = false
@@ -291,7 +298,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       lastWeatherQuery = null
       awaitingWeatherPlace = false
       lastExchange = null
-      val date = AssistantQueries.calendarDate(trimmed)
+      val date = runCatching { AssistantQueries.calendarDate(trimmed) }.getOrElse {
+        host.speak(appCtx, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm")
+        return true
+      }
       host.speak(appCtx, date.format(java.time.format.DateTimeFormatter.ofPattern(
         "EEEE, 'ngày' d 'tháng' M 'năm' yyyy", Locale("vi", "VN"))))
       return true
@@ -399,6 +409,21 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     pendingDataToken = 0L
     requestGeneration.incrementAndGet()
     activeConnection?.disconnect()
+    dataTimeout?.let(mainHandler::removeCallbacks)
+    dataTimeout = null
+  }
+
+  fun clearConversation() {
+    lastWeatherQuery = null
+    awaitingWeatherPlace = false
+    lastExchange = null
+  }
+
+  fun close(context: Context) {
+    stop(context)
+    clearConversation()
+    mainHandler.removeCallbacksAndMessages(null)
+    ioExecutor.shutdownNow()
   }
 
   private fun playHostSound(ctx: Context, soundName: String) {
@@ -455,7 +480,21 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val current = if (query.location == null) savedCoords(prefs, !query.useCurrentLocation) else null
     if (query.location == null && current == null) {
       awaitingWeatherPlace = true
-      host.speak(ctx, "Bạn muốn xem ở địa điểm nào?")
+      val question = "Bạn muốn xem ở địa điểm nào?"
+      val listening = runCatching {
+        val serviceClass = Class.forName("com.google.android.accessibility.talkback.TalkBackService")
+        val service = serviceClass.getMethod("getInstance").invoke(null) ?: return@runCatching false
+        val answer = java.util.function.Consumer<String?> { text ->
+          if (text.isNullOrBlank()) { stop(ctx); clearConversation() }
+          else if (!handleVoiceCommand(ctx, text, host)) {
+            clearConversation()
+            host.runHostVoiceCommand(ctx, text)
+          }
+        }
+        serviceClass.getMethod("requestVoiceAnswer", String::class.java, java.util.function.Consumer::class.java)
+          .invoke(service, question, answer) == true
+      }.getOrDefault(false)
+      if (!listening) host.speak(ctx, question)
       return
     }
     awaitingWeatherPlace = false
@@ -502,6 +541,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val name = listOf(result.getString("name"), result.optString("admin1"), result.optString("country"))
       .filter { it.isNotBlank() }.distinct().joinToString(", ")
     prefs.edit().putString(key, JSONObject().put("lat", lat).put("lon", lon).put("name", name).toString()).apply()
+    trimCache(prefs, "assistant_place_")
     return Triple(lat, lon, name)
   }
 
@@ -523,6 +563,15 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       return
     }
     pendingDataToken = token
+    val timedOut = Runnable {
+      if (requestGeneration.get() == token && pendingDataToken == token) {
+        stop(ctx)
+        host.speak(ctx, "Lấy dữ liệu quá lâu. Yêu cầu đã dừng, hãy thử lại")
+      }
+    }
+    dataTimeout?.let(mainHandler::removeCallbacks)
+    dataTimeout = timedOut
+    mainHandler.postDelayed(timedOut, 30_000L)
     ioExecutor.execute {
       if (requestGeneration.get() != token) return@execute
       activeFetchToken = token
@@ -538,12 +587,25 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       if (result.isSuccess) prefs.edit().putString(cacheKey, response).putLong("${cacheKey}_time", System.currentTimeMillis()).apply()
       mainHandler.post {
         if (requestGeneration.get() == token) {
+          mainHandler.removeCallbacks(timedOut)
+          if (dataTimeout === timedOut) dataTimeout = null
           pendingDataToken = 0L
+          trimCache(prefs, "assistant_data_")
           if (key.startsWith("weather_") && result.exceptionOrNull() is IllegalArgumentException) awaitingWeatherPlace = true
           host.speak(ctx, response)
         }
       }
     }
+  }
+
+  private fun trimCache(prefs: SharedPreferences, prefix: String) {
+    val keys = prefs.all.keys.filter { it.startsWith(prefix) && !it.endsWith("_time") }
+    if (keys.size <= 64) return
+    val editor = prefs.edit()
+    keys.sortedBy { prefs.getLong("${it}_time", 0L) }.take(keys.size - 64).forEach {
+      editor.remove(it).remove("${it}_time")
+    }
+    editor.apply()
   }
 
   private fun fetchWeather(coords: Triple<Double, Double, String>, query: AssistantQueries.WeatherQuery): String {
@@ -647,7 +709,9 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     conn.requestMethod = "GET"
     conn.setRequestProperty("User-Agent", "MeridianAssistant/1.0")
     try {
-      BufferedReader(InputStreamReader(conn.inputStream)).use { reader -> return reader.readText() }
+      BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+        return AssistantDataLimits.read(reader) { requestGeneration.get() == activeFetchToken }
+      }
     } finally {
       if (activeConnection === conn) activeConnection = null
       conn.disconnect()

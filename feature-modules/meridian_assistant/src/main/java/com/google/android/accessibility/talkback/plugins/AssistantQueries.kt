@@ -49,6 +49,7 @@ internal object AssistantQueries {
   }
 
   fun calendarQuery(text: String): Boolean {
+    if (actionCommand(text)) return false
     val normalized = normalize(text)
     if (Regex("\\b(thoi tiet|nhiet do|mua|am lich|lich am|lich su|ngay nay nam xua)\\b").containsMatchIn(normalized)) return false
     return Regex("\\b(hom nay|ngay mai|ngay kia|hom qua|bay gio|hien tai)\\b").containsMatchIn(normalized) &&
@@ -56,6 +57,7 @@ internal object AssistantQueries {
   }
 
   fun addressQuery(text: String): Boolean {
+    if (actionCommand(text)) return false
     val normalized = normalize(text)
     return Regex("\\b(vi tri|dia chi)\\b.*\\b(hien tai|bay gio|cua toi|cua minh)\\b").containsMatchIn(normalized) ||
       Regex("\\b(toi|minh) (hien )?(dang )?o dau\\b").containsMatchIn(normalized)
@@ -64,6 +66,7 @@ internal object AssistantQueries {
   fun weather(text: String, previous: WeatherQuery? = null, awaitingPlace: Boolean = false,
     today: LocalDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))): WeatherQuery? {
     val normalized = normalize(text)
+    if (cancelCommand(text) || actionCommand(text)) return null
     if (normalized.contains("la gi") || normalized.startsWith("giai thich ") || calendarQuery(text) || addressQuery(text)) return null
     val weather = Regex("\\b(thoi tiet|nhiet do|du bao|troi (hom nay|co nong|co lanh))\\b").containsMatchIn(normalized)
     val rain = Regex("\\bmưa\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
@@ -72,7 +75,7 @@ internal object AssistantQueries {
     val knownPlaces = cities.entries.filter { containsWords(normalized, it.key) }.map { it.value }.distinct()
     val knownPlace = knownPlaces.singleOrNull()
     val continuation = previous != null && (knownPlace != null ||
-      Regex("^(khong\\b|con\\b|toi muon biet\\b|o\\b|tai\\b|chi tiet\\b)").containsMatchIn(normalized) ||
+      Regex("^(khong[, ]+|con\\b|toi muon biet\\b|o\\b|tai\\b|chi tiet\\b)").containsMatchIn(normalized) ||
       Regex("^(ngay mai|ngay kia|hom nay)( (thi sao|the nao|ra sao|co mua khong))?$").matches(normalized))
     if (!weather && !rain && !aqi && !continuation && !awaitingPlace) return null
     if (!weather && !rain && !aqi && Regex("\\b(tu vi|ty gia|gia vang|dia chi|tet|am lich|lich am)\\b").containsMatchIn(normalized)) return null
@@ -87,7 +90,8 @@ internal object AssistantQueries {
       explicitCurrent -> null
       knownPlace != null -> knownPlace
       !rawPlace.isNullOrBlank() -> rawPlace
-      awaitingPlace && normalized.length in 2..100 -> normalized
+      awaitingPlace && normalized.length in 2..100 &&
+        !Regex("\\b(khong|dung|huy|lam|gui|goi|tang|giam|xoa|bat|tat)\\b").containsMatchIn(normalized) -> normalized
       continuation && normalized.startsWith("khong") &&
         !Regex("\\b(hom nay|ngay mai|ngay kia|chi tiet)\\b").containsMatchIn(normalized) ->
         normalized.removePrefix("khong").trimStart(',', ' ').removePrefix("toi muon biet ")
@@ -117,6 +121,7 @@ internal object AssistantQueries {
 
   fun exchange(text: String, previous: ExchangeQuery? = null): ExchangeQuery? {
     val normalized = normalize(text)
+    if (cancelCommand(text) || actionCommand(text)) return null
     if (normalized.contains("la gi") || normalized.startsWith("giai thich ")) return null
     val matches = mutableListOf<Pair<IntRange, String>>()
     for ((name, code) in currencies) {
@@ -186,4 +191,11 @@ internal object AssistantQueries {
 
   private fun containsWords(text: String, words: String): Boolean =
     Regex("(?:^| )${Regex.escape(words)}(?:$| )").containsMatchIn(text)
+
+  fun cancelCommand(text: String): Boolean = Regex("^(huy|dung|thoi|xong)( (lai|yeu cau|tac vu|tro ly))?$|^khong lam nua$")
+    .matches(normalize(text))
+
+  fun actionCommand(text: String): Boolean =
+    Regex("^(tim|mo|vao|doc|nhap|viet|soan|gui|goi|bam|nhan|cham|chon|cuon|vuot|tang|giam|bat|tat)\\b")
+      .containsMatchIn(normalize(text))
 }
