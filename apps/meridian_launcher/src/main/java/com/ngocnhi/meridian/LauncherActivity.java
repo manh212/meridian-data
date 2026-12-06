@@ -225,6 +225,9 @@ public class LauncherActivity extends ContextWrapper {
     private LinearLayout drawer;
     private EditText search;
     private GridView list;
+    private ScrollView folderScroll;
+    private LinearLayout folderRows;
+    private final List<TextView> folderCells = new ArrayList<>();
     private final TextView[] dockButtons = new TextView[DOCK_MAX];
     private final List<TextView> infoViews = new ArrayList<>();
 
@@ -874,6 +877,7 @@ public class LauncherActivity extends ContextWrapper {
         drawer.setClickable(true);
 
         drawerTitle = new TextView(this);
+        drawerTitle.setId(View.generateViewId());
         drawerTitle.setTextSize(22);
         drawerTitle.setFocusable(true);
         drawerTitle.setPadding(8, 8, 8, 16);
@@ -962,6 +966,19 @@ public class LauncherActivity extends ContextWrapper {
         };
         list.setAdapter(adapter);
         drawer.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        folderScroll = new ScrollView(this);
+        folderScroll.setId(View.generateViewId());
+        folderScroll.setFillViewport(true);
+        folderScroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        folderScroll.setVisibility(View.GONE);
+        folderRows = new LinearLayout(this);
+        folderRows.setOrientation(LinearLayout.VERTICAL);
+        folderRows.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        folderScroll.addView(folderRows, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        drawer.addView(folderScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         drawerTopBar = new LinearLayout(this);
@@ -1575,12 +1592,8 @@ public class LauncherActivity extends ContextWrapper {
         shown.clear();
         if (openFolderId != null) {
             Folder f = folders.get(openFolderId);
-            if (f != null) {
-                for (String k : f.items) {
-                    AppItem a = appsByKey.get(k);
-                    if (a != null) shown.add(a);
-                }
-            }
+            if (f != null) shown.addAll(folderItems(f));
+            renderFolderContents(f, shown);
             adapter.notifyDataSetChanged();
             return;
         }
@@ -1690,12 +1703,15 @@ public class LauncherActivity extends ContextWrapper {
         allAppsButton.setVisibility(inFolder ? View.VISIBLE : View.GONE);
         drawerMoreBtn.setVisibility(inFolder ? View.GONE : View.VISIBLE);
         drawerTopBar.setVisibility(inFolder ? View.GONE : View.VISIBLE);
+        list.setVisibility(inFolder ? View.GONE : View.VISIBLE);
+        folderScroll.setVisibility(inFolder ? View.VISIBLE : View.GONE);
         updateDrawerTraversal();
     }
 
     private void updateDrawerTraversal() {
         if (openFolderId != null) {
-            list.setAccessibilityTraversalAfter(allAppsButton.getId());
+            allAppsButton.setAccessibilityTraversalAfter(drawerTitle.getId());
+            folderScroll.setAccessibilityTraversalAfter(allAppsButton.getId());
         } else {
             list.setAccessibilityTraversalAfter(drawerMoreBtn.getId());
             search.setAccessibilityTraversalAfter(list.getId());
@@ -1974,6 +1990,7 @@ public class LauncherActivity extends ContextWrapper {
         if (!gridMode()) compactScreens();
         int added = reflowScreens();
         renderScreen();
+        if (openFolderId != null) applyFilter();
         say(message + (added > 0 ? ". Có " + added + " trang mới được thêm cho các mục không còn đủ chỗ." : ""));
     }
 
@@ -2230,18 +2247,95 @@ public class LauncherActivity extends ContextWrapper {
         return f;
     }
 
+    private List<AppItem> folderItems(Folder f) {
+        List<AppItem> items = new ArrayList<>();
+        if (f == null) return items;
+        for (String key : new java.util.LinkedHashSet<>(f.items)) {
+            AppItem item = appsByKey.get(key);
+            if (item != null) items.add(item);
+        }
+        return items;
+    }
+
     private int folderAppCount(Folder f) {
-        int n = 0;
-        for (String k : f.items) if (appsByKey.get(k) != null) n++;
-        return n;
+        return folderItems(f).size();
+    }
+
+    private void renderFolderContents(Folder folder, List<AppItem> items) {
+        String focusedKey = null;
+        for (TextView cell : folderCells) {
+            if (cell.isAccessibilityFocused()) focusedKey = (String) cell.getTag();
+        }
+        folderCells.clear();
+        folderRows.removeAllViews();
+        if (folder == null) return;
+        drawerTitle.setText("Thư mục " + folder.name + ", " + items.size() + " ứng dụng");
+        boolean grid = gridMode();
+        int columns = grid ? Math.max(1, gridCols()) : 1;
+        int minHeight = Math.round((grid ? 68 : 64) * getResources().getDisplayMetrics().density);
+        LinearLayout row = null;
+        int previousId = allAppsButton.getId();
+        for (int index = 0; index < items.size(); index++) {
+            final AppItem item = items.get(index);
+            if (index % columns == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                folderRows.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            TextView cell = new TextView(this);
+            cell.setId(View.generateViewId());
+            cell.setTag(item.key);
+            cell.setTag(TAG_GRID_POS, new int[]{index / columns, index % columns});
+            cell.setTag(TAG_SELECTED_STATE, selectMode && selected.contains(item.key));
+            cell.setText(labelFor(item));
+            cell.setTextColor(0xFFFFFFFF);
+            cell.setTextSize(grid ? 14 : 16);
+            cell.setMinHeight(minHeight);
+            cell.setPadding(grid ? 6 : 16, 8, grid ? 6 : 16, 8);
+            cell.setGravity(grid ? Gravity.CENTER : Gravity.CENTER_VERTICAL | Gravity.START);
+            cell.setFocusable(true);
+            cell.setClickable(true);
+            cell.setLongClickable(true);
+            cell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            cell.setAccessibilityTraversalAfter(previousId);
+            previousId = cell.getId();
+            cell.setOnClickListener(v -> {
+                if (selectMode) toggleSelect(item);
+                else launchApp(item);
+            });
+            cell.setOnLongClickListener(v -> {
+                beginDragOrMenu(item.key, SRC_FOLDER, item.label, () -> actionsForFolderItem(item));
+                return true;
+            });
+            attachActions(cell, () -> actionsForFolderItem(item));
+            row.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            folderCells.add(cell);
+        }
+        int remainder = items.size() % columns;
+        if (row != null && remainder != 0) {
+            View spacer = new View(this);
+            spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(spacer, new LinearLayout.LayoutParams(0, 1, columns - remainder));
+        }
+        setCollectionInfo(folderScroll, (items.size() + columns - 1) / columns, columns);
+        if (focusedKey != null) {
+            View target = drawerTitle;
+            for (TextView cell : folderCells) if (focusedKey.equals(cell.getTag())) target = cell;
+            final View focusTarget = target;
+            final String folderId = folder.id;
+            folderRows.post(() -> {
+                if (!destroyed && folderId.equals(openFolderId) && drawer.getVisibility() == View.VISIBLE) {
+                    focus(focusTarget);
+                }
+            });
+        }
     }
 
     private String folderLabel(Folder f) {
         int notif = 0;
-        for (String k : f.items) {
-            AppItem a = appsByKey.get(k);
-            if (a != null) notif += notifCount(a.packageName);
-        }
+        for (AppItem item : folderItems(f)) notif += notifCount(item.packageName);
         return f.name + ", thư mục, " + folderAppCount(f) + " ứng dụng"
                 + (notif > 0 ? ", có " + notif + " thông báo" : "");
     }
@@ -2261,18 +2355,16 @@ public class LauncherActivity extends ContextWrapper {
         if (f == null) return;
         syncDrawerGrid();
         openFolderId = id;
-        drawerTitle.setText("Thư mục " + f.name + ", " + folderAppCount(f) + " ứng dụng");
         updateDrawerHeader();
         applyFilter();
-        list.setSelection(0);
+        folderScroll.scrollTo(0, 0);
         setPaneTitle(drawer, "Thư mục " + f.name);
         drawer.setVisibility(View.VISIBLE);
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        list.postDelayed(new Runnable() {
+        folderScroll.postDelayed(new Runnable() {
             public void run() {
                 if (!destroyed && id.equals(openFolderId) && drawer.getVisibility() == View.VISIBLE) {
-                    View firstRow = list.getChildAt(0);
-                    focus(firstRow != null ? firstRow : drawerTitle);
+                    focus(drawerTitle);
                 }
             }
         }, 150);
@@ -2475,6 +2567,13 @@ public class LauncherActivity extends ContextWrapper {
         for (int i = 0; i < DOCK_MAX; i++) {
             AppItem a = dockKeysOnScreen[i] == null ? null : appsByKey.get(dockKeysOnScreen[i]);
             if (a != null) dockButtons[i].setText(labelFor(a));
+        }
+        for (TextView cell : folderCells) {
+            AppItem item = appsByKey.get((String) cell.getTag());
+            if (item != null) {
+                cell.setText(labelFor(item));
+                cell.setTag(TAG_SELECTED_STATE, selectMode && selected.contains(item.key));
+            }
         }
         if (adapter != null) adapter.notifyDataSetChanged();
     }
