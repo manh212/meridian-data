@@ -16,11 +16,17 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.math.RoundingMode
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.text.SimpleDateFormat
 import java.text.Normalizer
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.floor
 import kotlin.math.sin
 import org.json.JSONObject
@@ -34,6 +40,14 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
   private val ioExecutor = Executors.newSingleThreadExecutor()
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val requestGeneration = AtomicLong()
+  @Volatile private var activeConnection: HttpURLConnection? = null
+  private var activeFetchToken = 0L
+  private var lastWeatherQuery: AssistantQueries.WeatherQuery? = null
+  private var weatherQueryAt = 0L
+  private var awaitingWeatherPlace = false
+  private var lastExchange: AssistantQueries.ExchangeQuery? = null
+  private var exchangeAt = 0L
 
   override fun buildSettingsScreen(
     fragment: PreferenceFragmentCompat,
@@ -92,9 +106,9 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       ListPreference(ctx).apply {
         key = "pref_assistant_default_call_platform"
         title = "Ứng dụng gọi mặc định"
-        entries = arrayOf("Hỏi mỗi lần", "Điện thoại (SIM)", "Zalo", "Messenger", "Telegram")
-        entryValues = arrayOf("ask", "sim", "zalo", "messenger", "telegram")
-        value = prefs.getString(key, "ask")
+        entries = arrayOf("Hỏi mỗi lần", "Điện thoại (SIM)", "Zalo", "Messenger", "Telegram", "WhatsApp")
+        entryValues = arrayOf("ask", "phone", "zalo", "messenger", "telegram", "whatsapp")
+        value = prefs.getString(key, "ask").let { if (it == "sim") "phone" else it }
         summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         setOnPreferenceChangeListener { _, newValue ->
           prefs.edit().putString(key, newValue.toString()).apply()
@@ -107,8 +121,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       ListPreference(ctx).apply {
         key = "pref_assistant_default_message_platform"
         title = "Ứng dụng nhắn tin mặc định"
-        entries = arrayOf("Hỏi mỗi lần", "Tin nhắn SMS", "Zalo", "Messenger", "Telegram")
-        entryValues = arrayOf("ask", "sms", "zalo", "messenger", "telegram")
+        entries = arrayOf("Hỏi mỗi lần", "Tin nhắn SMS", "Zalo", "Messenger", "Telegram", "WhatsApp")
+        entryValues = arrayOf("ask", "sms", "zalo", "messenger", "telegram", "whatsapp")
         value = prefs.getString(key, "ask")
         summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         setOnPreferenceChangeListener { _, newValue ->
@@ -256,61 +270,80 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // Do not intercept explicit screen navigation / click / focus commands
     // (e.g. "về màn hình chính và di chuyển tiêu điểm đến lịch âm").
     val norm = normalize(trimmed)
-    if (isScreenNavigationCommand(norm)) return false
+    val token = requestGeneration.incrementAndGet()
+    activeConnection?.disconnect()
+    if (isScreenNavigationCommand(norm)) {
+      lastWeatherQuery = null
+      lastExchange = null
+      awaitingWeatherPlace = false
+      return false
+    }
 
     val appCtx = context.applicationContext
     val launcherPrefs = appCtx.getSharedPreferences(LAUNCHER_PREFS, Context.MODE_PRIVATE)
+    val previous = lastWeatherQuery.takeIf { System.currentTimeMillis() - weatherQueryAt < 5 * 60_000L }
+    val weather = try {
+      AssistantQueries.weather(trimmed, previous, awaitingWeatherPlace && previous != null)
+    } catch (error: java.time.DateTimeException) {
+      host.speak(appCtx, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm")
+      return true
+    } catch (error: IllegalArgumentException) {
+      host.speak(appCtx, error.message ?: "Chưa xác định được ngày hoặc địa điểm")
+      return true
+    }
+    if (weather != null) {
+      lastExchange = null
+      lastWeatherQuery = weather
+      weatherQueryAt = System.currentTimeMillis()
+      handleWeatherQuery(appCtx, launcherPrefs, host, weather, token)
+      return true
+    }
+    lastWeatherQuery = null
+    awaitingWeatherPlace = false
 
     // 1. Vietnamese Lunar Calendar (#lunar) — instant offline calculation
     if (isLunarQuery(norm)) {
+      lastExchange = null
       playHostSound(appCtx, "SUCCESS")
-      host.speak(appCtx, computeLunarSummaryToday())
+      val answer = runCatching { computeLunarSummary(trimmed) }.getOrElse { "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm" }
+      host.speak(appCtx, answer)
       return true
     }
 
     // 2. Tet Countdown (#countdown) — instant offline calculation
     if (isTetCountdownQuery(norm)) {
+      lastExchange = null
       playHostSound(appCtx, "SUCCESS")
-      host.speak(appCtx, computeTetCountdown())
+      host.speak(appCtx, runCatching { computeTetCountdown(trimmed) }.getOrElse { "Năm chưa hợp lệ. Hiện hỗ trợ năm từ 1900 đến 2199" })
       return true
     }
 
-    // 3. Weather (#weather) — reads Meridian Launcher cache or fetches fresh Open-Meteo data
-    if (isWeatherQuery(norm)) {
-      handleWeatherWidget(appCtx, launcherPrefs, host, wantDetail = norm.contains("du bao") || norm.contains("chi tiet"))
+    val exchange = try {
+      AssistantQueries.exchange(trimmed, lastExchange.takeIf { System.currentTimeMillis() - exchangeAt < 5 * 60_000L })
+    } catch (error: IllegalArgumentException) {
+      host.speak(appCtx, error.message ?: "Chưa xác định được số tiền")
       return true
     }
-
-    // 4. Rain forecast (#rain)
-    if (isRainQuery(norm)) {
-      handleRainWidget(appCtx, launcherPrefs, host)
-      return true
-    }
-
-    // 5. Air quality AQI (#aqi)
-    if (isAqiQuery(norm)) {
-      handleAqiWidget(appCtx, launcherPrefs, host)
-      return true
-    }
-
-    // 6. Currency exchange (#fx)
-    if (isFxQuery(norm)) {
-      val summary = launcherPrefs.getString("w_fx_summary", null)
-      if (!summary.isNullOrBlank() && !summary.contains("chạm đúp")) {
-        host.speak(appCtx, summary)
-      } else {
-        host.speak(appCtx, "Chưa có dữ liệu tỷ giá. Hãy thêm hoặc chạm đúp tiện ích Tỷ giá ngoại tệ trên màn hình chính để cập nhật.")
+    if (exchange != null) {
+      lastExchange = exchange
+      exchangeAt = System.currentTimeMillis()
+      if (Regex("\\b(hom qua|ngay mai|ngay kia|tuan sau|tuan truoc|nam \\d|ngay \\d|thang \\d)").containsMatchIn(norm)) {
+        host.runTaskPrompt(appCtx, "Tra cứu $trimmed. Dùng nguồn đúng ngày được hỏi và nêu nguồn trong câu trả lời.")
+        return true
+      }
+      runDataQuery(appCtx, launcherPrefs, host, "fx_${exchange.amount}_${exchange.from}_${exchange.to}", 60 * 60_000L, token) {
+        fetchExchange(exchange)
       }
       return true
     }
+    lastExchange = null
 
     // 7. Gold price (#gold)
     if (isGoldQuery(norm)) {
-      val summary = launcherPrefs.getString("w_gold_summary", null)
-      if (!summary.isNullOrBlank() && !summary.contains("chạm đúp")) {
-        host.speak(appCtx, summary)
+      if (Regex("\\b(sjc|nhan|trong nuoc|mua vao|ban ra|hom qua|ngay mai|ngay kia|tuan sau|tuan truoc|nam \\d|ngay \\d|thang \\d)").containsMatchIn(norm)) {
+        host.runTaskPrompt(appCtx, "Tra cứu $trimmed. Đọc nguồn đang cập nhật, nêu loại vàng, đơn vị, thời điểm và nguồn dữ liệu trong câu trả lời.")
       } else {
-        host.speak(appCtx, "Chưa có dữ liệu giá vàng. Hãy thêm hoặc chạm đúp tiện ích Giá vàng trên màn hình chính để cập nhật.")
+        runDataQuery(appCtx, launcherPrefs, host, "gold_world", 15 * 60_000L, token, ::fetchGold)
       }
       return true
     }
@@ -318,8 +351,11 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // 8. Current address (#address)
     if (isAddressQuery(norm)) {
       val summary = launcherPrefs.getString("w_addr_summary", null)
+      val timestamp = launcherPrefs.getLong("w_addr_ts", 0)
       if (!summary.isNullOrBlank() && !summary.contains("chạm đúp")) {
-        host.speak(appCtx, summary)
+        val age = System.currentTimeMillis() - timestamp
+        host.speak(appCtx, if (timestamp > 0 && age in 0..15 * 60_000L) summary
+          else "Vị trí đã lưu${if (timestamp > 0) " lúc ${formatTime(timestamp)}" else ""}. $summary")
       } else {
         host.speak(appCtx, "Chưa có dữ liệu địa chỉ hiện tại. Hãy cập nhật tiện ích Vị trí hiện tại trên màn hình chính.")
       }
@@ -329,10 +365,12 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // 9. On this day in history (#onthisday)
     if (isOnThisDayQuery(norm)) {
       val summary = launcherPrefs.getString("w_otd_summary", null)
-      if (!summary.isNullOrBlank() && !summary.contains("chạm đúp")) {
+      val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+      val dayKey = "${date.monthValue}-${date.dayOfMonth}"
+      if (!summary.isNullOrBlank() && !summary.contains("chạm đúp") && launcherPrefs.getString("w_otd_day", "") == dayKey) {
         host.speak(appCtx, summary)
       } else {
-        host.speak(appCtx, "Chưa có dữ liệu Ngày này năm xưa. Hãy chạm đúp tiện ích trên màn hình chính để tải.")
+        host.runTaskPrompt(appCtx, "Tra cứu các sự kiện ngày ${date.dayOfMonth} tháng ${date.monthValue} trong lịch sử từ Wikipedia. Đọc nguồn và nêu nguồn trong câu trả lời.")
       }
       return true
     }
@@ -340,7 +378,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     return false
   }
 
-  override fun stop(context: Context) {}
+  override fun stop(context: Context) {
+    requestGeneration.incrementAndGet()
+    activeConnection?.disconnect()
+  }
 
   private fun playHostSound(ctx: Context, soundName: String) {
     runCatching {
@@ -358,6 +399,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val navPrefixes = listOf(
       "nhan ", "bam ", "cham ", "chon ", "di chuyen ", "dat tieu diem",
       "chuyen tieu diem", "ve man hinh chinh", "mo ung dung", "nhap ", "viet ", "soan ",
+      "gui ", "goi ", "mua ", "thanh toan ", "chuyen tien ",
     )
     return navPrefixes.any { norm.startsWith(it) } ||
       norm.contains("di chuyen tieu diem") ||
@@ -374,24 +416,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       norm.contains("bao gio den tet") ||
       norm.contains("may ngay nua den tet")
 
-  private fun isWeatherQuery(norm: String): Boolean =
-    (norm.contains("thoi tiet") || norm.contains("nhiet do hom nay") || norm.contains("troi hom nay the nao") ||
-      norm.contains("troi co nong") || norm.contains("troi co lanh")) &&
-      !norm.startsWith("mo ung dung")
-
-  private fun isRainQuery(norm: String): Boolean =
-    norm.contains("canh bao mua") || norm.contains("troi co mua") ||
-      norm.contains("hom nay co mua") || norm.contains("sap mua khong")
-
-  private fun isAqiQuery(norm: String): Boolean =
-    norm.contains("chat luong khong khi") || norm.contains("chi so aqi") ||
-      norm.contains("bui min") || norm.contains("o nhiem khong khi") || norm == "aqi"
-
-  private fun isFxQuery(norm: String): Boolean =
-    norm.contains("ty gia") || norm.contains("gia do la") || norm.contains("gia usd")
-
-  private fun isGoldQuery(norm: String): Boolean =
-    norm.contains("gia vang")
+  private fun isGoldQuery(norm: String): Boolean = norm.contains("gia vang")
 
   private fun isAddressQuery(norm: String): Boolean =
     norm.contains("toi dang o dau") || norm.contains("dia chi hien tai") || norm.contains("vi tri hien tai")
@@ -399,207 +424,213 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   private fun isOnThisDayQuery(norm: String): Boolean =
     norm.contains("ngay nay nam xua") || norm.contains("hom nay trong lich su")
 
-  private fun handleWeatherWidget(
+  private fun handleWeatherQuery(
     ctx: Context,
     prefs: SharedPreferences,
     host: AssistantHostCallbacks,
-    wantDetail: Boolean,
+    query: AssistantQueries.WeatherQuery,
+    token: Long,
   ) {
-    val ts = prefs.getLong("w_weather_ts", 0L)
-    val cached = if (wantDetail) prefs.getString("w_weather_detail", null) else prefs.getString("w_weather_summary", null)
-    val fresh = !cached.isNullOrBlank() && !cached.contains("chạm đúp") && (System.currentTimeMillis() - ts) < TTL_WEATHER_MS
-    if (fresh) {
-      host.speak(ctx, cached!!)
+    if (query.day !in 0..7 || query.kind == AssistantQueries.WeatherKind.AQI && query.day != 0) {
+      host.speak(ctx, if (query.kind == AssistantQueries.WeatherKind.AQI) "Hiện chỉ có chất lượng không khí hiện tại" else "Hiện có dự báo trong tám ngày tới")
       return
     }
-    playHostSound(ctx, "ACTION_EXEC")
-    host.speak(ctx, "Đang cập nhật thời tiết")
-    ioExecutor.execute {
-      val result = fetchWeatherAndSave(prefs, wantRain = false, wantDetail = wantDetail)
-      mainHandler.post {
-        host.speak(ctx, result)
-      }
-    }
-  }
-
-  private fun handleRainWidget(ctx: Context, prefs: SharedPreferences, host: AssistantHostCallbacks) {
-    val ts = prefs.getLong("w_weather_ts", 0L)
-    val cached = prefs.getString("w_rain_summary", null)
-    val fresh = !cached.isNullOrBlank() && !cached.contains("chạm đúp") && (System.currentTimeMillis() - ts) < TTL_WEATHER_MS
-    if (fresh) {
-      host.speak(ctx, cached!!)
+    val current = if (query.location == null) savedCoords(prefs, !query.useCurrentLocation) else null
+    if (query.location == null && current == null) {
+      awaitingWeatherPlace = true
+      host.speak(ctx, "Bạn muốn xem ở địa điểm nào?")
       return
     }
-    playHostSound(ctx, "ACTION_EXEC")
-    host.speak(ctx, "Đang kiểm tra dự báo mưa")
-    ioExecutor.execute {
-      val result = fetchWeatherAndSave(prefs, wantRain = true, wantDetail = false)
-      mainHandler.post {
-        host.speak(ctx, result)
-      }
+    awaitingWeatherPlace = false
+    val placeKey = query.location?.let(AssistantQueries::normalize) ?: "${current!!.first}_${current.second}"
+    val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toString()
+    val key = "weather_${placeKey}_${query.kind}_${query.day}_${query.detail}_$today"
+    runDataQuery(ctx, prefs, host, key, TTL_WEATHER_MS, token) {
+      val coords = current ?: findPlace(prefs, query.location!!)
+      if (query.kind == AssistantQueries.WeatherKind.AQI) fetchAqi(coords) else fetchWeather(coords, query)
     }
   }
 
-  private fun handleAqiWidget(ctx: Context, prefs: SharedPreferences, host: AssistantHostCallbacks) {
-    val ts = prefs.getLong("w_aqi_ts", 0L)
-    val cached = prefs.getString("w_aqi_summary", null)
-    val fresh = !cached.isNullOrBlank() && !cached.contains("chạm đúp") && (System.currentTimeMillis() - ts) < TTL_AQI_MS
-    if (fresh) {
-      host.speak(ctx, cached!!)
+  private fun savedCoords(prefs: SharedPreferences, allowSelectedCity: Boolean): Triple<Double, Double, String>? {
+    val lat = prefs.getString("w_last_gps_lat", null)?.toDoubleOrNull()
+    val lon = prefs.getString("w_last_gps_lon", null)?.toDoubleOrNull()
+    val age = System.currentTimeMillis() - prefs.getLong("w_last_gps_ts", 0)
+    if (age in 0..15 * 60_000L && lat != null && lon != null && lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+      return Triple(lat, lon, prefs.getString("w_last_gps_place", null).orEmpty().ifBlank { "vị trí đã lưu" })
+    }
+    if (!allowSelectedCity || !prefs.contains("w_city_idx")) return null
+    return CITIES.getOrNull(prefs.getInt("w_city_idx", -1))
+  }
+
+  private fun findPlace(prefs: SharedPreferences, query: String): Triple<Double, Double, String> {
+    CITIES.firstOrNull { normalize(it.third).replace("tp. ", "") == normalize(query).replace("tp. ", "") }?.let { return it }
+    val key = "assistant_place_${normalize(query)}"
+    prefs.getString(key, null)?.let { raw ->
+      runCatching {
+        val cached = JSONObject(raw)
+        return Triple(cached.getDouble("lat"), cached.getDouble("lon"), cached.getString("name"))
+      }
+    }
+    val encoded = URLEncoder.encode(query, "UTF-8")
+    val results = JSONObject(httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=5&language=vi&format=json"))
+      .optJSONArray("results") ?: throw IllegalArgumentException("Chưa tìm được $query. Hãy nêu thêm tỉnh hoặc quốc gia")
+    val places = (0 until results.length()).map { results.getJSONObject(it) }
+    val exact = places.filter { normalize(it.optString("name")) == normalize(query) }
+    val matches = if (exact.isEmpty()) places else exact
+    require(matches.size == 1) { "Có nhiều địa điểm tên $query. Hãy nêu thêm tỉnh hoặc quốc gia" }
+    val result = matches.single()
+    val lat = result.getDouble("latitude")
+    val lon = result.getDouble("longitude")
+    require(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) { "Dữ liệu địa điểm chưa hợp lệ" }
+    val name = listOf(result.getString("name"), result.optString("admin1"), result.optString("country"))
+      .filter { it.isNotBlank() }.distinct().joinToString(", ")
+    prefs.edit().putString(key, JSONObject().put("lat", lat).put("lon", lon).put("name", name).toString()).apply()
+    return Triple(lat, lon, name)
+  }
+
+  private fun runDataQuery(
+    ctx: Context,
+    prefs: SharedPreferences,
+    host: AssistantHostCallbacks,
+    key: String,
+    ttl: Long,
+    token: Long,
+    fetch: () -> String,
+  ) {
+    val cacheKey = "assistant_data_$key"
+    val cached = prefs.getString(cacheKey, null)
+    val timestamp = prefs.getLong("${cacheKey}_time", 0)
+    val age = System.currentTimeMillis() - timestamp
+    if (!cached.isNullOrBlank() && age in 0 until ttl) {
+      host.speak(ctx, cached)
       return
     }
-    playHostSound(ctx, "ACTION_EXEC")
-    host.speak(ctx, "Đang cập nhật chất lượng không khí")
     ioExecutor.execute {
-      val result = fetchAqiAndSave(prefs)
+      if (requestGeneration.get() != token) return@execute
+      activeFetchToken = token
+      val result = runCatching(fetch)
+      if (requestGeneration.get() != token) return@execute
+      val response = result.getOrElse { failure ->
+        when {
+          failure is IllegalArgumentException -> failure.message ?: "Chưa xác định được yêu cầu"
+          !cached.isNullOrBlank() && age in 0..86_400_000L -> "Chưa cập nhật được. Bản lưu lúc ${formatTime(timestamp)}. $cached"
+          else -> "Chưa lấy được dữ liệu. Hãy thử lại"
+        }
+      }
+      if (result.isSuccess) prefs.edit().putString(cacheKey, response).putLong("${cacheKey}_time", System.currentTimeMillis()).apply()
       mainHandler.post {
-        host.speak(ctx, result)
-      }
-    }
-  }
-
-  private fun resolveCoords(prefs: SharedPreferences): Triple<Double, Double, String> {
-    val latStr = prefs.getString("w_last_gps_lat", "").orEmpty()
-    val lonStr = prefs.getString("w_last_gps_lon", "").orEmpty()
-    val lat = latStr.toDoubleOrNull()
-    val lon = lonStr.toDoubleOrNull()
-    if (lat != null && lon != null && lat != 0.0 && lon != 0.0) {
-      val city = prefs.getString("w_last_gps_city", "").orEmpty().ifBlank { "vị trí hiện tại" }
-      return Triple(lat, lon, city)
-    }
-    val idx = prefs.getInt("w_city_idx", 0).coerceIn(0, CITIES.lastIndex)
-    return CITIES[idx]
-  }
-
-  private fun fetchWeatherAndSave(prefs: SharedPreferences, wantRain: Boolean, wantDetail: Boolean): String {
-    return try {
-      val (lat, lon, city) = resolveCoords(prefs)
-      val url =
-        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-          "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m" +
-          "&hourly=precipitation_probability,precipitation" +
-          "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
-          "&timezone=Asia%2FHo_Chi_Minh&forecast_days=3"
-      val body = httpGet(url)
-      val json = JSONObject(body)
-      val cur = json.getJSONObject("current")
-      val temp = Math.round(cur.optDouble("temperature_2m", 0.0)).toInt()
-      val feels = Math.round(cur.optDouble("apparent_temperature", temp.toDouble())).toInt()
-      val hum = Math.round(cur.optDouble("relative_humidity_2m", 0.0)).toInt()
-      val wind = Math.round(cur.optDouble("wind_speed_10m", 0.0)).toInt()
-      val cond = weatherCodeVi(cur.optInt("weather_code", 0))
-
-      val summary = "Thời tiết $city: ${temp} độ C, cảm giác ${feels} độ, $cond, độ ẩm ${hum}%, gió ${wind} km/h."
-
-      val hourly = json.optJSONObject("hourly")
-      val probs = hourly?.optJSONArray("precipitation_probability")
-      val precs = hourly?.optJSONArray("precipitation")
-      var maxProb = 0
-      var totalRain = 0.0
-      if (probs != null && precs != null) {
-        val nowHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh")).get(Calendar.HOUR_OF_DAY)
-        val end = minOf(nowHour + 6, probs.length())
-        for (i in nowHour until end) {
-          val p = probs.optInt(i, 0)
-          if (p > maxProb) maxProb = p
-          totalRain += precs.optDouble(i, 0.0)
+        if (requestGeneration.get() == token) {
+          if (key.startsWith("weather_") && result.exceptionOrNull() is IllegalArgumentException) awaitingWeatherPlace = true
+          host.speak(ctx, response)
         }
       }
-      val rainSummary =
-        if (maxProb >= 50 || totalRain >= 1.0) {
-          String.format(Locale.US, "Cảnh báo mưa %s: khả năng mưa %d%% trong 6 giờ tới, lượng khoảng %.1f mm.", city, maxProb, totalRain)
-        } else {
-          "Dự báo mưa $city: 6 giờ tới ít khả năng mưa, xác suất cao nhất $maxProb%."
-        }
-
-      val detailSb = StringBuilder(summary)
-      val daily = json.optJSONObject("daily")
-      if (daily != null) {
-        val tMax = daily.optJSONArray("temperature_2m_max")
-        val tMin = daily.optJSONArray("temperature_2m_min")
-        val codes = daily.optJSONArray("weather_code")
-        val pMax = daily.optJSONArray("precipitation_probability_max")
-        if (tMax != null && tMin != null && tMax.length() >= 2) {
-          val hi = Math.round(tMax.optDouble(0, 0.0)).toInt()
-          val lo = Math.round(tMin.optDouble(0, 0.0)).toInt()
-          val p0 = pMax?.optInt(0, 0) ?: 0
-          detailSb.append(" Hôm nay từ $lo đến $hi độ, khả năng mưa $p0%.")
-          val hi1 = Math.round(tMax.optDouble(1, 0.0)).toInt()
-          val lo1 = Math.round(tMin.optDouble(1, 0.0)).toInt()
-          val c1 = weatherCodeVi(codes?.optInt(1, 0) ?: 0)
-          detailSb.append(" Ngày mai $c1, từ $lo1 đến $hi1 độ.")
-        }
-      }
-      val detail = detailSb.toString()
-
-      prefs.edit()
-        .putString("w_weather_summary", summary)
-        .putString("w_weather_detail", detail)
-        .putString("w_rain_summary", rainSummary)
-        .putLong("w_weather_ts", System.currentTimeMillis())
-        .apply()
-
-      when {
-        wantRain -> rainSummary
-        wantDetail -> detail
-        else -> summary
-      }
-    } catch (e: Exception) {
-      val fallback = if (wantRain) prefs.getString("w_rain_summary", null) else prefs.getString("w_weather_summary", null)
-      if (!fallback.isNullOrBlank() && !fallback.contains("chạm đúp")) {
-        "Không cập nhật được mạng, đọc dữ liệu gần nhất: $fallback"
-      } else {
-        "Không thể tải dữ liệu thời tiết. Hãy kiểm tra kết nối mạng."
-      }
     }
   }
 
-  private fun fetchAqiAndSave(prefs: SharedPreferences): String {
-    return try {
-      val (lat, lon, city) = resolveCoords(prefs)
-      val url =
-        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
-          "&current=us_aqi,pm2_5,pm10&timezone=Asia%2FHo_Chi_Minh"
-      val json = JSONObject(httpGet(url))
-      val cur = json.getJSONObject("current")
-      val aqi = cur.optInt("us_aqi", 0)
-      val pm25 = Math.round(cur.optDouble("pm2_5", 0.0)).toInt()
-      val pm10 = Math.round(cur.optDouble("pm10", 0.0)).toInt()
-      val level = when {
-        aqi <= 50 -> "Tốt"
-        aqi <= 100 -> "Trung bình"
-        aqi <= 150 -> "Kém cho nhóm nhạy cảm"
-        aqi <= 200 -> "Xấu"
-        aqi <= 300 -> "Rất xấu"
-        else -> "Nguy hại"
-      }
-      val summary = "Chất lượng không khí $city: AQI $aqi ($level), bụi mịn PM2.5 là $pm25, PM10 là $pm10."
-      prefs.edit()
-        .putString("w_aqi_summary", summary)
-        .putLong("w_aqi_ts", System.currentTimeMillis())
-        .apply()
-      summary
-    } catch (_: Exception) {
-      val fallback = prefs.getString("w_aqi_summary", null)
-      if (!fallback.isNullOrBlank() && !fallback.contains("chạm đúp")) {
-        "Không cập nhật được mạng, đọc dữ liệu gần nhất: $fallback"
-      } else {
-        "Không thể tải dữ liệu chất lượng không khí. Hãy kiểm tra kết nối mạng."
-      }
+  private fun fetchWeather(coords: Triple<Double, Double, String>, query: AssistantQueries.WeatherQuery): String {
+    val (lat, lon, city) = coords
+    val json = JSONObject(httpGet(
+      "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+        "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m" +
+        "&hourly=precipitation_probability,precipitation" +
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+        "&timezone=auto&forecast_days=8"
+    ))
+    val daily = json.getJSONObject("daily")
+    fun daySummary(day: Int): String {
+      val date = daily.getJSONArray("time").getString(day)
+      val high = daily.getJSONArray("temperature_2m_max").getDouble(day)
+      val low = daily.getJSONArray("temperature_2m_min").getDouble(day)
+      val rain = daily.getJSONArray("precipitation_probability_max").getInt(day)
+      require(high.isFinite() && low.isFinite() && rain in 0..100) { "Dữ liệu dự báo chưa hợp lệ" }
+      val condition = weatherCodeVi(daily.getJSONArray("weather_code").getInt(day))
+      return "$city ngày $date, $condition, từ ${Math.round(low)} đến ${Math.round(high)} độ C, khả năng mưa $rain%."
     }
+    if (query.day > 0) return daySummary(query.day) + " Nguồn Open-Meteo."
+    val current = json.getJSONObject("current")
+    if (query.kind == AssistantQueries.WeatherKind.RAIN) {
+      val hourly = json.getJSONObject("hourly")
+      val times = hourly.getJSONArray("time")
+      val nowHour = current.getString("time").take(13)
+      val start = (0 until times.length()).firstOrNull { times.getString(it).take(13) >= nowHour }
+        ?: error("Chưa có dữ liệu mưa cho giờ hiện tại")
+      val range = start until minOf(start + 6, times.length())
+      val chance = range.maxOf { hourly.getJSONArray("precipitation_probability").getInt(it) }
+      val rain = range.sumOf { hourly.getJSONArray("precipitation").getDouble(it) }
+      return String.format(Locale.forLanguageTag("vi-VN"), "Dự báo mưa %s, %d giờ tới, khả năng cao nhất %d%%, lượng khoảng %.1f mm. Nguồn Open-Meteo.", city, range.count(), chance, rain)
+    }
+    val temperature = Math.round(current.getDouble("temperature_2m"))
+    val feels = Math.round(current.getDouble("apparent_temperature"))
+    val humidity = current.getInt("relative_humidity_2m")
+    val wind = Math.round(current.getDouble("wind_speed_10m"))
+    val condition = weatherCodeVi(current.getInt("weather_code"))
+    val summary = "Thời tiết $city, $temperature độ C, cảm giác $feels độ, $condition, độ ẩm $humidity%, gió $wind km/h."
+    val detail = if (query.detail) " " + (0..2).joinToString(" ", transform = ::daySummary) else ""
+    return "$summary$detail Nguồn Open-Meteo, lúc ${current.getString("time").replace('T', ' ')}."
   }
+
+  private fun fetchAqi(coords: Triple<Double, Double, String>): String {
+    val (lat, lon, city) = coords
+    val current = JSONObject(httpGet(
+      "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=us_aqi,pm2_5,pm10&timezone=auto"
+    )).getJSONObject("current")
+    val aqi = current.getInt("us_aqi")
+    require(aqi >= 0) { "Dữ liệu chất lượng không khí chưa hợp lệ" }
+    val level = when {
+      aqi <= 50 -> "Tốt"
+      aqi <= 100 -> "Trung bình"
+      aqi <= 150 -> "Kém cho nhóm nhạy cảm"
+      aqi <= 200 -> "Xấu"
+      aqi <= 300 -> "Rất xấu"
+      else -> "Nguy hại"
+    }
+    return "Chất lượng không khí $city, AQI $aqi, $level, PM2.5 ${Math.round(current.getDouble("pm2_5"))}, PM10 ${Math.round(current.getDouble("pm10"))}. Nguồn Open-Meteo, lúc ${current.getString("time").replace('T', ' ')}."
+  }
+
+  private fun fetchExchange(query: AssistantQueries.ExchangeQuery): String {
+    val json = JSONObject(httpGet("https://open.er-api.com/v6/latest/USD"))
+    val rates = json.getJSONObject("rates")
+    val from = rates.getDouble(query.from)
+    val to = rates.getDouble(query.to)
+    require(from.isFinite() && from > 0 && to.isFinite() && to > 0) { "Dữ liệu tỷ giá chưa hợp lệ" }
+    val result = query.amount.multiply(to.toBigDecimal()).divide(from.toBigDecimal(), 8, RoundingMode.HALF_UP)
+    val amount = DecimalFormat("#,##0.########", DecimalFormatSymbols(Locale.forLanguageTag("vi-VN")))
+    val output = if (query.to == "VND") result.setScale(0, RoundingMode.HALF_UP) else result.setScale(4, RoundingMode.HALF_UP)
+    val updated = json.optLong("time_last_update_unix", 0).takeIf { it > 0 }?.times(1000)
+    val timestamp = updated?.let { "cập nhật ${formatTime(it)}" } ?: "nguồn chưa ghi thời điểm cập nhật"
+    return "${amount.format(query.amount)} ${query.from} bằng khoảng ${amount.format(output)} ${query.to}. Tỷ giá tham khảo từ ExchangeRate-API, $timestamp."
+  }
+
+  private fun fetchGold(): String {
+    val response = runCatching {
+      val price = JSONObject(httpGet("https://api.gold-api.com/price/XAU")).getDouble("price")
+      require(price.isFinite() && price > 0)
+      price to "Gold API"
+    }.getOrElse {
+      val item = JSONObject(httpGet("https://data-asg.goldprice.org/dbXRates/USD")).getJSONArray("items").getJSONObject(0)
+      item.getDouble("xauPrice") to "GoldPrice.org"
+    }
+    require(response.first.isFinite() && response.first > 0) { "Dữ liệu giá vàng chưa hợp lệ" }
+    val price = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.forLanguageTag("vi-VN"))).format(response.first)
+    return "Giá vàng thế giới khoảng $price USD mỗi ounce. Nguồn ${response.second}, lấy dữ liệu ${formatTime(System.currentTimeMillis())}."
+  }
+
+  private fun formatTime(timestamp: Long): String =
+    SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"))
+      .apply { timeZone = TimeZone.getTimeZone("Asia/Ho_Chi_Minh") }.format(java.util.Date(timestamp))
 
   private fun httpGet(urlStr: String): String {
+    check(requestGeneration.get() == activeFetchToken) { "Yêu cầu đã được hủy" }
     val conn = URL(urlStr).openConnection() as HttpURLConnection
+    activeConnection = conn
     conn.connectTimeout = 8_000
     conn.readTimeout = 8_000
     conn.requestMethod = "GET"
     conn.setRequestProperty("User-Agent", "MeridianAssistant/1.0")
     try {
-      BufferedReader(InputStreamReader(conn.inputStream)).use { reader ->
-        return reader.readText()
-      }
+      BufferedReader(InputStreamReader(conn.inputStream)).use { reader -> return reader.readText() }
     } finally {
+      if (activeConnection === conn) activeConnection = null
       conn.disconnect()
     }
   }
@@ -611,13 +642,17 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     3 -> "Nhiều mây"
     45, 48 -> "Có sương mù"
     51, 53, 55 -> "Mưa phùn"
+    56, 57 -> "Mưa phùn đóng băng"
     61 -> "Mưa nhẹ"
     63 -> "Mưa vừa"
     65 -> "Mưa to"
+    66, 67 -> "Mưa đóng băng"
+    71, 73, 75, 77 -> "Có tuyết"
+    85, 86 -> "Tuyết rào"
     80, 81, 82 -> "Mưa rào"
     95 -> "Có dông"
     96, 99 -> "Dông kèm mưa đá"
-    else -> "Có mây"
+    else -> "Chưa xác định trạng thái trời"
   }
 
   private fun normalize(text: String): String =
@@ -630,32 +665,36 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
   // ==================== Offline Vietnamese Lunar Calendar (Ho Ngoc Duc) ====================
 
-  private fun computeLunarSummaryToday(): String {
-    val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
-    val d = cal.get(Calendar.DAY_OF_MONTH)
-    val m = cal.get(Calendar.MONTH) + 1
-    val y = cal.get(Calendar.YEAR)
+  private fun computeLunarSummary(text: String): String {
+    val date = AssistantQueries.calendarDate(text)
+    val d = date.dayOfMonth
+    val m = date.monthValue
+    val y = date.year
     val lunar = toLunar(d, m, y)
     val leap = if (lunar.leap) " nhuận" else ""
     val canChiY = CAN[(lunar.year + 6) % 10] + " " + CHI[(lunar.year + 8) % 12]
     val canChiM = CAN[(lunar.year * 12 + lunar.month + 3) % 10] + " " + CHI[(lunar.month + 1) % 12]
     val canChiD = CAN[(lunar.jd + 9) % 10] + " " + CHI[(lunar.jd + 1) % 12]
-    return "Hôm nay dương lịch là ngày $d tháng $m năm $y, tức âm lịch ngày ${lunar.day} tháng ${lunar.month}$leap năm $canChiY, ngày $canChiD, tháng $canChiM."
+    return "Dương lịch ngày $d tháng $m năm $y, tức âm lịch ngày ${lunar.day} tháng ${lunar.month}$leap năm $canChiY, ngày $canChiD, tháng $canChiM."
   }
 
-  private fun computeTetCountdown(): String {
+  private fun computeTetCountdown(text: String): String {
     val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
     val d = cal.get(Calendar.DAY_OF_MONTH)
     val m = cal.get(Calendar.MONTH) + 1
     val y = cal.get(Calendar.YEAR)
     val todayJd = jdFromDate(d, m, y)
     val cur = toLunar(d, m, y)
-    val targetLunarYear = if (cur.month == 1 && cur.day == 1) cur.year else cur.year + 1
+    val explicitYear = Regex("\\b(\\d{4})\\b").find(normalize(text))?.groupValues?.get(1)?.toInt()
+    val targetLunarYear = explicitYear ?: if (cur.month == 1 && cur.day == 1) cur.year else cur.year + 1
+    require(targetLunarYear in 1900..2199)
     val tetJd = findLunarNewYearJd(targetLunarYear)
     val diff = tetJd - todayJd
     val canChi = CAN[(targetLunarYear + 6) % 10] + " " + CHI[(targetLunarYear + 8) % 12]
-    return if (diff <= 0) {
+    return if (diff == 0) {
       "Hôm nay là mùng 1 Tết Nguyên Đán năm $canChi!"
+    } else if (diff < 0) {
+      "Tết Nguyên Đán năm $targetLunarYear đã qua ${-diff} ngày"
     } else {
       "Còn $diff ngày nữa đến Tết Nguyên Đán năm $canChi."
     }
@@ -669,7 +708,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       val l = toLunar(solar[0], solar[1], solar[2])
       if (l.year == lunarYear && l.month == 1 && l.day == 1 && !l.leap) return jd
     }
-    return jan1
+    error("Chưa xác định được ngày Tết")
   }
 
   private data class LunarDate(val day: Int, val month: Int, val year: Int, val leap: Boolean, val jd: Int)
@@ -806,7 +845,6 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   companion object {
     private const val LAUNCHER_PREFS = "meridian_launcher"
     private const val TTL_WEATHER_MS = 30 * 60 * 1000L
-    private const val TTL_AQI_MS = 60 * 60 * 1000L
 
     private val CAN = arrayOf("Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ", "Canh", "Tân", "Nhâm", "Quý")
     private val CHI = arrayOf("Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi")

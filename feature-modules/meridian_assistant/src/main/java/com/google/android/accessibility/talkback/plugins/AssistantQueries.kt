@@ -1,0 +1,169 @@
+package com.google.android.accessibility.talkback.plugins
+
+import java.math.BigDecimal
+import java.text.Normalizer
+import java.util.Locale
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal object AssistantQueries {
+  enum class WeatherKind { WEATHER, RAIN, AQI }
+
+  data class WeatherQuery(
+    val location: String?,
+    val day: Int,
+    val kind: WeatherKind,
+    val detail: Boolean,
+    val useCurrentLocation: Boolean = false,
+  )
+
+  data class ExchangeQuery(val amount: BigDecimal, val from: String, val to: String)
+
+  private val cities = linkedMapOf(
+    "thanh pho ho chi minh" to "TP. Hồ Chí Minh", "tp ho chi minh" to "TP. Hồ Chí Minh",
+    "ho chi minh" to "TP. Hồ Chí Minh", "tp hcm" to "TP. Hồ Chí Minh",
+    "hcm" to "TP. Hồ Chí Minh", "sai gon" to "TP. Hồ Chí Minh",
+    "ha noi" to "Hà Nội", "da nang" to "Đà Nẵng", "hai phong" to "Hải Phòng",
+    "can tho" to "Cần Thơ", "hue" to "Huế", "nha trang" to "Nha Trang",
+  )
+
+  private val currencies = linkedMapOf(
+    "do la my" to "USD", "do la uc" to "AUD", "do la canada" to "CAD",
+    "do la singapore" to "SGD", "do la hong kong" to "HKD", "do uc" to "AUD", "do my" to "USD", "do la" to "USD",
+    "bang anh" to "GBP", "nhan dan te" to "CNY", "yen nhat" to "JPY",
+    "won han" to "KRW", "dong viet nam" to "VND", "tien viet" to "VND",
+    "euro" to "EUR", "usd" to "USD", "aud" to "AUD", "cad" to "CAD",
+    "sgd" to "SGD", "hkd" to "HKD", "gbp" to "GBP", "cny" to "CNY",
+    "jpy" to "JPY", "krw" to "KRW", "eur" to "EUR", "vnd" to "VND", "dong" to "VND",
+  )
+
+  fun normalize(text: String): String =
+    Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+      .replace(Regex("\\p{M}+"), "").replace('đ', 'd')
+      .replace(Regex("[?!.]+$"), "").replace(Regex("\\s+"), " ").trim()
+
+  fun weather(text: String, previous: WeatherQuery? = null, awaitingPlace: Boolean = false,
+    today: LocalDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))): WeatherQuery? {
+    val normalized = normalize(text)
+    if (normalized.contains("la gi") || normalized.startsWith("giai thich ")) return null
+    val weather = Regex("\\b(thoi tiet|nhiet do|du bao|troi (hom nay|co nong|co lanh))\\b").containsMatchIn(normalized)
+    val rain = Regex("\\bmưa\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
+      Regex("\\b(du bao mua|troi co mua|sap mua|kha nang mua|canh bao mua|hom nay co mua)\\b").containsMatchIn(normalized)
+    val aqi = Regex("\\b(chat luong khong khi|aqi|bui min|o nhiem khong khi)\\b").containsMatchIn(normalized)
+    val knownPlaces = cities.entries.filter { containsWords(normalized, it.key) }.map { it.value }.distinct()
+    val knownPlace = knownPlaces.singleOrNull()
+    val continuation = previous != null && (knownPlace != null ||
+      Regex("^(khong\\b|con\\b|toi muon biet\\b|o\\b|tai\\b|ngay mai\\b|ngay kia\\b|hom nay\\b|chi tiet\\b)").containsMatchIn(normalized))
+    if (!weather && !rain && !aqi && !continuation && !awaitingPlace) return null
+    if (!weather && !rain && !aqi && Regex("\\b(tu vi|ty gia|gia vang|dia chi|tet|am lich|lich am)\\b").containsMatchIn(normalized)) return null
+    require(knownPlaces.size <= 1) { "Bạn muốn xem thời tiết ở địa điểm nào? Hãy nêu một địa điểm" }
+    val explicitCurrent = Regex("\\b(o day|vi tri hien tai|cho toi|cho minh)\\b").containsMatchIn(normalized)
+    val locationTail = Regex("(?:^| )(?:o|tai) (.+)").find(normalized)?.groupValues?.get(1)
+      ?: Regex("(?:thoi tiet|nhiet do|chat luong khong khi|aqi) (.+)").find(normalized)?.groupValues?.get(1)
+    val rawPlace = locationTail?.replace(
+      Regex("(?:^| )(?:hom nay|ngay mai|ngay kia|ngay \\d|tuan sau|bay gio|hien tai|the nao|ra sao|bao nhieu|co mua|chi tiet|co$|khong$|thi sao).*$"), ""
+    )?.trim()?.removePrefix("thanh pho ")?.removePrefix("tinh ")
+    val location = when {
+      explicitCurrent -> null
+      knownPlace != null -> knownPlace
+      !rawPlace.isNullOrBlank() -> rawPlace
+      awaitingPlace && normalized.length in 2..100 -> normalized
+      continuation && normalized.startsWith("khong") &&
+        !Regex("\\b(hom nay|ngay mai|ngay kia|chi tiet)\\b").containsMatchIn(normalized) ->
+        normalized.removePrefix("khong").trimStart(',', ' ').removePrefix("toi muon biet ")
+          .removeSuffix(" co").removeSuffix(" thi sao").trim().takeIf { it.isNotBlank() } ?: previous?.location
+      else -> previous?.location
+    }
+    val day = when {
+      Regex("(?:ngay )?\\d{1,2}(?:/| thang )\\d{1,2}").containsMatchIn(normalized) ->
+        java.time.temporal.ChronoUnit.DAYS.between(today, calendarDate(text, today)).toInt()
+      normalized.contains("hom qua") -> -1
+      normalized.contains("ngay kia") -> 2
+      normalized.contains("ngay mai") -> 1
+      normalized.contains("tuan sau") -> 7
+      normalized.contains("hom nay") || normalized.contains("hien tai") || normalized.contains("bay gio") -> 0
+      else -> Regex("sau (\\d+) ngay").find(normalized)?.groupValues?.get(1)?.toIntOrNull() ?: previous?.day ?: 0
+    }
+    val kind = when {
+      aqi -> WeatherKind.AQI
+      rain -> WeatherKind.RAIN
+      weather -> WeatherKind.WEATHER
+      else -> previous?.kind ?: WeatherKind.WEATHER
+    }
+    return WeatherQuery(location, day, kind,
+      normalized.contains("chi tiet") || normalized.contains("du bao") || continuation && previous?.detail == true,
+      explicitCurrent || location == null && previous?.useCurrentLocation == true)
+  }
+
+  fun exchange(text: String, previous: ExchangeQuery? = null): ExchangeQuery? {
+    val normalized = normalize(text)
+    if (normalized.contains("la gi") || normalized.startsWith("giai thich ")) return null
+    val matches = mutableListOf<Pair<IntRange, String>>()
+    for ((name, code) in currencies) {
+      for (match in Regex("(?<![a-z])${Regex.escape(name)}(?![a-z])").findAll(normalized)) {
+        if (matches.none { it.first.first <= match.range.last && it.first.last >= match.range.first }) {
+          matches += match.range to code
+        }
+      }
+    }
+    if (matches.isEmpty() && !normalized.contains("ty gia")) return null
+    if (matches.all { it.second == "VND" } && !Regex("\\d|\\b(ty gia|doi|sang|bao nhieu)\\b").containsMatchIn(normalized)) return null
+    val codes = matches.sortedBy { it.first.first }.map { it.second }
+    val amountPrefix = normalized.take(matches.minOfOrNull { it.first.first } ?: normalized.length).replace("ty gia", "")
+    val rawAmount = Regex("-?\\d+(?:[.,]\\d+)*").find(amountPrefix)?.value
+    val correction = previous != null && Regex("^(khong|con|toi muon|doi sang|sang)\\b").containsMatchIn(normalized)
+    val amount = if (rawAmount == null && correction) previous!!.amount else if (rawAmount != null) {
+      require(Regex("-?\\d+(?:[.,]\\d+)*").findAll(amountPrefix).count() == 1) {
+        "Hãy nêu một số tiền, ví dụ 100 USD"
+      }
+      val canonical = when {
+        Regex("-?\\d{1,3}(?:\\.\\d{3})+(?:,\\d+)?").matches(rawAmount) -> rawAmount.replace(".", "").replace(',', '.')
+        Regex("-?\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?").matches(rawAmount) -> rawAmount.replace(",", "")
+        else -> rawAmount.replace(',', '.')
+      }
+      val number = canonical.toBigDecimalOrNull()
+        ?: throw IllegalArgumentException("Hãy nhập số tiền bằng chữ số, ví dụ 100 USD")
+      val scale = when (amountPrefix.substringAfter(rawAmount).trim()) {
+        "nghin", "ngan" -> BigDecimal("1000")
+        "trieu" -> BigDecimal("1000000")
+        "ty" -> BigDecimal("1000000000")
+        else -> BigDecimal.ONE
+      }
+      number.multiply(scale)
+    } else {
+      val prefix = amountPrefix
+      val simpleNumber = mapOf("mot" to 1, "hai" to 2, "ba" to 3, "bon" to 4, "nam" to 5,
+        "sau" to 6, "bay" to 7, "tam" to 8, "chin" to 9, "muoi" to 10)
+      val words = Regex("\\b(mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|tram|nghin|ngan|trieu|ty|phay)\\b")
+        .findAll(prefix).map { it.value }.toList()
+      require(words.size <= 1 && (words.isEmpty() || simpleNumber.containsKey(words[0]))) {
+        "Hãy nhập số tiền bằng chữ số, ví dụ 100 USD"
+      }
+      words.singleOrNull()?.let(simpleNumber::get)?.toBigDecimal() ?: BigDecimal.ONE
+    }
+    require(amount.signum() >= 0 && amount <= BigDecimal("1000000000000")) { "Số tiền nằm ngoài phạm vi hỗ trợ" }
+    val targetOnly = correction && (normalized.startsWith("doi sang ") || normalized.startsWith("sang "))
+    val from = if (targetOnly) previous!!.from else codes.firstOrNull() ?: "USD"
+    val to = if (targetOnly) codes.firstOrNull() ?: previous!!.to
+      else codes.getOrNull(1) ?: if (correction) previous!!.to else "VND"
+    return ExchangeQuery(amount, from, to)
+  }
+
+  fun calendarDate(text: String, today: LocalDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))): LocalDate {
+    val normalized = normalize(text)
+    if (normalized.contains("hom qua")) return today.minusDays(1)
+    if (normalized.contains("ngay mai")) return today.plusDays(1)
+    if (normalized.contains("ngay kia")) return today.plusDays(2)
+    val date = Regex("(?:ngay )?(\\d{1,2})(?:/| thang )(\\d{1,2})(?:(?:/| nam )(\\d{4}))?").find(normalized)
+    if (date != null) {
+      val year = date.groupValues[3].toIntOrNull() ?: today.year
+      require(year in 1900..2199) { "Hiện hỗ trợ năm từ 1900 đến 2199" }
+      return LocalDate.of(year, date.groupValues[2].toInt(), date.groupValues[1].toInt())
+    }
+    val day = Regex("ngay (\\d{1,2})(?:\\b|$)").find(normalized)?.groupValues?.get(1)?.toInt()
+    return if (day == null) today else today.withDayOfMonth(day)
+  }
+
+  private fun containsWords(text: String, words: String): Boolean =
+    Regex("(?:^| )${Regex.escape(words)}(?:$| )").containsMatchIn(text)
+}
