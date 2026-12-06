@@ -78,6 +78,14 @@ public class LauncherActivity extends ContextWrapper {
     private final MeridianLauncherRuntimeHost runtime;
     private final Handler runtimeHandler = new Handler(Looper.getMainLooper());
     private final Runnable refreshRuntime = this::requestRuntimeState;
+    private final BroadcastReceiver unreadReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!resumed || destroyed) return;
+            shortcutCache.clear();
+            runtimeHandler.removeCallbacks(refreshRuntime);
+            runtimeHandler.postDelayed(refreshRuntime, 100);
+        }
+    };
     private final Runnable runtimeTimeout = this::finishRuntimeRequest;
     private int runtimeRequestId;
     private boolean runtimeRequestPending;
@@ -109,6 +117,8 @@ public class LauncherActivity extends ContextWrapper {
                         ArrayList<android.service.notification.StatusBarNotification> snapshot =
                                 data.getParcelableArrayList(MeridianLauncherRuntimeHost.NOTIFICATIONS);
                         Bundle countsBundle = data.getBundle("notification_counts");
+                        MeridianNotificationService.applyBadges(data.getBundle("launcher_badge_counts"),
+                                data.getBundle("launcher_badge_times"), data.getBundle("launcher_notification_times"));
                         // Prefer the full notification snapshot so MeridianNotificationService.active
                         // stays populated for per-chat unread filtering (Telegram, Zalo, Messenger).
                         // Only fall back to counts-only when no snapshot was sent or a counts-only
@@ -1039,6 +1049,7 @@ public class LauncherActivity extends ContextWrapper {
 
         registerSafeReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         registerSafeReceiver(timeReceiver, new IntentFilter(Intent.ACTION_TIME_TICK));
+        registerSafeReceiver(unreadReceiver, new IntentFilter("io.github.aaron_gh.meridian.LAUNCHER_UNREAD_CHANGED"));
         IntentFilter pkgFilter = new IntentFilter();
         pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -1092,7 +1103,7 @@ public class LauncherActivity extends ContextWrapper {
         if (home == null || screens == null) return;
         showLayoutImportResult();
         runtimeHandler.removeCallbacks(refreshRuntime);
-        runtimeHandler.postDelayed(refreshRuntime, 350);
+        runtimeHandler.post(refreshRuntime);
         scheduleMeridianCommandSearch();
         shortcutCache.clear();
         placePendingItems();
@@ -1303,6 +1314,7 @@ public class LauncherActivity extends ContextWrapper {
         MeridianNotificationService.detach();
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(timeReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(unreadReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(packageReceiver); } catch (Exception ignored) {}
     }
 
@@ -1632,9 +1644,6 @@ public class LauncherActivity extends ContextWrapper {
             return;
         }
         try {
-            if (a.packageName != null) {
-                MeridianNotificationService.acknowledgePackage(a.packageName);
-            }
             if (a.userHandle != null && !android.os.Process.myUserHandle().equals(a.userHandle)) {
                 LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
                 if (la != null) {
@@ -4139,6 +4148,18 @@ public class LauncherActivity extends ContextWrapper {
                 }));
             }
         }
+        int knownUnread = 0;
+        for (android.service.notification.StatusBarNotification sbn : activePackageChatNotifications(a.packageName)) {
+            if (MeridianNotificationService.countsAsUnread(sbn)
+                    && !notificationChatTitle(sbn.getNotification()).isEmpty()) {
+                knownUnread += notificationMessageCount(sbn.getNotification());
+            }
+        }
+        int totalUnread = notifCount(a.packageName);
+        if (scBool("new", a.packageName, true) && totalUnread > knownUnread) {
+            acts.add(new QuickAction("Có " + totalUnread + " tin chưa đọc, mở " + a.label + " để xem",
+                    () -> launchApp(a)));
+        }
         shortcutCache.put(a.packageName, acts);
         return acts;
     }
@@ -4957,7 +4978,7 @@ public class LauncherActivity extends ContextWrapper {
                 hasChild = true;
             }
         }
-        if (!hasChild) return raw;
+        if (!hasChild) return new ArrayList<>();
         List<android.service.notification.StatusBarNotification> out = new ArrayList<>(raw.size());
         for (android.service.notification.StatusBarNotification sbn : raw) {
             if ((sbn.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) == 0) {

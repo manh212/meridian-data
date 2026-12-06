@@ -17,7 +17,11 @@ public final class MeridianNotificationService {
     }
 
     public static final Map<String, Integer> counts = new HashMap<>();
-    private static final Map<String, String> acknowledged = new HashMap<>();
+    private static final LauncherUnreadState unread = new LauncherUnreadState();
+    private static final Map<String, Integer> badges = new HashMap<>();
+    private static final Map<String, Long> badgeTimes = new HashMap<>();
+    private static final Map<String, Long> observedTimes = new HashMap<>();
+    private static Map<String, String> fingerprints = new HashMap<>();
     public static Listener listener;
     public static boolean connected;
     public static List<StatusBarNotification> active = new ArrayList<>();
@@ -32,42 +36,58 @@ public final class MeridianNotificationService {
     public static void detach() {
         host = null;
         listener = null;
+        badges.clear();
+        badgeTimes.clear();
         updateCounts(false, null);
     }
 
-    public static void acknowledgePackage(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return;
-        // Remember each notification's current content: apps like Telegram update one
-        // notification per chat in place without changing getPostTime(), so a timestamp
-        // watermark would hide every later message until the notification is reposted.
-        for (StatusBarNotification sbn : active) {
-            if (sbn != null && pkg.equals(sbn.getPackageName())) {
-                acknowledged.put(sbn.getKey(), fingerprint(sbn));
-            }
+    public static void applyBadges(Bundle values, Bundle times, Bundle notifications) {
+        badges.clear();
+        badgeTimes.clear();
+        observedTimes.clear();
+        if (notifications != null) for (String pkg : notifications.keySet()) {
+            observedTimes.put(pkg, notifications.getLong(pkg, 0));
         }
-        if (counts.remove(pkg) != null && listener != null) {
-            listener.onCountsChanged();
+        if (values == null || times == null) return;
+        for (String pkg : values.keySet()) {
+            badges.put(pkg, values.getInt(pkg, -1));
+            badgeTimes.put(pkg, times.getLong(pkg, 0));
         }
     }
 
-    /** True when this notification carries content the user has not acknowledged yet. */
     public static boolean countsAsUnread(StatusBarNotification sbn) {
-        if (sbn == null) return false;
-        String seen = acknowledged.get(sbn.getKey());
-        return seen == null || !seen.equals(fingerprint(sbn));
+        long now = System.currentTimeMillis();
+        return sbn != null && unread.count(sbn.getPackageName(), now) > 0
+                && unread.hasConsistentDetails(sbn.getPackageName(), now);
     }
 
     private static String fingerprint(StatusBarNotification sbn) {
         Notification notice = sbn.getNotification();
-        if (notice == null) return sbn.getPostTime() + ":0:0:0";
-        Parcelable[] messages;
-        try {
-            messages = readMessages(notice.extras);
-        } catch (RuntimeException e) {
-            return sbn.getPostTime() + ":0:0:" + notice.number;
+        StringBuilder value = new StringBuilder().append(sbn.getPostTime());
+        if (notice == null) return value.toString();
+        value.append(':').append(notice.number).append(':').append(notice.flags);
+        Bundle extras = notice.extras;
+        if (extras != null) {
+            for (String key : new String[]{Notification.EXTRA_TITLE, Notification.EXTRA_TEXT,
+                    Notification.EXTRA_BIG_TEXT, Notification.EXTRA_CONVERSATION_TITLE}) {
+                append(value, extras.getCharSequence(key));
+            }
+            Parcelable[] messages = readMessages(extras);
+            if (messages != null) for (Parcelable item : messages) {
+                if (item instanceof Bundle) {
+                    Bundle message = (Bundle) item;
+                    value.append(':').append(message.getLong("time", 0));
+                    append(value, message.getCharSequence("text"));
+                    append(value, message.getCharSequence("sender"));
+                }
+            }
         }
-        return sbn.getPostTime() + ":" + messageCount(notice, messages) + ":"
-                + latestMessageTime(messages) + ":" + notice.number;
+        return value.toString();
+    }
+
+    private static void append(StringBuilder result, CharSequence value) {
+        String text = value == null ? "" : value.toString();
+        result.append(':').append(text.length()).append(':').append(text);
     }
 
     private static int messageCount(Notification notice, Parcelable[] messages) {
@@ -95,13 +115,14 @@ public final class MeridianNotificationService {
                 if (count > 0) fresh.put(pkg, count);
             }
         }
-        boolean changed = connected != ready || !counts.equals(fresh) || (!ready && !active.isEmpty());
+        unread.replace(fresh, new HashMap<>(), ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
+        Map<String, Integer> resolved = unread.counts(System.currentTimeMillis());
+        boolean changed = connected != ready || !counts.equals(resolved) || !active.isEmpty();
         connected = ready;
         counts.clear();
-        counts.putAll(fresh);
-        if (!ready) {
-            active = new ArrayList<>();
-        }
+        counts.putAll(resolved);
+        active = new ArrayList<>();
+        fingerprints.clear();
         if (changed && listener != null) listener.onCountsChanged();
     }
 
@@ -109,17 +130,18 @@ public final class MeridianNotificationService {
         Map<String, Integer> fresh = new HashMap<>();
         Map<String, Integer> summaryOnly = new HashMap<>();
         java.util.Set<String> packagesWithChildren = new java.util.HashSet<>();
-        java.util.Set<String> snapshotKeys = new java.util.HashSet<>();
+        Map<String, Long> notificationTimes = new HashMap<>();
+        Map<String, String> nextFingerprints = new HashMap<>();
         List<StatusBarNotification> messages = new ArrayList<>();
         if (ready) {
             for (StatusBarNotification item : snapshot) {
                 if (item == null || item.getNotification() == null) continue;
-                snapshotKeys.add(item.getKey());
                 String pkg = item.getPackageName();
                 Notification notice = item.getNotification();
                 Parcelable[] extras;
                 try {
                     extras = readMessages(notice.extras);
+                    nextFingerprints.put(item.getKey(), fingerprint(item));
                 } catch (RuntimeException e) {
                     Log.w("MeridianLauncher", "Could not read notification contents", e);
                     continue;
@@ -128,14 +150,13 @@ public final class MeridianNotificationService {
                 messages.add(item);
                 if ("android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
                 if (!summary) packagesWithChildren.add(pkg);
-                if (!countsAsUnread(item)) continue;
+                notificationTimes.merge(pkg, Math.max(Math.max(item.getPostTime(), latestMessageTime(extras)), observedTimes.getOrDefault(pkg, 0L)), Math::max);
                 if (summary) {
                     if (notice.number > 0) summaryOnly.merge(pkg, notice.number, Math::max);
                     continue;
                 }
                 fresh.merge(pkg, messageCount(notice, extras), Integer::sum);
             }
-            acknowledged.keySet().retainAll(snapshotKeys);
         }
         // The group summary number is only a fallback for packages whose individual
         // notifications are not visible at all; when children exist they are the truth,
@@ -145,10 +166,13 @@ public final class MeridianNotificationService {
         });
         messages.sort((a, b) -> a.isOngoing() != b.isOngoing()
                 ? (a.isOngoing() ? 1 : -1) : Long.compare(b.getPostTime(), a.getPostTime()));
-        boolean changed = connected != ready || !counts.equals(fresh) || !sameSnapshot(messages);
+        unread.replace(fresh, notificationTimes, ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
+        Map<String, Integer> resolved = unread.counts(System.currentTimeMillis());
+        boolean changed = connected != ready || !counts.equals(resolved) || !fingerprints.equals(nextFingerprints);
+        fingerprints = nextFingerprints;
         connected = ready;
         counts.clear();
-        counts.putAll(fresh);
+        counts.putAll(resolved);
         active = messages;
         if (changed && listener != null) listener.onCountsChanged();
     }
@@ -164,16 +188,6 @@ public final class MeridianNotificationService {
             ((Bundle) messages[messages.length - 1]).getCharSequence("text");
         }
         return messages;
-    }
-
-    private static boolean sameSnapshot(List<StatusBarNotification> other) {
-        if (active.size() != other.size()) return false;
-        for (int i = 0; i < active.size(); i++) {
-            StatusBarNotification previous = active.get(i);
-            StatusBarNotification next = other.get(i);
-            if (!previous.getKey().equals(next.getKey()) || previous.getPostTime() != next.getPostTime()) return false;
-        }
-        return true;
     }
 
     public static boolean dismiss(String key) {
