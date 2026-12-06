@@ -7,7 +7,6 @@ import com.google.android.accessibility.talkback.collapse.ItemScan;
 import com.google.android.accessibility.utils.AccessibilityNodeInfoUtils;
 import com.google.android.accessibility.utils.Role;
 import java.util.List;
-import org.checkerframework.checker.nullness.qual.Nullable;
 
 final class FacebookFeedCollapseScript extends CollapseScript {
   static final String TRAY_SIGNATURE = "Xem thêm lựa chọn cho bài viết này";
@@ -66,7 +65,7 @@ final class FacebookFeedCollapseScript extends CollapseScript {
   }
 
   @Override
-  protected @Nullable List<Field> resolveFields(ItemScan scan) {
+  protected List<Field> resolveFields(ItemScan scan) {
     AccessibilityNodeInfoCompat parent = scan.itemRoot().getParent();
     if (parent == null || !"android:id/list".equals(parent.getViewIdResourceName())) {
       return null;

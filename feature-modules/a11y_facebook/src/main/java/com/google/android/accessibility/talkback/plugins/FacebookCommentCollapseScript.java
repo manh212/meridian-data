@@ -24,7 +24,6 @@ import com.google.android.accessibility.utils.AccessibilityNodeInfoUtils;
 import com.google.android.accessibility.utils.Role;
 import java.util.ArrayList;
 import java.util.List;
-import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
  * Facebook comments: the comment's outer frame is clickable and focusable but has no label of
@@ -102,16 +101,16 @@ final class FacebookCommentCollapseScript extends CollapseScript {
           });
 
   @Override
-  public @Nullable TrayCatalog trayCatalog() {
+  public TrayCatalog trayCatalog() {
     return TRAY_CATALOG;
   }
 
   /** The item's content fields, resolved once and shared by every hook of one item match. */
   private static final class ResolvedFields {
-    final @Nullable AccessibilityNodeInfoCompat avatar;
-    final @Nullable AccessibilityNodeInfoCompat author;
-    final @Nullable AccessibilityNodeInfoCompat time;
-    final @Nullable AccessibilityNodeInfoCompat body;
+    final AccessibilityNodeInfoCompat avatar;
+    final AccessibilityNodeInfoCompat author;
+    final AccessibilityNodeInfoCompat time;
+    final AccessibilityNodeInfoCompat body;
 
     ResolvedFields(ItemScan scan) {
       avatar = avatarNode(scan);
@@ -121,8 +120,8 @@ final class FacebookCommentCollapseScript extends CollapseScript {
     }
   }
 
-  private @Nullable ItemScan resolvedScan;
-  private @Nullable ResolvedFields resolvedFields;
+  private ItemScan resolvedScan;
+  private ResolvedFields resolvedFields;
 
   private ResolvedFields fieldsFor(ItemScan scan) {
     if (resolvedFields == null || resolvedScan != scan) {
@@ -133,7 +132,7 @@ final class FacebookCommentCollapseScript extends CollapseScript {
   }
 
   @Override
-  public @Nullable String selectionFieldId() {
+  public String selectionFieldId() {
     return FIELD_BODY;
   }
 
@@ -143,12 +142,12 @@ final class FacebookCommentCollapseScript extends CollapseScript {
   }
 
   @Override
-  public @Nullable String activationAnchorFieldId() {
+  public String activationAnchorFieldId() {
     return FIELD_BODY;
   }
 
   @Override
-  protected @Nullable List<Field> resolveFields(ItemScan scan) {
+  protected List<Field> resolveFields(ItemScan scan) {
     if (FacebookFeedCollapseScript.isFeedItem(scan)) {
       return null;
     }
@@ -275,7 +274,7 @@ final class FacebookCommentCollapseScript extends CollapseScript {
   }
 
   /** The avatar: the first clickable image button in the item. */
-  private static @Nullable AccessibilityNodeInfoCompat avatarNode(ItemScan scan) {
+  private static AccessibilityNodeInfoCompat avatarNode(ItemScan scan) {
     for (AccessibilityNodeInfoCompat node : scan.clickables()) {
       if (Role.getRole(node) == Role.ROLE_IMAGE_BUTTON) {
         return node;
@@ -289,7 +288,7 @@ final class FacebookCommentCollapseScript extends CollapseScript {
    * when the tree exposes one, is an image button and is skipped by the same rule; the frame
    * and the body shell carry no label, so the author is the first match in both shapes.
    */
-  private static @Nullable AccessibilityNodeInfoCompat authorNode(ItemScan scan) {
+  private static AccessibilityNodeInfoCompat authorNode(ItemScan scan) {
     for (AccessibilityNodeInfoCompat node : scan.clickables()) {
       if (Role.getRole(node) != Role.ROLE_IMAGE_BUTTON
           && !TextUtils.isEmpty(ItemScan.spokenLabel(node))) {
@@ -304,9 +303,9 @@ final class FacebookCommentCollapseScript extends CollapseScript {
    * ancestor when the tree exposes an avatar, otherwise the author's parent group, which
    * holds the same fields in the avatar-less shape.
    */
-  private static @Nullable AccessibilityNodeInfoCompat headerCluster(
-      @Nullable AccessibilityNodeInfoCompat avatar,
-      @Nullable AccessibilityNodeInfoCompat author) {
+  private static AccessibilityNodeInfoCompat headerCluster(
+      AccessibilityNodeInfoCompat avatar,
+      AccessibilityNodeInfoCompat author) {
     if (author == null) {
       return null;
     }
@@ -318,10 +317,10 @@ final class FacebookCommentCollapseScript extends CollapseScript {
    * subtree of the avatar/author common ancestor), so a look-alike wrapper from an action
    * block can never stand in for it.
    */
-  private static @Nullable AccessibilityNodeInfoCompat timeNode(
+  private static AccessibilityNodeInfoCompat timeNode(
       ItemScan scan,
-      @Nullable AccessibilityNodeInfoCompat avatar,
-      @Nullable AccessibilityNodeInfoCompat author) {
+      AccessibilityNodeInfoCompat avatar,
+      AccessibilityNodeInfoCompat author) {
     if (author == null) {
       return null;
     }
@@ -350,11 +349,11 @@ final class FacebookCommentCollapseScript extends CollapseScript {
    * the avatar, author and timestamp and anything above or below them. The tap target for
    * the body (its clickable shell) already appears among the item's clickables on its own.
    */
-  private static @Nullable AccessibilityNodeInfoCompat bodyNode(
+  private static AccessibilityNodeInfoCompat bodyNode(
       ItemScan scan,
-      @Nullable AccessibilityNodeInfoCompat avatar,
-      @Nullable AccessibilityNodeInfoCompat author,
-      @Nullable AccessibilityNodeInfoCompat time) {
+      AccessibilityNodeInfoCompat avatar,
+      AccessibilityNodeInfoCompat author,
+      AccessibilityNodeInfoCompat time) {
     if (author == null || time == null) {
       return null;
     }
@@ -391,7 +390,7 @@ final class FacebookCommentCollapseScript extends CollapseScript {
   }
 
   /** The node with the longest spoken label in a subtree, or null if it carries none. */
-  private static @Nullable AccessibilityNodeInfoCompat longestLabelIn(
+  private static AccessibilityNodeInfoCompat longestLabelIn(
       ItemScan scan, AccessibilityNodeInfoCompat subtreeRoot) {
     AccessibilityNodeInfoCompat best = null;
     int longest = 0;
@@ -411,7 +410,7 @@ final class FacebookCommentCollapseScript extends CollapseScript {
   /** Whether a node is one of the resolved fields, or an ancestor or descendant of one. */
   private static boolean isFieldOrKin(
       AccessibilityNodeInfoCompat node,
-      @Nullable AccessibilityNodeInfoCompat avatar,
+      AccessibilityNodeInfoCompat avatar,
       AccessibilityNodeInfoCompat author,
       AccessibilityNodeInfoCompat time) {
     AccessibilityNodeInfoCompat[] fields = {avatar, author, time};
@@ -434,7 +433,7 @@ final class FacebookCommentCollapseScript extends CollapseScript {
   }
 
   /** The lowest common ancestor of two nodes in the same tree, or null if there is none. */
-  private static @Nullable AccessibilityNodeInfoCompat lowestCommonAncestor(
+  private static AccessibilityNodeInfoCompat lowestCommonAncestor(
       AccessibilityNodeInfoCompat first, AccessibilityNodeInfoCompat second) {
     List<AccessibilityNodeInfoCompat> chain = new ArrayList<>();
     for (AccessibilityNodeInfoCompat node = first; node != null; node = node.getParent()) {

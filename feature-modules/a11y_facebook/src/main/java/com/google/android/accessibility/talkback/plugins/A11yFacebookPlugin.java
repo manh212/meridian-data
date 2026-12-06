@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
  * Dynamically loaded Meridian App Store plugin for Facebook ({@code com.facebook.katana})
@@ -53,7 +52,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
   }
 
   @Override
-  public @Nullable Object createCollapseScript() {
+  public Object createCollapseScript() {
     return new FacebookCommentCollapseScript();
   }
 
@@ -68,14 +67,14 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
   }
 
   @Override
-  public @Nullable CharSequence filterContentDescription(
-      AccessibilityNodeInfoCompat node, @Nullable CharSequence contentDescription) {
+  public CharSequence filterContentDescription(
+      AccessibilityNodeInfoCompat node, CharSequence contentDescription) {
     return filterFacebookContentDescription(node, contentDescription);
   }
 
   @Override
-  public @Nullable CharSequence filterText(
-      AccessibilityNodeInfoCompat node, @Nullable CharSequence text) {
+  public CharSequence filterText(
+      AccessibilityNodeInfoCompat node, CharSequence text) {
     return filterFacebookText(node, text);
   }
 
@@ -175,7 +174,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return idx + 1;
   }
 
-  private static @Nullable AccessibilityNodeInfoCompat findCardTarget(
+  private static AccessibilityNodeInfoCompat findCardTarget(
       AccessibilityNodeInfoCompat card, String targetSearch, int targetMode) {
     switch (targetMode) {
       case TARGET_PREFIX_BUTTON:
@@ -195,11 +194,11 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
   private static final int MAX_SCAN_DEPTH = 5;
 
 
-  private static boolean isFacebookPackage(@Nullable CharSequence packageName) {
+  private static boolean isFacebookPackage(CharSequence packageName) {
     return packageName != null && FACEBOOK_PACKAGE.contentEquals(packageName);
   }
 
-  private static boolean isLeafFeedPost(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isLeafFeedPost(AccessibilityNodeInfoCompat node) {
     if (node == null || !isFacebookPackage(node.getPackageName())) {
       return false;
     }
@@ -215,7 +214,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
   }
 
   private static boolean hasCustomActionLabel(
-      @Nullable AccessibilityNodeInfoCompat node, String targetLabel) {
+      AccessibilityNodeInfoCompat node, String targetLabel) {
     if (node == null) {
       return false;
     }
@@ -232,7 +231,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return false;
   }
 
-  private static boolean isFacebookGroupedCard(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isFacebookGroupedCard(AccessibilityNodeInfoCompat node) {
     if (node == null || !isFacebookPackage(node.getPackageName())) {
       return false;
     }
@@ -243,7 +242,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
         || isNestedProfileOptionsButton(node);
   }
 
-  private static boolean isStoryCard(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isStoryCard(AccessibilityNodeInfoCompat node) {
     if (node == null || Role.getRole(node) != Role.ROLE_BUTTON) {
       return false;
     }
@@ -251,7 +250,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return desc.startsWith("Tin của ") || desc.equals("Tạo tin");
   }
 
-  private static boolean isPymkCard(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isPymkCard(AccessibilityNodeInfoCompat node) {
     if (node == null || Role.getRole(node) == Role.ROLE_BUTTON) {
       return false;
     }
@@ -263,7 +262,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
         || findDescendantButtonByDesc(node, "Gỡ gợi ý kết bạn", 0) != null;
   }
 
-  private static boolean isFriendRequestCard(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isFriendRequestCard(AccessibilityNodeInfoCompat node) {
     if (node == null || Role.getRole(node) != Role.ROLE_BUTTON || !node.isClickable()) {
       return false;
     }
@@ -273,7 +272,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
             || findDescendantButtonByPrefix(node, "Xóa lời mời kết bạn", 0) != null);
   }
 
-  private static boolean isNotificationCard(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isNotificationCard(AccessibilityNodeInfoCompat node) {
     if (node == null || Role.getRole(node) != Role.ROLE_BUTTON || !node.isClickable()) {
       return false;
     }
@@ -287,7 +286,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return findDescendantButtonByDesc(node, "Quản lý cài đặt của thông báo", 0) != null;
   }
 
-  private static boolean isNestedProfileOptionsButton(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean isNestedProfileOptionsButton(AccessibilityNodeInfoCompat node) {
     if (node == null || Role.getRole(node) != Role.ROLE_BUTTON) {
       return false;
     }
@@ -296,7 +295,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
         && findDescendantButtonByDesc(node, "Xem lựa chọn", 0) != null;
   }
 
-  private static boolean shouldHideFacebookNode(@Nullable AccessibilityNodeInfoCompat node) {
+  private static boolean shouldHideFacebookNode(AccessibilityNodeInfoCompat node) {
     if (node == null || !isFacebookPackage(node.getPackageName())) {
       return false;
     }
@@ -380,8 +379,8 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return false;
   }
 
-  private static @Nullable CharSequence filterFacebookText(
-      @Nullable AccessibilityNodeInfoCompat node, @Nullable CharSequence text) {
+  private static CharSequence filterFacebookText(
+      AccessibilityNodeInfoCompat node, CharSequence text) {
     if (node == null || !isFacebookPackage(node.getPackageName()) || TextUtils.isEmpty(text)) {
       return text;
     }
@@ -399,8 +398,8 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return text;
   }
 
-  private static @Nullable CharSequence filterFacebookContentDescription(
-      @Nullable AccessibilityNodeInfoCompat node, @Nullable CharSequence description) {
+  private static CharSequence filterFacebookContentDescription(
+      AccessibilityNodeInfoCompat node, CharSequence description) {
     if (node == null || !isFacebookPackage(node.getPackageName())) {
       return description;
     }
@@ -655,7 +654,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return false;
   }
 
-  private static @Nullable String findSiblingDigits(@Nullable AccessibilityNodeInfoCompat parent) {
+  private static String findSiblingDigits(AccessibilityNodeInfoCompat parent) {
     if (parent == null) {
       return null;
     }
@@ -698,8 +697,8 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return sameDescCount >= 2 && preferred != null && !node.equals(preferred);
   }
 
-  private static @Nullable AccessibilityNodeInfoCompat findDescendantButtonByDesc(
-      @Nullable AccessibilityNodeInfoCompat root, String exactDesc, int depth) {
+  private static AccessibilityNodeInfoCompat findDescendantButtonByDesc(
+      AccessibilityNodeInfoCompat root, String exactDesc, int depth) {
     if (root == null || depth > MAX_SCAN_DEPTH) {
       return null;
     }
@@ -720,8 +719,8 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable AccessibilityNodeInfoCompat findDescendantButtonByPrefix(
-      @Nullable AccessibilityNodeInfoCompat root, String prefix, int depth) {
+  private static AccessibilityNodeInfoCompat findDescendantButtonByPrefix(
+      AccessibilityNodeInfoCompat root, String prefix, int depth) {
     if (root == null || depth > MAX_SCAN_DEPTH) {
       return null;
     }
@@ -742,8 +741,8 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable AccessibilityNodeInfoCompat findDescendantByDescPrefix(
-      @Nullable AccessibilityNodeInfoCompat root, String prefix, boolean requireLongClickable, int depth) {
+  private static AccessibilityNodeInfoCompat findDescendantByDescPrefix(
+      AccessibilityNodeInfoCompat root, String prefix, boolean requireLongClickable, int depth) {
     if (root == null || depth > MAX_SCAN_DEPTH) {
       return null;
     }
@@ -765,7 +764,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable String findFirstChildText(AccessibilityNodeInfoCompat node) {
+  private static String findFirstChildText(AccessibilityNodeInfoCompat node) {
     for (int i = 0; i < node.getChildCount(); i++) {
       AccessibilityNodeInfoCompat child = node.getChild(i);
       if (child == null) {
@@ -779,7 +778,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable String findExtraTextDescendant(
+  private static String findExtraTextDescendant(
       AccessibilityNodeInfoCompat node, String exclude, int depth) {
     if (depth > MAX_SCAN_DEPTH) {
       return null;
@@ -801,7 +800,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable String findMatchingTextDescendant(
+  private static String findMatchingTextDescendant(
       AccessibilityNodeInfoCompat node, String contains, int depth) {
     if (depth > MAX_SCAN_DEPTH) {
       return null;
@@ -823,7 +822,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable String findFriendRequestMeta(
+  private static String findFriendRequestMeta(
       AccessibilityNodeInfoCompat node, String personName, int depth) {
     if (depth > MAX_SCAN_DEPTH) {
       return null;
@@ -854,7 +853,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static @Nullable String findAvatarActiveStatus(
+  private static String findAvatarActiveStatus(
       AccessibilityNodeInfoCompat node, int depth) {
     if (depth > 3) {
       return null;
@@ -876,7 +875,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
     return null;
   }
 
-  private static String trimString(@Nullable CharSequence cs) {
+  private static String trimString(CharSequence cs) {
     return cs == null ? "" : cs.toString().trim();
   }
 }
