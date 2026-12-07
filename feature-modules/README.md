@@ -4,4 +4,4 @@ Each feature directory contains its implementation and store entry metadata. The
 
 Guided Photo, Object Finder, and Currency Reader each carry their own inference library and model. Offline OCR, Document Labels, and QR each package the OCR implementation from the same source directory and carry the models needed by that feature. ONNX Runtime and OpenCV are part of the host and do not require a Store package. Guided Photo and Offline Translation load their own ML Kit registrations and assets.
 
-The host fetches Zipformer model data from its original publisher during Offline Dictation installation. Optional SODA data, local AI models, and translation languages are managed inside Meridian. The old vision runtime remains available for previously installed API 6 packages.
+The Offline Dictation package includes the verified Vietnamese Zipformer model. The host uses its installed assets directly; no separate model download is needed after package installation or update. Optional SODA data, local AI models, and translation languages are managed inside Meridian. The old vision runtime remains available for previously installed API 6 packages.

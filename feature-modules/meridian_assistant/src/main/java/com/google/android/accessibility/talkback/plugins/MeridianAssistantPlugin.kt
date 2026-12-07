@@ -59,182 +59,70 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val ctx = fragment.requireContext()
     val prefs = host.getPrefs(ctx)
 
-    // Group 1: Assistant & System Integration
-    val catGeneral = PreferenceCategory(ctx).apply { title = "Trợ lý Meridian" }
-    screen.addPreference(catGeneral)
-
-    catGeneral.addPreference(
-      Preference(ctx).apply {
-        key = "task_assistant_open"
-        title = "Mở Trợ lý Meridian"
-        summary = "Nghe lệnh thoại, gọi tiện ích hoặc giao việc bằng AI"
-        setOnPreferenceClickListener {
-          host.openAssistantDialog(ctx)
-          true
-        }
+    fun group(key: String, name: String) = PreferenceCategory(ctx).apply {
+      this.key = key
+      title = name
+      screen.addPreference(this)
+    }
+    fun entry(category: PreferenceCategory, key: String, name: String, value: String? = null, action: () -> Unit) {
+      category.addPreference(Preference(ctx).apply {
+        this.key = key
+        title = name
+        summary = value
+        setOnPreferenceClickListener { action(); true }
+      })
+    }
+    fun toggle(category: PreferenceCategory, key: String, name: String, default: Boolean) {
+      category.addPreference(SwitchPreferenceCompat(ctx).apply {
+        this.key = key
+        title = name
+        isChecked = prefs.getBoolean(key, default)
+        setOnPreferenceChangeListener { _, value -> prefs.edit().putBoolean(key, value as Boolean).apply(); true }
+      })
+    }
+    val voice = group("assistant_category_behavior", "Giọng nói")
+    entry(voice, "assistant_offline_voice", "Nhận giọng tiếng Việt", host.getOfflineVoiceSummary(ctx)) {
+      host.openAppStore(fragment)
+    }
+    entry(voice, "assistant_voice", "Giọng nói trợ lý", host.getAssistantVoiceSummary(ctx)) {
+      host.handleAssistantVoiceClick(ctx) {
+        fragment.findPreference<Preference>("assistant_voice")?.summary = host.getAssistantVoiceSummary(ctx)
       }
-    )
-
-    catGeneral.addPreference(
-      Preference(ctx).apply {
-        key = "assistant_default_system"
-        title = "Trợ lý hệ thống và đánh thức"
-        summary = "Chọn trợ lý mặc định, từ đánh thức và AI hỏi đáp"
-        setOnPreferenceClickListener {
-          host.openSystemAssistantSettings(ctx)
-          true
-        }
+    }
+    toggle(voice, "pref_voice_commands_continuous", "Nghe lệnh liên tục", false)
+    toggle(voice, "pref_echo_recognized_text_speech_key", "Đọc lại lời đã nhận", false)
+    val ai = group("assistant_category_ai", "AI")
+    entry(ai, "task_assistant_ai", "Mô hình và dịch vụ AI", host.getAiSummary(ctx)) {
+      host.openAiPicker(ctx) {
+        fragment.findPreference<Preference>("task_assistant_ai")?.summary = host.getAiSummary(ctx)
       }
-    )
-
-    catGeneral.addPreference(
-      SwitchPreferenceCompat(ctx).apply {
-        key = "pref_voice_commands_continuous"
-        title = "Nghe lệnh liên tục"
-        summary = "Tự động nghe lệnh tiếp theo sau khi thực hiện xong"
-        isChecked = prefs.getBoolean(key, false)
-        setOnPreferenceChangeListener { _, newValue ->
-          prefs.edit().putBoolean(key, newValue as Boolean).apply()
-          true
-        }
-      }
-    )
-
-    // Group 2: Calls & Messaging Defaults
-    val catComms = PreferenceCategory(ctx).apply { title = "Gọi điện và nhắn tin" }
-    screen.addPreference(catComms)
-
-    catComms.addPreference(
-      ListPreference(ctx).apply {
-        key = "pref_assistant_default_call_platform"
-        title = "Ứng dụng gọi mặc định"
-        entries = arrayOf("Hỏi mỗi lần", "Điện thoại (SIM)", "Zalo", "Messenger", "Telegram", "WhatsApp")
-        entryValues = arrayOf("ask", "phone", "zalo", "messenger", "telegram", "whatsapp")
+    }
+    toggle(ai, "pref_voice_command_ai_fallback", "Dùng AI khi chưa nhận ra lệnh", false)
+    val commands = group("assistant_category_communication", "Lệnh và liên lạc")
+    fun platform(key: String, name: String, entries: Array<String>, values: Array<String>) {
+      commands.addPreference(ListPreference(ctx).apply {
+        this.key = key
+        title = name
+        this.entries = entries
+        entryValues = values
         value = prefs.getString(key, "ask").let { if (it == "sim") "phone" else it }
         summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
-        setOnPreferenceChangeListener { _, newValue ->
-          prefs.edit().putString(key, newValue.toString()).apply()
-          true
-        }
-      }
-    )
-
-    catComms.addPreference(
-      ListPreference(ctx).apply {
-        key = "pref_assistant_default_message_platform"
-        title = "Ứng dụng nhắn tin mặc định"
-        entries = arrayOf("Hỏi mỗi lần", "Tin nhắn SMS", "Zalo", "Messenger", "Telegram", "WhatsApp")
-        entryValues = arrayOf("ask", "sms", "zalo", "messenger", "telegram", "whatsapp")
-        value = prefs.getString(key, "ask")
-        summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
-        setOnPreferenceChangeListener { _, newValue ->
-          prefs.edit().putString(key, newValue.toString()).apply()
-          true
-        }
-      }
-    )
-
-    catComms.addPreference(
-      SwitchPreferenceCompat(ctx).apply {
-        key = "pref_assistant_confirm_before_send"
-        title = "Xác nhận trước khi gửi tin nhắn"
-        summary = "Đọc lại nội dung và chờ xác nhận trước khi gửi"
-        isChecked = prefs.getBoolean(key, true)
-        setOnPreferenceChangeListener { _, newValue ->
-          prefs.edit().putBoolean(key, newValue as Boolean).apply()
-          true
-        }
-      }
-    )
-
-    // Group 3: AI & Offline Speech
-    val catAi = PreferenceCategory(ctx).apply { title = "Trí tuệ nhân tạo và nhận dạng giọng nói" }
-    screen.addPreference(catAi)
-
-    val aiPref =
-      Preference(ctx).apply {
-        key = "task_assistant_ai"
-        title = "Mô hình và dịch vụ AI"
-        summary = host.getAiSummary(ctx)
-        setOnPreferenceClickListener {
-          host.openAiPicker(ctx) { summary = host.getAiSummary(ctx) }
-          true
-        }
-      }
-    catAi.addPreference(aiPref)
-
-    val offlineVoicePref =
-      Preference(ctx).apply {
-        key = "assistant_offline_voice"
-        title = "Nhận dạng giọng nói tiếng Việt ngoại tuyến"
-        summary = host.getOfflineVoiceSummary(ctx)
-        setOnPreferenceClickListener {
-          host.handleOfflineVoiceClick(ctx) { summary = host.getOfflineVoiceSummary(ctx) }
-          true
-        }
-      }
-    catAi.addPreference(offlineVoicePref)
-
-    val assistantVoicePref =
-      Preference(ctx).apply {
-        key = "assistant_voice"
-        title = "Giọng nói trợ lý"
-        summary = host.getAssistantVoiceSummary(ctx)
-        setOnPreferenceClickListener {
-          host.handleAssistantVoiceClick(ctx) { summary = host.getAssistantVoiceSummary(ctx) }
-          true
-        }
-      }
-    catAi.addPreference(assistantVoicePref)
-
-    // Group 4: Command Customization & Help
-    val catCmds = PreferenceCategory(ctx).apply { title = "Tùy chỉnh lệnh và trợ giúp" }
-    screen.addPreference(catCmds)
-
-    catCmds.addPreference(
-      Preference(ctx).apply {
-        key = "assistant_phrase_list"
-        title = "Cụm từ kích hoạt lệnh thoại"
-        summary = "Xem và tùy chỉnh câu nói cho từng lệnh"
-        setOnPreferenceClickListener {
-          host.openPhraseList(fragment)
-          true
-        }
-      }
-    )
-
-    catCmds.addPreference(
-      Preference(ctx).apply {
-        key = "assistant_fixed_list"
-        title = "Danh sách câu nói cố định"
-        setOnPreferenceClickListener {
-          host.openFixedList(fragment)
-          true
-        }
-      }
-    )
-
-    catCmds.addPreference(
-      Preference(ctx).apply {
-        key = "assistant_keyword_list"
-        title = "Từ khóa thay thế giọng nói"
-        setOnPreferenceClickListener {
-          host.openKeywordList(fragment)
-          true
-        }
-      }
-    )
-
-    catCmds.addPreference(
-      Preference(ctx).apply {
-        key = "assistant_help"
-        title = "Hướng dẫn lệnh thoại và trợ lý"
-        setOnPreferenceClickListener {
-          host.openVoiceCommandHelp(ctx)
-          true
-        }
-      }
-    )
+        setOnPreferenceChangeListener { _, value -> prefs.edit().putString(key, value.toString()).apply(); true }
+      })
+    }
+    platform("pref_assistant_default_call_platform", "Ứng dụng gọi mặc định",
+      arrayOf("Hỏi mỗi lần", "Điện thoại (SIM)", "Zalo", "Messenger", "Telegram", "WhatsApp"),
+      arrayOf("ask", "phone", "zalo", "messenger", "telegram", "whatsapp"))
+    platform("pref_assistant_default_message_platform", "Ứng dụng nhắn tin mặc định",
+      arrayOf("Hỏi mỗi lần", "Tin nhắn SMS", "Zalo", "Messenger", "Telegram", "WhatsApp"),
+      arrayOf("ask", "sms", "zalo", "messenger", "telegram", "whatsapp"))
+    toggle(commands, "pref_assistant_confirm_before_send", "Xác nhận trước khi gửi tin nhắn", true)
+    entry(commands, "assistant_voice_phrases", "Cụm từ kích hoạt lệnh thoại") { host.openPhraseList(fragment) }
+    entry(commands, "assistant_voice_fixed_commands", "Danh sách câu nói cố định") { host.openFixedList(fragment) }
+    entry(commands, "assistant_voice_keywords", "Từ khóa thay thế giọng nói") { host.openKeywordList(fragment) }
+    val system = group("assistant_category_customize", "Trợ lý hệ thống")
+    entry(system, "assistant_default_system", "Chọn trợ lý mặc định") { host.openSystemAssistantSettings(ctx) }
+    entry(system, "task_assistant_open", "Mở trợ lý") { host.openAssistantDialog(ctx) }
   }
 
   override fun onSettingsResume(
