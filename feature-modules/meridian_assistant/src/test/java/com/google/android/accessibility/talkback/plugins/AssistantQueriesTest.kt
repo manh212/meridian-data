@@ -6,6 +6,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantQueriesTest {
+  @Test fun aNewTopicContainingACityDoesNotReuseTheWeatherIntent() {
+    val previous = AssistantQueries.weather("Thời tiết Hà Nội")!!
+    for (query in listOf("Dân số Hà Nội là bao nhiêu?", "Hà Nội có bao nhiêu quận?",
+      "Lịch sử Hà Nội", "Còn dân số Hà Nội thì sao", "Tôi muốn biết diện tích Hà Nội")) {
+      assertNull(query, AssistantQueries.weather(query, previous))
+      assertNull(query, AssistantQueries.weather(query, previous, awaitingPlace = true))
+    }
+    assertNull(AssistantQueries.weather("Tôi muốn biết tác giả", previous))
+  }
+
+  @Test fun shortWeatherCorrectionsKeepTheTopicWithoutCarryingDatesIntoNewQuestions() {
+    val previous = AssistantQueries.weather("Thời tiết Hà Nội ngày mai")!!
+    assertEquals(1, AssistantQueries.weather("Còn Hải Phòng thì sao", previous)!!.day)
+    assertEquals("Hải Phòng", AssistantQueries.weather("Còn Hải Phòng thì sao", previous)!!.location)
+    assertEquals("ha giang", AssistantQueries.weather("Không, Hà Giang cơ", previous)!!.location)
+    assertEquals(0, AssistantQueries.weather("Thời tiết Đà Nẵng", previous)!!.day)
+    assertEquals(0, AssistantQueries.weather("Thời tiết Hà Giang", previous, awaitingPlace = true)!!.day)
+    assertEquals(0, AssistantQueries.weather("Thời tiết ở đây", previous)!!.day)
+    assertEquals(2, AssistantQueries.weather("Ngày kia thì sao", previous)!!.day)
+    assertTrue(AssistantQueries.weather("Chi tiết", previous)!!.detail)
+    for (place in listOf("Thanh Hóa", "Gia Lai", "Điện Biên", "Sơn La", "Bảo Lộc")) {
+      assertEquals(AssistantQueries.normalize(place),
+        AssistantQueries.weather(place, previous, awaitingPlace = true)!!.location)
+    }
+  }
+
+  @Test(expected = AssistantQueries.LocationClarification::class)
+  fun ambiguousLocationsAskForClarification() {
+    AssistantQueries.weather("Thời tiết Hà Nội và Đà Nẵng")
+  }
+
   @Test fun newWeatherQuestionsUseTheUserLocationInsteadOfThePreviousNamedCity() {
     val previous = AssistantQueries.weather("Thời tiết Hà Nội")!!
     assertNull(AssistantQueries.weather("Thời tiết hôm nay", previous)!!.location)
@@ -149,3 +180,4 @@ class AssistantQueriesTest {
     AssistantQueries.exchange("-10 USD bằng bao nhiêu")
   }
 }
+

@@ -209,37 +209,30 @@ class ZipformerPluginEngine(private val directory: File) : SpeechTranscriber {
       }
     val features = ZipformerFeatures.compute(samples)
     if (features.isEmpty()) return ""
+    if (cancelled) return null
     val environment = OrtEnvironment.getEnvironment()
-    val options =
-      OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors()))
-        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+    return try {
+      OrtSession.SessionOptions().use { options ->
+        options.apply {
+          setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors()))
+          setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        withZipformerSessions(
+          { environment.createSession(file(ZipformerModels.Part.ENCODER).absolutePath, options) },
+          { environment.createSession(file(ZipformerModels.Part.DECODER).absolutePath, options) },
+          { environment.createSession(file(ZipformerModels.Part.JOINER).absolutePath, options) },
+        ) { encoder, decoder, joiner ->
+          val ids = if (cancelled) null else decode(environment, encoder, decoder, joiner, features)
+          when {
+            ids == null -> null
+            ids.isEmpty() -> ""
+            else -> ZipformerText.format(ZipformerText.detokenize(ids, tokens))
+          }
+        }
       }
-    val sessions =
-      try {
-        Triple(
-          environment.createSession(file(ZipformerModels.Part.ENCODER).absolutePath, options),
-          environment.createSession(file(ZipformerModels.Part.DECODER).absolutePath, options),
-          environment.createSession(file(ZipformerModels.Part.JOINER).absolutePath, options),
-        )
-      } catch (e: Exception) {
-        LogUtils.e(TAG, "Could not open the Zipformer model: %s", e)
-        return null
-      } finally {
-        options.close()
-      }
-    val (encoder, decoder, joiner) = sessions
-    try {
-      val ids = decode(environment, encoder, decoder, joiner, features) ?: return null
-      if (ids.isEmpty()) return ""
-      return ZipformerText.format(ZipformerText.detokenize(ids, tokens))
     } catch (e: Exception) {
       LogUtils.e(TAG, "Zipformer recognition failed: %s", e)
-      return null
-    } finally {
-      encoder.close()
-      decoder.close()
-      joiner.close()
+      null
     }
   }
 
@@ -257,6 +250,7 @@ class ZipformerPluginEngine(private val directory: File) : SpeechTranscriber {
     joiner: OrtSession,
     features: Array<FloatArray>,
   ): List<Int>? {
+    if (cancelled) return null
     val flat = FloatArray(features.size * FEATURE_DIM)
     features.forEachIndexed { t, row -> row.copyInto(flat, t * FEATURE_DIM) }
     val encoderOut: Array<FloatArray>
@@ -335,3 +329,4 @@ class ZipformerPluginEngine(private val directory: File) : SpeechTranscriber {
     const val MAX_SYMBOLS_PER_FRAME = 30
   }
 }
+

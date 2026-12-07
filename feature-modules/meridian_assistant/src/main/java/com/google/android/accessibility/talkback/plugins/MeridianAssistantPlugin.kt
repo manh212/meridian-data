@@ -41,6 +41,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   private val ioExecutor = Executors.newSingleThreadExecutor()
   private val mainHandler = Handler(Looper.getMainLooper())
   private val requestGeneration = AtomicLong()
+  private val requestEvents = AssistantRequestEvents()
   @Volatile private var activeConnection: HttpURLConnection? = null
   private var activeFetchToken = 0L
   @Volatile private var pendingDataToken = 0L
@@ -156,26 +157,30 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // (e.g. "về màn hình chính và di chuyển tiêu điểm đến lịch âm").
     val norm = normalize(trimmed)
     if (AssistantQueries.cancelCommand(trimmed)) {
+      val reported = requestEvents.cancel()
       stop(context)
       clearConversation()
+      if (!reported) host.reportAssistantEvent(context, "cancel")
       host.speak(context, "Đã hủy yêu cầu")
       return true
     }
     val token = requestGeneration.incrementAndGet()
     pendingDataToken = 0L
     activeConnection?.disconnect()
+    requestEvents.begin(token) { host.reportAssistantEvent(context.applicationContext, it) }
     if (isScreenNavigationCommand(norm) && !trimmed.lowercase(Locale.ROOT).startsWith("mưa") &&
         !norm.startsWith("nhan dan te") || AssistantQueries.actionCommand(trimmed)) {
       lastWeatherQuery = null
       lastExchange = null
       awaitingWeatherPlace = false
+      requestEvents.abandon(token)
       return false
     }
 
     val appCtx = context.applicationContext
     val launcherPrefs = appCtx.getSharedPreferences(LAUNCHER_PREFS, Context.MODE_PRIVATE)
     if (AssistantQueries.incompleteQuestion(trimmed)) {
-      host.speak(appCtx, "Bạn muốn hỏi ngày tháng hay thông tin nào khác?")
+      reply(appCtx, host, token, "Bạn muốn hỏi ngày tháng hay thông tin nào khác?", "waiting")
       return true
     }
     if (AssistantQueries.calendarQuery(trimmed)) {
@@ -183,10 +188,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       awaitingWeatherPlace = false
       lastExchange = null
       val date = runCatching { AssistantQueries.calendarDate(trimmed) }.getOrElse {
-        host.speak(appCtx, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm")
+        reply(appCtx, host, token, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm", "error")
         return true
       }
-      host.speak(appCtx, date.format(java.time.format.DateTimeFormatter.ofPattern(
+      reply(appCtx, host, token, date.format(java.time.format.DateTimeFormatter.ofPattern(
         "EEEE, 'ngày' d 'tháng' M 'năm' yyyy", Locale("vi", "VN"))))
       return true
     }
@@ -201,8 +206,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
         }
       } else {
         resolveUserLocation(appCtx, launcherPrefs, token, true) { point ->
-          if (point == null) host.speak(appCtx, "Chưa lấy được vị trí. Hãy bật định vị và cấp quyền vị trí, hoặc nói tên địa điểm")
-          else host.speak(appCtx, point.notice() + point.address.ifBlank {
+          if (point == null) reply(appCtx, host, token, "Chưa lấy được vị trí. Hãy bật định vị và cấp quyền vị trí, hoặc nói tên địa điểm", "error")
+          else reply(appCtx, host, token, point.notice() + point.address.ifBlank {
             "${point.label}: vĩ độ ${point.latitude}, kinh độ ${point.longitude}. Chưa lấy được địa chỉ chi tiết"
           })
         }
@@ -213,10 +218,11 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val weather = try {
       AssistantQueries.weather(trimmed, previous, awaitingWeatherPlace && previous != null)
     } catch (error: java.time.DateTimeException) {
-      host.speak(appCtx, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm")
+      reply(appCtx, host, token, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm", "error")
       return true
     } catch (error: IllegalArgumentException) {
-      host.speak(appCtx, error.message ?: "Chưa xác định được ngày hoặc địa điểm")
+      reply(appCtx, host, token, error.message ?: "Chưa xác định được ngày hoặc địa điểm",
+        if (error is AssistantQueries.LocationClarification) "waiting" else "error")
       return true
     }
     if (weather != null) {
@@ -232,30 +238,32 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // 1. Vietnamese Lunar Calendar (#lunar) — instant offline calculation
     if (isLunarQuery(norm)) {
       lastExchange = null
-      playHostSound(appCtx, "SUCCESS")
-      val answer = runCatching { computeLunarSummary(trimmed) }.getOrElse { "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm" }
-      host.speak(appCtx, answer)
+      val result = runCatching { computeLunarSummary(trimmed) }
+      reply(appCtx, host, token, result.getOrElse { "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm" },
+        if (result.isSuccess) "success" else "error")
       return true
     }
 
     // 2. Tet Countdown (#countdown) — instant offline calculation
     if (isTetCountdownQuery(norm)) {
       lastExchange = null
-      playHostSound(appCtx, "SUCCESS")
-      host.speak(appCtx, runCatching { computeTetCountdown(trimmed) }.getOrElse { "Năm chưa hợp lệ. Hiện hỗ trợ năm từ 1900 đến 2199" })
+      val result = runCatching { computeTetCountdown(trimmed) }
+      reply(appCtx, host, token, result.getOrElse { "Năm chưa hợp lệ. Hiện hỗ trợ năm từ 1900 đến 2199" },
+        if (result.isSuccess) "success" else "error")
       return true
     }
 
     val exchange = try {
       AssistantQueries.exchange(trimmed, lastExchange.takeIf { System.currentTimeMillis() - exchangeAt < 5 * 60_000L })
     } catch (error: IllegalArgumentException) {
-      host.speak(appCtx, error.message ?: "Chưa xác định được số tiền")
+      reply(appCtx, host, token, error.message ?: "Chưa xác định được số tiền", "error")
       return true
     }
     if (exchange != null) {
       lastExchange = exchange
       exchangeAt = System.currentTimeMillis()
       if (Regex("\\b(hom qua|ngay mai|ngay kia|tuan sau|tuan truoc|nam \\d|ngay \\d|thang \\d)").containsMatchIn(norm)) {
+        requestEvents.abandon(token)
         host.runTaskPrompt(appCtx, "Tra cứu $trimmed. Dùng nguồn đúng ngày được hỏi và nêu nguồn trong câu trả lời.")
         return true
       }
@@ -269,6 +277,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     // 7. Gold price (#gold)
     if (isGoldQuery(norm)) {
       if (Regex("\\b(sjc|nhan|trong nuoc|mua vao|ban ra|hom qua|ngay mai|ngay kia|tuan sau|tuan truoc|nam \\d|ngay \\d|thang \\d)").containsMatchIn(norm)) {
+        requestEvents.abandon(token)
         host.runTaskPrompt(appCtx, "Tra cứu $trimmed. Đọc nguồn đang cập nhật, nêu loại vàng, đơn vị, thời điểm và nguồn dữ liệu trong câu trả lời.")
       } else {
         runDataQuery(appCtx, launcherPrefs, host, "gold_world", 15 * 60_000L, token, ::fetchGold)
@@ -281,17 +290,22 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
       val response = AssistantResponses.history(launcherPrefs.getString("w_otd_list", null),
         launcherPrefs.getString("w_otd_day", null), launcherPrefs.getLong("w_otd_ts", 0L), date, System.currentTimeMillis())
-      if (response != null) host.speak(appCtx, response)
-      else host.runTaskPrompt(appCtx, "Tra cứu danh sách các sự kiện ngày ${date.dayOfMonth} tháng ${date.monthValue} trong lịch sử từ Wikipedia. Đọc đầy đủ danh sách thay vì chỉ sự kiện đầu tiên, nêu nguồn; nếu chưa đọc hết phải nói rõ còn nội dung và cho phép đọc tiếp.")
+      if (response != null) reply(appCtx, host, token, response)
+      else {
+        requestEvents.abandon(token)
+        host.runTaskPrompt(appCtx, "Tra cứu danh sách các sự kiện ngày ${date.dayOfMonth} tháng ${date.monthValue} trong lịch sử từ Wikipedia. Đọc đầy đủ danh sách thay vì chỉ sự kiện đầu tiên, nêu nguồn; nếu chưa đọc hết phải nói rõ còn nội dung và cho phép đọc tiếp.")
+      }
       return true
     }
 
+    requestEvents.abandon(token)
     return false
   }
 
   fun hasPendingWork(): Boolean = pendingDataToken != 0L
 
   override fun stop(context: Context) {
+    requestEvents.cancel()
     pendingDataToken = 0L
     requestGeneration.incrementAndGet()
     activeConnection?.disconnect()
@@ -312,15 +326,9 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     ioExecutor.shutdownNow()
   }
 
-  private fun playHostSound(ctx: Context, soundName: String) {
-    runCatching {
-      val sfxClass = Class.forName("com.google.android.accessibility.talkback.assistantvoice.AssistantSoundEffects")
-      val enumClass = Class.forName("com.google.android.accessibility.talkback.assistantvoice.AssistantSoundEffects\$Sound")
-      @Suppress("UNCHECKED_CAST")
-      val enumVal = java.lang.Enum.valueOf(enumClass as Class<out Enum<*>>, soundName)
-      val playMethod = sfxClass.getMethod("play", Context::class.java, enumClass)
-      playMethod.invoke(null, ctx.applicationContext, enumVal)
-    }
+  private fun reply(ctx: Context, host: AssistantHostCallbacks, token: Long, text: String,
+    event: String = "success") {
+    if (requestGeneration.get() == token && requestEvents.complete(token, event)) host.speak(ctx, text)
   }
 
 
@@ -358,17 +366,19 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     token: Long,
   ) {
     if (query.day !in 0..7 || query.kind == AssistantQueries.WeatherKind.AQI && query.day != 0) {
-      host.speak(ctx, if (query.kind == AssistantQueries.WeatherKind.AQI) "Hiện chỉ có chất lượng không khí hiện tại" else "Hiện có dự báo trong tám ngày tới")
+      reply(ctx, host, token, if (query.kind == AssistantQueries.WeatherKind.AQI) "Hiện chỉ có chất lượng không khí hiện tại" else "Hiện có dự báo trong tám ngày tới", "error")
       return
     }
     fun fetchAt(current: AssistantPlaces.Point?) {
       if (query.location == null && current == null) {
         awaitingWeatherPlace = true
+        requestEvents.complete(token, "waiting")
         val question = "Bạn muốn xem ở địa điểm nào?"
         val listening = runCatching {
           val serviceClass = Class.forName("com.google.android.accessibility.talkback.TalkBackService")
           val service = serviceClass.getMethod("getInstance").invoke(null) ?: return@runCatching false
           val answer = java.util.function.Consumer<String?> { text ->
+            if (requestGeneration.get() != token) return@Consumer
             if (text.isNullOrBlank()) { stop(ctx); clearConversation() }
             else if (!handleVoiceCommand(ctx, text, host)) {
               clearConversation()
@@ -404,11 +414,15 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   private fun resolveUserLocation(ctx: Context, prefs: SharedPreferences, token: Long,
     address: Boolean, done: (AssistantPlaces.Point?) -> Unit) {
     pendingDataToken = token
+    requestEvents.processing(token)
     val callback = java.util.function.Consumer<String> { raw ->
       mainHandler.post {
         if (requestGeneration.get() == token && pendingDataToken == token) {
           pendingDataToken = 0L
-          if (runCatching { JSONObject(raw).optBoolean("blocked") }.getOrDefault(false)) return@post
+          if (runCatching { JSONObject(raw).optBoolean("blocked") }.getOrDefault(false)) {
+            requestEvents.abandon(token)
+            return@post
+          }
           done(AssistantPlaces.fromJson(raw) ?: savedCoords(prefs))
         }
       }
@@ -432,11 +446,11 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     }
     val encoded = URLEncoder.encode(query, "UTF-8")
     val results = JSONObject(httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=5&language=vi&format=json"))
-      .optJSONArray("results") ?: throw IllegalArgumentException("Chưa tìm được $query. Hãy nêu thêm tỉnh hoặc quốc gia")
+      .optJSONArray("results") ?: throw AssistantQueries.LocationClarification("Chưa tìm được $query. Hãy nêu thêm tỉnh hoặc quốc gia")
     val places = (0 until results.length()).map { results.getJSONObject(it) }
     val exact = places.filter { normalize(it.optString("name")) == normalize(query) }
     val matches = if (exact.isEmpty()) places else exact
-    require(matches.size == 1) { "Có nhiều địa điểm tên $query. Hãy nêu thêm tỉnh hoặc quốc gia" }
+    if (matches.size != 1) throw AssistantQueries.LocationClarification("Có nhiều địa điểm tên $query. Hãy nêu thêm tỉnh hoặc quốc gia")
     val result = matches.single()
     val lat = result.getDouble("latitude")
     val lon = result.getDouble("longitude")
@@ -462,14 +476,15 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val timestamp = prefs.getLong("${cacheKey}_time", 0)
     val age = System.currentTimeMillis() - timestamp
     if (!cached.isNullOrBlank() && age in 0 until ttl) {
-      host.speak(ctx, cached)
+      reply(ctx, host, token, cached)
       return
     }
     pendingDataToken = token
+    requestEvents.processing(token)
     val timedOut = Runnable {
       if (requestGeneration.get() == token && pendingDataToken == token) {
+        reply(ctx, host, token, "Lấy dữ liệu quá lâu. Yêu cầu đã dừng, hãy thử lại", "error")
         stop(ctx)
-        host.speak(ctx, "Lấy dữ liệu quá lâu. Yêu cầu đã dừng, hãy thử lại")
       }
     }
     dataTimeout?.let(mainHandler::removeCallbacks)
@@ -494,8 +509,13 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
           if (dataTimeout === timedOut) dataTimeout = null
           pendingDataToken = 0L
           trimCache(prefs, "assistant_data_")
-          if (key.startsWith("weather_") && result.exceptionOrNull() is IllegalArgumentException) awaitingWeatherPlace = true
-          host.speak(ctx, response)
+          val needsPlace = result.exceptionOrNull() is AssistantQueries.LocationClarification
+          if (key.startsWith("weather_") && needsPlace) awaitingWeatherPlace = true
+          reply(ctx, host, token, response, when {
+            result.isSuccess -> "success"
+            needsPlace -> "waiting"
+            else -> "error"
+          })
         }
       }
     }
@@ -841,3 +861,4 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     )
   }
 }
+

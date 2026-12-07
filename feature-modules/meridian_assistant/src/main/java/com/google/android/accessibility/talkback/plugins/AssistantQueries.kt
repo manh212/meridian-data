@@ -9,6 +9,8 @@ import java.time.ZoneId
 internal object AssistantQueries {
   enum class WeatherKind { WEATHER, RAIN, AQI }
 
+  class LocationClarification(message: String) : IllegalArgumentException(message)
+
   data class WeatherQuery(
     val location: String?,
     val day: Int,
@@ -84,12 +86,14 @@ internal object AssistantQueries {
     val aqi = Regex("\\b(chat luong khong khi|aqi|bui min|o nhiem khong khi)\\b").containsMatchIn(normalized)
     val knownPlaces = cities.entries.filter { containsWords(normalized, it.key) }.map { it.value }.distinct()
     val knownPlace = knownPlaces.singleOrNull()
-    val continuation = previous != null && (knownPlace != null ||
-      Regex("^(khong[, ]+|con\\b|toi muon biet\\b|o\\b|tai\\b|chi tiet\\b)").containsMatchIn(normalized) ||
-      Regex("^(ngay mai|ngay kia|hom nay)( (thi sao|the nao|ra sao|co mua khong))?$").matches(normalized))
-    if (!weather && !rain && !aqi && !continuation && !awaitingPlace) return null
+    val placeReply = weatherPlaceReply(normalized, awaitingPlace)
+    val timeReply = Regex("^(ngay mai|ngay kia|hom nay|hom qua|tuan sau|sau \\d+ ngay|(?:ngay )?\\d{1,2}(?:/| thang )\\d{1,2}(?:(?:/| nam )\\d{4})?)( (thi sao|the nao|ra sao|co mua khong))?$")
+      .matches(normalized)
+    val continuation = previous != null && !weather && !rain && !aqi &&
+      (placeReply != null || timeReply || normalized == "chi tiet")
+    if (!weather && !rain && !aqi && !continuation && !(awaitingPlace && placeReply != null)) return null
     if (!weather && !rain && !aqi && Regex("\\b(tu vi|ty gia|gia vang|dia chi|tet|am lich|lich am)\\b").containsMatchIn(normalized)) return null
-    require(knownPlaces.size <= 1) { "Bạn muốn xem thời tiết ở địa điểm nào? Hãy nêu một địa điểm" }
+    if (knownPlaces.size > 1) throw LocationClarification("Bạn muốn xem thời tiết ở địa điểm nào? Hãy nêu một địa điểm")
     val explicitCurrent = Regex("\\b(o day|vi tri hien tai|cho toi|cho minh)\\b").containsMatchIn(normalized)
     val locationTail = Regex("(?:^| )(?:o|tai) (.+)").find(normalized)?.groupValues?.get(1)
       ?: Regex("(?:thoi tiet|nhiet do|chat luong khong khi|aqi) (.+)").find(normalized)?.groupValues?.get(1)
@@ -100,12 +104,7 @@ internal object AssistantQueries {
       explicitCurrent -> null
       knownPlace != null -> knownPlace
       !rawPlace.isNullOrBlank() -> rawPlace
-      awaitingPlace && normalized.length in 2..100 &&
-        !Regex("\\b(khong|dung|huy|lam|gui|goi|tang|giam|xoa|bat|tat)\\b").containsMatchIn(normalized) -> normalized
-      continuation && normalized.startsWith("khong") &&
-        !Regex("\\b(hom nay|ngay mai|ngay kia|chi tiet)\\b").containsMatchIn(normalized) ->
-        normalized.removePrefix("khong").trimStart(',', ' ').removePrefix("toi muon biet ")
-          .removeSuffix(" co").removeSuffix(" thi sao").trim().takeIf { it.isNotBlank() } ?: previous?.location
+      placeReply != null -> placeReply
       else -> previous?.location.takeIf { continuation && !weather && !rain && !aqi }
     }
     val day = when {
@@ -116,7 +115,8 @@ internal object AssistantQueries {
       normalized.contains("ngay mai") -> 1
       normalized.contains("tuan sau") -> 7
       normalized.contains("hom nay") || normalized.contains("hien tai") || normalized.contains("bay gio") -> 0
-      else -> Regex("sau (\\d+) ngay").find(normalized)?.groupValues?.get(1)?.toIntOrNull() ?: previous?.day ?: 0
+      else -> Regex("sau (\\d+) ngay").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
+        ?: previous?.day.takeIf { continuation } ?: 0
     }
     val kind = when {
       aqi -> WeatherKind.AQI
@@ -127,6 +127,23 @@ internal object AssistantQueries {
     return WeatherQuery(location, day, kind,
       normalized.contains("chi tiet") || normalized.contains("du bao") || continuation && previous?.detail == true,
       explicitCurrent || location == null && previous?.useCurrentLocation == true)
+  }
+
+  private fun weatherPlaceReply(text: String, awaitingPlace: Boolean): String? {
+    val introduced = Regex("^(khong[, ]+|o |tai )").containsMatchIn(text)
+    var place = text.replace(Regex("^khong[, ]+"), "")
+      .removePrefix("toi muon biet ").removePrefix("con ")
+    if (place in setOf("o day", "cho toi", "cho minh")) return place
+    place = place.removePrefix("o ").removePrefix("tai ")
+      .removePrefix("thanh pho ").removePrefix("tinh ")
+      .replace(Regex(" (co|thi sao|the nao|ra sao)$"), "").trim()
+    if (place.length !in 2..100 || place.split(' ').size > 6 ||
+      !Regex("[a-z0-9 -]+").matches(place)) return null
+    if (cities.containsKey(place)) return place
+    if (!awaitingPlace && !introduced || cities.keys.any { containsWords(place, it) }) return null
+    if (Regex("\\b(la gi|la ai|bao nhieu|tai sao|dan so|dien tich|lich su|thanh lap|tu vi|ty gia|gia vang|tet|khong|dung|huy|gui|goi|tang|giam|xoa|bat|tat|ngay|hom|toi|minh|ban)\\b")
+        .containsMatchIn(place)) return null
+    return place
   }
 
   fun exchange(text: String, previous: ExchangeQuery? = null): ExchangeQuery? {
@@ -217,3 +234,4 @@ internal object AssistantQueries {
       .containsMatchIn(value)
   }
 }
+

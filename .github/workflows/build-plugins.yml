@@ -262,9 +262,9 @@ jobs:
               exit 1
             fi
 
-            python3 - "$meta" "$src_root/manifest.json" "$src_root/store-meta.json" <<'PY'
+            python3 - "$meta" "$src_root/manifest.json" "$src_root/store-meta.json" "feature-modules/$id/store-meta.json" <<'PY'
           import json, os, sys
-          out_path, manifest_path, local_meta_path = sys.argv[1:]
+          out_path, manifest_path, local_meta_path, feature_meta_path = sys.argv[1:]
           merged = {}
           for p in (manifest_path, local_meta_path, out_path):
             if p and os.path.isfile(p):
@@ -275,6 +275,9 @@ jobs:
                     merged[k] = v
               except Exception:
                 pass
+          if os.path.isfile(feature_meta_path):
+            feature_meta = json.loads(open(feature_meta_path, encoding="utf-8").read())
+            merged["minHostApi"] = max(int(merged.get("minHostApi") or 1), int(feature_meta.get("minHostApi") or 1))
           if merged:
             open(out_path, "w", encoding="utf-8").write(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
           PY
@@ -290,6 +293,21 @@ jobs:
           PY
             )
 
+            if [ "$id" = "meridian_assistant" ]; then
+              for attempt in {1..30}; do
+                if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
+                    javap -classpath "$MERIDIAN_HOST_STUBS" com.google.android.accessibility.talkback.appstore.AssistantHostCallbacks > "$RUNNER_TEMP/assistant-host-abi.txt" &&
+                    grep -Fq 'void reportAssistantEvent(android.content.Context, java.lang.String)' "$RUNNER_TEMP/assistant-host-abi.txt"; then
+                  break
+                fi
+                if [[ "$attempt" == 30 ]]; then
+                  echo "Required Assistant host ABI stubs have not been published" >&2
+                  exit 1
+                fi
+                sleep 20
+              done
+            fi
+
             prebuilt_mpk=$(find "$src_root" -maxdepth 2 -name '*.mpk' | head -n 1 || true)
             prebuilt_apk=$(find "$src_root" -maxdepth 2 -name '*.apk' | head -n 1 || true)
             java_src_dir=""
@@ -304,9 +322,15 @@ jobs:
               cp "$prebuilt_mpk" "$RUNNER_TEMP/plugins-out/$dest_name"
               python3 - "$catalog" "$id" "$RUNNER_TEMP/plugins-out/$dest_name" "$meta" "$ver" "$vname" <<'PY'
           import hashlib, json, os, sys
+          from zipfile import ZipFile
           cat_path, pid, mpk_path, meta_path, ver, vname = sys.argv[1:]
           cat = json.loads(open(cat_path, encoding="utf-8").read())
           meta = json.loads(open(meta_path, encoding="utf-8").read()) if os.path.isfile(meta_path) else {}
+          if pid == "meridian_assistant":
+            with ZipFile(mpk_path) as package:
+              manifest = json.loads(package.read("manifest.json"))
+            if int(manifest.get("minHostApi") or 1) < int(meta.get("minHostApi") or 1):
+              raise SystemExit("Prebuilt Assistant package requires an outdated host API")
           h = hashlib.sha256(open(mpk_path, "rb").read()).hexdigest()
           size = os.path.getsize(mpk_path)
           existing = dict(cat.get("plugins", {}).get(pid) or {})
@@ -516,3 +540,4 @@ jobs:
               --title "Meridian Plugin Store (v1)" \
               --notes "Independent .mpk plugin packages for Meridian."
           fi
+

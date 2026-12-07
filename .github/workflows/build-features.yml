@@ -8,6 +8,8 @@ on:
       - 'scripts/package_mpk.py'
       - 'scripts/stage_feature_assets.py'
       - 'scripts/update_store_descriptions.py'
+      - 'scripts/select_feature_targets.py'
+      - 'scripts/tests/test_select_feature_targets.py'
       - 'models/vn_currency_yolo11n.tflite'
       - '.github/workflows/build-features.yml'
   workflow_dispatch:
@@ -31,6 +33,10 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
+      - name: Test feature selection
+        env:
+          PYTHONPATH: ${{ github.workspace }}/scripts
+        run: python3 -m unittest discover -s scripts/tests -p test_select_feature_targets.py
       - name: Select optional feature sources
         id: select
         env:
@@ -38,35 +44,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          targets=()
-          changed=''
-          if [[ "$EVENT" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            changed=$(git diff --name-only "$BEFORE" HEAD)
-          fi
-          all=false
-          gradle_named=''
-          if [[ -z "$changed" ]] || grep -Eq '^scripts/(package_mpk|stage_feature_assets)\.py$|^\.github/workflows/build-features\.yml$' <<< "$changed"; then
-            all=true
-          elif grep -qx 'feature-modules/build.gradle' <<< "$changed"; then
-            gradle_named=$(git diff "$BEFORE" HEAD -- feature-modules/build.gradle | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' || true)
-            if ! grep -Eq 'local_llm|live_qr_barcode|offline_ocr|offline_translation|guided_photo|object_finder|currency_reader|live_color|live_light|offline_dictation|live_document_label|live_lottery|live_people|live_doors|a11y_zalo|a11y_messenger|a11y_facebook|a11y_tiktok|a11y_shopee|a11y_grab|a11y_be|a11y_xiaomi_recents|a11y_samsung_contacts|a11y_youtube|a11y_play_store|a11y_chatgpt|a11y_baomoi|a11y_google_messages|meridian_assistant' <<< "$gradle_named"; then
-              all=true
-            fi
-          elif grep -Eq '^feature-modules/[^/]+$' <<< "$changed"; then
-            all=true
-          fi
-          for id in local_llm live_qr_barcode offline_ocr offline_translation guided_photo object_finder currency_reader live_color live_light offline_dictation live_document_label live_lottery live_people live_doors a11y_zalo a11y_messenger a11y_facebook a11y_tiktok a11y_shopee a11y_grab a11y_be a11y_xiaomi_recents a11y_samsung_contacts a11y_youtube a11y_play_store a11y_chatgpt a11y_baomoi a11y_google_messages meridian_assistant; do
-            if "$all" || grep -q "^feature-modules/$id/" <<< "$changed" ||
-                { [[ -n "$gradle_named" ]] && grep -q "$id" <<< "$gradle_named"; } ||
-                { [[ "$id" == guided_photo || "$id" == offline_translation ]] &&
-                  grep -q '^feature-modules/mlkit-common/' <<< "$changed"; } ||
-                { [[ "$id" == live_document_label || "$id" == live_qr_barcode ]] &&
-                  grep -q '^feature-modules/offline_ocr/src/main/' <<< "$changed"; } ||
-                { [[ "$id" == currency_reader ]] && grep -qx 'models/vn_currency_yolo11n.tflite' <<< "$changed"; }; then
-              targets+=("$id")
-            fi
-          done
-          echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
+          python3 scripts/select_feature_targets.py --event "$EVENT" --base "$BEFORE" >> "$GITHUB_OUTPUT"
       - name: Download host ABI stubs and existing catalog
         if: steps.select.outputs.targets != ''
         env:
@@ -120,9 +98,13 @@ jobs:
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 opts=(--isolated-sdk)
                 ;;
-              object_finder|currency_reader|offline_dictation|meridian_assistant)
+              object_finder|currency_reader|offline_dictation)
                 min_host_api=7
                 required_stub='recognition/CurrencyReaderPlugin.class'
+                ;;
+              meridian_assistant)
+                min_host_api=13
+                required_stub='appstore/AssistantHostCallbacks.class'
                 ;;
               live_color|live_light|live_lottery|live_people|live_doors)
                 min_host_api=6
@@ -133,7 +115,10 @@ jobs:
               for attempt in {1..30}; do
                 if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
                     unzip -l "$MERIDIAN_HOST_STUBS" > "$RUNNER_TEMP/host-classes.txt" &&
-                    grep -q "$required_stub" "$RUNNER_TEMP/host-classes.txt"; then
+                    grep -q "$required_stub" "$RUNNER_TEMP/host-classes.txt" &&
+                    { [[ "$id" != meridian_assistant ]] ||
+                      { javap -classpath "$MERIDIAN_HOST_STUBS" com.google.android.accessibility.talkback.appstore.AssistantHostCallbacks > "$RUNNER_TEMP/assistant-host-abi.txt" &&
+                        grep -Fq 'void reportAssistantEvent(android.content.Context, java.lang.String)' "$RUNNER_TEMP/assistant-host-abi.txt"; }; }; then
                   break
                 fi
                 if [[ "$attempt" == 30 ]]; then
@@ -145,7 +130,9 @@ jobs:
             fi
             version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
             tasks=(clean assembleRelease)
-            if [[ -d "feature-modules/$id/src/test" ]]; then
+            if [[ -d "feature-modules/$id/src/test" ]] ||
+                [[ "$id" == offline_dictation || "$id" == meridian_assistant ||
+                   "$id" == live_color || "$id" == live_light || "$id" == live_document_label ]]; then
               tasks+=(testReleaseUnitTest)
             fi
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" "${tasks[@]}" --console=plain
