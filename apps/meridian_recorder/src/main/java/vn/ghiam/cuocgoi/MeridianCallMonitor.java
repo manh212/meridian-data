@@ -34,6 +34,7 @@ public final class MeridianCallMonitor
     private Context appContext;
     private String foreground = "";
     private String stickyCallPackage = "";
+    private String lastDetectorState="";
     private long lastEvent;
     private long schedulePoll;
     private boolean tickerStarted;
@@ -100,10 +101,8 @@ public final class MeridianCallMonitor
     }
 
     @Override
-    public void onAccessibilityEvent(Context context, AccessibilityEvent event) {
-        if (context == null || event == null) {
-            return;
-        }
+    public void start(Context context) {
+        if(context==null||!RecorderHostBridge.isScreenReaderActive())return;
         RecorderInit.ensureInitialized(context);
         RecorderHostBridge.registerController(this);
         if (this.appContext == null) {
@@ -117,6 +116,14 @@ public final class MeridianCallMonitor
             AutoRecording.restore(this.appContext);
             this.handler.post(this.tick);
         }
+    }
+
+    @Override
+    public void onAccessibilityEvent(Context context, AccessibilityEvent event) {
+        if (context == null || event == null) {
+            return;
+        }
+        start(context);
         CharSequence pkg = event.getPackageName();
         if (pkg == null) {
             return;
@@ -212,6 +219,10 @@ public final class MeridianCallMonitor
                         mode,
                         now,
                         "PROJECTION".equals(prefs.getString("source","AUTO"))?0:prefs.getInt("call_delay_ms", 1500));
+                if(DebugJournal.enabled()){
+                    String state="source="+prefs.getString("source","AUTO")+"; armed="+RecordService.armed+"; selected="+selected+"; mode="+mode+"; busy="+(RecordService.recording||RecordService.starting)+"; suppressed="+suppressed;
+                    if(!state.equals(lastDetectorState)||!decision.isEmpty()){DebugJournal.event("call.detector",state+"; decision="+(decision.startsWith("START:")?"start":decision));lastDetectorState=state;}
+                }
                 if (wasInCall && mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_IN_COMMUNICATION) {
                     CallerNotices.clear();
                 }

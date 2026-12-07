@@ -53,6 +53,20 @@ processing, and must be checked by listening. This is not direct downlink captur
 
 ## Call inputs and consent
 
+Recorder 10 requires host API 15. That host changes the consent parent activity
+from singleInstance to singleTop so system permission results stay attached to
+the caller. It also replaces idle Recorder services and monitor instances after
+a plugin update, deferring replacement while recording or consent is active.
+Repeated integration syncs no longer create duplicate monitor tickers. The host
+also starts the newly loaded monitor directly, without waiting for another
+accessibility window event.
+
+The pending recording notification opens the current consent request directly.
+Detector state and each consent stage are recorded in the shared host log,
+without caller names or projection tokens. Source preferences are preserved
+during an update; automatic consent requires selecting PROJECTION and enabling
+automatic call recording.
+
 The call input selector includes `PROJECTION`, `ADB`, `ADB_SPLIT` and `ADB_VOIP`.
 Projection replaces the former one-off call-settings button. On call detection,
 Recorder requests a fresh system capture consent for that call. Android 14+ uses
