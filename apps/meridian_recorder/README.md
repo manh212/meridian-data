@@ -51,6 +51,55 @@ nonzero playback peak proves the remote person is present. Speakerphone may let
 the microphone pick up remote speech acoustically, depending on routing and echo
 processing, and must be checked by listening. This is not direct downlink capture.
 
+## Call inputs and consent
+
+The call input selector includes `PROJECTION`, `ADB`, `ADB_SPLIT` and `ADB_VOIP`.
+Projection replaces the former one-off call-settings button. On call detection,
+Recorder requests a fresh system capture consent for that call. Android 14+ uses
+`MediaProjectionConfig.createConfigForDefaultDisplay()` to opt out of the
+single-app picker. OEM compatibility policy may still override this configuration.
+The consent dialog belongs to Android. Recorder never clicks it automatically.
+Only audio is saved; this call input does not create or save video frames.
+
+One ticket is pending at a time. Cancellation suppresses further automatic
+attempts for the current call. Call end, disarming, stopping or a replaced ticket
+invalidates the request. The service verifies live audio mode when consent comes
+back and never reuses a token for a later call. Detection depends on the existing
+call monitor; Android does not provide a universal pre-dial event for every
+third-party app. The prompt opens when that monitor first detects an eligible
+call, rather than guaranteeing it appears before the call is placed.
+
+## Standalone shell capture
+
+CI compiles the isolated `shell/` sources against android.jar and creates a DEX
+JAR in `src/main/assets/recorder-shell.jar` before packaging the MPK. The helper
+does not load classes or native libraries from the host APK or private plugin
+directory. The setup screen exports that helper to Download and creates a
+single-use pairing token valid for five minutes.
+
+The ADB command copies the exported JAR to a unique `/data/local/tmp/` path, makes
+it read-only, and launches it with `app_process`. The alternate terminal command
+does the same through a Shizuku-enabled shell such as rish. This is terminal
+integration, not a direct Shizuku service binding: enabling Shizuku alone does not
+start or authorize the helper. The code must actually run as shell UID 2000.
+There is no root or system-app installation requirement. Runtime permissions and
+OEM policies are still checked by Android.
+
+The helper verifies exactly two arguments, the owner package UID, and the
+existing token-protected provider registration. Binder commands accept only the
+owner UID. They clear incoming identity and work-source attribution while opening
+audio. The helper shuts down on host death, revoked registration, disarming while
+idle or a two-hour deadline. Disconnect stops the input and revokes its binder.
+
+Automatic shell input selects VOICE_CALL for telephony and AudioPolicy playback
+plus a non-private VOICE_COMMUNICATION microphone for communication mode. Explicit
+inputs also support VOICE_UPLINK plus VOICE_DOWNLINK and forced VoIP playback plus
+microphone. Both component streams have separate signal diagnostics; mixed output
+is 16 kHz mono. ADB capture needs Android 12+, and VoIP policy capture needs Android
+14+. AudioPolicy uses LOOP_BACK_RENDER to retain local playback, requests privileged
+voice/media playback capture and unregisters its policy on close or setup failure.
+It cannot guarantee capture when the producing app or OEM rejects that policy.
+
 ## Validation
 
 GitHub Actions runs `RecorderDiagnosticsTest` only when Recorder is selected. It
@@ -58,3 +107,7 @@ covers disabled logging, retained export history, bounded and redacted events,
 PCM statistics, independent input statistics and unchanged PCM bytes. The plugin
 build checks Android and host ABI compilation. These checks do not emulate
 Samsung audio policy or prove two-party call capture; those require device tests.
+`CallInputFlowTest` additionally checks single-use consent, stale responses,
+cancellation, ended calls, disarming, service-instance replacement, shell source
+selection and strict helper argument validation. CI compiles the standalone
+helper separately so accidental dependencies on host classes fail the build.

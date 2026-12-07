@@ -211,7 +211,7 @@ public final class MeridianCallMonitor
                         fg,
                         mode,
                         now,
-                        prefs.getInt("call_delay_ms", 1500));
+                        "PROJECTION".equals(prefs.getString("source","AUTO"))?0:prefs.getInt("call_delay_ms", 1500));
                 if (wasInCall && mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_IN_COMMUNICATION) {
                     CallerNotices.clear();
                 }

@@ -155,6 +155,26 @@ jobs:
             apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/AudioSignalStats.java \
             apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/RecorderDiagnosticsTest.java
           java -cp "$test_dir:$android_jar" vn.ghiam.cuocgoi.RecorderDiagnosticsTest
+          javac --release 8 -d "$test_dir" \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/CallInputOptions.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/CallConsentSession.java \
+            apps/meridian_recorder/shell/src/main/java/vn/ghiam/recorder/shell/ShellSessionArgs.java \
+            apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/CallInputFlowTest.java
+          java -cp "$test_dir" vn.ghiam.cuocgoi.CallInputFlowTest
+
+      - name: Build standalone Recorder shell helper
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')
+        run: |
+          set -euo pipefail
+          shell_dir="$RUNNER_TEMP/recorder-shell"
+          mkdir -p "$shell_dir/classes" apps/meridian_recorder/src/main/assets
+          android_jar=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/*/android.jar | sort -V | tail -n 1)
+          d8=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/d8 | sort -V | tail -n 1)
+          find apps/meridian_recorder/shell/src/main/java -name '*.java' > "$shell_dir/sources.txt"
+          javac --release 8 -cp "$android_jar" -d "$shell_dir/classes" @"$shell_dir/sources.txt"
+          jar cf "$shell_dir/classes.jar" -C "$shell_dir/classes" .
+          "$d8" --min-api 31 --lib "$android_jar" --output "$shell_dir/recorder-shell.jar" "$shell_dir/classes.jar"
+          cp "$shell_dir/recorder-shell.jar" apps/meridian_recorder/src/main/assets/recorder-shell.jar
 
       - name: Build and package selected plugins and apps
         if: steps.select.outputs.has_targets == 'true'

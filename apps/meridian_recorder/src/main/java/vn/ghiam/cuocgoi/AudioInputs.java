@@ -13,7 +13,7 @@ public final class AudioInputs {
     public static final int RATE=16000;
     public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} }
     public static Input open(Context context,String mode) throws Exception {
-        if("ADB".equals(mode)) return AudioDiagnostics.observe(remote(),"adb_voice_call",null);
+        if(CallInputOptions.remote(mode)){android.media.AudioManager audio=(android.media.AudioManager)context.getSystemService(Context.AUDIO_SERVICE);int source=CallInputOptions.remoteSource(mode,audio==null?0:audio.getMode());return AudioDiagnostics.observe(remote(source),"shell_"+source,null);}
         final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:"COMMUNICATION".equals(mode)?7:6;
         if("NATIVE".equals(mode)) {
             try { return AudioDiagnostics.observe(nativeInput(context,source),"native_"+source,null); }
@@ -74,17 +74,19 @@ public final class AudioInputs {
         },"android_"+source,record);
     }
     public static final String DESCRIPTOR="vn.ghiam.cuocgoi.audio";
-    public static final int OPEN=IBinder.FIRST_CALL_TRANSACTION, READ=OPEN+1, STOP=OPEN+2, PING=OPEN+3;
+    public static final int OPEN=IBinder.FIRST_CALL_TRANSACTION, READ=OPEN+1, STOP=OPEN+2, PING=OPEN+3, DIAGNOSTICS=OPEN+4;
     public static volatile IBinder bridge;
-    static Input remote() throws Exception {
+    static void disconnect(){IBinder current=bridge;bridge=null;if(current!=null)try{transact(current,STOP,0);}catch(Exception ignored){}}
+    static Input remote(int source) throws Exception {
         final IBinder binder=bridge;
         if(binder==null || !binder.isBinderAlive())throw new IOException("Chưa kết nối ADB. Mở Trợ giúp ADB để thiết lập");
-        transact(binder,OPEN,4);
+        transact(binder,OPEN,source);
         return new Input() {
-            public int read(byte[] bytes) throws Exception { byte[] data=transact(binder,READ,bytes.length);if(data==null)return -1;System.arraycopy(data,0,bytes,0,Math.min(bytes.length,data.length));return data.length; }
+            private long lastDiagnostics;
+            public int read(byte[] bytes) throws Exception { byte[] data=transact(binder,READ,bytes.length);if(DebugJournal.enabled()&&android.os.SystemClock.elapsedRealtime()-lastDiagnostics>=5000){lastDiagnostics=android.os.SystemClock.elapsedRealtime();try{byte[] status=transact(binder,DIAGNOSTICS,0);if(status!=null)DebugJournal.event("shell.input",new String(status,"UTF-8"));}catch(Exception e){DebugJournal.failure("shell_diagnostics",e);}}if(data==null)return -1;System.arraycopy(data,0,bytes,0,Math.min(bytes.length,data.length));return data.length; }
             public void stop() { try { transact(binder,STOP,0); }catch(Exception ignored) {} }
             public void close() { stop(); }
-            public String label() { return "Nguồn cuộc gọi qua phiên ADB do bạn cấp quyền"; }
+            public String label() { return "Nguồn shell "+source+" qua phiên do bạn cấp quyền"; }
         };
     }
     private static byte[] transact(IBinder binder,int code,int value) throws Exception {

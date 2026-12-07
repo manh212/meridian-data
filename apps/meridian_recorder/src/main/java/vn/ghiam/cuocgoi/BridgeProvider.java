@@ -23,10 +23,10 @@ public final class BridgeProvider extends ContentProvider {
         try {
         p.edit().remove("adb_token").remove("adb_until").apply();
         AudioInputs.bridge=recorder;
-        try { recorder.linkToDeath(()->{AudioInputs.bridge=null;RecordService.publish(c,"Đã ngắt kết nối ADB");},0); } catch(RemoteException e) { AudioInputs.bridge=null;throw new IllegalStateException(e); }
+        try { recorder.linkToDeath(()->{if(AudioInputs.bridge==recorder){AudioInputs.bridge=null;RecordService.publish(c,"Đã ngắt kết nối nguồn shell");}},0); } catch(RemoteException e) { AudioInputs.bridge=null;throw new IllegalStateException(e); }
         Bundle result=new Bundle();result.putBinder("owner",new Binder() {
             protected boolean onTransact(int code,Parcel in,Parcel out,int flags) {
-                if(code==AudioInputs.PING) { out.writeInt(RecordService.armed || RecordService.recording?1:0);return true; } return false;
+                if(code==AudioInputs.PING) { out.writeInt(AudioInputs.bridge==recorder&&(RecordService.armed || RecordService.recording)?1:0);return true; } return false;
             }
         });
         RecordService.publish(c,"Đã kết nối ADB; quyền ghi vẫn phụ thuộc điện thoại");return result;

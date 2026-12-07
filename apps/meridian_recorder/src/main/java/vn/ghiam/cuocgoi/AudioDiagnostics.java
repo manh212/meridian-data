@@ -68,8 +68,7 @@ final class AudioDiagnostics {
     static String settings(Context context) {
         SharedPreferences preferences = context.getSharedPreferences("recorder", 0);
         String source = preferences.getString("source", "AUTO");
-        if (!Arrays.asList("AUTO", "MIC", "CALL", "COMMUNICATION", "RECOGNITION", "NATIVE", "ADB")
-                .contains(source)) source = "UNKNOWN";
+        if (!Arrays.asList(CallInputOptions.IDS).contains(source)) source = "UNKNOWN";
         return "call_source=" + source + "; audio_source_type="
                 + preferences.getInt("audio_source_type", 0) + "; mic_source="
                 + preferences.getInt("mic_source", 1) + "; " + environment(context);
