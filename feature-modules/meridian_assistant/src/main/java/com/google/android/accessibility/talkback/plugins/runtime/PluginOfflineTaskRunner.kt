@@ -325,7 +325,7 @@ class PluginOfflineTaskRunner(
       current.deadline = 0L
       val verb = if (operation == TaskOperation.LONG_CLICK) "nhấn giữ" else if (operation == TaskOperation.FOCUS) "chuyển đến" else "nhấn"
       val question = "Mục phù hợp nhất là ${match.node.label.take(160)}. Bạn có muốn $verb mục này không?"
-      val accepted = askConfirm?.invoke(question) {
+      val proceed: () -> Unit = {
         if (run === current && canOperate()) {
           current.approvedTarget = snapshot to OfflineTaskScreen.Decision.Act(
             TaskStep(snapshot.id, operation, match.node.id, snapshot.packageName,
@@ -334,7 +334,9 @@ class PluginOfflineTaskRunner(
           resetStepCounters(current)
           schedule(0L)
         }
-      } == true
+      }
+      val accepted = if (AssistantConfirmationSettings.enabled(service)) askConfirm?.invoke(question, proceed) == true
+        else { proceed(); true }
       if (accepted) return
       current.awaitingConfirmation = false
     }
@@ -427,7 +429,8 @@ class PluginOfflineTaskRunner(
     val approval = listOf(capture.screen.packageName, capture.screen.title, contextLabels,
       decision.step.operation.wire, target?.label, target?.viewId, target?.role,
       target?.checked, decision.step.text).joinToString("\u0000")
-    if (question != null && !decision.step.confirmed && current.approval != approval) {
+    if (AssistantConfirmationSettings.enabled(service) && question != null &&
+        !decision.step.confirmed && current.approval != approval) {
       return StepOutcome(OfflineTaskScreen.Decision.Confirm(question, approval))
     }
     val quietMicClick =
@@ -524,7 +527,8 @@ class PluginOfflineTaskRunner(
 
   private fun finishText(message: String?) {
     val current = run
-    if (!message.isNullOrBlank() && current != null && !current.awaitingConfirmation) {
+    if (!message.isNullOrBlank() && current != null && !current.awaitingConfirmation &&
+        AssistantConfirmationSettings.enabled(service)) {
       current.awaitingConfirmation = true
       val cancelPendingVoice = current.awaitingQuickVoice
       current.awaitingQuickVoice = false

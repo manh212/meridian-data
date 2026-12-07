@@ -24,3 +24,14 @@ trailing silence, then runs the host Assistant integration tests. Phone tests
 remain necessary for actual microphones, noise, soft speech and speakers in the
 background. VAD detects speech and cannot guarantee that speech from a television
 or another person belongs to the user.
+
+## Important-action confirmations
+
+The existing `pref_assistant_confirm_before_send` preference now controls all action
+confirmations and keeps its stored value across updates. Its UI label is
+"Xác nhận trước khi làm việc quan trọng". When disabled, known actions and the best
+resolved screen target execute directly. Missing essential information still prompts
+for clarification. Network lookups receive one automatic recovery attempt before reporting
+the error. Screen actions never receive blind retry consent when disabled. Screen freshness, lock state, user
+cancellation and bounded retry checks remain active. Host speech routes Assistant
+responses through the separately selected Assistant audio stream, including TTS fallback.

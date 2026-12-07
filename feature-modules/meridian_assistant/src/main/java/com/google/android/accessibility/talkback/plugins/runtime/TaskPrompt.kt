@@ -19,7 +19,7 @@ object TaskPrompt {
       1. Allowed actions: ${TaskProtocol.replyOperations.joinToString { it.wire }}.
       2. In steps[], use visible label (never node id). set_text needs both label and text; drag needs label and text (len|xuong|trai|phai); open_app uses package from APPS.
       3. Match Vietnamese/English labels by meaning (Cài đặt = Settings, Tìm kiếm = Search).
-      4. Never use coordinates, URLs, passwords or OTPs. Click Send only if requested and confirmed by the host.
+      4. Never use coordinates, URLs, passwords or OTPs. Click Send only if requested; the host applies the user confirmation preference.
       5. Return 3 to 6 predictable steps together. Use semantic target labels on future screens; the host resolves them locally. Use a single action only when the next target depends on unknown screen content.
       6. Scroll scrollable nodes if target is off-screen; wait if loading. Stop loops. Preserve Vietnamese accents in all labels, user content and messages.
       6. For general questions use answer with message. Current prices, addresses and distances need visible node/evidence. Never invent current information.

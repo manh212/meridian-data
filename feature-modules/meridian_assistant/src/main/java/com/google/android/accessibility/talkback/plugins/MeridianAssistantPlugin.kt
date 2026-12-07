@@ -114,7 +114,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     platform("pref_assistant_default_message_platform", "Ứng dụng nhắn tin mặc định",
       arrayOf("Hỏi mỗi lần", "Tin nhắn SMS", "Zalo", "Messenger", "Telegram", "WhatsApp"),
       arrayOf("ask", "sms", "zalo", "messenger", "telegram", "whatsapp"))
-    toggle(commands, "pref_assistant_confirm_before_send", "Xác nhận trước khi gửi tin nhắn", true)
+    toggle(commands, "pref_assistant_confirm_before_send", "Xác nhận trước khi làm việc quan trọng", true)
     entry(commands, "assistant_voice_phrases", "Cụm từ kích hoạt lệnh thoại") { host.openPhraseList(fragment) }
     entry(commands, "assistant_voice_fixed_commands", "Danh sách câu nói cố định") { host.openFixedList(fragment) }
     entry(commands, "assistant_voice_keywords", "Từ khóa thay thế giọng nói") { host.openKeywordList(fragment) }
@@ -148,6 +148,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
   private val recovery = com.google.android.accessibility.talkback.plugins.runtime.AssistantRetryDialogue()
   private var lastUserCommand = ""
+  private var automaticRecoveryAttempts = 0
+  private var retryingAutomatically = false
 
   override fun handleVoiceCommand(
     context: Context,
@@ -168,6 +170,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       return true
     }
     if (recovery.handle(requestGeneration.get(), trimmed) { host.speak(context, it) }) return true
+    if (!retryingAutomatically) automaticRecoveryAttempts = 0
     lastUserCommand = trimmed
     val token = requestGeneration.incrementAndGet()
     pendingDataToken = 0L
@@ -351,6 +354,17 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     activeConnection?.disconnect()
     dataTimeout?.let(mainHandler::removeCallbacks)
     dataTimeout = null
+    if (!com.google.android.accessibility.talkback.plugins.runtime.AssistantConfirmationSettings.enabled(ctx)) {
+      if (automaticRecoveryAttempts++ == 0) {
+        retryingAutomatically = true
+        try { handleVoiceCommand(ctx, command, host) }
+        finally { retryingAutomatically = false }
+      } else {
+        host.reportAssistantEvent(ctx, "error")
+        host.speak(ctx, reason)
+      }
+      return
+    }
     val service = com.google.android.accessibility.talkback.TalkBackService.getInstance()
     val question = recovery.offer(recoveryToken, reason, {
       if (requestGeneration.get() == recoveryToken) handleVoiceCommand(ctx, command, host)

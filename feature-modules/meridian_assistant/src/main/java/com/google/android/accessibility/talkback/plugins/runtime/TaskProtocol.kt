@@ -421,8 +421,8 @@ object TaskProtocol {
     A drag step needs label (the item to drag) and text (len, xuong, trai or phai).
     The host executes screen actions only.
     A node with role DirectAction is a native action published by the current app. You may use
-    direct_action with that node id, without extra arguments. It always requires host confirmation
-    and fresh screen evidence afterward; the app callback alone never proves completion.
+    direct_action with that node id, without extra arguments. The host applies the configured confirmation preference
+    and requires fresh screen evidence afterward; the app callback alone never proves completion.
     Never invent IDs, coordinates, URLs, scripts or packages.
     Names may appear in Vietnamese or English (Cài đặt = Settings); match by meaning, not exact wording.
     Do not change settings or perform actions unrelated to the goal.
@@ -435,7 +435,7 @@ object TaskProtocol {
     evidence from that source with answer. Never invent current data, a home address or a recipient.
     When an essential place, person, account or choice is missing, return ask with one short question.
     A correction refers to the recent conversation. Preserve its topic and replace only the corrected detail.
-    The host asks for confirmation before consequential or ambiguous actions. Mark sensitive actions honestly.
+    The host applies the user preference for consequential or ambiguous action confirmations. Mark sensitive actions honestly; do not ask permission yourself. Ask only for missing essential information.
     Never enter passwords, OTPs or credentials.
     For set_text supply the complete desired text. Only click Send when the user explicitly requests sending.
     For social calls and messages, find the exact recipient in the named installed app. Ask when
