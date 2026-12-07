@@ -86,7 +86,7 @@ internal object AssistantQueries {
     if (actionCommand(text)) return null
     val value = normalize(text).replace(Regex("^(?:(?:the|vay|con)(?: thi)? )+"), "").removePrefix("cho toi biet ").removePrefix("cho minh biet ")
       .removePrefix("doc ").removePrefix("xem ")
-    if (Regex("(?:toi|minh) (?:hien )?(?:dang )?o dau").matches(value) ||
+    if (Regex("(?:toi|minh) (?:(?:hien tai|hien|bay gio) )?(?:dang )?o dau").matches(value) ||
       Regex("(?:vi tri|dia chi|toa do)(?: (?:hien tai|bay gio|cua toi|cua minh|o day))*").matches(value)) return AddressQuery(null)
     if (Regex("(?:(?:vi tri|dia chi|toa do)(?: (?:cua toi|cua minh|hien tai|bay gio|o day))*)(?: (?:dang )?o dau)?").matches(value)) return AddressQuery(null)
     val place = Regex("(?:vi tri|dia chi|toa do)(?: (?:cua|tai|o))? (.+)").matchEntire(value)?.groupValues?.get(1)

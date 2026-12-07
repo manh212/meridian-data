@@ -281,7 +281,7 @@ class PluginOfflineTaskScreen(private val screen: TaskScreen, private val apps: 
         (node.viewId.contains("player", true) || node.viewId.contains("watch_metadata", true) ||
           ancestors(node).take(3).any { it.viewId.contains("player_metadata", true) || it.viewId.contains("watch_metadata", true) }) }
       if (titles.none { node -> listOf(node.text, node.description, node.label).any { candidate ->
-          TaskScreenReader.mediaTitleMatches(title, candidate)
+          mediaTitleMatches(title, candidate)
         } }) return Decision.Wait
     }
     return Decision.Ready
@@ -483,6 +483,11 @@ class PluginOfflineTaskScreen(private val screen: TaskScreen, private val apps: 
   }
 
   companion object {
+    fun mediaTitleMatches(expected: String, actual: String): Boolean {
+      val title = expected.replace(Regex("\\s+(?:[-•·,]\\s*)?(?:\\d[\\d., ]*\\s*(?:lượt xem|views|phút|minutes?|giây|seconds?|giờ|hours?)|\\d{1,2}:\\d{2}).*$", RegexOption.IGNORE_CASE), "").trim()
+      return TaskProtocol.normalize(title) == TaskProtocol.normalize(actual) && title.isNotBlank()
+    }
+
     fun equalNames(first: String, second: String): Boolean =
       nameKey(first) == nameKey(second)
 

@@ -180,7 +180,7 @@ class AssistantQueriesTest {
     AssistantQueries.exchange("-10 USD bằng bao nhiêu")
   }
   @Test fun currentLocationVariantsAndUnknownPlacesPreserveAccents() {
-    for (query in listOf("Thế vị trí của tôi hiện tại ở đâu", "Vậy thì địa chỉ hiện tại của mình ở đâu")) {
+    for (query in listOf("Thế vị trí của tôi hiện tại ở đâu", "Vậy thì địa chỉ hiện tại của mình ở đâu", "Tôi hiện tại đang ở đâu", "Mình bây giờ ở đâu")) {
       assertNull(query, AssistantQueries.address(query)!!.location)
     }
     assertEquals("Bệnh viện Chợ Rẫy", AssistantQueries.address("Bệnh viện Chợ Rẫy ở đâu")!!.location)
