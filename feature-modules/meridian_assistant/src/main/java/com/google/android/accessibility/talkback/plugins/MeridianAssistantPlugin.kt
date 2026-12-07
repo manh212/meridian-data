@@ -195,6 +195,25 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
         "EEEE, 'ngày' d 'tháng' M 'năm' yyyy", Locale("vi", "VN"))))
       return true
     }
+    AssistantQueries.address(trimmed)?.let { query ->
+      lastWeatherQuery = null
+      lastExchange = null
+      awaitingWeatherPlace = false
+      if (query.location != null) {
+        runDataQuery(appCtx, launcherPrefs, host, "address_place_${AssistantQueries.normalize(query.location)}", TTL_WEATHER_MS, token) {
+          val (lat, lon, name) = findPlace(launcherPrefs, query.location)
+          "Vị trí $name: vĩ độ $lat, kinh độ $lon"
+        }
+      } else {
+        resolveUserLocation(appCtx, launcherPrefs, token, true) { point ->
+          if (point == null) host.speak(appCtx, "Chưa lấy được vị trí. Hãy bật định vị và cấp quyền vị trí, hoặc nói tên địa điểm")
+          else host.speak(appCtx, point.notice() + point.address.ifBlank {
+            "${point.label}: vĩ độ ${point.latitude}, kinh độ ${point.longitude}. Chưa lấy được địa chỉ chi tiết"
+          })
+        }
+      }
+      return true
+    }
     val previous = lastWeatherQuery.takeIf { System.currentTimeMillis() - weatherQueryAt < 5 * 60_000L }
     val weather = try {
       AssistantQueries.weather(trimmed, previous, awaitingWeatherPlace && previous != null)
@@ -258,20 +277,6 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
         host.runTaskPrompt(appCtx, "Tra cứu $trimmed. Đọc nguồn đang cập nhật, nêu loại vàng, đơn vị, thời điểm và nguồn dữ liệu trong câu trả lời.")
       } else {
         runDataQuery(appCtx, launcherPrefs, host, "gold_world", 15 * 60_000L, token, ::fetchGold)
-      }
-      return true
-    }
-
-    // 8. Current address (#address)
-    if (isAddressQuery(norm)) {
-      val summary = launcherPrefs.getString("w_addr_summary", null)
-      val timestamp = launcherPrefs.getLong("w_addr_ts", 0)
-      if (!summary.isNullOrBlank() && !summary.contains("chạm đúp")) {
-        val age = System.currentTimeMillis() - timestamp
-        host.speak(appCtx, if (timestamp > 0 && age in 0..15 * 60_000L) summary
-          else "Vị trí đã lưu${if (timestamp > 0) " lúc ${formatTime(timestamp)}" else ""}. $summary")
-      } else {
-        host.speak(appCtx, "Chưa có dữ liệu địa chỉ hiện tại. Hãy cập nhật tiện ích Vị trí hiện tại trên màn hình chính.")
       }
       return true
     }
@@ -347,8 +352,6 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
   private fun isGoldQuery(norm: String): Boolean = norm.contains("gia vang")
 
-  private fun isAddressQuery(norm: String): Boolean = AssistantQueries.addressQuery(norm)
-
   private fun isOnThisDayQuery(norm: String): Boolean =
     norm.contains("ngay nay nam xua") || norm.contains("hom nay trong lich su")
 
@@ -363,45 +366,64 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       host.speak(ctx, if (query.kind == AssistantQueries.WeatherKind.AQI) "Hiện chỉ có chất lượng không khí hiện tại" else "Hiện có dự báo trong tám ngày tới")
       return
     }
-    val current = if (query.location == null) savedCoords(prefs, !query.useCurrentLocation) else null
-    if (query.location == null && current == null) {
-      awaitingWeatherPlace = true
-      val question = "Bạn muốn xem ở địa điểm nào?"
-      val listening = runCatching {
-        val serviceClass = Class.forName("com.google.android.accessibility.talkback.TalkBackService")
-        val service = serviceClass.getMethod("getInstance").invoke(null) ?: return@runCatching false
-        val answer = java.util.function.Consumer<String?> { text ->
-          if (text.isNullOrBlank()) { stop(ctx); clearConversation() }
-          else if (!handleVoiceCommand(ctx, text, host)) {
-            clearConversation()
-            host.runHostVoiceCommand(ctx, text)
+    fun fetchAt(current: AssistantPlaces.Point?) {
+      if (query.location == null && current == null) {
+        awaitingWeatherPlace = true
+        val question = "Bạn muốn xem ở địa điểm nào?"
+        val listening = runCatching {
+          val serviceClass = Class.forName("com.google.android.accessibility.talkback.TalkBackService")
+          val service = serviceClass.getMethod("getInstance").invoke(null) ?: return@runCatching false
+          val answer = java.util.function.Consumer<String?> { text ->
+            if (text.isNullOrBlank()) { stop(ctx); clearConversation() }
+            else if (!handleVoiceCommand(ctx, text, host)) {
+              clearConversation()
+              host.runHostVoiceCommand(ctx, text)
+            }
           }
-        }
-        serviceClass.getMethod("requestVoiceAnswer", String::class.java, java.util.function.Consumer::class.java)
-          .invoke(service, question, answer) == true
-      }.getOrDefault(false)
-      if (!listening) host.speak(ctx, question)
-      return
+          serviceClass.getMethod("requestVoiceAnswer", String::class.java, java.util.function.Consumer::class.java)
+            .invoke(service, question, answer) == true
+        }.getOrDefault(false)
+        if (!listening) host.speak(ctx, question)
+        return
+      }
+      awaitingWeatherPlace = false
+      val placeKey = query.location?.let(AssistantQueries::normalize) ?: "${current!!.latitude}_${current.longitude}"
+      val sourceKey = current?.takeIf { it.saved }?.timestamp ?: 0L
+      val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toString()
+      val key = "weather_v3_${placeKey}_${query.kind}_${query.day}_${query.detail}_${today}_$sourceKey"
+      runDataQuery(ctx, prefs, host, key, TTL_WEATHER_MS, token) {
+        val coords = current?.coordinates() ?: findPlace(prefs, query.location!!)
+        current?.notice().orEmpty() +
+          if (query.kind == AssistantQueries.WeatherKind.AQI) fetchAqi(coords) else fetchWeather(coords, query)
+      }
     }
-    awaitingWeatherPlace = false
-    val placeKey = query.location?.let(AssistantQueries::normalize) ?: "${current!!.first}_${current.second}"
-    val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toString()
-    val key = "weather_v2_${placeKey}_${query.kind}_${query.day}_${query.detail}_$today"
-    runDataQuery(ctx, prefs, host, key, TTL_WEATHER_MS, token) {
-      val coords = current ?: findPlace(prefs, query.location!!)
-      if (query.kind == AssistantQueries.WeatherKind.AQI) fetchAqi(coords) else fetchWeather(coords, query)
-    }
+    if (query.location != null) fetchAt(null)
+    else resolveUserLocation(ctx, prefs, token, false, ::fetchAt)
   }
 
-  private fun savedCoords(prefs: SharedPreferences, allowSelectedCity: Boolean): Triple<Double, Double, String>? {
-    val lat = prefs.getString("w_last_gps_lat", null)?.toDoubleOrNull()
-    val lon = prefs.getString("w_last_gps_lon", null)?.toDoubleOrNull()
-    val age = System.currentTimeMillis() - prefs.getLong("w_last_gps_ts", 0)
-    if (age in 0..15 * 60_000L && lat != null && lon != null && lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
-      return Triple(lat, lon, prefs.getString("w_last_gps_place", null).orEmpty().ifBlank { "vị trí đã lưu" })
+  private fun savedCoords(prefs: SharedPreferences): AssistantPlaces.Point? = AssistantPlaces.point(
+    prefs.getString("w_last_gps_lat", null)?.toDoubleOrNull(),
+    prefs.getString("w_last_gps_lon", null)?.toDoubleOrNull(),
+    prefs.getString("w_last_gps_place", null).orEmpty(), prefs.getLong("w_last_gps_ts", 0L), true)
+
+  private fun resolveUserLocation(ctx: Context, prefs: SharedPreferences, token: Long,
+    address: Boolean, done: (AssistantPlaces.Point?) -> Unit) {
+    pendingDataToken = token
+    val callback = java.util.function.Consumer<String> { raw ->
+      mainHandler.post {
+        if (requestGeneration.get() == token && pendingDataToken == token) {
+          pendingDataToken = 0L
+          if (runCatching { JSONObject(raw).optBoolean("blocked") }.getOrDefault(false)) return@post
+          done(AssistantPlaces.fromJson(raw) ?: savedCoords(prefs))
+        }
+      }
     }
-    if (!allowSelectedCity || !prefs.contains("w_city_idx")) return null
-    return CITIES.getOrNull(prefs.getInt("w_city_idx", -1))
+    val started = runCatching {
+      Class.forName("com.google.android.accessibility.talkback.taskassistant.AssistantLocations")
+        .getMethod("resolve", Context::class.java, Boolean::class.javaPrimitiveType, java.util.function.Consumer::class.java)
+        .invoke(null, ctx, address, callback)
+    }.isSuccess
+    if (!started) callback.accept("")
   }
 
   private fun findPlace(prefs: SharedPreferences, query: String): Triple<Double, Double, String> {

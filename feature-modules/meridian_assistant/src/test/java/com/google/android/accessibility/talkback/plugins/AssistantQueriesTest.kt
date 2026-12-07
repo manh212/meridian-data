@@ -6,6 +6,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantQueriesTest {
+  @Test fun newWeatherQuestionsUseTheUserLocationInsteadOfThePreviousNamedCity() {
+    val previous = AssistantQueries.weather("Thời tiết Hà Nội")!!
+    assertNull(AssistantQueries.weather("Thời tiết hôm nay", previous)!!.location)
+    assertNull(AssistantQueries.weather("Hôm nay có mưa không", previous)!!.location)
+    assertEquals("Đà Nẵng", AssistantQueries.weather("Thời tiết Đà Nẵng", previous)!!.location)
+    assertEquals("Hà Nội", AssistantQueries.weather("Ngày mai thì sao", previous)!!.location)
+    assertNull(AssistantQueries.weather("Thời tiết ở đây", previous)!!.location)
+  }
+
+  @Test fun addressQueriesDistinguishTheUserFromAnExplicitPlaceAndOtherActions() {
+    assertNull(AssistantQueries.address("Tôi đang ở đâu")!!.location)
+    assertNull(AssistantQueries.address("Vị trí hiện tại của tôi")!!.location)
+    assertEquals("ha noi", AssistantQueries.address("Vị trí Hà Nội")!!.location)
+    assertEquals("da nang", AssistantQueries.address("Đà Nẵng ở đâu")!!.location)
+    for (text in listOf("Nhắn An tôi đang ở đâu", "Mở vị trí", "Địa chỉ IP", "Vị trí con trỏ", "Bạn đang ở đâu")) {
+      assertNull(text, AssistantQueries.address(text))
+    }
+  }
+
   @Test fun commandsAndCancellationCannotBecomeDataQueryPayloads() {
     val previous = AssistantQueries.weather("thời tiết hôm nay")!!
     for (command in listOf("Tìm trên Google thời tiết Hà Nội", "Mở thời tiết", "Nhắn An hôm nay là ngày bao nhiêu")) {

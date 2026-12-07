@@ -56,11 +56,21 @@ internal object AssistantQueries {
       Regex("\\b(ngay (bao nhieu|may|gi)|thu may|ngay thang|ngay duong lich)\\b").containsMatchIn(normalized)
   }
 
-  fun addressQuery(text: String): Boolean {
-    if (actionCommand(text)) return false
-    val normalized = normalize(text)
-    return Regex("\\b(vi tri|dia chi)\\b.*\\b(hien tai|bay gio|cua toi|cua minh)\\b").containsMatchIn(normalized) ||
-      Regex("\\b(toi|minh) (hien )?(dang )?o dau\\b").containsMatchIn(normalized)
+  data class AddressQuery(val location: String?)
+
+  fun addressQuery(text: String): Boolean = address(text) != null
+
+  fun address(text: String): AddressQuery? {
+    if (actionCommand(text)) return null
+    val value = normalize(text).removePrefix("cho toi biet ").removePrefix("cho minh biet ")
+      .removePrefix("doc ").removePrefix("xem ")
+    if (Regex("(?:toi|minh) (?:hien )?(?:dang )?o dau").matches(value) ||
+      Regex("(?:vi tri|dia chi|toa do)(?: (?:hien tai|bay gio|cua toi|cua minh|o day))*").matches(value)) return AddressQuery(null)
+    val place = Regex("(?:vi tri|dia chi|toa do)(?: (?:cua|tai|o))? (.+)").matchEntire(value)?.groupValues?.get(1)
+      ?: Regex("(.+) (?:nam )?o dau").matchEntire(value)?.groupValues?.get(1) ?: return null
+    if (place.length !in 2..100 || Regex("\\b(ip|email|mac|website|trang web|tai khoan|con tro|man hinh|ung dung|gan day)\\b").containsMatchIn(place)) return null
+    if (Regex("^(toi|minh|ban)(?: |$)").containsMatchIn(place)) return null
+    return AddressQuery(place)
   }
 
   fun weather(text: String, previous: WeatherQuery? = null, awaitingPlace: Boolean = false,
@@ -96,7 +106,7 @@ internal object AssistantQueries {
         !Regex("\\b(hom nay|ngay mai|ngay kia|chi tiet)\\b").containsMatchIn(normalized) ->
         normalized.removePrefix("khong").trimStart(',', ' ').removePrefix("toi muon biet ")
           .removeSuffix(" co").removeSuffix(" thi sao").trim().takeIf { it.isNotBlank() } ?: previous?.location
-      else -> previous?.location
+      else -> previous?.location.takeIf { continuation && !weather && !rain && !aqi }
     }
     val day = when {
       Regex("(?:ngay )?\\d{1,2}(?:/| thang )\\d{1,2}").containsMatchIn(normalized) ->
