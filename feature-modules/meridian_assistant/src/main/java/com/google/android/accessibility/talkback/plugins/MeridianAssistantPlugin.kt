@@ -390,14 +390,11 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
     // 9. On this day in history (#onthisday)
     if (isOnThisDayQuery(norm)) {
-      val summary = launcherPrefs.getString("w_otd_summary", null)
       val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
-      val dayKey = "${date.monthValue}-${date.dayOfMonth}"
-      if (!summary.isNullOrBlank() && !summary.contains("chạm đúp") && launcherPrefs.getString("w_otd_day", "") == dayKey) {
-        host.speak(appCtx, summary)
-      } else {
-        host.runTaskPrompt(appCtx, "Tra cứu các sự kiện ngày ${date.dayOfMonth} tháng ${date.monthValue} trong lịch sử từ Wikipedia. Đọc nguồn và nêu nguồn trong câu trả lời.")
-      }
+      val response = AssistantResponses.history(launcherPrefs.getString("w_otd_list", null),
+        launcherPrefs.getString("w_otd_day", null), launcherPrefs.getLong("w_otd_ts", 0L), date, System.currentTimeMillis())
+      if (response != null) host.speak(appCtx, response)
+      else host.runTaskPrompt(appCtx, "Tra cứu danh sách các sự kiện ngày ${date.dayOfMonth} tháng ${date.monthValue} trong lịch sử từ Wikipedia. Đọc đầy đủ danh sách thay vì chỉ sự kiện đầu tiên, nêu nguồn; nếu chưa đọc hết phải nói rõ còn nội dung và cho phép đọc tiếp.")
       return true
     }
 
@@ -501,7 +498,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     awaitingWeatherPlace = false
     val placeKey = query.location?.let(AssistantQueries::normalize) ?: "${current!!.first}_${current.second}"
     val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toString()
-    val key = "weather_${placeKey}_${query.kind}_${query.day}_${query.detail}_$today"
+    val key = "weather_v2_${placeKey}_${query.kind}_${query.day}_${query.detail}_$today"
     runDataQuery(ctx, prefs, host, key, TTL_WEATHER_MS, token) {
       val coords = current ?: findPlace(prefs, query.location!!)
       if (query.kind == AssistantQueries.WeatherKind.AQI) fetchAqi(coords) else fetchWeather(coords, query)
@@ -619,16 +616,14 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
         "&timezone=auto&forecast_days=8"
     ))
     val daily = json.getJSONObject("daily")
-    fun daySummary(day: Int): String {
-      val date = daily.getJSONArray("time").getString(day)
-      val high = daily.getJSONArray("temperature_2m_max").getDouble(day)
-      val low = daily.getJSONArray("temperature_2m_min").getDouble(day)
-      val rain = daily.getJSONArray("precipitation_probability_max").getInt(day)
-      require(high.isFinite() && low.isFinite() && rain in 0..100) { "Dữ liệu dự báo chưa hợp lệ" }
-      val condition = weatherCodeVi(daily.getJSONArray("weather_code").getInt(day))
-      return "$city ngày $date, $condition, từ ${Math.round(low)} đến ${Math.round(high)} độ C, khả năng mưa $rain%."
-    }
-    if (query.day > 0) return daySummary(query.day) + " Nguồn Open-Meteo."
+    fun forecast(day: Int): AssistantResponses.Forecast = AssistantResponses.Forecast(city,
+      daily.getJSONArray("time").getString(day),
+      weatherCodeVi(daily.getJSONArray("weather_code").getInt(day)),
+      daily.getJSONArray("temperature_2m_min").getDouble(day),
+      daily.getJSONArray("temperature_2m_max").getDouble(day),
+      daily.getJSONArray("precipitation_probability_max").getInt(day))
+
+    if (query.day > 0) return forecast(query.day).spoken() + " Nguồn Open-Meteo."
     val current = json.getJSONObject("current")
     if (query.kind == AssistantQueries.WeatherKind.RAIN) {
       val hourly = json.getJSONObject("hourly")
@@ -641,14 +636,11 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       val rain = range.sumOf { hourly.getJSONArray("precipitation").getDouble(it) }
       return String.format(Locale.forLanguageTag("vi-VN"), "Dự báo mưa %s, %d giờ tới, khả năng cao nhất %d%%, lượng khoảng %.1f mm. Nguồn Open-Meteo.", city, range.count(), chance, rain)
     }
-    val temperature = Math.round(current.getDouble("temperature_2m"))
-    val feels = Math.round(current.getDouble("apparent_temperature"))
-    val humidity = current.getInt("relative_humidity_2m")
-    val wind = Math.round(current.getDouble("wind_speed_10m"))
-    val condition = weatherCodeVi(current.getInt("weather_code"))
-    val summary = "Thời tiết $city, $temperature độ C, cảm giác $feels độ, $condition, độ ẩm $humidity%, gió $wind km/h."
-    val detail = if (query.detail) " " + (0..2).joinToString(" ", transform = ::daySummary) else ""
-    return "$summary$detail Nguồn Open-Meteo, lúc ${current.getString("time").replace('T', ' ')}."
+    return AssistantResponses.weather(AssistantResponses.CurrentWeather(city,
+      current.getDouble("temperature_2m"), current.getDouble("apparent_temperature"),
+      weatherCodeVi(current.getInt("weather_code")), current.getInt("relative_humidity_2m"),
+      current.getDouble("wind_speed_10m"), current.getString("time")), forecast(0),
+      if (query.detail) (1..2).map(::forecast) else emptyList())
   }
 
   private fun fetchAqi(coords: Triple<Double, Double, String>): String {
