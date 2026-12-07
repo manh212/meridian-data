@@ -86,6 +86,7 @@ final class PostRecordDialog {
             activeOverlay = dialog;
             app.getSharedPreferences("recorder", 0).edit().remove("pending_review").apply();
             cancelFallbackNotification(app);
+            DebugJournal.event("review.overlay", "shown=true; files=" + ids.size());
             return true;
         } catch (Throwable e) {
             DebugJournal.failure("overlay_review", e);

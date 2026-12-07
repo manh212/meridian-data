@@ -125,3 +125,19 @@ Samsung audio policy or prove two-party call capture; those require device tests
 cancellation, ended calls, disarming, service-instance replacement, shell source
 selection and strict helper argument validation. CI compiles the standalone
 helper separately so accidental dependencies on host classes fail the build.
+
+## Review after call completion
+
+Recorder 11 opens the post-recording activity through the host accessibility
+service, using the same launch bridge as call consent. Starting that activity
+directly from the recording service can be blocked when no Recorder window is
+visible. Host API 15 remains sufficient; this fix is distributed in the Recorder
+package only.
+
+Every saved recording first gets a review notification, including when the main
+window is visible but locked or occupied by a player or another dialog. Pending
+review state and that notification are acknowledged only after a review dialog
+has actually appeared. Dismissing the dialog keeps the already finalized files;
+only the explicit delete action removes them. Shared diagnostics now trace stop
+requests, finalized-file counts, notification delivery and the displayed review
+surface without recording file IDs or caller names.

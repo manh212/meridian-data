@@ -158,6 +158,7 @@ jobs:
           javac --release 8 -d "$test_dir" \
             apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/CallInputOptions.java \
             apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/CallConsentSession.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/CallGate.java \
             apps/meridian_recorder/shell/src/main/java/vn/ghiam/recorder/shell/ShellSessionArgs.java \
             apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/CallInputFlowTest.java
           java -cp "$test_dir" vn.ghiam.cuocgoi.CallInputFlowTest

@@ -68,9 +68,8 @@ public final class PostRecordActivity extends Activity {
                 ? intent.getStringExtra("review_kind")
                 : prefs.getString("review_kind", "audio");
         List<String> ids = PostRecordDialog.parseValidIds(this, json);
-        prefs.edit().remove("pending_review").apply();
-        PostRecordDialog.cancelFallbackNotification(this);
         if (ids.isEmpty()) {
+            DebugJournal.event("review.activity", "shown=false; valid_files=0");
             closeTask();
             return;
         }
@@ -79,7 +78,15 @@ public final class PostRecordActivity extends Activity {
         current.setOnDismissListener(d -> {
             if (!chaining[0]) closeTask();
         });
-        current.show();
+        try {
+            current.show();
+            prefs.edit().remove("pending_review").apply();
+            PostRecordDialog.cancelFallbackNotification(this);
+            DebugJournal.event("review.activity", "shown=true; files=" + ids.size());
+        } catch (RuntimeException error) {
+            DebugJournal.failure("review_activity_show", error);
+            closeTask();
+        }
     }
 
     private void closeTask() {
