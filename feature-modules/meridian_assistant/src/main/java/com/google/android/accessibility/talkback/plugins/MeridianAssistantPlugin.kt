@@ -146,6 +146,9 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     return true
   }
 
+  private val recovery = com.google.android.accessibility.talkback.plugins.runtime.AssistantRetryDialogue()
+  private var lastUserCommand = ""
+
   override fun handleVoiceCommand(
     context: Context,
     text: String,
@@ -164,6 +167,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       host.speak(context, "Đã hủy yêu cầu")
       return true
     }
+    if (recovery.handle(requestGeneration.get(), trimmed) { host.speak(context, it) }) return true
+    lastUserCommand = trimmed
     val token = requestGeneration.incrementAndGet()
     pendingDataToken = 0L
     activeConnection?.disconnect()
@@ -302,9 +307,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     return false
   }
 
-  fun hasPendingWork(): Boolean = pendingDataToken != 0L
+  fun hasPendingWork(): Boolean = pendingDataToken != 0L || recovery.active
 
   override fun stop(context: Context) {
+    recovery.clear()
     requestEvents.cancel()
     pendingDataToken = 0L
     requestGeneration.incrementAndGet()
@@ -328,7 +334,39 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
   private fun reply(ctx: Context, host: AssistantHostCallbacks, token: Long, text: String,
     event: String = "success") {
-    if (requestGeneration.get() == token && requestEvents.complete(token, event)) host.speak(ctx, text)
+    if (requestGeneration.get() != token) return
+    if (event == "error" && lastUserCommand.isNotBlank()) {
+      offerRecovery(ctx, host, token, text)
+      return
+    }
+    if (requestEvents.complete(token, event)) host.speak(ctx, text)
+  }
+
+
+  private fun offerRecovery(ctx: Context, host: AssistantHostCallbacks, token: Long, reason: String) {
+    if (!requestEvents.complete(token, "waiting")) return
+    val command = lastUserCommand
+    val recoveryToken = requestGeneration.incrementAndGet()
+    pendingDataToken = 0L
+    activeConnection?.disconnect()
+    dataTimeout?.let(mainHandler::removeCallbacks)
+    dataTimeout = null
+    val service = com.google.android.accessibility.talkback.TalkBackService.getInstance()
+    val question = recovery.offer(recoveryToken, reason, {
+      if (requestGeneration.get() == recoveryToken) handleVoiceCommand(ctx, command, host)
+    }, {
+      if (requestGeneration.get() == recoveryToken) {
+        val followUp = "Bạn muốn đổi yêu cầu như thế nào?"
+        val listening = service?.requestVoiceAnswer(followUp) { answer ->
+          if (requestGeneration.get() == recoveryToken && !answer.isNullOrBlank()) handleVoiceCommand(ctx, answer, host)
+        } == true
+        if (!listening) host.speak(ctx, followUp)
+      }
+    })
+    val listening = service?.requestVoiceConfirmation(question,
+      { if (requestGeneration.get() == recoveryToken) recovery.accept(recoveryToken) },
+      { if (requestGeneration.get() == recoveryToken) recovery.reject(recoveryToken) }) == true
+    if (!listening) host.speak(ctx, question)
   }
 
 
@@ -483,8 +521,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     requestEvents.processing(token)
     val timedOut = Runnable {
       if (requestGeneration.get() == token && pendingDataToken == token) {
-        reply(ctx, host, token, "Lấy dữ liệu quá lâu. Yêu cầu đã dừng, hãy thử lại", "error")
-        stop(ctx)
+        reply(ctx, host, token, "Lấy dữ liệu quá lâu", "error")
       }
     }
     dataTimeout?.let(mainHandler::removeCallbacks)

@@ -9,3 +9,5 @@ The feature workflow selects affected consumers, runs their tests, and compares 
 Packages are uploaded after all selected builds and integration tests pass; the catalog is published last. The dedicated Launcher workflow is its only publisher. The general app workflow excludes Launcher and compares the full push range.
 
 Assistant changes also run the host task-assistant and voice confirmation tests against the current Data runtime through `MERIDIAN_ASSISTANT_RUNTIME_SOURCES`. Host CI pins the Data revision used for its own tests. No second copy of the policy implementation is shipped in the host APK.
+
+Failed data requests also keep a retry dialogue: confirmation retries the original request once, rejection asks for a revised request, and explanation questions retain the pending choice. Timeouts invalidate the old fetch before offering recovery. Manual cancellation clears recovery before late callbacks can run.
