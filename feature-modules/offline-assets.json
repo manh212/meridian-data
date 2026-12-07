@@ -29,6 +29,12 @@
       "zipformer-vi-v1/decoder.onnx",
       "zipformer-vi-v1/joiner.int8.onnx",
       "zipformer-vi-v1/tokens.txt"
+    ],
+    "meridian_assistant": [
+      "zipformer-vi-v1/encoder.int8.onnx",
+      "zipformer-vi-v1/decoder.onnx",
+      "zipformer-vi-v1/joiner.int8.onnx",
+      "zipformer-vi-v1/tokens.txt"
     ]
   },
   "files": {

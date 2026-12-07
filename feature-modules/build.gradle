@@ -71,12 +71,18 @@ android {
                 java.srcDirs += ['offline_ocr/src/main/java']
             }
             kotlin.directories.add(file("${feature}/src/main/java").path)
+            if (feature in ['offline_dictation', 'meridian_assistant']) {
+                kotlin.directories.add(file('speech-common/src/main/java').path)
+            }
             if (usesMlKit) {
                 kotlin.directories.add(file('mlkit-common/src/main/java').path)
             }
         }
         test {
             kotlin.directories.add(file("${feature}/src/test/java").path)
+            if (feature in ['offline_dictation', 'meridian_assistant']) {
+                kotlin.directories.add(file('speech-common/src/test/java').path)
+            }
             if (feature in ['live_color', 'live_light', 'live_document_label']) {
                 kotlin.directories.add(file('test-contracts/src/test/java').path)
             }
@@ -119,7 +125,7 @@ dependencies {
         compileOnly 'androidx.core:core:1.19.1'
         compileOnly 'androidx.preference:preference:1.2.1'
     }
-    if (feature == 'offline_dictation') {
+    if (feature in ['offline_dictation', 'meridian_assistant']) {
         compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
     }
     if (usesOcr) {
@@ -129,7 +135,7 @@ dependencies {
         compileOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.25.1'
         compileOnly 'org.opencv:opencv:4.12.0'
     }
-    if (usesOcr || feature == 'offline_dictation') {
+    if (usesOcr || feature in ['offline_dictation', 'meridian_assistant']) {
         compileOnly 'androidx.annotation:annotation:1.11.0'
     }
 }

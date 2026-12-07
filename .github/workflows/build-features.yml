@@ -120,7 +120,7 @@ jobs:
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 opts=(--isolated-sdk)
                 ;;
-              object_finder|currency_reader|offline_dictation)
+              object_finder|currency_reader|offline_dictation|meridian_assistant)
                 min_host_api=7
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 ;;
@@ -181,6 +181,10 @@ jobs:
               )
               if missing:
                   raise SystemExit(f"{feature} is missing native libraries: {sorted(missing)}")
+              if feature == "meridian_assistant":
+                  recognizer = b"Lcom/google/android/accessibility/talkback/plugins/ZipformerPluginEngine;"
+                  if not any(recognizer in apk.read(name) for name in dex):
+                      raise SystemExit("Assistant is missing its bundled speech recognizer")
               if feature in ("live_document_label", "live_qr_barcode"):
                   ocr = b"Lcom/google/android/accessibility/talkback/plugins/TesseractPluginEngine;"
                   if not any(ocr in apk.read(name) for name in dex):
@@ -200,10 +204,21 @@ jobs:
               --offline-assets "$model_assets" --meta-json "feature-modules/$id/store-meta.json" \
               --version-code "$version" --version-name "1.0.$version" \
               --min-host-api "$min_host_api" --output-dir "$out" --catalog "$catalog"
-            python3 - "$catalog" "$id" <<'PYTHON'
+            python3 - "$catalog" "$id" "$out/$id-$version.mpk" <<'PYTHON'
+          import hashlib
           import json
           from pathlib import Path
           import sys
+          from zipfile import ZipFile
+          if sys.argv[2] == "meridian_assistant":
+              config = json.loads(Path("feature-modules/offline-assets.json").read_text())
+              with ZipFile(sys.argv[3]) as package:
+                  for relative in config["features"]["meridian_assistant"]:
+                      content = package.read("assets/" + relative)
+                      expected = config["files"][relative]
+                      if len(content) != expected["bytes"] or hashlib.sha256(content).hexdigest() != expected["sha256"]:
+                          raise SystemExit("Invalid bundled assistant recognition asset: " + relative)
+              print("Verified bundled Vietnamese assistant recognition: 4 files")
           path = Path(sys.argv[1])
           catalog = json.loads(path.read_text())
           catalog["plugins"][sys.argv[2]].update(type="app", feature=True)

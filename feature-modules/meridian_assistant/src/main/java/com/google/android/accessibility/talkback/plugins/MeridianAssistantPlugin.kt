@@ -81,9 +81,6 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       })
     }
     val voice = group("assistant_category_behavior", "Giọng nói")
-    entry(voice, "assistant_offline_voice", "Nhận giọng tiếng Việt", host.getOfflineVoiceSummary(ctx)) {
-      host.openAppStore(fragment)
-    }
     entry(voice, "assistant_voice", "Giọng nói trợ lý", host.getAssistantVoiceSummary(ctx)) {
       host.handleAssistantVoiceClick(ctx) {
         fragment.findPreference<Preference>("assistant_voice")?.summary = host.getAssistantVoiceSummary(ctx)
@@ -131,8 +128,6 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   ) {
     val ctx = fragment.context ?: return
     fragment.findPreference<Preference>("task_assistant_ai")?.summary = host.getAiSummary(ctx)
-    fragment.findPreference<Preference>("assistant_offline_voice")?.summary =
-      host.getOfflineVoiceSummary(ctx)
     fragment.findPreference<Preference>("assistant_voice")?.summary =
       host.getAssistantVoiceSummary(ctx)
   }
