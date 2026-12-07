@@ -326,12 +326,14 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
         waitTick = new Runnable() {
             @Override
             public void run() {
-                if (token != playToken || waitTone == null) return;
+                if (token != playToken) return;
                 try {
-                    waitTone.startTone(ToneGenerator.TONE_PROP_BEEP, 40);
+                    if (!LauncherThemeSounds.play("launcher_macro_wait") && waitTone != null) {
+                        waitTone.startTone(ToneGenerator.TONE_PROP_BEEP, 40);
+                    }
                 } catch (Exception ignored) {
                 }
-                handler.postDelayed(this, 450);
+                handler.postDelayed(this, 1500);
             }
         };
         handler.post(waitTick);

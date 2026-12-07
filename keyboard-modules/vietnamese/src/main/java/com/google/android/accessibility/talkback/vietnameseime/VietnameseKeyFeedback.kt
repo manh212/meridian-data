@@ -88,6 +88,16 @@ internal open class VietnameseKeyFeedback(context: Context) {
     }
 
   private fun playSound(keySound: KeySound) {
+    if (keySound is KeySound.Builtin) {
+      val event = when (keySound.resId) {
+        com.google.android.accessibility.talkback.R.raw.lib_new_focus2 -> "vietnamese_key"
+        com.google.android.accessibility.talkback.R.raw.lib_new_focus3 -> "vietnamese_space"
+        com.google.android.accessibility.talkback.R.raw.lib_new_focus4 -> "vietnamese_delete"
+        com.google.android.accessibility.talkback.R.raw.lib_old_r7 -> "vietnamese_enter"
+        else -> null
+      }
+      if (event != null && KeyboardThemeSounds.play(event)) return
+    }
     val pool = pool
     val soundId = soundIds[keySound]
     if (pool == null || soundId == null || soundId == 0) {

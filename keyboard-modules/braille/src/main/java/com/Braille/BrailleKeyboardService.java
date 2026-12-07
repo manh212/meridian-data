@@ -1563,9 +1563,9 @@ public class BrailleKeyboardService extends InputMethodService {
         if (z) {
             vibrateForLevel(view, j);
         }
-        if (!z2 || playSlot(slotFor(i3)) || this.toneGenerator == null || i < 0) {
-            return;
-        }
+        if (!z2 || i < 0 || playSlot(slotFor(i3))) return;
+        String event = i3 == 1 ? "braille_capital" : i3 == 2 ? "braille_space" : "braille_key";
+        if (BrailleThemeSounds.play(event) || this.toneGenerator == null) return;
         try {
             this.toneGenerator.startTone(i, i2);
         } catch (Throwable th) {
