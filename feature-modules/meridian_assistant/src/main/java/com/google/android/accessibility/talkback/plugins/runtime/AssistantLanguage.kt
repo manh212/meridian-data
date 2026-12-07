@@ -14,8 +14,10 @@ object AssistantLanguage {
     !Regex("<<[^>]*>>|<\\|[^>]*\\|>|\\[(?:unk|noise|silence)]", RegexOption.IGNORE_CASE).containsMatchIn(text) &&
     text.any(Char::isLetterOrDigit)
 
-  @JvmStatic fun query(text: String): String = key(text)
-    .replace(Regex("^(?:(?:thế|vậy|còn|vậy thì|thế thì)\\s+)+"), "")
+  @JvmStatic fun query(text: String): String =
+    Normalizer.normalize(text, Normalizer.Form.NFC).lowercase(Locale.ROOT).trim()
+      .replace(Regex("\\s+"), " ").replace(Regex("[?!.]+$"), "")
+    .replace(Regex("^(?:(?:vậy thì|thế thì|thế|vậy|còn)[,;:]?\\s+)+"), "")
     .replace(Regex("\\s+(?:nhỉ|vậy|thế|đấy|ạ)$"), "")
 
   @JvmStatic fun pluginCommand(text: String): String {

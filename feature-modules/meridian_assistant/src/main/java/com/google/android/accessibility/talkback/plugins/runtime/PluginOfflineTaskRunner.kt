@@ -526,8 +526,10 @@ class PluginOfflineTaskRunner(
     val current = run
     if (!message.isNullOrBlank() && current != null && !current.awaitingConfirmation) {
       current.awaitingConfirmation = true
+      val cancelPendingVoice = current.awaitingQuickVoice
       current.awaitingQuickVoice = false
       current.quickVoiceToken++
+      if (cancelPendingVoice) cancelQuickVoice()
       val accepted = askConfirm?.invoke("$message. Bạn có muốn thử tiếp không?") {
         if (run === current && canOperate()) {
           current.awaitingConfirmation = false
