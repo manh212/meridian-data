@@ -30,8 +30,7 @@ class FeatureTargetsTest(unittest.TestCase):
         self.assertEqual(["currency_reader"], select_targets(["models/vn_currency_yolo11n.tflite"]))
 
     def test_common_build_changes_broaden_selection(self):
-        for path in ("scripts/package_mpk.py", "scripts/select_feature_targets.py",
-                     ".github/workflows/build-features.yml", "feature-modules/settings.gradle"):
+        for path in ("scripts/package_mpk.py", "feature-modules/settings.gradle"):
             self.assertEqual(list(FEATURES), select_targets([path]), path)
 
     def test_named_gradle_dependencies_select_the_affected_modules(self):
@@ -42,11 +41,12 @@ class FeatureTargetsTest(unittest.TestCase):
                          select_targets(["feature-modules/build.gradle"], "+    compileSdk = 37"))
 
     def test_documentation_and_selector_test_only_changes_do_not_publish_packages(self):
-        self.assertEqual([], select_targets(["README.md"]))
+        for path in ("README.md", "feature-modules/README.md", "feature-modules/meridian_assistant/README.md", "scripts/select_feature_targets.py", ".github/workflows/build-features.yml"):
+            self.assertEqual([], select_targets([path]), path)
         self.assertEqual([], select_targets(["scripts/tests/test_select_feature_targets.py"]))
 
-    def test_missing_comparison_base_keeps_the_existing_full_build_fallback(self):
-        self.assertEqual(list(FEATURES), select_targets([]))
+    def test_empty_changes_do_not_publish_everything(self):
+        self.assertEqual([], select_targets([]))
 
 
 if __name__ == "__main__":

@@ -20,14 +20,14 @@ class AssistantQueriesTest {
     val previous = AssistantQueries.weather("Thời tiết Hà Nội ngày mai")!!
     assertEquals(1, AssistantQueries.weather("Còn Hải Phòng thì sao", previous)!!.day)
     assertEquals("Hải Phòng", AssistantQueries.weather("Còn Hải Phòng thì sao", previous)!!.location)
-    assertEquals("ha giang", AssistantQueries.weather("Không, Hà Giang cơ", previous)!!.location)
+    assertEquals("Hà Giang", AssistantQueries.weather("Không, Hà Giang cơ", previous)!!.location)
     assertEquals(0, AssistantQueries.weather("Thời tiết Đà Nẵng", previous)!!.day)
     assertEquals(0, AssistantQueries.weather("Thời tiết Hà Giang", previous, awaitingPlace = true)!!.day)
     assertEquals(0, AssistantQueries.weather("Thời tiết ở đây", previous)!!.day)
     assertEquals(2, AssistantQueries.weather("Ngày kia thì sao", previous)!!.day)
     assertTrue(AssistantQueries.weather("Chi tiết", previous)!!.detail)
     for (place in listOf("Thanh Hóa", "Gia Lai", "Điện Biên", "Sơn La", "Bảo Lộc")) {
-      assertEquals(AssistantQueries.normalize(place),
+      assertEquals(place,
         AssistantQueries.weather(place, previous, awaitingPlace = true)!!.location)
     }
   }
@@ -49,8 +49,8 @@ class AssistantQueriesTest {
   @Test fun addressQueriesDistinguishTheUserFromAnExplicitPlaceAndOtherActions() {
     assertNull(AssistantQueries.address("Tôi đang ở đâu")!!.location)
     assertNull(AssistantQueries.address("Vị trí hiện tại của tôi")!!.location)
-    assertEquals("ha noi", AssistantQueries.address("Vị trí Hà Nội")!!.location)
-    assertEquals("da nang", AssistantQueries.address("Đà Nẵng ở đâu")!!.location)
+    assertEquals("Hà Nội", AssistantQueries.address("Vị trí Hà Nội")!!.location)
+    assertEquals("Đà Nẵng", AssistantQueries.address("Đà Nẵng ở đâu")!!.location)
     for (text in listOf("Nhắn An tôi đang ở đâu", "Mở vị trí", "Địa chỉ IP", "Vị trí con trỏ", "Bạn đang ở đâu")) {
       assertNull(text, AssistantQueries.address(text))
     }
@@ -65,7 +65,7 @@ class AssistantQueriesTest {
     assertNull(AssistantQueries.exchange("Tìm tỷ giá 100 USD"))
     assertNull(AssistantQueries.weather("hủy", previous, awaitingPlace = true))
     assertNull(AssistantQueries.weather("không làm nữa", previous, awaitingPlace = true))
-    assertEquals("kon tum", AssistantQueries.weather("Kon Tum", previous, awaitingPlace = true)!!.location)
+    assertEquals("Kon Tum", AssistantQueries.weather("Kon Tum", previous, awaitingPlace = true)!!.location)
     assertNotNull(AssistantQueries.weather("Đọc thời tiết Hà Nội"))
     assertNull(AssistantQueries.weather("Đọc nội dung thời tiết Hà Nội"))
     assertEquals("CNY", AssistantQueries.exchange("Nhân dân tệ bằng bao nhiêu")!!.from)
@@ -81,8 +81,8 @@ class AssistantQueriesTest {
 
   @Test fun calendarAndLocationQuestionsLeaveTheWeatherTopic() {
     val weather = AssistantQueries.weather("Thời tiết Kon Tum hôm nay bao nhiêu độ")!!
-    assertEquals("kon tum", weather.location)
-    assertEquals("quang ngai", AssistantQueries.weather("thời tiết Quảng Ngãi")!!.location)
+    assertEquals("Kon Tum", weather.location)
+    assertEquals("Quảng Ngãi", AssistantQueries.weather("thời tiết Quảng Ngãi")!!.location)
     for (query in listOf("Hôm nay là ngày bao nhiêu", "Hôm nay thứ mấy", "Ngày mai là ngày mấy")) {
       assertTrue(query, AssistantQueries.calendarQuery(query))
       assertNull(query, AssistantQueries.weather(query, weather))
@@ -105,16 +105,16 @@ class AssistantQueriesTest {
     val rain = AssistantQueries.weather("Cần Thơ có mưa không", next)!!
     assertEquals("Cần Thơ", rain.location)
     assertEquals(AssistantQueries.WeatherKind.RAIN, rain.kind)
-    assertEquals("ha giang", AssistantQueries.weather("Không, Hà Giang cơ", next)!!.location)
+    assertEquals("Hà Giang", AssistantQueries.weather("Không, Hà Giang cơ", next)!!.location)
     assertNull(AssistantQueries.weather("Không, tôi muốn biết tử vi", next))
   }
 
   @Test fun missingLocationsCanBeProvidedWithoutRepeatingTheQuestion() {
     val first = AssistantQueries.weather("Thời tiết hôm nay thế nào")!!
     assertNull(first.location)
-    assertEquals("ha giang", AssistantQueries.weather("Hà Giang", first, awaitingPlace = true)!!.location)
+    assertEquals("Hà Giang", AssistantQueries.weather("Hà Giang", first, awaitingPlace = true)!!.location)
     assertTrue(AssistantQueries.weather("Thời tiết ở đây", first)!!.useCurrentLocation)
-    assertEquals("ha giang", AssistantQueries.weather("Thời tiết Hà Giang hôm nay")!!.location)
+    assertEquals("Hà Giang", AssistantQueries.weather("Thời tiết Hà Giang hôm nay")!!.location)
     assertNull(AssistantQueries.weather("Mưa đá là gì"))
   }
 
@@ -178,6 +178,13 @@ class AssistantQueriesTest {
   @Test(expected = IllegalArgumentException::class)
   fun negativeMoneyCannotBecomeAPositiveQuote() {
     AssistantQueries.exchange("-10 USD bằng bao nhiêu")
+  }
+  @Test fun currentLocationVariantsAndUnknownPlacesPreserveAccents() {
+    for (query in listOf("Thế vị trí của tôi hiện tại ở đâu", "Vậy thì địa chỉ hiện tại của mình ở đâu")) {
+      assertNull(query, AssistantQueries.address(query)!!.location)
+    }
+    assertEquals("Bệnh viện Chợ Rẫy", AssistantQueries.address("Bệnh viện Chợ Rẫy ở đâu")!!.location)
+    assertEquals("Đắk Lắk", AssistantQueries.weather("Thời tiết ở Đắk Lắk ngày mai")!!.location)
   }
 }
 

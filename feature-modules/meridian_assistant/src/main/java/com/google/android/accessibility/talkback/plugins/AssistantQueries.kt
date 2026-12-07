@@ -44,6 +44,26 @@ internal object AssistantQueries {
       .replace(Regex("\\p{M}+"), "").replace('đ', 'd')
       .replace(Regex("[?!.]+$"), "").replace(Regex("\\s+"), " ").trim()
 
+  private fun originalFragment(text: String, fragment: String): String {
+    val raw = Normalizer.normalize(text, Normalizer.Form.NFC)
+    val folded = StringBuilder()
+    val offsets = mutableListOf<Int>()
+    raw.forEachIndexed { index, character ->
+      val value = Normalizer.normalize(character.toString().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").replace('đ', 'd')
+      value.forEach { item ->
+        if (!item.isWhitespace() || folded.lastOrNull() != ' ') {
+          folded.append(if (item.isWhitespace()) ' ' else item)
+          offsets += index
+        }
+      }
+    }
+    val needle = normalize(fragment)
+    val start = folded.indexOf(needle)
+    require(start >= 0 && needle.isNotEmpty()) { "Hãy nhắc lại tên địa điểm" }
+    return raw.substring(offsets[start], offsets[start + needle.length - 1] + 1)
+  }
+
   fun incompleteQuestion(text: String): Boolean {
     val words = normalize(text).split(' ')
     return words.size in 3..4 && words.take(2) == listOf("hom", "nay") &&
@@ -64,15 +84,16 @@ internal object AssistantQueries {
 
   fun address(text: String): AddressQuery? {
     if (actionCommand(text)) return null
-    val value = normalize(text).removePrefix("cho toi biet ").removePrefix("cho minh biet ")
+    val value = normalize(text).replace(Regex("^(?:(?:the|vay|con)(?: thi)? )+"), "").removePrefix("cho toi biet ").removePrefix("cho minh biet ")
       .removePrefix("doc ").removePrefix("xem ")
     if (Regex("(?:toi|minh) (?:hien )?(?:dang )?o dau").matches(value) ||
       Regex("(?:vi tri|dia chi|toa do)(?: (?:hien tai|bay gio|cua toi|cua minh|o day))*").matches(value)) return AddressQuery(null)
+    if (Regex("(?:(?:vi tri|dia chi|toa do)(?: (?:cua toi|cua minh|hien tai|bay gio|o day))*)(?: (?:dang )?o dau)?").matches(value)) return AddressQuery(null)
     val place = Regex("(?:vi tri|dia chi|toa do)(?: (?:cua|tai|o))? (.+)").matchEntire(value)?.groupValues?.get(1)
       ?: Regex("(.+) (?:nam )?o dau").matchEntire(value)?.groupValues?.get(1) ?: return null
     if (place.length !in 2..100 || Regex("\\b(ip|email|mac|website|trang web|tai khoan|con tro|man hinh|ung dung|gan day)\\b").containsMatchIn(place)) return null
     if (Regex("^(toi|minh|ban)(?: |$)").containsMatchIn(place)) return null
-    return AddressQuery(place)
+    return AddressQuery(originalFragment(text, place))
   }
 
   fun weather(text: String, previous: WeatherQuery? = null, awaitingPlace: Boolean = false,
@@ -103,8 +124,8 @@ internal object AssistantQueries {
     val location = when {
       explicitCurrent -> null
       knownPlace != null -> knownPlace
-      !rawPlace.isNullOrBlank() -> rawPlace
-      placeReply != null -> placeReply
+      !rawPlace.isNullOrBlank() -> originalFragment(text, rawPlace)
+      placeReply != null -> originalFragment(text, placeReply)
       else -> previous?.location.takeIf { continuation && !weather && !rain && !aqi }
     }
     val day = when {

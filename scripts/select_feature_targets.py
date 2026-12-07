@@ -1,5 +1,8 @@
 import argparse
 import subprocess
+import hashlib
+import json
+from pathlib import Path
 
 
 FEATURES = (
@@ -22,17 +25,15 @@ SHARED_CONSUMERS = {
 SHARED_BUILD_FILES = {
     "scripts/package_mpk.py",
     "scripts/stage_feature_assets.py",
-    "scripts/select_feature_targets.py",
-    ".github/workflows/build-features.yml",
 }
 
 
 def select_targets(changed, build_diff=""):
     changed = set(changed)
-    if not changed or changed.intersection(SHARED_BUILD_FILES):
+    if changed.intersection(SHARED_BUILD_FILES):
         return list(FEATURES)
     if any(path.startswith("feature-modules/") and path.count("/") == 1
-           and path != "feature-modules/build.gradle" for path in changed):
+           and path in {"feature-modules/settings.gradle", "feature-modules/gradle.properties", "feature-modules/offline-assets.json"} for path in changed):
         return list(FEATURES)
     selected = set()
     if "feature-modules/build.gradle" in changed:
@@ -43,7 +44,7 @@ def select_targets(changed, build_diff=""):
             return list(FEATURES)
         selected.update(named)
     for feature in FEATURES:
-        if any(path.startswith(f"feature-modules/{feature}/") for path in changed):
+        if any(path.startswith(f"feature-modules/{feature}/") and not path.endswith((".md", ".txt")) for path in changed):
             selected.add(feature)
     for prefix, consumers in SHARED_CONSUMERS.items():
         if any(path.startswith(prefix) for path in changed):
@@ -53,11 +54,43 @@ def select_targets(changed, build_diff=""):
     return [feature for feature in FEATURES if feature in selected]
 
 
+def source_fingerprint(feature):
+    paths = [f"feature-modules/{feature}/src/main", f"feature-modules/{feature}/store-meta.json",
+             "feature-modules/build.gradle", "feature-modules/settings.gradle",
+             "feature-modules/gradle.properties", "scripts/package_mpk.py", "scripts/stage_feature_assets.py"]
+    if feature == "currency_reader":
+        paths.append("models/vn_currency_yolo11n.tflite")
+    paths += [prefix.rstrip("/") for prefix, consumers in SHARED_CONSUMERS.items() if feature in consumers
+              and "test" not in prefix]
+    listing = subprocess.check_output(["git", "ls-files", "-s", "--", *paths], text=True)
+    listing = "\n".join(line for line in listing.splitlines() if "/src/test/" not in line)
+    assets = Path("feature-modules/offline-assets.json")
+    if assets.exists():
+        config = json.loads(assets.read_text())
+        names = config.get("features", {}).get(feature, [])
+        listing += json.dumps({name: config["files"][name] for name in sorted(names)}, sort_keys=True)
+    return hashlib.sha256(listing.encode()).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--event", required=True)
     parser.add_argument("--base", default="")
+    parser.add_argument("--features", default="")
+    parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--fingerprint", choices=FEATURES)
     args = parser.parse_args()
+    if args.fingerprint:
+        print(source_fingerprint(args.fingerprint))
+        return
+    if args.event == "workflow_dispatch":
+        selected = args.features.replace(",", " ").split()
+        if selected == ["all"]:
+            selected = list(FEATURES)
+        if not selected or any(item not in FEATURES for item in selected):
+            parser.error("Specify feature IDs or explicitly choose all")
+        print("targets=" + " ".join(feature for feature in FEATURES if feature in selected))
+        return
     changed = []
     build_diff = ""
     if args.event == "push" and args.base and subprocess.run(
@@ -71,7 +104,19 @@ def main():
             build_diff = subprocess.check_output(
                 ["git", "diff", args.base, "HEAD", "--", "feature-modules/build.gradle"], text=True,
             )
-    print("targets=" + " ".join(select_targets(changed, build_diff)))
+    if args.event == "push" and (not args.base or subprocess.run(
+        ["git", "cat-file", "-e", f"{args.base}^{{commit}}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode != 0):
+        parser.error("Push comparison base is missing")
+    selected = set(select_targets(changed, build_diff))
+    if args.catalog and args.catalog.exists():
+        published = json.loads(args.catalog.read_text()).get("plugins", {})
+        for feature in FEATURES:
+            baseline = published.get(feature, {}).get("sourceFingerprint")
+            if baseline and baseline != source_fingerprint(feature):
+                selected.add(feature)
+    print("targets=" + " ".join(feature for feature in FEATURES if feature in selected))
 
 
 if __name__ == "__main__":

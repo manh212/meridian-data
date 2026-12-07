@@ -6,6 +6,7 @@ on:
     paths:
       - 'keyboard-modules/**'
       - 'apps/**'
+      - '!apps/meridian_launcher/**'
       - 'scripts/package_mpk.py'
       - '.github/workflows/build-plugins.yml'
   workflow_dispatch:
@@ -41,11 +42,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Determine which plugins to build
         id: select
         env:
+          BEFORE: ${{ github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PLUGIN_ID: ${{ inputs.plugin_id }}
           INPUT_PLUGIN: ${{ inputs.plugin }}
@@ -59,6 +61,8 @@ jobs:
           legacy = os.environ.get("INPUT_PLUGIN", "").strip()
           targets = []
 
+          if event == "workflow_dispatch" and (plugin_id or legacy) == "meridian_launcher":
+            raise SystemExit("Use the dedicated Build and publish Meridian Launcher workflow")
           if event == "workflow_dispatch":
             chosen = plugin_id or legacy or "both"
             if chosen == "both":
@@ -67,12 +71,14 @@ jobs:
               targets = [chosen]
           else:
             res = subprocess.run(
-                ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+                ["git", "diff", "--name-only", os.environ["BEFORE"], "HEAD"],
                 capture_output=True, text=True
             )
-            changed = res.stdout.splitlines() if res.returncode == 0 else ["keyboard-modules/"]
+            if res.returncode != 0:
+              raise SystemExit("Cannot compare the complete push range")
+            changed = res.stdout.splitlines()
             rebuild_all_keyboards = any(
-                re.match(r"^(keyboard-modules/plugin-module\.gradle|scripts/package_mpk\.py|\.github/workflows/build-plugins\.yml)$", p)
+                re.match(r"^(keyboard-modules/plugin-module\.gradle|scripts/package_mpk\.py)$", p)
                 for p in changed
             )
             if rebuild_all_keyboards:
@@ -81,6 +87,8 @@ jobs:
               m = re.match(r"^apps/([^/]+)/", p)
               if m:
                 pid = m.group(1)
+                if pid == "meridian_launcher":
+                  continue
                 if pid not in targets:
                   targets.append(pid)
                 continue

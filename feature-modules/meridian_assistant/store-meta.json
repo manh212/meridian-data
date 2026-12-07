@@ -1,6 +1,6 @@
 {
   "type": "feature",
-  "minHostApi": 13,
+  "minHostApi": 14,
   "entryClass": "com.google.android.accessibility.talkback.plugins.MeridianAssistantPlugin",
   "name": "Trợ lý giọng nói Meridian",
   "summary": "Hỏi đáp, điều khiển điện thoại và giao việc bằng giọng nói khi trình đọc màn hình Meridian đang bật.",

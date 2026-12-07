@@ -9,10 +9,17 @@ on:
       - 'scripts/stage_feature_assets.py'
       - 'scripts/update_store_descriptions.py'
       - 'scripts/select_feature_targets.py'
+      - 'scripts/feature_payload.py'
+      - 'scripts/tests/test_feature_payload.py'
       - 'scripts/tests/test_select_feature_targets.py'
       - 'models/vn_currency_yolo11n.tflite'
       - '.github/workflows/build-features.yml'
   workflow_dispatch:
+    inputs:
+      features:
+        description: 'Feature IDs separated by spaces, or all'
+        required: true
+        type: string
 
 concurrency:
   group: meridian-plugins-publish
@@ -36,15 +43,30 @@ jobs:
       - name: Test feature selection
         env:
           PYTHONPATH: ${{ github.workspace }}/scripts
-        run: python3 -m unittest discover -s scripts/tests -p test_select_feature_targets.py
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*feature*.py'
+      - name: Read published feature baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/features-out"
+          gh release download plugins-v1 --pattern catalog.json --dir "$RUNNER_TEMP/features-out" --clobber
       - name: Select optional feature sources
         id: select
         env:
           BEFORE: ${{ github.event.before }}
           EVENT: ${{ github.event_name }}
+          FEATURES: ${{ inputs.features }}
         run: |
           set -euo pipefail
-          python3 scripts/select_feature_targets.py --event "$EVENT" --base "$BEFORE" >> "$GITHUB_OUTPUT"
+          python3 scripts/select_feature_targets.py --event "$EVENT" --base "$BEFORE" --features "$FEATURES" --catalog "$RUNNER_TEMP/features-out/catalog.json" >> "$GITHUB_OUTPUT"
+      - name: Check out the host integration tests
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_assistant ')
+        uses: actions/checkout@v4
+        with:
+          repository: manh212/pkg-7f3c9a2e
+          ref: master
+          path: host-integration
+          fetch-depth: 1
       - name: Download host ABI stubs and existing catalog
         if: steps.select.outputs.targets != ''
         env:
@@ -103,8 +125,8 @@ jobs:
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 ;;
               meridian_assistant)
-                min_host_api=13
-                required_stub='appstore/AssistantHostCallbacks.class'
+                min_host_api=14
+                required_stub='taskassistant/AssistantRuntimeContract.class'
                 ;;
               live_color|live_light|live_lottery|live_people|live_doors)
                 min_host_api=6
@@ -128,6 +150,14 @@ jobs:
                 sleep 20
               done
             fi
+            cp "$catalog" "$out/previous-catalog.json"
+            previous=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}); print(p.get("versionCode",0))' "$catalog" "$id")
+            previous_args=()
+            if [[ "$previous" != 0 ]]; then
+              mkdir -p "$out/previous"
+              gh release download plugins-v1 --pattern "$id-$previous.mpk" --dir "$out/previous" --clobber
+              previous_args=(--previous "$out/previous/$id-$previous.mpk")
+            fi
             version=$(python3 -c 'import json,sys; print(1+int(json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2],{}).get("versionCode",0)))' "$catalog" "$id")
             tasks=(clean assembleRelease)
             if [[ -d "feature-modules/$id/src/test" ]] ||
@@ -136,6 +166,20 @@ jobs:
               tasks+=(testReleaseUnitTest)
             fi
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" "${tasks[@]}" --console=plain
+            if [[ "$id" == meridian_assistant ]]; then
+              for attempt in {1..30}; do
+                if [[ -f host-integration/talkback/src/main/java/com/google/android/accessibility/talkback/taskassistant/AssistantRuntimeBridge.kt ]]; then break; fi
+                git -C host-integration fetch origin master
+                git -C host-integration checkout --detach FETCH_HEAD
+                if [[ "$attempt" == 30 ]]; then echo "Assistant host bridge is unavailable" >&2; exit 1; fi
+                sleep 20
+              done
+              export MERIDIAN_ASSISTANT_RUNTIME_SOURCES="$PWD/feature-modules/meridian_assistant/src/main/java/com/google/android/accessibility/talkback/plugins/runtime"
+              (cd host-integration && ./gradlew :talkback:testPhoneDebugUnitTest \
+                --tests 'com.google.android.accessibility.talkback.taskassistant.*' \
+                --tests 'com.google.android.accessibility.talkback.actor.voicecommands.VoiceCommandLifecycleTest' \
+                --console=plain) 2>&1 | tee "$RUNNER_TEMP/assistant-integration.log"
+            fi
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
             model_assets="$RUNNER_TEMP/feature-assets/$id"
             python3 scripts/stage_feature_assets.py "$id" "$model_assets"
@@ -211,7 +255,33 @@ jobs:
           catalog["plugins"][sys.argv[2]].update(type="app", feature=True)
           path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
           PYTHON
-            gh release upload plugins-v1 "$out/$id-$version.mpk" --clobber
+            fingerprint=$(python3 scripts/select_feature_targets.py --event push --fingerprint "$id")
+            decision=$(python3 scripts/feature_payload.py --candidate "$out/$id-$version.mpk" "${previous_args[@]}" \
+              --previous-catalog "$out/previous-catalog.json" --catalog "$catalog" --id "$id" \
+              --fingerprint "$fingerprint" --commit "$GITHUB_SHA")
+            if [[ "$decision" == publish ]]; then
+              printf '%s\n' "$out/$id-$version.mpk" >> "$out/publish-list.txt"
+              echo "$id: publish version $version" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$id: unchanged payload; kept version $previous" >> "$GITHUB_STEP_SUMMARY"
+            fi
           done
           python3 scripts/update_store_descriptions.py "$catalog"
+          if [[ -f "$out/publish-list.txt" ]]; then
+            while IFS= read -r package; do
+              gh release upload plugins-v1 "$package" --clobber
+            done < "$out/publish-list.txt"
+          fi
           gh release upload plugins-v1 "$catalog" --clobber
+      - name: Preserve feature build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-build-diagnostics
+          path: |
+            feature-modules/build/reports/tests/
+            feature-modules/build/test-results/
+            host-integration/talkback/build/reports/tests/
+            host-integration/talkback/build/test-results/
+            ${{ runner.temp }}/assistant-integration.log
+          if-no-files-found: ignore
