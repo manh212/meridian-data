@@ -58,6 +58,13 @@ class FeatureTargetsTest(unittest.TestCase):
             self.assertEqual(source_fingerprint("meridian_assistant", "published"),
                              source_fingerprint("meridian_assistant"))
 
+    def test_text_assets_and_test_fixtures_are_not_mistaken_for_documentation(self):
+        self.assertEqual(["meridian_assistant"], select_targets([
+            "feature-modules/meridian_assistant/src/main/assets/vocabulary.txt"]))
+        self.assertEqual(["offline_dictation", "meridian_assistant"], select_targets([
+            "feature-modules/speech-common/src/test/resources/phrases.txt"]))
+        self.assertEqual([], select_targets(["feature-modules/speech-common/README.md"]))
+
     def test_empty_changes_do_not_publish_everything(self):
         self.assertEqual([], select_targets([]))
 

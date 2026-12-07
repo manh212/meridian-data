@@ -30,6 +30,10 @@ SHARED_BUILD_FILES = {
 }
 
 
+def build_input(path):
+    return "/src/" in path or not path.endswith((".md", ".txt"))
+
+
 def select_targets(changed, build_diff=""):
     changed = set(changed)
     if changed.intersection(SHARED_BUILD_FILES):
@@ -46,10 +50,10 @@ def select_targets(changed, build_diff=""):
             return list(FEATURES)
         selected.update(named)
     for feature in FEATURES:
-        if any(path.startswith(f"feature-modules/{feature}/") and not path.endswith((".md", ".txt")) for path in changed):
+        if any(path.startswith(f"feature-modules/{feature}/") and build_input(path) for path in changed):
             selected.add(feature)
     for prefix, consumers in SHARED_CONSUMERS.items():
-        if any(path.startswith(prefix) for path in changed):
+        if any(path.startswith(prefix) and build_input(path) for path in changed):
             selected.update(consumers)
     if "models/vn_currency_yolo11n.tflite" in changed:
         selected.add("currency_reader")
@@ -69,7 +73,7 @@ def source_fingerprint(feature, revision=None):
     entries = []
     for line in listing.splitlines():
         fields, path = line.split("\t", 1)
-        if "/src/test/" in path:
+        if "/src/test/" in path or not build_input(path):
             continue
         values = fields.split()
         entries.append((path, values[0], values[2] if revision else values[1]))
