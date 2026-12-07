@@ -37,7 +37,30 @@ public final class CallInputFlowTest {
         require(CallInputOptions.remote("ADB_SPLIT")&&!CallInputOptions.remote("PROJECTION"));require("PROJECTION".equals(CallInputOptions.IDS[CallInputOptions.index("PROJECTION")]));passed++;
         ShellSessionArgs session=ShellSessionArgs.parse(new String[]{"973720bf-ca34-6c35-ae44-123456789012","io.github.aaron_gh.meridian"});require(session.ownerPackage.equals("io.github.aaron_gh.meridian"));passed++;
         rejected(new String[]{"973720bf-ca34-6c35-ae44-123456789012"});rejected(new String[]{"invalid","io.github.meridian"});rejected(new String[]{"973720bf-ca34-6c35-ae44-123456789012","io.github.meridian;id"});passed++;
+        automaticCallRetries();
         System.out.println("Call input flow: "+passed+" tests passed");
+    }
+    private static void automaticCallRetries(){
+        AutomaticCallGate attempts=new AutomaticCallGate(false);
+        require(!attempts.start(false,false,true,0));require(!attempts.attempted());
+        require(attempts.start(true,false,true,1));passed++;
+        require(!attempts.start(true,false,true,700));
+        require(!attempts.start(true,false,true,1400));passed++;
+        // A service recreated after an opening failure retains the same-call latch.
+        attempts=new AutomaticCallGate(attempts.attempted());
+        require(!attempts.start(true,false,true,2100));passed++;
+        // A short routing transition must not enable a second permission request.
+        attempts.observe(false,3000);attempts.observe(false,5999);attempts.observe(true,6000);
+        require(!attempts.start(true,false,true,6700));passed++;
+        // A completed call clears the latch, but idle itself never starts recording.
+        attempts.observe(false,7000);attempts.observe(false,10000);
+        require(!attempts.attempted());require(!attempts.start(true,false,false,10001));
+        require(attempts.start(true,false,true,11000));passed++;
+        // Explicitly re-arming is a user-requested retry, even during the same call.
+        attempts.reset();require(attempts.start(true,false,true,12000));passed++;
+        attempts=new AutomaticCallGate(false);
+        require(!attempts.start(true,true,true,0));require(!attempts.attempted());
+        require(attempts.start(true,false,true,700));passed++;
     }
     private static void rejected(String[] args){try{ShellSessionArgs.parse(args);throw new AssertionError("Invalid arguments accepted");}catch(IllegalArgumentException expected){}}
     private static void require(boolean condition){if(!condition)throw new AssertionError("Call input contract failed");}

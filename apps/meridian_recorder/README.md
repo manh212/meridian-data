@@ -141,3 +141,31 @@ has actually appeared. Dismissing the dialog keeps the already finalized files;
 only the explicit delete action removes them. Shared diagnostics now trace stop
 requests, finalized-file counts, notification delivery and the displayed review
 surface without recording file IDs or caller names.
+
+## Projection input startup failures (Recorder 12)
+
+The Xiaomi Android 17 diagnostic export from 19:00 on 2026-12-07 shows three
+successful system-consent results followed by UnsupportedOperationException in
+PlaybackInput, before Capture is created. Each attempt ends with saved=0. These
+sessions never produced a recording to review; a missing review dialog alone
+must not be diagnosed as a UI launch failure.
+
+The public projection input now matches only MEDIA, GAME and UNKNOWN. Explicit
+VOICE_COMMUNICATION matching requests CAPTURE_VOICE_COMMUNICATION_OUTPUT in
+AudioService and can reject the entire audio policy on an ordinary installation.
+Removing it fixes that invalid privilege request; it does not make protected
+SIM or VoIP downlink audio capturable. The separately authorized shell capture
+path is unchanged. Diagnostics split configuration, format, record-build and
+record-start failures without logging exception messages or projection tokens.
+
+RecordService also admits at most one automatic attempt per continuous call.
+The latch survives service recreation, clears after three seconds of idle audio
+mode, and can be cleared by explicitly re-arming. Duplicate or stale monitor
+requests cannot reopen consent after an input failure. Manual starts remain
+explicit retries. An opening failure is spoken and posted as a failure
+notification; Recorder does not present an empty file as a successful recording.
+CI exercises duplicate requests, service recreation, routing transitions, the
+next call, explicit re-arming, and a busy recorder without consuming an attempt.
+
+References: [AudioService policy permission checks](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/audio/AudioService.java)
+and [public playback-capture contract](https://developer.android.com/reference/android/media/AudioPlaybackCaptureConfiguration).
