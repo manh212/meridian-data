@@ -115,6 +115,7 @@ dependencies {
         compileOnly 'androidx.core:core:1.19.1'
     }
     if (feature == 'meridian_assistant') {
+        testImplementation 'org.json:json:20250517'
         compileOnly 'androidx.core:core:1.19.1'
         compileOnly 'androidx.preference:preference:1.2.1'
     }
