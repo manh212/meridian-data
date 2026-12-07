@@ -24,7 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Test launcher unread state
+      - name: Test launcher unread state, refresh races and focus corrections
         run: |
           set -euo pipefail
           test_dir="$RUNNER_TEMP/launcher-unread-tests"
@@ -32,9 +32,13 @@ jobs:
           javac --release 17 -d "$test_dir" \
             apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherUnreadState.java \
             apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherUnreadStateTest.java \
+            apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherRuntimeRefresh.java \
+            apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherUnreadAnnouncement.java \
+            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherUnreadRefreshTest.java \
             apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherLayoutPlacement.java \
             apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherLayoutPlacementTest.java
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadStateTest
+          java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadRefreshTest
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherLayoutPlacementTest
       - name: Download and verify the launcher host ABI
         env:
