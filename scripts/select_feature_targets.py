@@ -34,14 +34,18 @@ def build_input(path):
     return "/src/" in path or not path.endswith((".md", ".txt"))
 
 
-def select_targets(changed, build_diff=""):
+def select_targets(changed, build_diff="", asset_features=None):
     changed = set(changed)
     if changed.intersection(SHARED_BUILD_FILES):
         return list(FEATURES)
     if any(path.startswith("feature-modules/") and path.count("/") == 1
-           and path in {"feature-modules/settings.gradle", "feature-modules/gradle.properties", "feature-modules/offline-assets.json"} for path in changed):
+           and path in {"feature-modules/settings.gradle", "feature-modules/gradle.properties"} for path in changed):
         return list(FEATURES)
     selected = set()
+    if "feature-modules/offline-assets.json" in changed:
+        if asset_features is None:
+            return list(FEATURES)
+        selected.update(asset_features)
     if "feature-modules/build.gradle" in changed:
         changed_lines = "\n".join(line for line in build_diff.splitlines()
                                   if line.startswith(("+", "-")) and not line.startswith(("+++", "---")))
@@ -58,6 +62,13 @@ def select_targets(changed, build_diff=""):
     if "models/vn_currency_yolo11n.tflite" in changed:
         selected.add("currency_reader")
     return [feature for feature in FEATURES if feature in selected]
+
+
+def asset_targets(previous, current):
+    def inputs(config, feature):
+        names = config.get("features", {}).get(feature, [])
+        return {name: config.get("files", {}).get(name) for name in names}
+    return [feature for feature in FEATURES if inputs(previous, feature) != inputs(current, feature)]
 
 
 def source_fingerprint(feature, revision=None):
@@ -125,7 +136,13 @@ def main():
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ).returncode != 0):
         parser.error("Push comparison base is missing")
-    selected = set(select_targets(changed, build_diff))
+    asset_features = None
+    if "feature-modules/offline-assets.json" in changed:
+        previous_assets = json.loads(subprocess.check_output(
+            ["git", "show", f"{args.base}:feature-modules/offline-assets.json"], text=True))
+        current_assets = json.loads(Path("feature-modules/offline-assets.json").read_text())
+        asset_features = asset_targets(previous_assets, current_assets)
+    selected = set(select_targets(changed, build_diff, asset_features))
     if args.catalog and args.catalog.exists():
         published = json.loads(args.catalog.read_text()).get("plugins", {})
         for feature in FEATURES:

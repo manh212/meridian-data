@@ -10,3 +10,7 @@
 - Kokoro-Vietnamese (`contextboxai/Kokoro-Vietnamese`, `iamdinhthuan/Kokoro-Vietnamese`): Apache License 2.0.
 - SEA G2P (`pnnbao97/sea-g2p`): Apache License 2.0.
 - vig2p compatibility phoneme mapping (`vig2p`): MIT / Apache-2.0 upstream reference.
+
+## Assistant speech activity
+
+Silero VAD, copyright 2020-present Silero Team, is distributed under the MIT license. Source: https://github.com/snakers4/silero-vad at commit 446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4. The pinned ONNX model and its complete license are bundled under silero-vad-v1 in the Assistant package.

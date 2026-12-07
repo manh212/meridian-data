@@ -34,7 +34,9 @@
       "zipformer-vi-v1/encoder.int8.onnx",
       "zipformer-vi-v1/decoder.onnx",
       "zipformer-vi-v1/joiner.int8.onnx",
-      "zipformer-vi-v1/tokens.txt"
+      "zipformer-vi-v1/tokens.txt",
+      "silero-vad-v1/silero_vad.onnx",
+      "silero-vad-v1/LICENSE"
     ]
   },
   "files": {
@@ -97,6 +99,16 @@
       "source": "https://huggingface.co/csukuangfj2/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09/resolve/main/tokens.txt",
       "bytes": 23238,
       "sha256": "ca8171f8bbd516c050b627582f2125c8f5f1f6ed967ab41b0fa9aae2cf61b492"
+    },
+    "silero-vad-v1/silero_vad.onnx": {
+      "source": "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/silero_vad.onnx",
+      "bytes": 2204103,
+      "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+    },
+    "silero-vad-v1/LICENSE": {
+      "source": "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/LICENSE",
+      "bytes": 1075,
+      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
     }
   }
 }

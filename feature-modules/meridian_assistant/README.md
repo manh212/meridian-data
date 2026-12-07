@@ -1,0 +1,26 @@
+# Assistant speech turns
+
+Assistant 23 requires host API 16 and bundles the pinned Silero VAD model and MIT
+license alongside the existing Vietnamese recognizer. Host audio capture feeds
+512-sample frames at 16 kHz, retaining 64 context samples and the recurrent state
+for each listening session. The model is loaded off the UI thread and closed
+when the audio worker has actually stopped.
+
+Speech probability is combined with a continuously adapted noise estimate and
+separate start/continuation confidence thresholds. Three consecutive candidate
+frames are required, so a short impulse does not keep the microphone open.
+High-confidence quiet speech remains eligible regardless of absolute volume.
+The endpoint waits two seconds after the last detected speech activity. Before
+any speech is detected, the existing eight-second wait remains. Long speech has
+no arbitrary twenty-second cutoff; the recording storage limit remains.
+
+The shared diagnostic export includes a bounded speech-input trace with model
+status, probability, level, noise estimate, elapsed time and stop/cancel reason.
+It does not add audio samples or transcribed words to that trace. Cancelling by
+user interaction still discards the request rather than sending it.
+
+CI checks the pinned model on silence, the upstream public speech fixture, and
+trailing silence, then runs the host Assistant integration tests. Phone tests
+remain necessary for actual microphones, noise, soft speech and speakers in the
+background. VAD detects speech and cannot guarantee that speech from a television
+or another person belongs to the user.

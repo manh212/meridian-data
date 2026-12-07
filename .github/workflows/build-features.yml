@@ -125,7 +125,7 @@ jobs:
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 ;;
               meridian_assistant)
-                min_host_api=14
+                min_host_api=16
                 required_stub='taskassistant/AssistantRuntimeContract.class'
                 ;;
               live_color|live_light|live_lottery|live_people|live_doors)
@@ -139,8 +139,9 @@ jobs:
                     unzip -l "$MERIDIAN_HOST_STUBS" > "$RUNNER_TEMP/host-classes.txt" &&
                     grep -q "$required_stub" "$RUNNER_TEMP/host-classes.txt" &&
                     { [[ "$id" != meridian_assistant ]] ||
-                      { javap -classpath "$MERIDIAN_HOST_STUBS" com.google.android.accessibility.talkback.appstore.AssistantHostCallbacks > "$RUNNER_TEMP/assistant-host-abi.txt" &&
-                        grep -Fq 'void reportAssistantEvent(android.content.Context, java.lang.String)' "$RUNNER_TEMP/assistant-host-abi.txt"; }; }; then
+                      { javap -constants -classpath "$MERIDIAN_HOST_STUBS" com.google.android.accessibility.talkback.appstore.AssistantHostCallbacks > "$RUNNER_TEMP/assistant-host-abi.txt" &&
+                        grep -Fq 'void reportAssistantEvent(android.content.Context, java.lang.String)' "$RUNNER_TEMP/assistant-host-abi.txt" &&
+                        grep -Fq 'SPEECH_INPUT_API = 16;' "$RUNNER_TEMP/assistant-host-abi.txt"; }; }; then
                   break
                 fi
                 if [[ "$attempt" == 30 ]]; then
@@ -167,6 +168,11 @@ jobs:
             fi
             ./keyboard-modules/gradlew -p feature-modules -PmeridianFeature="$id" "${tasks[@]}" --console=plain
             if [[ "$id" == meridian_assistant ]]; then
+              model_assets="$RUNNER_TEMP/feature-assets/$id"
+              python3 scripts/stage_feature_assets.py "$id" "$model_assets"
+              python3 -m venv "$RUNNER_TEMP/vad-check"
+              "$RUNNER_TEMP/vad-check/bin/pip" install --quiet onnxruntime==1.25.1
+              "$RUNNER_TEMP/vad-check/bin/python" feature-modules/meridian_assistant/verify_vad.py "$model_assets/silero-vad-v1/silero_vad.onnx"
               for attempt in {1..30}; do
                 if [[ -f host-integration/talkback/src/main/java/com/google/android/accessibility/talkback/taskassistant/AssistantRuntimeBridge.kt ]]; then break; fi
                 git -C host-integration fetch origin master
@@ -182,7 +188,7 @@ jobs:
             fi
             apk=$(find feature-modules/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
             model_assets="$RUNNER_TEMP/feature-assets/$id"
-            python3 scripts/stage_feature_assets.py "$id" "$model_assets"
+            if [[ "$id" != meridian_assistant ]]; then python3 scripts/stage_feature_assets.py "$id" "$model_assets"; fi
             python3 - "$apk" "${#opts[@]}" "feature-modules/$id/store-meta.json" "$id" <<'PYTHON'
           import json
           from pathlib import Path

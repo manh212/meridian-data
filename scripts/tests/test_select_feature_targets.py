@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from select_feature_targets import FEATURES, select_targets, source_fingerprint
+from select_feature_targets import FEATURES, asset_targets, select_targets, source_fingerprint
 
 
 class FeatureTargetsTest(unittest.TestCase):
@@ -64,6 +64,23 @@ class FeatureTargetsTest(unittest.TestCase):
         self.assertEqual(["offline_dictation", "meridian_assistant"], select_targets([
             "feature-modules/speech-common/src/test/resources/phrases.txt"]))
         self.assertEqual([], select_targets(["feature-modules/speech-common/README.md"]))
+
+    def test_added_vad_asset_rebuilds_only_its_consumer(self):
+        previous = {"features": {"meridian_assistant": ["speech"], "offline_dictation": ["speech"]},
+                    "files": {"speech": {"sha256": "same"}}}
+        current = {"features": {"meridian_assistant": ["speech", "vad"], "offline_dictation": ["speech"]},
+                   "files": {"speech": {"sha256": "same"}, "vad": {"sha256": "new"}}}
+        affected = asset_targets(previous, current)
+        self.assertEqual(["meridian_assistant"], affected)
+        self.assertEqual(["meridian_assistant"], select_targets(
+            ["feature-modules/offline-assets.json"], asset_features=affected))
+        current["files"]["speech"]["sha256"] = "changed"
+        self.assertEqual(["offline_dictation", "meridian_assistant"], asset_targets(previous, current))
+
+    def test_removed_asset_and_missing_diff_are_conservative(self):
+        old = {"features": {"meridian_assistant": ["vad"]}, "files": {"vad": {"sha256": "old"}}}
+        self.assertEqual(["meridian_assistant"], asset_targets(old, {"features": {}, "files": {}}))
+        self.assertEqual(list(FEATURES), select_targets(["feature-modules/offline-assets.json"]))
 
     def test_empty_changes_do_not_publish_everything(self):
         self.assertEqual([], select_targets([]))
