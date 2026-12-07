@@ -7,7 +7,7 @@ import android.media.projection.*;
 import android.os.*;
 
 final class PlaybackInput implements AudioInputs.Input {
-    private AudioRecord record;private final MediaProjection projection;private final boolean ownsProjection;private volatile boolean closed;private final int rate;
+    private final AudioDiagnostics diagnostics=new AudioDiagnostics("playback_capture");private AudioRecord record;private final MediaProjection projection;private final boolean ownsProjection;private volatile boolean closed;private final int rate;
     public int sampleRate(){return rate;}
     PlaybackInput(Context context,Intent request)throws Exception{
         this(context,((MediaProjectionManager)context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)).getMediaProjection(request.getIntExtra("resultCode",-1),request.getParcelableExtra("projection")),context.getSharedPreferences("recorder",0).getInt("audio_rate",16000),true);
@@ -17,11 +17,11 @@ final class PlaybackInput implements AudioInputs.Input {
         if(Build.VERSION.SDK_INT<29)throw new UnsupportedOperationException("Âm thanh thiết bị cần Android 10 trở lên");
         if(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)throw new SecurityException("Chưa có quyền micro");
         rate=sampleRate;projection=value;ownsProjection=owner;if(projection==null)throw new IllegalStateException("Chưa cho phép chia sẻ âm thanh");
-        projection.registerCallback(new MediaProjection.Callback(){public void onStop(){stop();}},new Handler(Looper.getMainLooper()));
+        projection.registerCallback(new MediaProjection.Callback(){public void onStop(){DebugJournal.event("projection.stop", "stopped=true");stop();}},new Handler(Looper.getMainLooper()));
         try{AudioPlaybackCaptureConfiguration config=new AudioPlaybackCaptureConfiguration.Builder(projection).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).excludeUid(android.os.Process.myUid()).build();AudioFormat format=new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build();record=new AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(Math.max(32768,AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)*4)).setAudioPlaybackCaptureConfig(config).build();record.startRecording();if(record.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Không mở được âm thanh thiết bị");}
         catch(Throwable e){if(record!=null)record.release();if(ownsProjection)projection.stop();throw e;}
     }
-    public int read(byte[] buffer){return closed?-1:record.read(buffer,0,buffer.length);}
+    public int read(byte[] buffer){int count=closed?-1:record.read(buffer,0,buffer.length);diagnostics.read(buffer,count,record);return count;}
     public void stop(){if(closed)return;closed=true;try{if(record!=null)record.stop();}catch(Exception ignored){}}
     public void close(){stop();if(record!=null){record.release();record=null;}if(ownsProjection)projection.stop();}
     public String label(){return "Âm thanh thiết bị";}

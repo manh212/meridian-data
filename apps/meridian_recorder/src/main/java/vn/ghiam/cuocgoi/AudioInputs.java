@@ -13,10 +13,10 @@ public final class AudioInputs {
     public static final int RATE=16000;
     public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} }
     public static Input open(Context context,String mode) throws Exception {
-        if("ADB".equals(mode)) return remote();
+        if("ADB".equals(mode)) return AudioDiagnostics.observe(remote(),"adb_voice_call",null);
         final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:"COMMUNICATION".equals(mode)?7:6;
         if("NATIVE".equals(mode)) {
-            try { return nativeInput(context,source); }
+            try { return AudioDiagnostics.observe(nativeInput(context,source),"native_"+source,null); }
             catch(Throwable e) { DebugJournal.failure("native_source",e);throw new IOException("Bộ ghi tương thích chưa mở được trên máy này",e); }
         }
         try { return platform(source); }
@@ -65,13 +65,13 @@ public final class AudioInputs {
             record.startRecording();if(record.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Android chưa cho thu nguồn âm thanh này");
         }catch(Exception e){for(android.media.audiofx.AudioEffect fx:effects)fx.release();record.release();throw new IOException(e.getMessage(),e);}
         final String description="Nguồn Android "+source+", "+rate+" Hz"+route+applied+((noise&&!applied.contains("lọc tạp"))?"; thiết bị không bật được lọc tạp âm":"")+((agc&&!applied.contains("tự cân"))?"; thiết bị không bật được cân bằng âm":"");
-        return new Input(){
+        return AudioDiagnostics.observe(new Input(){
             public int read(byte[] bytes){return record.read(bytes,0,bytes.length);}
             public void stop(){try{record.stop();}catch(Exception ignored){}}
             public void close(){stop();for(android.media.audiofx.AudioEffect fx:effects)fx.release();record.release();}
             public String label(){return description;}
             public int sampleRate(){return rate;}
-        };
+        },"android_"+source,record);
     }
     public static final String DESCRIPTOR="vn.ghiam.cuocgoi.audio";
     public static final int OPEN=IBinder.FIRST_CALL_TRANSACTION, READ=OPEN+1, STOP=OPEN+2, PING=OPEN+3;

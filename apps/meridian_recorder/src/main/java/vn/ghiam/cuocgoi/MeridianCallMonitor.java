@@ -86,14 +86,17 @@ public final class MeridianCallMonitor
 
     @Override
     public String diagnosticLogs(Context context) {
-        if (context == null || !DebugJournal.enabled()) {
+        if (context == null) {
             return "";
         }
         return "armed=" + RecordService.armed
                 + "; recording=" + RecordService.recording
                 + "; starting=" + RecordService.starting
                 + "; camera=" + RecordService.cameraActive
-                + "; inCall=" + inCall;
+                + "; inCall=" + inCall
+                + "; host_debug=" + DebugJournal.enabled()
+                + "\n" + AudioDiagnostics.settings(context)
+                + "\n" + DebugJournal.diagnostics();
     }
 
     @Override

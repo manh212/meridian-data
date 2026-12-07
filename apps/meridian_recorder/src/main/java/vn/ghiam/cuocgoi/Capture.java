@@ -22,6 +22,7 @@ final class Capture implements Runnable {
         android.content.SharedPreferences p=c.getSharedPreferences("recorder",0);int db=p.getInt("audio".equals(kind)?"audio_gain":"call_gain",0);gain=Math.pow(10,db/20.0);
         speech="call".equals(kind)?new SpeechDsp(rate,1,SpeechDsp.call(c)):null;maximum=MediaPrefs.limit(c,kind);extension="audio".equals(kind)?MediaPrefs.extension(c,false):"wav";bitrate=p.getInt("audio_bitrate",128)*1000;
         int split=p.getInt("audio_split_seconds",0);splitBytes="audio".equals(kind)&&supplied==null&&split>0?(long)split*rate*2L:0;
+        DebugJournal.event("capture.open","kind="+kind+"; automatic="+automatic+"; supplied="+(supplied!=null)+"; rate="+rate+"; "+AudioDiagnostics.settings(c));
         worker=new Thread(this,"GhiAm-Audio");
     }
     void start(){worker.start();}void stop(){running=false;input.stop();}void cancel(){running=false;try{input.close();}catch(Throwable ignored){}}long duration(){return bytes*1000/(rate*2L);}
@@ -44,5 +45,5 @@ final class Capture implements Runnable {
             long now=SystemClock.elapsedRealtime();if(now-lastStorage>3000){lastStorage=now;if(store.dir.getUsableSpace()<10*1024*1024){error="Đã dừng vì gần hết bộ nhớ";break;}}
         }
     }catch(Throwable e){DebugJournal.failure("capture",e);if(running)error="Không tiếp tục ghi được: "+e.getMessage();}
-    finally{running=false;try{input.close();}catch(Throwable ignored){}try{if(part!=null)closePart(error);}catch(Exception e){try{if(output!=null)output.close();}catch(Exception ignored){}error="Không hoàn tất tệp: "+e.getMessage();}listener.ended(this,saved.isEmpty()?(error.isEmpty()?"Chưa thu được dữ liệu":error):(error.isEmpty()?"Đã lưu "+saved.size()+" tệp":error));}}
+    finally{running=false;try{input.close();}catch(Throwable ignored){}try{if(part!=null)closePart(error);}catch(Exception e){try{if(output!=null)output.close();}catch(Exception ignored){}error="Không hoàn tất tệp: "+e.getMessage();}DebugJournal.event("capture.finish","kind="+kind+"; duration_ms="+duration()+"; saved="+saved.size()+"; has_error="+!error.isEmpty());listener.ended(this,saved.isEmpty()?(error.isEmpty()?"Chưa thu được dữ liệu":error):(error.isEmpty()?"Đã lưu "+saved.size()+" tệp":error));}}
 }

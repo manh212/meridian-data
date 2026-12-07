@@ -142,6 +142,20 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
+      - name: Test Recorder diagnostic logging
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')
+        run: |
+          test_dir="$RUNNER_TEMP/recorder-diagnostics-tests"
+          mkdir -p "$test_dir"
+          android_jar=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/*/android.jar | sort -V | tail -n 1)
+          javac --release 8 -cp "$android_jar" -d "$test_dir" \
+            apps/meridian_recorder/src/testContracts/java/com/google/android/libraries/accessibility/utils/log/LogUtils.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/DebugJournal.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/RecorderLogBuffer.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/AudioSignalStats.java \
+            apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/RecorderDiagnosticsTest.java
+          java -cp "$test_dir:$android_jar" vn.ghiam.cuocgoi.RecorderDiagnosticsTest
+
       - name: Build and package selected plugins and apps
         if: steps.select.outputs.has_targets == 'true'
         env:
