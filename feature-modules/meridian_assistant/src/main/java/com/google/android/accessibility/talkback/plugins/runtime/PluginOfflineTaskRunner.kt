@@ -418,7 +418,7 @@ class PluginOfflineTaskRunner(
     if (run !== current || SystemClock.uptimeMillis() >= current.deadline || !canOperate()) {
       return StepOutcome(OfflineTaskScreen.Decision.Wait)
     }
-    if (decision.guard != null && !reader.matches(capture, decision.guard)) {
+    if (decision.guard?.let { !reader.matches(capture, it) } == true) {
       return StepOutcome(OfflineTaskScreen.Decision.Wait)
     }
     val question = TaskProtocol.confirmationMessage(capture.screen, decision.step, explicitUserTarget = true)
