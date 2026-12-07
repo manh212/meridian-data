@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from select_feature_targets import FEATURES, select_targets
+from select_feature_targets import FEATURES, select_targets, source_fingerprint
 
 
 class FeatureTargetsTest(unittest.TestCase):
@@ -44,6 +45,18 @@ class FeatureTargetsTest(unittest.TestCase):
         for path in ("README.md", "feature-modules/README.md", "feature-modules/meridian_assistant/README.md", "scripts/select_feature_targets.py", ".github/workflows/build-features.yml"):
             self.assertEqual([], select_targets([path]), path)
         self.assertEqual([], select_targets(["scripts/tests/test_select_feature_targets.py"]))
+
+    def test_published_tree_and_checkout_have_the_same_source_fingerprint(self):
+        def git_output(command, **kwargs):
+            if command[1] == "show":
+                return '{"features":{},"files":{}}'
+            if command[1] == "ls-tree":
+                return "100644 blob abc\tfeature-modules/meridian_assistant/src/main/Engine.kt\n"
+            return "100644 abc 0\tfeature-modules/meridian_assistant/src/main/Engine.kt\n100644 xyz 0\tfeature-modules/meridian_assistant/src/test/Test.kt\n"
+        with patch("select_feature_targets.subprocess.check_output", side_effect=git_output), \
+             patch("select_feature_targets.Path.read_text", return_value='{"features":{},"files":{}}'):
+            self.assertEqual(source_fingerprint("meridian_assistant", "published"),
+                             source_fingerprint("meridian_assistant"))
 
     def test_empty_changes_do_not_publish_everything(self):
         self.assertEqual([], select_targets([]))

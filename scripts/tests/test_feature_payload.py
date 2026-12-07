@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile, ZipInfo
 
-from feature_payload import payload_digest
+from feature_payload import content_digest, payload_digest
 
 
 class FeaturePayloadTest(unittest.TestCase):
@@ -26,6 +26,16 @@ class FeaturePayloadTest(unittest.TestCase):
             self.package(first, 1)
             self.package(second, 2, timestamp=(2026, 12, 7, 0, 0, 0))
             self.assertEqual(payload_digest(first), payload_digest(second))
+
+    def test_nested_service_registration_is_part_of_the_payload(self):
+        packages = []
+        for provider in (b"one.Provider", b"two.Provider"):
+            content = io.BytesIO()
+            with ZipFile(content, "w") as archive:
+                archive.writestr("META-INF/services/example.Service", provider)
+            packages.append(content.getvalue())
+        self.assertNotEqual(content_digest(packages[0], "feature.apk"),
+                            content_digest(packages[1], "feature.apk"))
 
     def test_code_and_required_host_changes_create_updates(self):
         with tempfile.TemporaryDirectory() as directory:

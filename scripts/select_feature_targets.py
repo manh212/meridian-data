@@ -15,6 +15,8 @@ FEATURES = (
     "meridian_assistant",
 )
 
+PUBLISHED_SOURCE_BASELINE = "fec30d2f63562f8c8bc66eb44b4c6038af29f2ff"
+
 SHARED_CONSUMERS = {
     "feature-modules/speech-common/": {"offline_dictation", "meridian_assistant"},
     "feature-modules/mlkit-common/": {"guided_photo", "offline_translation"},
@@ -54,7 +56,7 @@ def select_targets(changed, build_diff=""):
     return [feature for feature in FEATURES if feature in selected]
 
 
-def source_fingerprint(feature):
+def source_fingerprint(feature, revision=None):
     paths = [f"feature-modules/{feature}/src/main", f"feature-modules/{feature}/store-meta.json",
              "feature-modules/build.gradle", "feature-modules/settings.gradle",
              "feature-modules/gradle.properties", "scripts/package_mpk.py", "scripts/stage_feature_assets.py"]
@@ -62,13 +64,23 @@ def source_fingerprint(feature):
         paths.append("models/vn_currency_yolo11n.tflite")
     paths += [prefix.rstrip("/") for prefix, consumers in SHARED_CONSUMERS.items() if feature in consumers
               and "test" not in prefix]
-    listing = subprocess.check_output(["git", "ls-files", "-s", "--", *paths], text=True)
-    listing = "\n".join(line for line in listing.splitlines() if "/src/test/" not in line)
-    assets = Path("feature-modules/offline-assets.json")
-    if assets.exists():
-        config = json.loads(assets.read_text())
-        names = config.get("features", {}).get(feature, [])
-        listing += json.dumps({name: config["files"][name] for name in sorted(names)}, sort_keys=True)
+    command = ["git", "ls-tree", "-r", revision] if revision else ["git", "ls-files", "-s"]
+    listing = subprocess.check_output([*command, "--", *paths], text=True)
+    entries = []
+    for line in listing.splitlines():
+        fields, path = line.split("\t", 1)
+        if "/src/test/" in path:
+            continue
+        values = fields.split()
+        entries.append((path, values[0], values[2] if revision else values[1]))
+    listing = json.dumps(sorted(entries), separators=(",", ":"))
+    if revision:
+        config = json.loads(subprocess.check_output(
+            ["git", "show", f"{revision}:feature-modules/offline-assets.json"], text=True))
+    else:
+        config = json.loads(Path("feature-modules/offline-assets.json").read_text())
+    names = config.get("features", {}).get(feature, [])
+    listing += json.dumps({name: config["files"][name] for name in sorted(names)}, sort_keys=True)
     return hashlib.sha256(listing.encode()).hexdigest()
 
 
@@ -114,7 +126,8 @@ def main():
         published = json.loads(args.catalog.read_text()).get("plugins", {})
         for feature in FEATURES:
             baseline = published.get(feature, {}).get("sourceFingerprint")
-            if baseline and baseline != source_fingerprint(feature):
+            baseline = baseline or source_fingerprint(feature, PUBLISHED_SOURCE_BASELINE)
+            if baseline != source_fingerprint(feature):
                 selected.add(feature)
     print("targets=" + " ".join(feature for feature in FEATURES if feature in selected))
 

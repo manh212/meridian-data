@@ -11,7 +11,9 @@ def content_digest(content, name):
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             values = [(item, content_digest(archive.read(item), item))
                       for item in sorted(archive.namelist()) if not item.endswith("/")
-                      and not item.startswith("META-INF/")]
+                      and not (item.startswith("META-INF/") and
+                               (item.endswith((".RSA", ".DSA", ".EC", ".SF")) or
+                                name.endswith(".apk") and item == "META-INF/MANIFEST.MF"))]
         return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
     return hashlib.sha256(content).hexdigest()
 
