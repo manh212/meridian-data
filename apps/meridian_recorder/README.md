@@ -169,3 +169,39 @@ next call, explicit re-arming, and a busy recorder without consuming an attempt.
 
 References: [AudioService policy permission checks](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/audio/AudioService.java)
 and [public playback-capture contract](https://developer.android.com/reference/android/media/AudioPlaybackCaptureConfiguration).
+
+
+## Recorder workspace and accessibility
+
+The workspace has three bottom tabs: capture, recordings and settings. The
+capture picker reuses the existing five recorder choices and stored source,
+quality, countdown and automatic-call preferences. Automatic-call scheduling
+remains a daily window for call recording; it is not a general media timer.
+All settings remain in the Recorder tool. Audio playback has a compact entry
+above the tabs; video and the expanded audio player keep the existing editing,
+seeking and A/B controls.
+
+Each recording is one focusable button. There is no separate options button
+between recordings. The long-press menu and node accessibility actions are both
+created from `RecorderFileActions`, including export, information, editor-note
+transfer and output routing. The accessibility delegate omits the generic
+long-click action on recording rows while preserving physical long press. It
+exposes each command directly without intercepting screen reader gestures.
+Favorite and PIN labels follow the current file state. Refreshes preserve the
+focused file when present, select a neighbor after deletion and clamp pagination.
+
+Opening Recorder no longer starts a blanket permission setup. Existing host
+permissions are reused and the selected capture path asks for missing permissions.
+Screen/audio projection continues to request fresh Android consent per session.
+Post-record review identifies files as already saved; editing creates a copy.
+
+When Recorder is selected, GitHub Actions runs `RecorderFileActionsTest` against
+small Android node/delegate contracts. It checks command completeness across
+favorite/PIN states, command dispatch to the intended file, and isolation of the
+long-click behavior from unrelated controls. It also runs the existing diagnostic
+and call-input flow checks, compiles the Android plugin, packages it and publishes
+only the selected Recorder package. Contract tests do not emulate Android focus
+or swipe gestures. On-device review must verify horizontal traversal through
+recording rows, vertical action selection and activation, focus after rename,
+favorite filtering/deletion, large text and light/dark appearance, playback,
+permissions and all five capture modes.

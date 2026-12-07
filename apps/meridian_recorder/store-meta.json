@@ -129,5 +129,6 @@
       "title": "Meridian Recorder: Xóa đoạn A-B",
       "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$TrimRemoveAB"
     }
-  ]
+  ],
+  "changelog": "Thiết kế lại ba tab Ghi và quay, Bản ghi, Cài đặt. Chọn đủ năm kiểu ghi tại một nơi. Mỗi bản ghi là một điểm dừng trợ năng; vuốt lên hoặc xuống trong Thao tác để dùng đầy đủ lệnh, không phải đi qua nút Tùy chọn. Bổ sung thanh phát thu gọn, giao diện sáng tối và cài đặt theo chức năng. Dùng lại quyền Meridian đã cấp, hỏi quyền còn thiếu khi cần. Hộp thoại kết thúc cho biết bản ghi đã được lưu."
 }

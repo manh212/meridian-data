@@ -99,8 +99,8 @@ final class PostRecordDialog {
         String name = kindName(type);
         RecordingStore store = new RecordingStore(appContext);
         return new AlertDialog.Builder(uiContext)
-                .setTitle("Hoàn tất " + name + (ids.size() > 1 ? " — " + ids.size() + " phần" : ""))
-                .setItems(new String[]{"Lưu", "Nghe lại hoặc xem lại", "Chia sẻ", "Xóa", "Chỉnh sửa trước khi lưu"}, (d, n) -> {
+                .setTitle("Đã lưu " + name + (ids.size() > 1 ? " — " + ids.size() + " phần" : ""))
+                .setItems(new String[]{"Mở danh sách bản ghi", "Nghe lại hoặc xem lại", "Chia sẻ", "Xóa", "Chỉnh sửa bản sao"}, (d, n) -> {
                     if (n == 4) {
                         openInMain(appContext, "edit_recording", ids.get(0));
                         complete.run();
@@ -133,7 +133,7 @@ final class PostRecordDialog {
                             complete.run();
                         }
                     } else {
-                        Toast.makeText(appContext, "Đã lưu tệp", Toast.LENGTH_SHORT).show();
+                        openInMain(appContext, "shortcut_files", "");
                         complete.run();
                     }
                 })

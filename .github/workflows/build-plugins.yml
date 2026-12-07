@@ -164,6 +164,21 @@ jobs:
             apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/CallInputFlowTest.java
           java -cp "$test_dir" vn.ghiam.cuocgoi.CallInputFlowTest
 
+      - name: Test Recorder file accessibility actions
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')
+        run: |
+          set -euo pipefail
+          test_dir="$RUNNER_TEMP/recorder-file-actions-tests"
+          mkdir -p "$test_dir"
+          javac --release 8 -d "$test_dir" \
+            apps/meridian_recorder/src/testContracts/java/android/os/Bundle.java \
+            apps/meridian_recorder/src/testContracts/java/android/view/View.java \
+            apps/meridian_recorder/src/testContracts/java/android/view/accessibility/AccessibilityNodeInfo.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/AccessibleActions.java \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/RecorderFileActions.java \
+            apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/RecorderFileActionsTest.java
+          java -cp "$test_dir" vn.ghiam.cuocgoi.RecorderFileActionsTest
+
       - name: Build standalone Recorder shell helper
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')
         run: |
