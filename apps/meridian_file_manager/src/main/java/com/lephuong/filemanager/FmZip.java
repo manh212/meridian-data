@@ -34,6 +34,7 @@ public class FmZip {
         public String name;
         public int flags, method, time, date;
         public long crc, csize, usize, offset;
+        Object zip4jHeader;
 
         public boolean encrypted() { return (flags & 1) != 0; }
         public boolean isDir() { return name.endsWith("/"); }
@@ -56,7 +57,125 @@ public class FmZip {
         return a | (b << 8) | (c << 16) | (d << 24);
     }
 
+    public static boolean hasZip4j() {
+        try {
+            Class.forName("net.lingala.zip4j.ZipFile");
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Entry> listWithZip4j(File zip) throws IOException {
+        try {
+            Class<?> zfCls = Class.forName("net.lingala.zip4j.ZipFile");
+            Object zf = zfCls.getConstructor(File.class).newInstance(zip);
+            List<?> headers = (List<?>) zfCls.getMethod("getFileHeaders").invoke(zf);
+            List<Entry> out = new ArrayList<>(headers.size());
+            for (Object h : headers) {
+                Entry e = new Entry();
+                e.name = (String) h.getClass().getMethod("getFileName").invoke(h);
+                Boolean enc = (Boolean) h.getClass().getMethod("isEncrypted").invoke(h);
+                e.flags = Boolean.TRUE.equals(enc) ? 1 : 0;
+                e.csize = ((Number) h.getClass().getMethod("getCompressedSize").invoke(h)).longValue();
+                e.usize = ((Number) h.getClass().getMethod("getUncompressedSize").invoke(h)).longValue();
+                e.crc = ((Number) h.getClass().getMethod("getCrc").invoke(h)).longValue();
+                e.zip4jHeader = h;
+                out.add(e);
+            }
+            return out;
+        } catch (Exception ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            if (cause instanceof IOException) throw (IOException) cause;
+            throw new IOException(cause.getMessage(), cause);
+        }
+    }
+
+    private static void extractWithZip4j(File zip, Entry e, String password, OutputStream out, FileOps.Job j) throws Exception {
+        Class<?> zfCls = Class.forName("net.lingala.zip4j.ZipFile");
+        Class<?> fhCls = Class.forName("net.lingala.zip4j.model.FileHeader");
+        Object zf = password != null
+                ? zfCls.getConstructor(File.class, char[].class).newInstance(zip, password.toCharArray())
+                : zfCls.getConstructor(File.class).newInstance(zip);
+        Object fh = e.zip4jHeader != null
+                ? e.zip4jHeader
+                : zfCls.getMethod("getFileHeader", String.class).invoke(zf, e.name);
+        if (fh == null) throw new IOException("Không tìm thấy mục trong tệp ZIP: " + e.name);
+        InputStream in = null;
+        try {
+            in = (InputStream) zfCls.getMethod("getInputStream", fhCls).invoke(zf, fh);
+            byte[] buf = new byte[262144];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (j != null) {
+                    while (j.paused && !j.cancelled) Thread.sleep(200);
+                    if (j.cancelled) throw new InterruptedException("Đã huỷ");
+                    j.doneBytes += n;
+                }
+                out.write(buf, 0, n);
+            }
+        } catch (Exception ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            String msg = String.valueOf(cause.getMessage()).toLowerCase();
+            if (cause.getClass().getName().endsWith("ZipException")) {
+                try {
+                    Object type = cause.getClass().getMethod("getType").invoke(cause);
+                    if (type != null && "WRONG_PASSWORD".equals(type.toString())) {
+                        throw new WrongPassword();
+                    }
+                } catch (WrongPassword wp) {
+                    throw wp;
+                } catch (Exception ignored) {
+                }
+            }
+            if (msg.contains("wrong password") || msg.contains("empty or null password")) {
+                throw new WrongPassword();
+            }
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw new IOException(cause.getMessage(), cause);
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static void writeEncryptedWithZip4j(FileOps.Job j) throws Exception {
+        File tmp = new File(j.dest.getParentFile(), "." + j.dest.getName() + ".dangnen");
+        if (tmp.exists()) tmp.delete();
+        try {
+            Class<?> zfCls = Class.forName("net.lingala.zip4j.ZipFile");
+            Class<?> zpCls = Class.forName("net.lingala.zip4j.model.ZipParameters");
+            Class<?> emCls = Class.forName("net.lingala.zip4j.model.enums.EncryptionMethod");
+            Object zf = zfCls.getConstructor(File.class, char[].class).newInstance(tmp, j.password.toCharArray());
+            Object zp = zpCls.getConstructor().newInstance();
+            zpCls.getMethod("setEncryptFiles", boolean.class).invoke(zp, true);
+            @SuppressWarnings("unchecked")
+            Object stdMethod = Enum.valueOf((Class<? extends Enum>) emCls, "ZIP_STANDARD");
+            zpCls.getMethod("setEncryptionMethod", emCls).invoke(zp, stdMethod);
+            zpCls.getMethod("setIncludeRootFolder", boolean.class).invoke(zp, true);
+            for (File s : j.sources) {
+                if (j.cancelled) throw new InterruptedException("Đã huỷ");
+                j.current = s.getName();
+                if (s.isDirectory()) {
+                    zfCls.getMethod("addFolder", File.class, zpCls).invoke(zf, s, zp);
+                } else {
+                    zfCls.getMethod("addFile", File.class, zpCls).invoke(zf, s, zp);
+                }
+                j.doneItems++;
+            }
+            if (!tmp.renameTo(j.dest)) throw new IOException("Không ghi được " + j.dest.getName());
+            j.created.add(j.dest.getAbsolutePath());
+        } catch (Exception ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw new IOException(cause.getMessage(), cause);
+        } finally {
+            if (tmp.exists()) tmp.delete();
+        }
+    }
+
     public static List<Entry> list(File zip) throws IOException {
+        if (hasZip4j()) return listWithZip4j(zip);
         RandomAccessFile r = new RandomAccessFile(zip, "r");
         try {
             long len = r.length();
@@ -125,6 +244,7 @@ public class FmZip {
     }
 
     public static boolean hasAes(File zip) {
+        if (hasZip4j()) return false;
         try {
             for (Entry e : list(zip)) if (e.aes()) return true;
         } catch (Exception ignored) {
@@ -220,6 +340,10 @@ public class FmZip {
 
     /** Giải nén một mục ra out. password có thể null nếu mục không có mật khẩu. */
     public static void extract(File zip, Entry e, String password, OutputStream out, FileOps.Job j) throws Exception {
+        if (hasZip4j()) {
+            extractWithZip4j(zip, e, password, out, j);
+            return;
+        }
         if (e.aes()) throw new IOException("Tệp nén dùng mã hoá AES, bản này chưa giải nén được. Hãy dùng ứng dụng khác như ZArchiver");
         if (e.method != 0 && e.method != 8) throw new IOException("Kiểu nén chưa hỗ trợ: " + e.name);
         RandomAccessFile r = new RandomAccessFile(zip, "r");
@@ -373,6 +497,10 @@ public class FmZip {
 
     /** Nén j.sources thành j.dest, đặt mật khẩu j.password. */
     static void writeEncrypted(FileOps.Job j) throws Exception {
+        if (hasZip4j()) {
+            writeEncryptedWithZip4j(j);
+            return;
+        }
         File tmp = new File(j.dest.getParentFile(), "." + j.dest.getName() + ".dangnen");
         CountOut out = new CountOut(new BufferedOutputStream(new FileOutputStream(tmp), 262144));
         List<Rec> recs = new ArrayList<>();

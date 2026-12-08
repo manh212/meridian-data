@@ -511,6 +511,12 @@ jobs:
                 if [ -f "$work/7z-aar/unpacked/classes.jar" ]; then
                   stub_cp="$work/7z-aar/unpacked/classes.jar:$stub_cp"
                 fi
+                echo "Bundling zip4j 2.11.5 (ZIP64 > 4GB & AES) for meridian_file_manager"
+                mkdir -p "$work/zip4j"
+                curl -fsSL -o "$work/zip4j/zip4j.jar" "https://repo1.maven.org/maven2/net/lingala/zip4j/zip4j/2.11.5/zip4j-2.11.5.jar"
+                if [ -f "$work/zip4j/zip4j.jar" ]; then
+                  stub_cp="$work/zip4j/zip4j.jar:$stub_cp"
+                fi
               fi
               if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
                 if [ "$id" = "meridian_file_manager" ] && [ -f "$work/7z-aar/unpacked/classes.jar" ]; then
@@ -521,6 +527,9 @@ jobs:
                       cp -R "$work/7z-aar/unpacked/jni/$abi" "$work/direct-mod/src/main/jniLibs/$abi"
                     fi
                   done
+                fi
+                if [ "$id" = "meridian_file_manager" ] && [ -f "$work/zip4j/zip4j.jar" ]; then
+                  (cd "$work/classes" && jar xf "$work/zip4j/zip4j.jar" net)
                 fi
                 jar cf "$work/direct-mod/build/classes.jar" -C "$work/classes" .
                 if [ -d "$src_root/app/src/main/assets" ]; then

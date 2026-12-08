@@ -286,7 +286,7 @@ public class FileOps {
                 j.message = "Đã hợp nhất thành " + j.dest.getName() + ". Chạm đúp tệp đó để cài";
                 break;
             case UNZIP:
-                if (j.password != null) FmZip.extractAll(j);
+                if (j.password != null || FmZip.hasZip4j()) FmZip.extractAll(j);
                 else unzip(j);
                 j.message = "Đã giải nén vào thư mục " + j.dest.getName();
                 break;
