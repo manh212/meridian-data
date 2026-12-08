@@ -25,6 +25,13 @@ public final class LauncherUnreadStateTest {
         check(state.counts(1100L).isEmpty());
         state.replace(Map.of(PKG, 1), Map.of(PKG, 900L), Map.of(PKG, 4), Map.of(PKG, 2000L));
         equal(1, state.count(PKG, 1100L));
+        // Clearing all notifications (observed removal timestamp newer than cached badge) must return 0.
+        state.replace(Map.of(), Map.of(PKG, 1200L), Map.of(PKG, 3), Map.of(PKG, 1000L));
+        equal(0, state.count(PKG, 1300L));
+        check(state.counts(1300L).isEmpty());
+        // Removing 1 of 3 notifications (observed removal timestamp newer than cached badge) must return 2.
+        state.replace(Map.of(PKG, 2), Map.of(PKG, 1200L), Map.of(PKG, 3), Map.of(PKG, 1000L));
+        equal(2, state.count(PKG, 1300L));
         System.out.println("Launcher unread state regression checks passed");
     }
 

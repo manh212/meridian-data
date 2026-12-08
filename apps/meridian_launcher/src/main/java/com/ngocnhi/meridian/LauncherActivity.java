@@ -38,7 +38,9 @@ import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.AbsListView;
 import android.widget.GridView;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -171,28 +173,46 @@ public class LauncherActivity extends ContextWrapper {
                 && prefs.getBoolean("show_unread_count", true);
     }
 
-    private AppItem focusedUnreadApp() {
-        return srFocus != null && srFocus.getTag() instanceof String
-                ? appsByKey.get((String) srFocus.getTag()) : null;
+    private int focusedUnreadCount(View view) {
+        if (view == null || !(view.getTag() instanceof String)) return -1;
+        String key = (String) view.getTag();
+        if (key.startsWith(FOLDER_PREFIX)) {
+            Folder f = folders.get(key.substring(FOLDER_PREFIX.length()));
+            return f != null ? folderNotifCount(f) : -1;
+        }
+        if (INFO_STATUS.equals(key) || LauncherWidgets.W_RECENT_NOTIF.equals(key)) {
+            return totalUnreadNotifications();
+        }
+        AppItem item = appsByKey.get(key);
+        return item != null ? notifCount(item.packageName) : -1;
+    }
+
+    private boolean isFocusedAppItem(View view) {
+        return view != null && view.getTag() instanceof String
+                && appsByKey.containsKey((String) view.getTag());
     }
 
     private void updateUnreadAnnouncement() {
         runtimeHandler.removeCallbacks(announceUnread);
-        AppItem item = focusedUnreadApp();
-        if (item != null && canAnnounceUnread(srFocus)
-                && unreadAnnouncement.update(srFocus, notifCount(item.packageName),
+        int count = focusedUnreadCount(srFocus);
+        if (count >= 0 && canAnnounceUnread(srFocus)
+                && unreadAnnouncement.update(srFocus, count,
                         android.os.SystemClock.uptimeMillis())) {
             runtimeHandler.postDelayed(announceUnread, 250);
         }
     }
 
     private void announceFocusedUnread() {
-        AppItem item = focusedUnreadApp();
-        if (item == null || !canAnnounceUnread(srFocus)
+        int count = focusedUnreadCount(srFocus);
+        if (count < 0 || !canAnnounceUnread(srFocus)
                 || !unreadAnnouncement.take(srFocus, android.os.SystemClock.uptimeMillis())) return;
         restorePhraseViews();
         String label = String.valueOf(((TextView) srFocus).getText());
-        say(notifCount(item.packageName) == 0 ? label + ", không có tin chưa đọc" : label);
+        if (isFocusedAppItem(srFocus) && count == 0) {
+            say(label + ", không có tin chưa đọc");
+        } else {
+            say(label);
+        }
     }
 
     public LauncherActivity(Activity host) {
@@ -269,6 +289,7 @@ public class LauncherActivity extends ContextWrapper {
     private LinearLayout drawer;
     private EditText search;
     private GridView list;
+    private ListView drawerListView;
     private ScrollView folderScroll;
     private LinearLayout folderRows;
     private final List<TextView> folderCells = new ArrayList<>();
@@ -869,7 +890,10 @@ public class LauncherActivity extends ContextWrapper {
                     AppItem a = appsByKey.get(dockKeysOnScreen[slot]);
                     if (a == null) return;
                     if (selectMode) toggleSelect(a);
-                    else launchApp(a);
+                    else {
+                        rememberFocusDirect(v);
+                        launchApp(a);
+                    }
                 }
             });
             b.setOnLongClickListener(new View.OnLongClickListener() {
@@ -948,8 +972,21 @@ public class LauncherActivity extends ContextWrapper {
 
         list = new GridView(this);
         list.setId(View.generateViewId());
+        drawerListView = new ListView(this);
+        drawerListView.setId(View.generateViewId());
+        drawerListView.setDividerHeight(0);
         syncDrawerGrid();
         adapter = new ArrayAdapter<AppItem>(this, android.R.layout.simple_list_item_1, shown) {
+            @Override
+            public int getViewTypeCount() {
+                return 2;
+            }
+
+            @Override
+            public int getItemViewType(int position) {
+                return (position >= 0 && position < shown.size() && shown.get(position).isSectionHeader) ? 0 : 1;
+            }
+
             @Override
             public boolean isEnabled(int position) {
                 return position >= 0 && position < shown.size() && !shown.get(position).isSectionHeader;
@@ -960,22 +997,28 @@ public class LauncherActivity extends ContextWrapper {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
                 final AppItem item = shown.get(position);
                 if (item.isSectionHeader) {
+                    tv.setLayoutParams(new AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                    tv.setMaxLines(1);
+                    tv.setEllipsize(null);
                     tv.setTextSize(13);
                     tv.setMinHeight(44);
                     tv.setPadding(16, 4, 16, 4);
                     tv.setTextColor(0xFFBBBBBB);
                     tv.setText(item.label);
-                    tv.setTag(TAG_GRID_POS, null);
+                    tv.setTag(TAG_GRID_POS, new int[]{position, 0});
                     tv.setTag(TAG_SELECTED_STATE, null);
-                    markAsHeading(tv);
+                    markAsHeadingWithRow(tv, position);
                     return tv;
                 }
-                if (gridMode()) {
+                boolean isGrid = gridMode();
+                if (isGrid) {
                     int gridH = list.getHeight() > 0 ? list.getHeight()
                             : Math.round(getResources().getDisplayMetrics().heightPixels * 0.72f);
                     int minCell = Math.round(68 * getResources().getDisplayMetrics().density);
                     int cellH = Math.max(minCell, gridH / Math.max(1, gridRows()));
-                    tv.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                    tv.setLayoutParams(new AbsListView.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, cellH));
                     tv.setGravity(Gravity.CENTER);
                     tv.setMaxLines(2);
@@ -983,7 +1026,7 @@ public class LauncherActivity extends ContextWrapper {
                     tv.setTextSize(14);
                     tv.setPadding(6, 8, 6, 8);
                 } else {
-                    tv.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                    tv.setLayoutParams(new AbsListView.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                     tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
                     tv.setMaxLines(3);
@@ -993,11 +1036,12 @@ public class LauncherActivity extends ContextWrapper {
                     tv.setPadding(16, 8, 16, 8);
                 }
                 tv.setTextColor(0xFFFFFFFF);
+                int cols = isGrid ? Math.max(1, gridCols()) : 1;
+                tv.setTag(TAG_GRID_POS, new int[]{position / cols, position % cols});
                 if (item.isSettingsEntry) {
                     tv.setAccessibilityDelegate(null);
                 } else {
                     tv.setText(labelFor(item));
-                    tv.setTag(TAG_GRID_POS, null);
                     tv.setTag(TAG_SELECTED_STATE, selectMode && selected.contains(item.key));
                     attachActions(tv, new ActionProvider() {
                         public List<QuickAction> get() {
@@ -1009,7 +1053,10 @@ public class LauncherActivity extends ContextWrapper {
             }
         };
         list.setAdapter(adapter);
+        drawerListView.setAdapter(adapter);
         drawer.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        drawer.addView(drawerListView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         folderScroll = new ScrollView(this);
@@ -1064,17 +1111,19 @@ public class LauncherActivity extends ContextWrapper {
 
         setContentView(frame);
 
-        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+        AdapterView.OnItemClickListener drawerClick = new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                if (pos < 0 || pos >= shown.size()) return;
                 AppItem item = shown.get(pos);
                 if (item.isSectionHeader) return;
                 if (item.isSettingsEntry) showLauncherSettings();
                 else if (selectMode) toggleSelect(item);
                 else launchApp(item);
             }
-        });
-        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+        };
+        AdapterView.OnItemLongClickListener drawerLongClick = new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                if (pos < 0 || pos >= shown.size()) return true;
                 final AppItem item = shown.get(pos);
                 if (item.isSectionHeader) return true;
                 if (item.isSettingsEntry) {
@@ -1089,7 +1138,11 @@ public class LauncherActivity extends ContextWrapper {
                 });
                 return true;
             }
-        });
+        };
+        list.setOnItemClickListener(drawerClick);
+        list.setOnItemLongClickListener(drawerLongClick);
+        drawerListView.setOnItemClickListener(drawerClick);
+        drawerListView.setOnItemLongClickListener(drawerLongClick);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1136,6 +1189,7 @@ public class LauncherActivity extends ContextWrapper {
                 });
             }
         };
+        lastFocus = prefs.getString(KEY_LAST_FOCUS, null);
         screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
         docks.load(defaultDockPage(), "");
         addPinnedShortcutItems();
@@ -1184,8 +1238,12 @@ public class LauncherActivity extends ContextWrapper {
         // Về màn hình chính: trình đọc màn hình đọc tên cửa sổ. Thay tên cửa sổ bằng
         // "tên trang, lời chào" để chỉ nghe một câu gọn, rồi đặt tiêu điểm vào mục đã nhớ.
         if (drawer.getVisibility() != View.VISIBLE) {
+            pendingRestoreFocus = lastFocus;
             restoreFocusPage();
             restorePending = true;
+            if (host.hasWindowFocus()) {
+                scheduleRestoreFocus(220);
+            }
         }
         // Đã đặt tên trang hoặc lời chào: bỏ tên cửa sổ "Meridian Launcher" để không đọc lặp.
         // Câu chào được ghép vào mục nhận tiêu điểm, nên trình đọc nào cũng đọc đúng thứ tự.
@@ -1195,6 +1253,10 @@ public class LauncherActivity extends ContextWrapper {
 
     void onPause() {
         resumed = false;
+        if (home != null) home.removeCallbacks(restoreFocusRunnable);
+        restorePending = false;
+        pendingRestoreFocus = null;
+        if (widgets != null) widgets.onPause();
         runtimeHandler.removeCallbacks(refreshRuntime);
         runtimeHandler.removeCallbacks(announceUnread);
         unreadAnnouncement.focus(null, 0);
@@ -1204,20 +1266,47 @@ public class LauncherActivity extends ContextWrapper {
 
     public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus || !restorePending || home == null) return;
-        restorePending = false;
-        home.postDelayed(new Runnable() {
-            public void run() {
-                if (drawer.getVisibility() == View.VISIBLE) return;
-                if (reviewPendingRecording()) return;
-                String phrase = homePhrase();
-                View v = rememberedView();
-                if (v == null && phrase.length() > 0) v = firstHomeView();
-                if (v == null) return;
-                if (phrase.length() > 0) focusWithPhrase(v, phrase);
-                else focus(v);
-            }
-        }, 400);
+        scheduleRestoreFocus(150);
     }
+
+    private void scheduleRestoreFocus(long delayMs) {
+        if (home == null) return;
+        home.removeCallbacks(restoreFocusRunnable);
+        home.postDelayed(restoreFocusRunnable, delayMs);
+    }
+
+    private final Runnable restoreFocusRunnable = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !resumed || home == null) {
+                restorePending = false;
+                pendingRestoreFocus = null;
+                return;
+            }
+            if (drawer != null && drawer.getVisibility() == View.VISIBLE) {
+                restorePending = false;
+                pendingRestoreFocus = null;
+                return;
+            }
+            if (reviewPendingRecording()) {
+                restorePending = false;
+                pendingRestoreFocus = null;
+                return;
+            }
+            String targetKey = pendingRestoreFocus != null ? pendingRestoreFocus : lastFocus;
+            if (targetKey != null) {
+                lastFocus = targetKey;
+                restoreFocusPage();
+            }
+            View v = rememberedView(targetKey);
+            String phrase = homePhrase();
+            if (v == null && phrase.length() > 0) v = firstHomeView();
+            restorePending = false;
+            pendingRestoreFocus = null;
+            if (v == null) return;
+            if (phrase.length() > 0) focusWithPhrase(v, phrase);
+            else focus(v);
+        }
+    };
 
     private View firstHomeView() {
         if (qrView != null && "top".equals(prefs.getString("qr_pos", "top"))) return qrView;
@@ -1265,27 +1354,41 @@ public class LauncherActivity extends ContextWrapper {
 
     // ----- Nhớ tiêu điểm của trình đọc màn hình -----
     // Ghi lại mục trình đọc đang đứng (vùng, trang, mục). Khi quay về, mở đúng trang và đặt lại tiêu điểm.
+    private static final String KEY_LAST_FOCUS = "last_focus";
     private String lastFocus = null;
+    private String pendingRestoreFocus = null;
     private View srFocus;
     private boolean restorePending = false;
     private String origTitle = "Meridian Launcher";
     private static final String QR_TAG = "__meridian_qr__";
 
+    private void setLastFocus(String value) {
+        lastFocus = value;
+        if (prefs == null) return;
+        if (value == null) prefs.edit().remove(KEY_LAST_FOCUS).apply();
+        else prefs.edit().putString(KEY_LAST_FOCUS, value).apply();
+    }
+
     private void rememberFocus(View v) {
+        if (restorePending) return;
+        rememberFocusDirect(v);
+    }
+
+    private void rememberFocusDirect(View v) {
         if (v == null || drawer == null || drawer.getVisibility() == View.VISIBLE) return;
         if (isMoving() || selectMode) return;
         Object tag = v.getTag();
         if (tag instanceof String && ((String) tag).startsWith(QR_TAG)) {
-            lastFocus = "q|" + screens.current + "|" + ((String) tag).substring(QR_TAG.length());
+            setLastFocus("q|" + screens.current + "|" + ((String) tag).substring(QR_TAG.length()));
             return;
         }
         if (screenCells.contains(v) && tag instanceof String) {
-            lastFocus = "s|" + screens.current + "|" + tag;
+            setLastFocus("s|" + screens.current + "|" + tag);
             return;
         }
         for (int i = 0; i < dockButtons.length; i++) {
             if (dockButtons[i] == v && dockKeysOnScreen[i] != null) {
-                lastFocus = "d|" + docks.current + "|" + dockKeysOnScreen[i];
+                setLastFocus("d|" + docks.current + "|" + dockKeysOnScreen[i]);
                 return;
             }
         }
@@ -1307,7 +1410,7 @@ public class LauncherActivity extends ContextWrapper {
                     && ("q".equals(f[0]) ? (qrById(f[2]) != null && qrById(f[2]).page == p)
                                         : screens.pages.get(p).contains(f[2]));
             if (!ok) {
-                lastFocus = null;
+                setLastFocus(null);
                 return;
             }
             if (p != screens.current) {
@@ -1316,7 +1419,7 @@ public class LauncherActivity extends ContextWrapper {
             }
         } else if ("d".equals(f[0])) {
             if (p < 0 || p >= docks.pages.size() || !docks.pages.get(p).contains(f[2])) {
-                lastFocus = null;
+                setLastFocus(null);
                 return;
             }
             if (p != docks.current) {
@@ -1326,9 +1429,9 @@ public class LauncherActivity extends ContextWrapper {
         }
     }
 
-    private View rememberedView() {
-        if (lastFocus == null) return null;
-        String[] f = lastFocus.split("\\|", 3);
+    private View rememberedView(String focusSpec) {
+        if (focusSpec == null) return null;
+        String[] f = focusSpec.split("\\|", 3);
         if (f.length < 3) return null;
         if ("q".equals(f[0])) return qrViews.get(f[2]);
         if ("s".equals(f[0])) {
@@ -1422,13 +1525,16 @@ public class LauncherActivity extends ContextWrapper {
             return;
         }
 
+        boolean alreadyHome = resumed;
         closeDrawer(false);
         cancelMove(false);
         if (selectMode) exitSelect(false);
-        screens.current = 0; // nhấn Home: về trang 1 của cả hai vùng
-        docks.current = 0;
-        renderScreen();
-        renderDock();
+        if (alreadyHome) {
+            screens.current = 0; // đang ở màn hình chính mà nhấn Home: về trang 1
+            docks.current = 0;
+            renderScreen();
+            renderDock();
+        }
     }
 
     // =====================================================================
@@ -1515,7 +1621,7 @@ public class LauncherActivity extends ContextWrapper {
             int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
             int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
             int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-            batteryLevel = level >= 0 ? level * 100 / scale : -1;
+            batteryLevel = (level >= 0 && scale > 0) ? level * 100 / scale : -1;
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                     || status == BatteryManager.BATTERY_STATUS_FULL;
             refreshInfoViews();
@@ -1741,7 +1847,7 @@ public class LauncherActivity extends ContextWrapper {
             updateDrawerHeader();
             search.setText("");
             applyFilter();
-            list.setSelection(0);
+            activeDrawerList().setSelection(0);
             setPaneTitle(drawer, "Danh sách ứng dụng");
             drawer.setVisibility(View.VISIBLE);
             home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -1759,18 +1865,33 @@ public class LauncherActivity extends ContextWrapper {
         allAppsButton.setVisibility(inFolder ? View.VISIBLE : View.GONE);
         drawerMoreBtn.setVisibility(inFolder ? View.GONE : View.VISIBLE);
         drawerTopBar.setVisibility(inFolder ? View.GONE : View.VISIBLE);
-        list.setVisibility(inFolder ? View.GONE : View.VISIBLE);
+        boolean grid = gridMode();
+        list.setVisibility(!inFolder && grid ? View.VISIBLE : View.GONE);
+        drawerListView.setVisibility(!inFolder && !grid ? View.VISIBLE : View.GONE);
         folderScroll.setVisibility(inFolder ? View.VISIBLE : View.GONE);
         updateDrawerTraversal();
     }
 
+    private AbsListView activeDrawerList() {
+        return gridMode() ? list : drawerListView;
+    }
+
     private void updateDrawerTraversal() {
         if (openFolderId != null) {
-            allAppsButton.setAccessibilityTraversalAfter(drawerTitle.getId());
-            folderScroll.setAccessibilityTraversalAfter(allAppsButton.getId());
+            if (allAppsButton != null && drawerTitle != null) {
+                allAppsButton.setAccessibilityTraversalAfter(drawerTitle.getId());
+            }
+            if (folderScroll != null && allAppsButton != null) {
+                folderScroll.setAccessibilityTraversalAfter(allAppsButton.getId());
+            }
         } else {
-            list.setAccessibilityTraversalAfter(drawerMoreBtn.getId());
-            search.setAccessibilityTraversalAfter(list.getId());
+            AbsListView active = activeDrawerList();
+            if (active != null && drawerMoreBtn != null) {
+                active.setAccessibilityTraversalAfter(drawerMoreBtn.getId());
+            }
+            if (search != null && active != null) {
+                search.setAccessibilityTraversalAfter(active.getId());
+            }
         }
     }
 
@@ -1844,16 +1965,19 @@ public class LauncherActivity extends ContextWrapper {
                         return;
                     }
                     if (isInfo) {
+                        rememberFocusDirect(v);
                         if (widgets != null) widgets.onWidgetClick(key);
                         else {
                             refreshInfoViews();
                             say(infoText(key));
                         }
                     } else if (isFolder) {
+                        rememberFocusDirect(v);
                         openFolder(folder.id);
                     } else if (selectMode) {
                         toggleSelect(a);
                     } else {
+                        rememberFocusDirect(v);
                         launchApp(a);
                     }
                 }
@@ -1954,7 +2078,13 @@ public class LauncherActivity extends ContextWrapper {
     private final List<View> screenCells = new ArrayList<>();   // các ô, theo thứ tự đọc
 
     private void syncDrawerGrid() {
-        if (list != null) list.setNumColumns(gridMode() ? gridCols() : 1);
+        boolean grid = gridMode();
+        if (list != null) list.setNumColumns(grid ? gridCols() : 1);
+        if (list != null && drawerListView != null && openFolderId == null) {
+            list.setVisibility(grid ? View.VISIBLE : View.GONE);
+            drawerListView.setVisibility(grid ? View.GONE : View.VISIBLE);
+            updateDrawerTraversal();
+        }
     }
 
     private boolean gridMode() {
@@ -2389,9 +2519,19 @@ public class LauncherActivity extends ContextWrapper {
         }
     }
 
-    private String folderLabel(Folder f) {
+    private int folderNotifCount(Folder f) {
         int notif = 0;
-        for (AppItem item : folderItems(f)) notif += notifCount(item.packageName);
+        Set<String> seenPkgs = new HashSet<>();
+        for (AppItem item : folderItems(f)) {
+            if (item != null && item.packageName != null && seenPkgs.add(item.packageName)) {
+                notif += notifCount(item.packageName);
+            }
+        }
+        return notif;
+    }
+
+    private String folderLabel(Folder f) {
+        int notif = folderNotifCount(f);
         return f.name + ", thư mục, " + folderAppCount(f) + " ứng dụng"
                 + (notif > 0 ? ", có " + notif + " thông báo" : "");
     }
@@ -2604,6 +2744,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Cập nhật chữ tại chỗ, không dựng lại màn hình, để tiêu điểm trình đọc không bị nhảy. */
     private void updateSelectionTexts() {
+        if (!phraseOriginal.isEmpty()) restorePhraseViews();
         if (screenArea != null) {
             for (int i = 0; i < screenCells.size(); i++) {
                 View v = screenCells.get(i);
@@ -4026,8 +4167,8 @@ public class LauncherActivity extends ContextWrapper {
                 if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
                     runtimeHandler.removeCallbacks(announceUnread);
                     srFocus = host;
-                    AppItem item = focusedUnreadApp();
-                    unreadAnnouncement.focus(host, item == null ? 0 : notifCount(item.packageName));
+                    int focusedCount = focusedUnreadCount(host);
+                    unreadAnnouncement.focus(host, Math.max(0, focusedCount));
                     rememberFocus(host);
                 } else if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS
                         && srFocus == host) {
@@ -6170,7 +6311,7 @@ public class LauncherActivity extends ContextWrapper {
                 final int pos = i;
                 final String title = item.label;
                 acts.add(new QuickAction(title, () -> {
-                    list.setSelection(pos);
+                    activeDrawerList().setSelection(pos);
                     say(title);
                 }));
             }
@@ -6767,6 +6908,19 @@ public class LauncherActivity extends ContextWrapper {
             public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
                 info.setHeading(true);
+            }
+        });
+    }
+
+    private static void markAsHeadingWithRow(View v, final int row) {
+        if (v == null) return;
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (Build.VERSION.SDK_INT >= 28) info.setHeading(true);
+                info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(
+                        row, 1, 0, 1, true));
             }
         });
     }

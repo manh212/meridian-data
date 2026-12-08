@@ -115,7 +115,7 @@ public final class MeridianNotificationService {
                 if (count > 0) fresh.put(pkg, count);
             }
         }
-        unread.replace(fresh, new HashMap<>(), ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
+        unread.replace(fresh, new HashMap<>(observedTimes), ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
         Map<String, Integer> resolved = unread.counts(System.currentTimeMillis());
         boolean changed = connected != ready || !counts.equals(resolved) || !active.isEmpty();
         connected = ready;
@@ -166,6 +166,9 @@ public final class MeridianNotificationService {
         });
         messages.sort((a, b) -> a.isOngoing() != b.isOngoing()
                 ? (a.isOngoing() ? 1 : -1) : Long.compare(b.getPostTime(), a.getPostTime()));
+        // Also carry forward observed removal/update timestamps for packages with 0 remaining notifications
+        // so stale launcher badges cannot override cleared notifications.
+        observedTimes.forEach((pkg, time) -> notificationTimes.merge(pkg, time, Math::max));
         unread.replace(fresh, notificationTimes, ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
         Map<String, Integer> resolved = unread.counts(System.currentTimeMillis());
         boolean changed = connected != ready || !counts.equals(resolved) || !fingerprints.equals(nextFingerprints);

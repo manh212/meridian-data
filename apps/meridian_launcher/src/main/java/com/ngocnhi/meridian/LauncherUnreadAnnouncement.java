@@ -17,13 +17,12 @@ public final class LauncherUnreadAnnouncement {
     }
 
     private boolean withinReturn(long now) {
-        return returnedAt >= 0 && now - returnedAt >= 300 && now - returnedAt < 8000;
+        return returnedAt >= 0 && now >= returnedAt && now - returnedAt < 8000;
     }
 
     public boolean update(Object item, int count, long now) {
         if (item == null || focused != item) return false;
         latestCount = count;
-        if (now - returnedAt < 300) spokenCount = count;
         return withinReturn(now) && latestCount != spokenCount;
     }
 

@@ -64,6 +64,12 @@ final class WellnessWidgets {
 
     void onResume(boolean stepsPinned) {
         if (stepsPinned) startStepSensor();
+        else stopStepSensor();
+    }
+
+    void onPause() {
+        stopStepSensor();
+        stopBreathing(false);
     }
 
     void onDestroy() {

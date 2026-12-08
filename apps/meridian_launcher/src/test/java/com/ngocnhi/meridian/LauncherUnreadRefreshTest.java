@@ -111,8 +111,8 @@ public final class LauncherUnreadRefreshTest {
     private static void respectReturnWindow() {
         Object telegram = new Object();
         LauncherUnreadAnnouncement speech = focused(telegram, 3);
-        check(!speech.update(telegram, 2, 1200), "The initial focus announcement will read early updates");
-        check(!speech.take(telegram, 1400), "Do not repeat an update handled by initial focus");
+        check(speech.update(telegram, 2, 1200), "An early focus with stale count must still announce the fresh count");
+        check(speech.take(telegram, 1400), "Speak the fresh count when TalkBack focused early with stale text");
         check(speech.update(telegram, 1, 1500), "A late update inside the return window needs speech");
         check(!speech.take(telegram, 9000), "Do not announce a correction after the return window expires");
         check(!speech.update(telegram, 0, 9500), "Background updates after eight seconds should stay silent");

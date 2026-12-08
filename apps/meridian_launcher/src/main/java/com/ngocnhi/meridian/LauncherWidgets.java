@@ -245,6 +245,10 @@ final class LauncherWidgets {
         wellness.onResume(host.getAllPinnedWidgetKeys().contains(W_STEPS));
     }
 
+    void onPause() {
+        wellness.onPause();
+    }
+
     void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         online.shutdown();
