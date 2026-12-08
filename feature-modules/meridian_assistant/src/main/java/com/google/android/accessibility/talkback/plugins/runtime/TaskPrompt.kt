@@ -27,8 +27,12 @@ object TaskPrompt {
       8. A goal may combine actions and a question. Perform requested actions first, then answer the question. Include node/evidence and checked when applicable to verify completed actions. An answer alone never proves an action succeeded.
       9. Add complete=true to a sequence only if it covers the whole user goal; the host verifies completion. Do not mark complete if results still need reading or explanation.
       10. Read requested details and list items, not just the first item. Answers may have up to 6000 characters; explicitly say when a list is incomplete and offer to continue.
+      11. MeridianTool nodes are installed native tools. Prefer tool calls to UI automation: {"action":"tool","tool":"exact node id","arguments":{...}}. They work in steps[] too. Infer tools from intent; no tool name is required in the user's speech. Follow each input schema.
+      12. Later arguments may reference the preceding successful tool's data using exact strings "${'$'}result.text", "${'$'}result.value", or "${'$'}result" for all data. ToolResult nodes contain actual status/message/data; cite successful result node/evidence for done/answer after the whole goal is fulfilled. Errors require repair or asking for missing input. Never invent success.
+      13. Nodes with action:ID:NAME support custom_action with node and text=ID. Use listed custom actions directly for file and keyboard commands.
+      14. Chain document read, extraction, translation and saving with ${'$'}result.text. Use all relevant Casio modes for advanced mathematics.
       USER GOAL: ${JSONObject.quote(goal)}
-      HISTORY: ${JSONArray(history.takeLast(4).map { it.take(160) })}
+      HISTORY: ${JSONArray(history.takeLast(4).map { it.take(400) })}
     """.trimIndent()
     require(instructions.toByteArray().size < MAX_LOCAL_BYTES - 4000) { "Yêu cầu quá dài cho mô hình ngoại tuyến. Hãy rút ngắn yêu cầu" }
     val appArray = JSONArray()
@@ -50,6 +54,8 @@ object TaskPrompt {
     val goalWords = TaskProtocol.normalize(goal).split(" ").filter { it.length >= 2 }
     val prioritized = screen.nodes.withIndex().sortedByDescending {
       when {
+        it.value.role == "ToolResult" -> 6
+        it.value.role == "MeridianTool" -> 5
         goalWords.any { word -> TaskProtocol.normalize(it.value.label).contains(word) } -> 4
         it.index < 3 -> 3
         it.value.actions.isNotEmpty() -> 2
@@ -57,8 +63,8 @@ object TaskPrompt {
       }
     }
     for ((index, node) in prioritized) {
-      val label = if ("set_text" in node.actions) node.label else node.label.take(200)
-      val json = JSONObject().put("id", node.id).put("label", label).put("actions", JSONArray(node.actions.toList()))
+      val label = if (node.role in setOf("MeridianTool", "ToolResult") || "set_text" in node.actions) node.label else node.label.take(200)
+      val json = JSONObject().put("id", node.id).put("label", label).put("role", node.role).put("actions", JSONArray(node.actions.toList()))
       node.checked?.let { json.put("checked", it) }
       if (label.length < node.label.length) json.put("label_truncated", true)
       val bytes = json.toString().toByteArray().size + 1

@@ -13,7 +13,7 @@ object TaskProtocol {
   val screenOperations = setOf(TaskOperation.OPEN_APP, TaskOperation.CLICK, TaskOperation.LONG_CLICK,
     TaskOperation.FOCUS, TaskOperation.SET_TEXT, TaskOperation.PRESS_ENTER, TaskOperation.SCROLL_FORWARD,
     TaskOperation.SCROLL_BACKWARD, TaskOperation.DRAG, TaskOperation.BACK, TaskOperation.HOME,
-    TaskOperation.WAIT, TaskOperation.DONE, TaskOperation.DIRECT_ACTION)
+    TaskOperation.WAIT, TaskOperation.DONE, TaskOperation.DIRECT_ACTION, TaskOperation.TOOL, TaskOperation.CUSTOM_ACTION)
 
   val dragDirections = setOf("len", "xuong", "trai", "phai")
   val replyOperations = screenOperations + setOf(TaskOperation.ASK, TaskOperation.ANSWER)
@@ -70,6 +70,11 @@ object TaskProtocol {
 
   fun completionVerified(goal: String, screen: TaskScreen, step: TaskStep, submittedDraft: String,
     apps: List<TaskApp> = emptyList(), verifiedInput: String = ""): Boolean {
+    val toolResult = screen.nodes.firstOrNull { it.id == step.node && it.role == "ToolResult" }
+    if (toolResult != null) {
+      val result = runCatching { JSONObject(toolResult.label) }.getOrNull()
+      return result?.optString("status") == "success" && step.evidence.isNotBlank() && toolResult.label.contains(step.evidence)
+    }
     if (screen.truncated) return false
     val clauses = goalClauses(goal)
     val send = clauses.any(sendStart::containsMatchIn)
@@ -113,14 +118,19 @@ object TaskProtocol {
   }
 
   fun confirmationMessage(screen: TaskScreen, step: TaskStep, explicitUserTarget: Boolean = false): String? {
+    if (step.operation == TaskOperation.TOOL) {
+      val tool = screen.nodes.firstOrNull { it.id == step.node } ?: return null
+      return if (tool.viewId == "important") "Thực hiện ${tool.label.substringBefore(':')}?" else null
+    }
     if (step.operation == TaskOperation.DIRECT_ACTION) {
       val name = screen.nodes.firstOrNull { it.id == step.node }?.label ?: step.label
       return "Thực hiện hành động ${name.take(160)} do ứng dụng ${screen.packageName} cung cấp?"
     }
     if (step.operation !in setOf(TaskOperation.CLICK, TaskOperation.LONG_CLICK,
-        TaskOperation.PRESS_ENTER, TaskOperation.DRAG)) return null
+        TaskOperation.PRESS_ENTER, TaskOperation.DRAG, TaskOperation.CUSTOM_ACTION)) return null
     val target = screen.nodes.firstOrNull { it.id == step.node }
-    val label = target?.label?.ifBlank { step.label } ?: step.label
+    val customLabel = target?.actions?.firstOrNull { it.startsWith("action:${step.text}:") }?.substringAfter("action:${step.text}:")
+    val label = customLabel ?: target?.label?.ifBlank { step.label } ?: step.label
     val normalized = normalize(label)
     val sensitive = step.sensitive || Regex("\\b(gui|send|dang|post|xoa|delete|mua|buy|thanh toan|pay|chuyen tien|transfer|cai dat ung dung|install|cho phep|allow|cap quyen|grant|goi|call)\\b")
       .containsMatchIn(normalized)
@@ -287,7 +297,17 @@ object TaskProtocol {
     return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
   }
 
+  private fun parseTool(json: JSONObject, screen: TaskScreen): TaskStep {
+    val id = json.optString("tool").ifBlank { json.optString("node") }
+    require(id.length <= 256 && screen.nodes.any { it.id == id && it.role == "MeridianTool" && "tool" in it.actions }) { "Công cụ không khả dụng" }
+    require(!json.has("arguments") || json.opt("arguments") is JSONObject) { "Tham số công cụ phải là đối tượng JSON" }
+    val arguments = json.optJSONObject("arguments") ?: JSONObject()
+    require(arguments.toString().length <= 24000) { "Dữ liệu công cụ quá dài" }
+    return TaskStep(screen.id, TaskOperation.TOOL, id, text = arguments.toString())
+  }
+
   private fun parseSequenceStep(json: JSONObject, screen: TaskScreen, apps: List<TaskApp>): TaskStep {
+    if (json.optString("action") == "tool") return parseTool(json, screen)
     val operation = TaskOperation.entries.firstOrNull { it.wire == json.optString("action") }
       ?: throw IllegalArgumentException("AI yêu cầu hành động không được hỗ trợ")
     require(operation in screenOperations && operation !in setOf(TaskOperation.DONE, TaskOperation.DIRECT_ACTION)) { "Chuỗi chỉ chứa thao tác màn hình" }
@@ -303,6 +323,7 @@ object TaskProtocol {
     val step = TaskStep(screen.id, operation, "", packageName, stepText, text("message"), json.optBoolean("sensitive"),
       "", null, label, text("view_id", 256), text("role", 80))
     when (operation) {
+      TaskOperation.CUSTOM_ACTION -> { require(label.isNotBlank() && stepText.toIntOrNull() != null) { "Cần nhãn mục và mã thao tác được cung cấp" } }
       TaskOperation.OPEN_APP -> require(apps.any { it.packageName == packageName }) { "Ứng dụng chưa được xác định" }
       TaskOperation.DRAG -> {
         require(label.isNotBlank()) { "Bước kéo cần nhãn hiển thị của mục cần kéo" }
@@ -327,6 +348,7 @@ object TaskProtocol {
     val json = JSONObject(body)
     val snapshot = json.opt("snapshot")
     require(snapshot == null || (snapshot is Number && snapshot.toDouble() == screen.id.toDouble())) { "AI trả lời cho màn hình đã cũ" }
+    if (json.optString("action") == "tool") return parseTool(json, screen)
     val operation = TaskOperation.entries.firstOrNull { it.wire == json.getString("action") }
       ?: throw IllegalArgumentException("AI yêu cầu hành động không được hỗ trợ")
     fun text(key: String, limit: Int = 1000): String {
@@ -345,6 +367,7 @@ object TaskProtocol {
       text("label"))
     val target = screen.nodes.firstOrNull { it.id == step.node }
     when (operation) {
+      TaskOperation.CUSTOM_ACTION -> require(target != null && target.actions.any { it.startsWith("action:${step.text}:") }) { "Thao tác riêng không còn khả dụng" }
       TaskOperation.DIRECT_ACTION -> require(target != null && target.role == "DirectAction" && "direct_action" in target.actions) { "Hành động ứng dụng không còn khả dụng" }
       TaskOperation.OPEN_APP -> require(apps.any { it.packageName == step.packageName }) { "Ứng dụng chưa được xác định" }
       TaskOperation.DRAG -> {
@@ -417,9 +440,19 @@ object TaskProtocol {
     For a single node action use only listed screen nodes and their supported actions.
     Future sequence labels are resolved and verified on fresh screens by the host; never invent node IDs for them. To open an app, use open_app with
     its package from APPS. Use home to return to the home page and back to go back.
+    Nodes can publish custom_action plus action:ID:NAME entries. To use a named custom action, return action=custom_action, node=target node id, text=ID. Only use IDs currently listed on that node. These expose file and keyboard actions without opening extra menus.
     Use focus to move accessibility focus to a node without clicking it.
     A drag step needs label (the item to drag) and text (len, xuong, trai or phai).
-    The host executes screen actions only.
+    MeridianTool nodes are installed native tools. Prefer them over opening and clicking tool UIs.
+    Call {"action":"tool","tool":"exact node id","arguments":{...}} in single replies or steps[].
+    Input schemas describe all supported operations; infer the correct tool from natural user requests, without requiring its name.
+    In later tool arguments, an exact string "${'$'}result.text" or "${'$'}result.value" references the preceding successful tool data field; "${'$'}result" references its entire data.
+    Never invent results. ToolResult nodes contain actual status/message/data; after an error repair only unfinished work or ask for missing input.
+    ToolResult success can be cited with node/evidence for done/answer only after the entire goal is fulfilled.
+    Preserve all tool data; never truncate document text silently. Read documents by id from documents/list.
+    Use tool sequences for read -> extract -> translate -> save, reusing ${'$'}result.text. Save a new document unless explicitly asked otherwise.
+    For Casio all scientific functions and advanced mode tools are available; select the correct mode and translate the user's data to its specified input format.
+    The host executes native tools and screen actions.
     A node with role DirectAction is a native action published by the current app. You may use
     direct_action with that node id, without extra arguments. The host applies the configured confirmation preference
     and requires fresh screen evidence afterward; the app callback alone never proves completion.

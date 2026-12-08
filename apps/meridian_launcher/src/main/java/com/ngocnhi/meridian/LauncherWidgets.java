@@ -1532,4 +1532,28 @@ final class LauncherWidgets {
         if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
         return String.format(Locale.US, "%02d:%02d", m, s);
     }
+    org.json.JSONArray assistantCatalog() throws org.json.JSONException {
+        org.json.JSONArray list = new org.json.JSONArray();
+        for (WidgetDef def : CATALOG) list.put(new org.json.JSONObject().put("key", def.key).put("title", def.title).put("description", def.desc).put("online", def.online));
+        return list;
+    }
+
+    org.json.JSONObject assistantRead(String key) throws org.json.JSONException {
+        if (!isWidgetKey(key)) throw new IllegalArgumentException("Không có tiện ích này");
+        org.json.JSONArray actions = new org.json.JSONArray();
+        for (Action action : getWidgetActions(key)) actions.put(action.label);
+        return new org.json.JSONObject().put("key", key).put("title", getTitle(key)).put("text", getDisplayText(key)).put("actions", actions);
+    }
+
+    String assistantAction(String key, String title) throws org.json.JSONException {
+        if (!isWidgetKey(key)) throw new IllegalArgumentException("Không có tiện ích này");
+        for (Action action : getWidgetActions(key)) {
+            if (action.label.equals(title)) {
+                action.run.run();
+                return com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("requires_ui", "Đã thực hiện thao tác tiện ích. Kiểm tra trạng thái hoặc hoàn tất hộp thoại đang mở", assistantRead(key));
+            }
+        }
+        throw new IllegalArgumentException("Thao tác tiện ích không còn khả dụng");
+    }
+
 }

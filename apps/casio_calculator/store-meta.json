@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "casio_calculator",
+  "type": "app",
+  "name": "Máy tính Casio",
+  "minHostApi": 17,
+  "entryClass": "vn.sosang.calculator.CasioPluginApp",
+  "commands": [
+    {
+      "id": "quick_calc",
+      "title": "Tính nhanh biểu thức đang đặt tiêu điểm",
+      "actionClass": "vn.sosang.calculator.CasioQuickCalcCommand"
+    }
+  ]
+}

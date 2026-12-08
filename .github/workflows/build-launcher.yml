@@ -47,9 +47,10 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/launcher"
           mkdir -p "$out"
-          for attempt in {1..45}; do
+          for attempt in {1..80}; do
             if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir "$out" --clobber &&
                 unzip -Z1 "$out/meridian-host-stubs.jar" > "$out/abi.txt" &&
+                grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginToolProvider.class' "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherHost.class' "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginAppHost.class' "$out/abi.txt" &&
                 grep -Fxq 'com/google/android/accessibility/talkback/appstore/MeridianLauncherRuntime.class' "$out/abi.txt" &&
@@ -61,7 +62,7 @@ jobs:
                 grep -Fq 'void recognizeQrImage(java.lang.String, android.os.ResultReceiver)' "$out/launcher-abi.txt"; then
               exit 0
             fi
-            if [[ "$attempt" != 45 ]]; then sleep 15; fi
+            if [[ "$attempt" != 80 ]]; then sleep 15; fi
           done
           echo "::error::The published host ABI does not yet contain the launcher interfaces."
           exit 1

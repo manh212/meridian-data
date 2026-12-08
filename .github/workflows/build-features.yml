@@ -81,9 +81,9 @@ jobs:
               grep -q 'actor/gemini/local/LocalLlmEngine.class' "$RUNNER_TEMP/host-classes.txt" &&
               grep -q 'recognition/QrBarcodePlugin.class' "$RUNNER_TEMP/host-classes.txt"
           }
-          for attempt in {1..30}; do
+          for attempt in {1..60}; do
             if sdk_ready; then break; fi
-            if [[ "$attempt" == 30 ]]; then
+            if [[ "$attempt" == 60 ]]; then
               echo "Required host ABI stubs have not been published" >&2
               exit 1
             fi
@@ -125,7 +125,7 @@ jobs:
                 required_stub='recognition/CurrencyReaderPlugin.class'
                 ;;
               meridian_assistant)
-                min_host_api=16
+                min_host_api=17
                 required_stub='taskassistant/AssistantRuntimeContract.class'
                 ;;
               live_color|live_light|live_lottery|live_people|live_doors)
@@ -134,17 +134,18 @@ jobs:
                 ;;
             esac
             if [[ -n "$required_stub" ]]; then
-              for attempt in {1..30}; do
+              for attempt in {1..60}; do
                 if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
                     unzip -l "$MERIDIAN_HOST_STUBS" > "$RUNNER_TEMP/host-classes.txt" &&
                     grep -q "$required_stub" "$RUNNER_TEMP/host-classes.txt" &&
                     { [[ "$id" != meridian_assistant ]] ||
                       { javap -constants -classpath "$MERIDIAN_HOST_STUBS" com.google.android.accessibility.talkback.appstore.AssistantHostCallbacks > "$RUNNER_TEMP/assistant-host-abi.txt" &&
                         grep -Fq 'void reportAssistantEvent(android.content.Context, java.lang.String)' "$RUNNER_TEMP/assistant-host-abi.txt" &&
-                        grep -Fq 'SPEECH_INPUT_API = 16;' "$RUNNER_TEMP/assistant-host-abi.txt"; }; }; then
+                        grep -Fq 'SPEECH_INPUT_API = 16;' "$RUNNER_TEMP/assistant-host-abi.txt" &&
+                        javap -classpath "$MERIDIAN_HOST_STUBS" com.google.android.accessibility.talkback.taskassistant.TaskHost | grep -Fq 'toolResult()'; }; }; then
                   break
                 fi
-                if [[ "$attempt" == 30 ]]; then
+                if [[ "$attempt" == 60 ]]; then
                   echo "Required feature host ABI stubs have not been published" >&2
                   exit 1
                 fi
@@ -173,11 +174,11 @@ jobs:
               python3 -m venv "$RUNNER_TEMP/vad-check"
               "$RUNNER_TEMP/vad-check/bin/pip" install --quiet onnxruntime==1.25.1
               "$RUNNER_TEMP/vad-check/bin/python" feature-modules/meridian_assistant/verify_vad.py "$model_assets/silero-vad-v1/silero_vad.onnx"
-              for attempt in {1..30}; do
-                if [[ -f host-integration/talkback/src/main/java/com/google/android/accessibility/talkback/taskassistant/AssistantRuntimeBridge.kt ]]; then break; fi
+              for attempt in {1..60}; do
+                if grep -Fq 'fun toolResult()' host-integration/talkback/src/main/java/com/google/android/accessibility/talkback/taskassistant/TaskEngine.kt; then break; fi
                 git -C host-integration fetch origin master
                 git -C host-integration checkout --detach FETCH_HEAD
-                if [[ "$attempt" == 30 ]]; then echo "Assistant host bridge is unavailable" >&2; exit 1; fi
+                if [[ "$attempt" == 60 ]]; then echo "Assistant host bridge is unavailable" >&2; exit 1; fi
                 sleep 20
               done
               export MERIDIAN_ASSISTANT_RUNTIME_SOURCES="$PWD/feature-modules/meridian_assistant/src/main/java/com/google/android/accessibility/talkback/plugins/runtime"

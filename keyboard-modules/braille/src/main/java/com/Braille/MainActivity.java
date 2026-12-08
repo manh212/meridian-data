@@ -1234,6 +1234,7 @@ public class MainActivity extends Activity {
             seedDefaultSymbolsOnce();
             loadEmojiSettings();
             setContentView(buildRootInterface());
+            AssistantTools.consume(this, getIntent());
             switchSettingsTab(0);
             str = "cập nhật ô nhập";
             updateVirtualInputDisplay();
@@ -5658,4 +5659,10 @@ public class MainActivity extends Activity {
         releaseSlot(this.spaceSlot);
         super.onDestroy();
     }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        AssistantTools.consume(this, intent);
+    }
+
 }

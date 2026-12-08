@@ -1162,6 +1162,7 @@ public class LauncherActivity extends ContextWrapper {
 
     void onResume() {
         resumed = true;
+        consumeAssistantTool(host.getIntent());
         if (home == null || screens == null) return;
         unreadAnnouncement.returnedHome(android.os.SystemClock.uptimeMillis());
         showLayoutImportResult();
@@ -1402,6 +1403,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     void onNewIntent(Intent intent) {
+        if (consumeAssistantTool(intent)) return;
         if (home == null || screens == null) return;
         if (intent != null && "com.ngocnhi.meridian.APPLY_VOICE_LAYOUT".equals(intent.getAction())) {
             runtimeHandler.post(refreshRuntime);
@@ -6823,4 +6825,164 @@ public class LauncherActivity extends ContextWrapper {
         if (!s.remove(value)) s.add(value);
         prefs.edit().putStringSet(key, s).apply();
     }
+    private String lastAssistantToken = "";
+
+    private boolean consumeAssistantTool(Intent intent) {
+        if (intent == null || !AssistantTools.ACTION.equals(intent.getAction()) || prefs == null || screens == null) return false;
+        String token = intent.getStringExtra("assistant_token");
+        if (token == null || token.equals(lastAssistantToken)) return true;
+        lastAssistantToken = token;
+        ResultReceiver receiver = intent.getParcelableExtra("assistant_receiver");
+        String result;
+        try {
+            result = assistantCommand(intent.getStringExtra("assistant_tool"), new org.json.JSONObject(intent.getStringExtra("assistant_arguments")));
+        } catch (Exception error) {
+            result = com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("error", error.getMessage() == null ? "Không thay đổi được Launcher" : error.getMessage(), null);
+        }
+        if (receiver != null) { Bundle output = new Bundle(); output.putString("result", result); receiver.send(1, output); }
+        return true;
+    }
+
+    private org.json.JSONObject assistantState() throws org.json.JSONException {
+        org.json.JSONObject state = new org.json.JSONObject();
+        org.json.JSONArray apps = new org.json.JSONArray();
+        for (AppItem app : appsByKey.values()) apps.put(new org.json.JSONObject().put("key", app.key).put("label", app.label).put("package", app.packageName));
+        state.put("apps", apps);
+        for (String area : new String[]{"home", "dock"}) {
+            PageSet set = area.equals("home") ? screens : docks;
+            org.json.JSONArray pages = new org.json.JSONArray();
+            for (int i = 0; i < set.pages.size(); i++) pages.put(new org.json.JSONObject().put("index", i + 1).put("name", set.title(i)).put("items", new org.json.JSONArray(set.pages.get(i))));
+            state.put(area, pages);
+        }
+        org.json.JSONArray list = new org.json.JSONArray();
+        for (Folder folder : folders.values()) list.put(new org.json.JSONObject().put("id", folder.id).put("name", folder.name).put("key", FOLDER_PREFIX + folder.id).put("items", new org.json.JSONArray(folder.items)));
+        return state.put("folders", list).put("settings", assistantSettings()).put("widgets", widgets.assistantCatalog());
+    }
+
+    private org.json.JSONObject assistantSettings() throws org.json.JSONException {
+        org.json.JSONObject out = new org.json.JSONObject();
+        String[] keys = {"grid_mode","grid_cols","grid_rows","layout_locked","announce_single_page","home_greeting","show_unread_count","auto_add_new","universal_search","perm_in_actions"};
+        for (String key : keys) out.put(key, prefs.getAll().containsKey(key) ? prefs.getAll().get(key) : key.equals("grid_cols") ? 4 : key.equals("grid_rows") ? 5 : key.equals("home_greeting") ? "" : key.equals("show_unread_count") || key.equals("auto_add_new") || key.equals("universal_search") || key.equals("perm_in_actions"));
+        return out;
+    }
+
+    private String assistantCommand(String tool, org.json.JSONObject args) throws Exception {
+        Object output;
+        if ("state".equals(tool)) output = assistantState();
+        else if ("settings".equals(tool)) {
+            if (args.has("key")) {
+                String key = args.getString("key");
+                org.json.JSONObject allowed = assistantSettings();
+                if (!allowed.has(key)) throw new IllegalArgumentException("Không có cài đặt này");
+                if (args.has("value")) {
+                    Object value = args.get("value");
+                    SharedPreferences.Editor edit = prefs.edit();
+                    if (key.equals("grid_cols") || key.equals("grid_rows")) {
+                        if (!(value instanceof Number)) throw new IllegalArgumentException("Cần số hàng hoặc cột");
+                        int number = ((Number)value).intValue();
+                        if (number < 1 || number > 12 || ((Number)value).doubleValue() != number) throw new IllegalArgumentException("Số hàng và cột phải từ 1 đến 12");
+                        edit.putInt(key, number);
+                    } else if (key.equals("home_greeting")) edit.putString(key, args.getString("value"));
+                    else { if (!(value instanceof Boolean)) throw new IllegalArgumentException("Cần trạng thái bật hoặc tắt"); edit.putBoolean(key, (Boolean)value); }
+                    edit.apply();
+                    applyGridSettings("");
+                }
+            }
+            output = assistantSettings();
+        } else if ("open_settings".equals(tool)) {
+            switch (args.getString("section")) {
+                case "settings": showLauncherSettings(); break;
+                case "backup": showBackupRestoreMenu(); break;
+                case "pages": showPageAndHomeManager(); break;
+                case "widgets": widgets.showWidgetManager(); break;
+                case "default_home": startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); break;
+                default: throw new IllegalArgumentException("Không có trang cài đặt này");
+            }
+            return com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("requires_ui", "Đã mở đúng giao diện. Tiếp tục các thao tác còn lại trên màn hình", null);
+        } else {
+            if (layoutLocked()) throw new IllegalStateException("Bố cục đang khóa. Cần yêu cầu mở khóa trước khi thay đổi");
+            if ("page".equals(tool)) {
+                PageSet set = assistantPageSet(args.optString("area", "home"));
+                String operation = args.getString("operation");
+                if (operation.equals("add")) { set.pages.add(new ArrayList<String>()); set.names.add(args.optString("name", "").replace('|','/')); set.current = set.pages.size()-1; }
+                else {
+                    int page = assistantPage(args, set);
+                    if (operation.equals("rename")) set.names.set(page, args.getString("name").replace('|','/'));
+                    else if (!operation.equals("select")) throw new IllegalArgumentException("Thao tác trang không hợp lệ");
+                    set.current = page;
+                }
+                set.save(); output = assistantState();
+            } else if ("folder".equals(tool)) {
+                String operation = args.getString("operation");
+                Folder folder;
+                if (operation.equals("create")) {
+                    int page = assistantPage(args, screens);
+                    if (filled(screens.pages.get(page)) >= screenCap()) throw new IllegalArgumentException("Trang đã đầy");
+                    folder = createFolder(cleanFolderName(args.getString("name")));
+                    placeInScreen(screens.pages.get(page), FOLDER_PREFIX + folder.id);
+                } else {
+                    folder = folders.get(args.getString("folder"));
+                    if (folder == null) throw new IllegalArgumentException("Không tìm thấy thư mục");
+                    if (operation.equals("rename")) folder.name = cleanFolderName(args.getString("name"));
+                    else {
+                        String key = args.getString("app");
+                        if (!appsByKey.containsKey(key)) throw new IllegalArgumentException("Không tìm thấy ứng dụng");
+                        if (operation.equals("put")) { removeEverywhere(key); folder.items.add(key); }
+                        else if (operation.equals("remove")) { if (!folder.items.remove(key)) throw new IllegalArgumentException("Ứng dụng không ở thư mục này"); }
+                        else throw new IllegalArgumentException("Thao tác thư mục không hợp lệ");
+                    }
+                }
+                saveFolders(); screens.save(); docks.save(); output = assistantState();
+            } else if ("place".equals(tool)) {
+                String key = args.getString("key");
+                if (!appsByKey.containsKey(key) && !(key.startsWith(FOLDER_PREFIX) && folders.containsKey(key.substring(FOLDER_PREFIX.length()))) && !widgets.isWidgetKey(key)) throw new IllegalArgumentException("Không tìm thấy mục cần di chuyển");
+                PageSet set = assistantPageSet(args.getString("area"));
+                int page = assistantPage(args, set), position = args.optInt("position", 0) - 1;
+                LauncherLayoutPlacement.Result plan = LauncherLayoutPlacement.plan(set.pages, key, page, position, set.max, args.optBoolean("move", true), EMPTY);
+                if (plan.error != null) throw new IllegalArgumentException(plan.error);
+                if (args.optBoolean("move", true)) removeEverywhere(key);
+                set.pages.clear(); set.pages.addAll(plan.pages); set.current = plan.page; set.save(); saveFolders(); screens.save(); docks.save(); output = assistantState();
+            } else if ("widget".equals(tool)) {
+                String operation = args.getString("operation");
+                if (operation.equals("catalog")) output = widgets.assistantCatalog();
+                else if (operation.equals("add")) {
+                    String key = args.getString("key");
+                    if (!widgets.isWidgetKey(key)) throw new IllegalArgumentException("Không có tiện ích này");
+                    screens.current = assistantPage(args, screens);
+                    if (!addToScreen(key, widgets.getTitle(key))) throw new IllegalArgumentException("Không thêm được tiện ích: trang đầy hoặc đã có mục này");
+                    output = widgets.assistantRead(key);
+                } else if (operation.equals("read")) output = widgets.assistantRead(args.getString("key"));
+                else if (operation.equals("action")) return widgets.assistantAction(args.getString("key"), args.getString("action"));
+                else throw new IllegalArgumentException("Thao tác tiện ích không hợp lệ");
+            } else if ("delete".equals(tool)) {
+                String kind = args.getString("kind");
+                if (kind.equals("page")) {
+                    PageSet set = assistantPageSet(args.optString("area", "home"));
+                    if (set.pages.size() <= 1) throw new IllegalArgumentException("Phải giữ ít nhất một trang");
+                    set.current = assistantPage(args, set); if (set == screens) deleteScreenPage(); else deleteDockPage();
+                } else if (kind.equals("folder")) {
+                    String id = args.getString("folder");
+                    if (folders.remove(id) == null) throw new IllegalArgumentException("Không tìm thấy thư mục");
+                    removeEverywhere(FOLDER_PREFIX + id);
+                } else if (kind.equals("item")) removeEverywhere(args.getString("key"));
+                else throw new IllegalArgumentException("Loại mục cần xóa không hợp lệ");
+                screens.save(); docks.save(); saveFolders(); output = assistantState();
+            } else throw new IllegalArgumentException("Không có lệnh Launcher này");
+            closeDrawer(false); renderScreen(); renderDock(); applyFilter();
+        }
+        return com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("success", "Đã đối chiếu trạng thái Launcher", output);
+    }
+
+    private PageSet assistantPageSet(String area) {
+        if (area.equals("home")) return screens;
+        if (area.equals("dock")) return docks;
+        throw new IllegalArgumentException("Cần chọn màn hình chính hoặc thanh dưới");
+    }
+
+    private int assistantPage(org.json.JSONObject args, PageSet set) {
+        int index = args.optInt("page", set.current + 1) - 1;
+        if (index < 0 || index >= set.pages.size()) throw new IllegalArgumentException("Không có trang này");
+        return index;
+    }
+
 }

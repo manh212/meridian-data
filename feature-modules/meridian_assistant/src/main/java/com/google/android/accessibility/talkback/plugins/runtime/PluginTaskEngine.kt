@@ -217,7 +217,7 @@ class PluginTaskEngine(
         TaskProtocol.parsePlan(answer, screen, apps).also { parsed ->
           val step = (parsed as? com.google.android.accessibility.talkback.taskassistant.TaskProtocol.TaskPlan.Single)?.step
           if (AssistantLanguage.informationQuestion(goal) && !TaskProtocol.needsCurrentEvidence(goal)) {
-            require(step?.operation in setOf(TaskOperation.ANSWER, TaskOperation.ASK)) {
+            require(step?.operation in setOf(TaskOperation.ANSWER, TaskOperation.ASK, TaskOperation.TOOL) || (parsed as? com.google.android.accessibility.talkback.taskassistant.TaskProtocol.TaskPlan.Sequence)?.steps?.all { it.operation == TaskOperation.TOOL } == true) {
               "Đây là câu hỏi thông tin. Hãy trả lời hoặc hỏi lại, không thao tác ứng dụng"
             }
           }
@@ -368,6 +368,20 @@ class PluginTaskEngine(
       steps++
       when (outcome) {
         TaskExecution.PERFORMED -> {
+          if (step.operation == TaskOperation.TOOL) {
+            val result = runCatching { org.json.JSONObject(host.toolResult().orEmpty()) }.getOrNull()
+            addHistory("Tool ${step.node}: ${result?.optString("status")} ${result?.optString("message")}. Use the fresh ToolResult node for actual data.")
+            if (result?.optString("status") != "success") pendingSteps = null
+            failures = if (result?.optString("status") == "error") failures + 1 else 0
+            if (failures > 1) {
+              askForDetails("${result?.optString("message")}. Bạn muốn bổ sung thông tin hoặc xử lý bước này như thế nào?")
+              return@execute
+            }
+            lastPerformed = null
+            pendingChange = null
+            observe()
+            return@execute
+          }
           failures = 0
           lastPerformed = step
           val targetNode = targetNode(screen, step)
