@@ -408,58 +408,37 @@ final class LauncherWidgets {
             online.refreshOnThisDay(false, k -> host.refreshInfoViews());
             showOnThisDayDialog();
         } else if (W_OUTAGE.equals(key)) {
-            online.refreshOutage(true, k -> host.refreshInfoViews());
-            showTextDialog("Lịch cắt điện (" + online.getSelectedCityName() + ")", online.getOutageDetail(), () -> {
-                online.refreshOutage(true, k -> { host.refreshInfoViews(); host.say(online.getOutageSummary()); });
-            });
+            openOnlineWidget("w_outage_sum", "Lịch cắt điện (" + online.getSelectedCityName() + ")",
+                    online::getOutageSummary, online::getOutageDetail, cb -> online.refreshOutage(true, cb));
         } else if (W_FUEL.equals(key)) {
-            online.refreshFuel(true, k -> host.refreshInfoViews());
-            showTextDialog("Giá xăng dầu Petrolimex", online.getFuelDetail(), () -> {
-                online.refreshFuel(true, k -> { host.refreshInfoViews(); host.say(online.getFuelSummary()); });
-            });
+            openOnlineWidget("w_fuel_sum", "Giá xăng dầu hôm nay",
+                    online::getFuelSummary, online::getFuelDetail, cb -> online.refreshFuel(true, cb));
         } else if (W_STOCKS.equals(key)) {
-            online.refreshStocks(true, k -> host.refreshInfoViews());
-            showTextDialog("Chỉ số Chứng khoán", online.getStocksDetail(), () -> {
-                online.refreshStocks(true, k -> { host.refreshInfoViews(); host.say(online.getStocksSummary()); });
-            });
+            openOnlineWidget("w_stocks_sum", "Chỉ số Chứng khoán",
+                    online::getStocksSummary, online::getStocksDetail, cb -> online.refreshStocks(true, cb));
         } else if (W_NEARBY.equals(key)) {
-            host.say("Đang quét địa điểm quanh bạn...");
-            online.refreshNearby(true, k -> host.refreshInfoViews());
-            showTextDialog("Quanh đây & Trạm xe buýt", online.getNearbyDetail(), () -> {
-                online.refreshNearby(true, k -> { host.refreshInfoViews(); host.say(online.getNearbySummary()); });
-            });
+            openOnlineWidget("w_nearby_sum", "Quanh đây & Trạm xe buýt",
+                    online::getNearbySummary, online::getNearbyDetail, cb -> online.refreshNearby(true, cb));
         } else if (W_INTEREST.equals(key)) {
-            online.refreshInterest(true, k -> host.refreshInfoViews());
-            showTextDialog("Lãi suất tiết kiệm", online.getInterestDetail(), () -> {
-                online.refreshInterest(true, k -> { host.refreshInfoViews(); host.say(online.getInterestSummary()); });
-            });
+            openOnlineWidget("w_interest_sum", "Lãi suất tiết kiệm",
+                    online::getInterestSummary, online::getInterestDetail, cb -> online.refreshInterest(true, cb));
         } else if (W_HOROSCOPE.equals(key)) {
-            online.refreshHoroscope(true, k -> host.refreshInfoViews());
-            showTextDialog("Tử vi 12 cung hôm nay", online.getHoroscopeDetail(), () -> {
-                online.refreshHoroscope(true, k -> { host.refreshInfoViews(); host.say(online.getHoroscopeSummary()); });
-            });
+            openOnlineWidget("w_horo_sum", "Tử vi 12 cung hôm nay",
+                    online::getHoroscopeSummary, online::getHoroscopeDetail, cb -> online.refreshHoroscope(true, cb));
         } else if (W_TV.equals(key)) {
-            online.refreshTv(true, k -> host.refreshInfoViews());
-            showTextDialog("Lịch phát sóng truyền hình", online.getTvDetail(), () -> {
-                online.refreshTv(true, k -> { host.refreshInfoViews(); host.say(online.getTvSummary()); });
-            });
+            openOnlineWidget("w_tv_sum", "Lịch phát sóng truyền hình",
+                    online::getTvSummary, online::getTvDetail, cb -> online.refreshTv(true, cb));
         } else if (W_NEWS_BRIEF.equals(key)) {
-            online.refreshNewsBrief(true, k -> host.refreshInfoViews());
-            showTextDialog("Điểm tin nhanh trong ngày", online.getNewsBriefDetail(), () -> {
-                online.refreshNewsBrief(true, k -> { host.refreshInfoViews(); host.say(online.getNewsBriefSummary()); });
-            });
+            openOnlineWidget("w_news_sum", "Điểm tin nhanh trong ngày",
+                    online::getNewsBriefSummary, online::getNewsBriefDetail, cb -> online.refreshNewsBrief(true, cb));
         } else if (W_WIKI.equals(key)) {
             showWikiSearchDialog();
         } else if (W_LOTTERY.equals(key)) {
-            online.refreshLottery(true, k -> host.refreshInfoViews());
-            showTextDialog("Kết quả Xổ số", online.getLotteryDetail(), () -> {
-                online.refreshLottery(true, k -> { host.refreshInfoViews(); host.say(online.getLotterySummary()); });
-            });
+            openOnlineWidget("w_lot_sum", "Kết quả Xổ số",
+                    online::getLotterySummary, online::getLotteryDetail, cb -> online.refreshLottery(true, cb));
         } else if (W_FOOTBALL.equals(key)) {
-            online.refreshFootball(true, k -> host.refreshInfoViews());
-            showTextDialog("Lịch & Tỷ số Bóng đá", online.getFootballDetail(), () -> {
-                online.refreshFootball(true, k -> { host.refreshInfoViews(); host.say(online.getFootballSummary()); });
-            });
+            openOnlineWidget("w_fb_sum", "Lịch & Tỷ số Bóng đá",
+                    online::getFootballSummary, online::getFootballDetail, cb -> online.refreshFootball(true, cb));
         } else if (W_RECENT_NOTIF.equals(key)) {
             wellness.showRecentNotifsDialog(host.getUiContext());
         } else if (W_STEPS.equals(key)) {
@@ -1726,6 +1705,38 @@ final class LauncherWidgets {
     // =========================================================================
     //  HỘP THOẠI TÙY CHỌN CHO CÁC TIỆN ÍCH MỞ RỘNG
     // =========================================================================
+
+
+    private void openOnlineWidget(
+            final String sumKey,
+            final String dialogTitle,
+            final java.util.function.Supplier<String> summaryFn,
+            final java.util.function.Supplier<String> detailFn,
+            final java.util.function.Consumer<OnlineWidgetClient.UpdateCallback> fetcher) {
+        if (!online.hasCachedKey(sumKey)) {
+            host.say("Đang tải " + dialogTitle + "...");
+            fetcher.accept(k -> {
+                host.refreshInfoViews();
+                host.say(summaryFn.get());
+                showTextDialog(dialogTitle, detailFn.get(), () -> {
+                    host.say("Đang cập nhật " + dialogTitle + "...");
+                    fetcher.accept(k2 -> {
+                        host.refreshInfoViews();
+                        host.say(summaryFn.get());
+                    });
+                });
+            });
+        } else {
+            fetcher.accept(k -> host.refreshInfoViews());
+            showTextDialog(dialogTitle, detailFn.get(), () -> {
+                host.say("Đang cập nhật " + dialogTitle + "...");
+                fetcher.accept(k2 -> {
+                    host.refreshInfoViews();
+                    host.say(summaryFn.get());
+                });
+            });
+        }
+    }
 
     private void showWikiSearchDialog() {
         final EditText et = new EditText(host.getUiContext());

@@ -306,10 +306,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       return true
     }
 
-    // 10. Extended Meridian Launcher widgets (cached summaries in meridian_launcher_prefs)
-    val cachedWidgetVoice = matchExtendedLauncherWidget(norm, launcherPrefs)
-    if (cachedWidgetVoice != null) {
-      reply(appCtx, host, token, cachedWidgetVoice)
+    // 10. Extended Meridian Launcher widgets — live fetch even if NOT pinned on home screen
+    if (handleExtendedLiveQuery(appCtx, launcherPrefs, host, norm, trimmed, token)) {
       return true
     }
 
@@ -317,32 +315,131 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     return false
   }
 
-  private fun matchExtendedLauncherWidget(norm: String, prefs: android.content.SharedPreferences): String? {
-    val checks = listOf(
-      Pair(listOf("lich cat dien", "cat dien", "cup dien", "lich cup dien"), Pair("w_outage_sum", "Bạn hãy mở thẻ Lịch cắt điện trên màn hình chính để tải dữ liệu mới.")),
-      Pair(listOf("gia xang", "xang dau", "gia dau", "ron 95", "ron95"), Pair("w_fuel_sum", "Bạn hãy mở thẻ Giá xăng dầu trên màn hình chính để cập nhật giá hôm nay.")),
-      Pair(listOf("chung khoan", "vn index", "vnindex", "co phieu"), Pair("w_stocks_sum", "Bạn hãy mở thẻ Chứng khoán trên màn hình chính để cập nhật chỉ số mới.")),
-      Pair(listOf("quanh day co gi", "dia diem quanh day", "tram xe buyt", "xe buyt gan nhat"), Pair("w_nearby_sum", "Bạn hãy mở thẻ Quanh đây và Trạm xe buýt trên màn hình chính để quét vị trí.")),
-      Pair(listOf("lai suat tiet kiem", "lai suat ngan hang"), Pair("w_interest_sum", "Bạn hãy mở thẻ Lãi suất tiết kiệm trên màn hình chính để tải bảng lãi suất.")),
-      Pair(listOf("tu vi hom nay", "xem tu vi", "tu vi 12 cung"), Pair("w_horo_sum", "Bạn hãy mở thẻ Tử vi trên màn hình chính để xem dự báo hôm nay.")),
-      Pair(listOf("lich truyen hinh", "lich phat song", "vtv1", "vtv3"), Pair("w_tv_sum", "Bạn hãy mở thẻ Lịch phát sóng truyền hình trên màn hình chính để xem lịch hôm nay.")),
-      Pair(listOf("diem tin", "tin nong", "tin tuc hom nay", "doc bao"), Pair("w_news_sum", "Bạn hãy mở thẻ Điểm tin nhanh trên màn hình chính để nghe 5 tin mới nhất.")),
-      Pair(listOf("ket qua xo so", "xo so hom nay", "xo so 3 mien"), Pair("w_lot_sum", "Bạn hãy mở thẻ Kết quả Xổ số trên màn hình chính để xem kết quả mới nhất.")),
-      Pair(listOf("ty so bong da", "lich thi dau bong da", "bong da hom nay"), Pair("w_fb_sum", "Bạn hãy mở thẻ Bóng đá trên màn hình chính để cập nhật tỷ số và lịch đá."))
-    )
-    for ((keywords, prefPair) in checks) {
-      if (keywords.any { norm.contains(it) }) {
-        val cached = prefs.getString(prefPair.first, null)
-        return if (!cached.isNullOrBlank()) cached else prefPair.second
+  private fun handleExtendedLiveQuery(
+    appCtx: Context,
+    launcherPrefs: SharedPreferences,
+    host: AssistantHostCallbacks,
+    norm: String,
+    raw: String,
+    token: Long,
+  ): Boolean {
+    // 1. Giá xăng dầu
+    if (listOf("gia xang", "xang dau", "gia dau", "ron 95", "ron95", "e5 ron").any { norm.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_fuel", 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchFuel()
       }
+      return true
     }
+    // 2. Tử vi 12 cung hoàng đạo (nhận diện cả tên cung cụ thể)
+    val zodiacNames = listOf(
+      "bach duong", "kim nguu", "song tu", "cu giai", "su tu", "xu nu",
+      "thien binh", "bo cap", "thien yet", "nhan ma", "ma ket", "bao binh", "song ngu",
+    )
+    if (norm.contains("tu vi") || norm.contains("cung hoang dao") || zodiacNames.any { norm.contains(it) }) {
+      val defaultIdx = launcherPrefs.getInt("w_horo_sign", 0)
+      val idx = AssistantExtendedFetchers.detectZodiacIndex(norm, defaultIdx)
+      runDataQuery(appCtx, launcherPrefs, host, "ext_horo_$idx", 4 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchHoroscope(idx)
+      }
+      return true
+    }
+    // 3. Chứng khoán
+    if (listOf("chung khoan", "vn index", "vnindex", "hnx index", "co phieu").any { norm.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_stocks", 10 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchStocks()
+      }
+      return true
+    }
+    // 4. Lịch truyền hình VTV
+    if (listOf("lich truyen hinh", "lich phat song", "vtv1", "vtv2", "vtv3", "vtv4", "vtv5", "vtv7", "vtv8", "vtv9").any { norm.contains(it) }) {
+      val chMatch = Regex("vtv\\s*([1-9])").find(norm)
+      val channel = if (chMatch != null) "VTV${chMatch.groupValues[1]}" else launcherPrefs.getString("w_tv_channel", "VTV1").orEmpty().ifEmpty { "VTV1" }
+      runDataQuery(appCtx, launcherPrefs, host, "ext_tv_$channel", 2 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchTv(channel)
+      }
+      return true
+    }
+    // 5. Lịch cắt điện
+    if (listOf("lich cat dien", "cat dien", "cup dien", "lich cup dien").any { norm.contains(it) }) {
+      val defaultCity = launcherPrefs.getString("w_city_name", "Hà Nội").orEmpty().ifEmpty { "Hà Nội" }
+      val city = when {
+        norm.contains("ho chi minh") || norm.contains("sai gon") || norm.contains("hcm") -> "TP. Hồ Chí Minh"
+        norm.contains("da nang") -> "Đà Nẵng"
+        norm.contains("hai phong") -> "Hải Phòng"
+        norm.contains("can tho") -> "Cần Thơ"
+        norm.contains("hue") -> "Huế"
+        norm.contains("ha noi") -> "Hà Nội"
+        else -> defaultCity
+      }
+      runDataQuery(appCtx, launcherPrefs, host, "ext_outage_${AssistantExtendedFetchers.fold(city)}", 2 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchOutages(city)
+      }
+      return true
+    }
+    // 6. Lãi suất tiết kiệm
+    if (listOf("lai suat tiet kiem", "lai suat ngan hang", "gui tiet kiem").any { norm.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_interest", 4 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchInterest()
+      }
+      return true
+    }
+    // 7. Điểm tin nhanh
+    if (listOf("diem tin", "tin nong", "tin tuc hom nay", "doc bao", "tin moi nhat").any { norm.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_news_${norm.hashCode()}", 15 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchNewsBrief(norm)
+      }
+      return true
+    }
+    // 8. Kết quả Xổ số 3 miền
+    if (listOf("ket qua xo so", "xo so hom nay", "xo so 3 mien", "xo so mien", "xsmb", "xsmn", "xsmt").any { norm.contains(it) }) {
+      val regKey = when {
+        norm.contains("mien nam") || norm.contains("xsmn") -> "mn"
+        norm.contains("mien trung") || norm.contains("xsmt") -> "mt"
+        else -> "mb"
+      }
+      runDataQuery(appCtx, launcherPrefs, host, "ext_lottery_$regKey", 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchLottery(norm)
+      }
+      return true
+    }
+    // 9. Lịch & Tỷ số Bóng đá
+    if (listOf("ty so bong da", "lich thi dau bong da", "bong da hom nay", "ngoai hang anh", "cup c1").any { norm.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_football", 10 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchFootball()
+      }
+      return true
+    }
+    // 10. Tra cứu Wikipedia
+    if (norm.contains("wikipedia") || norm.startsWith("tra wiki ") || norm.startsWith("wiki ")) {
+      val q = raw
+        .replace(Regex("(?i)^(?:hãy\\s+)?(?:tra\\s+cứu|tra|tìm|hỏi|xem)?\\s*(?:trên\\s+)?(?:wikipedia|wiki)\\s*(?:về|là)?\\s*"), "")
+        .trim()
+        .ifEmpty { "Việt Nam" }
+      runDataQuery(appCtx, launcherPrefs, host, "ext_wiki_${AssistantExtendedFetchers.fold(q)}", 6 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchWiki(q)
+      }
+      return true
+    }
+    // 11. Quanh đây & Trạm xe buýt gần nhất
+    if (listOf("quanh day co gi", "dia diem quanh day", "tram xe buyt", "xe buyt gan nhat").any { norm.contains(it) }) {
+      val lat = launcherPrefs.getString("w_last_gps_lat", null)?.toDoubleOrNull()
+        ?: launcherPrefs.getString("w_city_lat", "21.0285")?.toDoubleOrNull() ?: 21.0285
+      val lon = launcherPrefs.getString("w_last_gps_lon", null)?.toDoubleOrNull()
+        ?: launcherPrefs.getString("w_city_lon", "105.8542")?.toDoubleOrNull() ?: 105.8542
+      runDataQuery(appCtx, launcherPrefs, host, "ext_nearby", 5 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchNearby(lat, lon)
+      }
+      return true
+    }
+    // 12. Bước chân hôm nay
     if (norm.contains("buoc chan") || norm.contains("di bo bao nhieu")) {
-      val steps = prefs.getLong("w_steps_today", 0L)
-      val goal = prefs.getInt("w_steps_goal", 6000)
+      val steps = launcherPrefs.getLong("w_steps_today", 0L)
+      val goal = launcherPrefs.getInt("w_steps_goal", 6000)
       val km = steps * 0.00072
-      return String.format(java.util.Locale.getDefault(), "Hôm nay bạn đã đi %d trên %d bước, khoảng %.2f kilômét.", steps, goal, km)
+      reply(appCtx, host, token, String.format(java.util.Locale.getDefault(), "Hôm nay bạn đã đi %d trên %d bước, khoảng %.2f kilômét.", steps, goal, km))
+      return true
     }
-    return null
+    return false
   }
 
   fun hasPendingWork(): Boolean = pendingDataToken != 0L || recovery.active

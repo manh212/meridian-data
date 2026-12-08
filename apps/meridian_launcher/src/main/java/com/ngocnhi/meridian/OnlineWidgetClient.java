@@ -792,11 +792,16 @@ final class OnlineWidgetClient {
         return prefs.getString(prefKey, def);
     }
 
+    boolean hasCachedKey(String sumKey) {
+        String v = prefs.getString(sumKey, "");
+        return v != null && !v.trim().isEmpty() && !v.startsWith("Không tải được");
+    }
+
     private void runFetch(final String widgetKey, final String tsKey, long ttlMs, boolean force,
                           final UpdateCallback cb, final java.util.concurrent.Callable<OnlineExtraFetchers.FetchResult> task,
                           final String sumKey, final String detKey) {
         long now = System.currentTimeMillis();
-        if (!force && now - prefs.getLong(tsKey, 0L) < ttlMs && !prefs.getString(sumKey, "").isEmpty()) {
+        if (!force && now - prefs.getLong(tsKey, 0L) < ttlMs && hasCachedKey(sumKey)) {
             return;
         }
         executor.execute(() -> {
@@ -810,7 +815,16 @@ final class OnlineWidgetClient {
                             .apply();
                     notifyUi(cb, widgetKey);
                 }
-            } catch (Throwable ignored) {}
+            } catch (Throwable err) {
+                if (force && !hasCachedKey(sumKey)) {
+                    String msg = err.getMessage() != null ? err.getMessage() : "lỗi kết nối mạng";
+                    prefs.edit()
+                            .putString(sumKey, "Không tải được dữ liệu (" + msg + ")")
+                            .putString(detKey, "Không tải được dữ liệu: " + msg + ". Vui lòng kiểm tra kết nối mạng rồi bấm Cập nhật.")
+                            .apply();
+                }
+                notifyUi(cb, widgetKey);
+            }
         });
     }
 
