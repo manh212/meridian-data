@@ -18,6 +18,7 @@ public final class AssistantTools implements PluginToolProvider {
         }
         tools.put(PluginToolProvider.tool("solve", "Giải phương trình theo x", "expression:string (f(x)=0); initial?:number; angle?:deg|rad|grad", false));
         tools.put(PluginToolProvider.tool("format", "Đổi dạng kết quả", "value:number; format:fraction|factors|engineering|degrees", false));
+        tools.put(PluginToolProvider.tool("settings", "Đọc hoặc đổi đơn vị góc máy tính", "angle?:deg|rad|grad. Omit angle to read current setting; calculation angle overrides do not change this setting.", false));
         tools.put(PluginToolProvider.tool("memory", "Đọc hoặc lưu bộ nhớ máy tính", "name:a|b|c|d|f|m|y|ans; value?:number; clear?:boolean", false));
         return tools.toString();
     }
@@ -60,6 +61,9 @@ public final class AssistantTools implements PluginToolProvider {
                     case "degrees": output = ResultTools.degrees(number); break;
                     default: throw new IllegalArgumentException("Dạng kết quả không hợp lệ");
                 }
+            } else if (tool.equals("settings")) {
+                if (args.has("angle")) state.edit().putInt("angle", angle).apply();
+                output = angle == 0 ? "Đơn vị góc: độ" : angle == 1 ? "Đơn vị góc: radian" : "Đơn vị góc: grad";
             } else if (tool.equals("memory")) {
                 String name = args.getString("name");
                 if (!memory.containsKey(name) && !name.equals("ans")) throw new IllegalArgumentException("Tên bộ nhớ không hợp lệ");
@@ -67,7 +71,7 @@ public final class AssistantTools implements PluginToolProvider {
                 state.edit().putLong(name.equals("ans") ? "ans" : "memory_" + name.toUpperCase(java.util.Locale.ROOT), Double.doubleToLongBits(number)).apply();
                 output = name + " = " + Calculator.format(number);
             } else throw new IllegalArgumentException("Không có phép tính này");
-            SharedPreferences.Editor edit = state.edit().putInt("angle", angle);
+            SharedPreferences.Editor edit = state.edit();
             if (value != null) edit.putLong("preans", Double.doubleToLongBits(ans)).putLong("ans", Double.doubleToLongBits(value));
             edit.apply();
             JSONObject result = new JSONObject().put("text", output);

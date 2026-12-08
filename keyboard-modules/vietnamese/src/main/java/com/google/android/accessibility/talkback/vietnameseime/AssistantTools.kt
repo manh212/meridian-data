@@ -11,7 +11,6 @@ import androidx.preference.TwoStatePreference
 import androidx.preference.SeekBarPreference
 import com.google.android.accessibility.talkback.R
 import com.google.android.accessibility.talkback.appstore.PluginToolProvider
-import com.google.android.accessibility.talkback.preference.TalkBackPreferencesActivity
 import com.google.android.accessibility.utils.SharedPreferencesUtils
 import com.google.android.accessibility.utils.output.VoiceProfiles
 import java.util.function.Consumer
@@ -129,7 +128,7 @@ class AssistantTools : PluginToolProvider {
             else -> error("Không có trang cài đặt này")
           }
           val intent = if(fragment == null) Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS) else
-            Intent(context, TalkBackPreferencesActivity::class.java).putExtra(android.preference.PreferenceActivity.EXTRA_SHOW_FRAGMENT, fragment)
+            Intent().setClassName(context.packageName, "com.google.android.accessibility.talkback.preference.TalkBackPreferencesActivity").putExtra(android.preference.PreferenceActivity.EXTRA_SHOW_FRAGMENT, fragment)
           context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
           completion.accept(PluginToolProvider.result("requires_ui", "Đã mở cài đặt bàn phím. Tiếp tục lựa chọn trên màn hình", null))
           return
