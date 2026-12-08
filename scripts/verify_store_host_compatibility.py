@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -50,7 +51,7 @@ def main():
     jars = list((sdk / "platforms").glob("android-*/android.jar"))
     if not jars:
         raise SystemExit("Android SDK platform android.jar is unavailable")
-    android_jar = max(jars, key=lambda path: int(path.parent.name.removeprefix("android-")))
+    android_jar = max(jars, key=lambda path: int(re.match(r"android-(\\d+)", path.parent.name).group(1)))
     packages = [path.resolve() for path in args.packages]
     if any(not path.is_file() for path in packages):
         raise SystemExit("One or more built .mpk packages are missing")
