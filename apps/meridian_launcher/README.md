@@ -1,15 +1,13 @@
-# Meridian Launcher Plugin (`.mpk`)
+# Meridian Launcher
 
-Dự án plugin `.mpk` chuyển đổi từ `MERIDIAN Launcher.zip` để chạy trên host `MeridianLauncherActivity` / `MeridianLauncherHost` của Meridian (mô hình giống `vnspeak_tts`).
+The optional `meridian_launcher` MPK runs through Meridian's `MeridianLauncherActivity` and requires host API 17. GitHub Actions builds, validates and publishes it through the dedicated Launcher workflow, using the published host SDK. Keep builds and tests in CI.
 
-## Cách biên dịch ra `meridian_launcher.mpk`
+## Native Assistant tools
 
-1. Tải `meridian-host-stubs.jar` từ release `host-sdk-v1` trên `manh212/meridian-data`.
-2. Đảm bảo đã cài Android SDK (`ANDROID_HOME`) và JDK 17+.
-3. Chạy:
-   ```bash
-   ./build_mpk.sh /duong/dan/toi/meridian-host-stubs.jar
-   ```
-4. Tệp `meridian_launcher.mpk` sinh ra dùng `id: "meridian_launcher"`, `type: "app"` và yêu cầu Meridian hỗ trợ API 11. Biên dịch với JAR của bản Meridian hỗ trợ API 11.
+The installed module publishes tools for reading actual application and layout state, managing Home and dock pages, creating and renaming folders, placing applications and widgets, changing existing Launcher settings, and removing layout entries. Removing a layout entry never uninstalls an application.
 
-GitHub Actions biên dịch từ thư mục này và đăng tệp MPK có số phiên bản cùng mã nguồn ZIP vào release `plugins-v1`.
+Commands execute inside the Launcher process and return the resulting state. Layout mutations respect the existing layout lock; reading widgets and selecting another page remain available while locked. Deferred commands verify a private authorization token and a live request before changing state. Cancelled requests cannot apply a queued layout mutation.
+
+Built-in widget actions reuse their existing handlers and configuration dialogs. Backup, file selection and the system default-Home choice keep their current interfaces. Opening a configuration dialog returns `requires_ui`, so the Assistant must complete or hand off the remaining interaction rather than announce success prematurely. Android widgets from other applications remain unsupported by the current Launcher.
+
+CI covers layout placement and existing unread/focus refresh behavior and compiles the full command implementation. The owner verifies real-device focus, widget dialogs and system selection behavior after updating the main dev APK and Launcher package.

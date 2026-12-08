@@ -6832,6 +6832,7 @@ public class LauncherActivity extends ContextWrapper {
         String token = intent.getStringExtra("assistant_token");
         if (token == null || token.equals(lastAssistantToken)) return true;
         lastAssistantToken = token;
+        if (!AssistantTools.isActive(this, intent)) return true;
         ResultReceiver receiver = intent.getParcelableExtra("assistant_receiver");
         String result;
         try {
@@ -6900,7 +6901,10 @@ public class LauncherActivity extends ContextWrapper {
             }
             return com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("requires_ui", "Đã mở đúng giao diện. Tiếp tục các thao tác còn lại trên màn hình", null);
         } else {
-            if (layoutLocked()) throw new IllegalStateException("Bố cục đang khóa. Cần yêu cầu mở khóa trước khi thay đổi");
+            boolean changesLayout = "folder".equals(tool) || "place".equals(tool) || "delete".equals(tool)
+                || "page".equals(tool) && !"select".equals(args.optString("operation"))
+                || "widget".equals(tool) && "add".equals(args.optString("operation"));
+            if (changesLayout && layoutLocked()) throw new IllegalStateException("Bố cục đang khóa. Cần yêu cầu mở khóa trước khi thay đổi");
             if ("page".equals(tool)) {
                 PageSet set = assistantPageSet(args.optString("area", "home"));
                 String operation = args.getString("operation");
@@ -6964,7 +6968,14 @@ public class LauncherActivity extends ContextWrapper {
                     String id = args.getString("folder");
                     if (folders.remove(id) == null) throw new IllegalArgumentException("Không tìm thấy thư mục");
                     removeEverywhere(FOLDER_PREFIX + id);
-                } else if (kind.equals("item")) removeEverywhere(args.getString("key"));
+                } else if (kind.equals("item")) {
+                    String key = args.getString("key"); boolean found = false;
+                    for (List<String> page : screens.pages) if (page.contains(key)) found = true;
+                    for (List<String> page : docks.pages) if (page.contains(key)) found = true;
+                    for (Folder folder : folders.values()) if (folder.items.contains(key)) found = true;
+                    if (!found) throw new IllegalArgumentException("Không tìm thấy mục này trong bố cục");
+                    removeEverywhere(key);
+                }
                 else throw new IllegalArgumentException("Loại mục cần xóa không hợp lệ");
                 screens.save(); docks.save(); saveFolders(); output = assistantState();
             } else throw new IllegalArgumentException("Không có lệnh Launcher này");
@@ -6980,6 +6991,8 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private int assistantPage(org.json.JSONObject args, PageSet set) {
+        Object requested = args.opt("page");
+        if (args.has("page") && (!(requested instanceof Number) || ((Number)requested).doubleValue() != ((Number)requested).intValue())) throw new IllegalArgumentException("Số trang không hợp lệ");
         int index = args.optInt("page", set.current + 1) - 1;
         if (index < 0 || index >= set.pages.size()) throw new IllegalArgumentException("Không có trang này");
         return index;

@@ -35,3 +35,14 @@ for clarification. Network lookups receive one automatic recovery attempt before
 the error. Screen actions never receive blind retry consent when disabled. Screen freshness, lock state, user
 cancellation and bounded retry checks remain active. Host speech routes Assistant
 responses through the separately selected Assistant audio stream, including TTS fallback.
+
+
+## Native tool planning
+
+Host API 17 supplies an installed-capability catalog and structured tool results. The planner can call native tools in a sequence and pass the previous successful result to the next call using `$result.text`, `$result.value`, or a named result reference. Failed dependencies stop the remaining sequence, and recovery preserves earlier results.
+
+Basic arithmetic is handled locally in the host before AI planning. It supports mixed addition, subtraction, multiplication and division, parentheses, signs and decimal values without requiring the optional Casio package. Exact intermediate fractions prevent avoidable rounding errors. Casio supplies all its existing scientific functions and 17 advanced modes when installed.
+
+Launcher and keyboard tools expose their actual settings and actions; recognition returns captured content rather than only launching a screen. Document workflows can read, extract, translate and save a new document. The important-action confirmation preference continues to apply, and missing essential information still requires a question.
+
+Local prompts prioritize the requested tool family and the newest result. A capability search remains available when the bounded prompt cannot include every tool schema. Custom accessibility actions retain their current IDs and labels and are revalidated on the target node before execution.

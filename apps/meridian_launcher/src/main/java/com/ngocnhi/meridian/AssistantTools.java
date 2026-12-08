@@ -37,7 +37,43 @@ public final class AssistantTools implements PluginToolProvider {
                     if (token == generation && data != null) completion.accept(data.getString("result", "{}"));
                 }
             });
+        Bundle live = new Bundle();
+        live.putBinder("assistant_liveness", liveness(token));
+        intent.putExtras(live);
+        intent.putExtra("assistant_auth", secret(context));
         context.startActivity(intent);
     }
     @Override public void cancel() { generation++; }
+    private android.os.IBinder liveness(long token) {
+        return new android.os.Binder() {
+            private final java.util.concurrent.atomic.AtomicBoolean available = new java.util.concurrent.atomic.AtomicBoolean(true);
+            @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
+                if (code != android.os.IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags);
+                reply.writeNoException(); reply.writeInt(token == generation && available.compareAndSet(true, false) ? 1 : 0); return true;
+            }
+        };
+    }
+    private static String secret(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("assistant_tool_auth", Context.MODE_PRIVATE);
+        String secret = prefs.getString("secret", null);
+        if (secret == null) {
+            secret = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString();
+            if (!prefs.edit().putString("secret", secret).commit()) throw new IllegalStateException("Không tạo được phiên điều khiển công cụ");
+        }
+        return secret;
+    }
+    static boolean isActive(Context context, Intent intent) {
+        String expected = context.getSharedPreferences("assistant_tool_auth", Context.MODE_PRIVATE).getString("secret", null);
+        String supplied = intent.getStringExtra("assistant_auth");
+        if (expected == null || supplied == null || !java.security.MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.UTF_8), supplied.getBytes(java.nio.charset.StandardCharsets.UTF_8))) return false;
+        android.os.IBinder live = intent.getExtras() == null ? null : intent.getExtras().getBinder("assistant_liveness");
+        if (live == null) return false;
+        android.os.Parcel input = android.os.Parcel.obtain(), output = android.os.Parcel.obtain();
+        try {
+            if (!live.transact(android.os.IBinder.FIRST_CALL_TRANSACTION, input, output, 0)) return false;
+            output.readException(); return output.readInt() == 1;
+        } catch (android.os.RemoteException error) { return false; }
+        finally { input.recycle(); output.recycle(); }
+    }
+
 }
