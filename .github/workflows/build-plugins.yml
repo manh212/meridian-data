@@ -503,7 +503,25 @@ jobs:
               fi
               mkdir -p "$work/direct-mod/build" "$work/classes"
               find "$java_src_dir" -name '*.java' > "$work/java-sources.txt"
+              if [ "$id" = "meridian_file_manager" ]; then
+                echo "Bundling 7-Zip-JBinding-4Android (RAR5, 7Z, XZ, BZ2, ISO, CAB...) for meridian_file_manager"
+                mkdir -p "$work/7z-aar"
+                curl -fsSL -o "$work/7z-aar/7z.aar" "https://jitpack.io/com/github/omicronapps/7-Zip-JBinding-4Android/Release-16.02-2.02/7-Zip-JBinding-4Android-Release-16.02-2.02.aar"
+                unzip -qo "$work/7z-aar/7z.aar" -d "$work/7z-aar/unpacked"
+                if [ -f "$work/7z-aar/unpacked/classes.jar" ]; then
+                  stub_cp="$work/7z-aar/unpacked/classes.jar:$stub_cp"
+                fi
+              fi
               if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
+                if [ "$id" = "meridian_file_manager" ] && [ -f "$work/7z-aar/unpacked/classes.jar" ]; then
+                  (cd "$work/classes" && jar xf "$work/7z-aar/unpacked/classes.jar")
+                  mkdir -p "$work/direct-mod/src/main/jniLibs"
+                  for abi in arm64-v8a armeabi-v7a; do
+                    if [ -d "$work/7z-aar/unpacked/jni/$abi" ]; then
+                      cp -R "$work/7z-aar/unpacked/jni/$abi" "$work/direct-mod/src/main/jniLibs/$abi"
+                    fi
+                  done
+                fi
                 jar cf "$work/direct-mod/build/classes.jar" -C "$work/classes" .
                 if [ -d "$src_root/app/src/main/assets" ]; then
                   mkdir -p "$work/direct-mod/src/main"

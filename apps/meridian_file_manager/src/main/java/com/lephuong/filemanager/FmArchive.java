@@ -28,27 +28,45 @@ public class FmArchive {
 
     // ----- Nhận biết loại -----
 
+    public static boolean hasSevenZipJBinding() {
+        return hasClass("net.sf.sevenzipjbinding.SevenZip");
+    }
+
     public static String kind(String name) {
         String n = name.toLowerCase(Locale.ROOT);
         if (n.endsWith(".tar.gz") || n.endsWith(".tgz")) return "tgz";
         if (n.endsWith(".tar.bz2") || n.endsWith(".tbz2") || n.endsWith(".tbz")) return "tbz";
         if (n.endsWith(".tar.xz") || n.endsWith(".txz")) return "txz";
+        if (n.endsWith(".tar.zst") || n.endsWith(".tzst")) return "tzst";
         if (n.endsWith(".tar")) return "tar";
         if (n.endsWith(".gz")) return "gz";
         if (n.endsWith(".bz2")) return "bz2";
         if (n.endsWith(".xz")) return "xz";
+        if (n.endsWith(".zst")) return "zst";
+        if (n.endsWith(".lzma")) return "lzma";
         if (n.endsWith(".7z")) return "7z";
         if (n.endsWith(".rar")) return "rar";
+        if (n.endsWith(".iso")) return "iso";
+        if (n.endsWith(".cab")) return "cab";
+        if (n.endsWith(".wim")) return "wim";
+        if (n.endsWith(".cpio")) return "cpio";
+        if (n.endsWith(".deb")) return "deb";
+        if (n.endsWith(".rpm")) return "rpm";
+        if (n.endsWith(".arj")) return "arj";
+        if (n.endsWith(".lzh") || n.endsWith(".lha")) return "lzh";
+        if (n.endsWith(".dmg")) return "dmg";
         return null;
     }
 
     /** Tên thư mục giải nén: bỏ đuôi nén. */
     public static String baseName(String name) {
-        return name.replaceAll("(?i)(\\.tar\\.(gz|bz2|xz)|\\.(tgz|tbz2|tbz|txz|tar|gz|bz2|xz|7z|rar))$", "");
+        return name.replaceAll("(?i)(\\.tar\\.(gz|bz2|xz|zst)|\\.(tgz|tbz2|tbz|txz|tzst|tar|gz|bz2|xz|zst|lzma|7z|rar|iso|cab|wim|cpio|deb|rpm|arj|lzh|lha|dmg))$", "");
     }
 
     /** Loại này có cần thư viện ngoài không, và thư viện đã có chưa. null: dùng được. */
     public static String missingLibrary(String kind) {
+        if ("tar".equals(kind) || "gz".equals(kind) || "tgz".equals(kind)) return null;
+        if (hasSevenZipJBinding()) return null;
         if ("7z".equals(kind) || "bz2".equals(kind) || "tbz".equals(kind)) {
             return hasClass("org.apache.commons.compress.archivers.sevenz.SevenZFile") ? null : "commons";
         }
@@ -57,7 +75,7 @@ public class FmArchive {
             return hasClass("org.tukaani.xz.XZInputStream") ? null : "xz";
         }
         if ("rar".equals(kind)) return hasClass("com.github.junrar.Archive") ? null : "junrar";
-        return null;
+        return "7zip";
     }
 
     public static String libraryHelp(String lib) {
@@ -99,6 +117,10 @@ public class FmArchive {
     static void extract(FileOps.Job j) throws Exception {
         File src = j.sources.get(0);
         String k = kind(src.getName());
+        if (!"tar".equals(k) && !"gz".equals(k) && !"tgz".equals(k) && hasSevenZipJBinding()) {
+            extractWithSevenZipJBinding(j, src);
+            return;
+        }
         if (k == null) throw new IOException("Không nhận ra loại tệp nén");
         String lib = missingLibrary(k);
         if (lib != null) throw new IOException(libraryHelp(lib));
@@ -451,6 +473,9 @@ public class FmArchive {
         java.util.List<ArchiveEntry> out = new java.util.ArrayList<>();
         String k = kind(f.getName());
         if (k == null) return out;
+        if (!"tar".equals(k) && !"gz".equals(k) && !"tgz".equals(k) && hasSevenZipJBinding()) {
+            return listWithSevenZipJBinding(f);
+        }
         if ("7z".equals(k)) {
             Class<?> sf = Class.forName("org.apache.commons.compress.archivers.sevenz.SevenZFile");
             Object z = sf.getConstructor(File.class).newInstance(f);
@@ -522,6 +547,9 @@ public class FmArchive {
         File out = Fm.unique(destDir, baseName);
         if (!Fm.inside(out, destDir)) throw new IOException("Đường dẫn giải nén không an toàn");
         String k = kind(f.getName());
+        if (!"tar".equals(k) && !"gz".equals(k) && !"tgz".equals(k) && hasSevenZipJBinding()) {
+            return extractSingleWithSevenZipJBinding(f, norm, out);
+        }
         if ("7z".equals(k)) {
             Class<?> sf = Class.forName("org.apache.commons.compress.archivers.sevenz.SevenZFile");
             Object z = sf.getConstructor(File.class).newInstance(f);
@@ -634,5 +662,151 @@ public class FmArchive {
         String s = tarStr(b, off, len).trim();
         if (s.isEmpty()) return 0;
         try { return Long.parseLong(s, 8); } catch (Exception e) { return 0; }
+    }
+
+    // =====================================================================
+    //  BỘ GIẢI NÉN 7-ZIP-JBINDING (Hỗ trợ RAR5 chuẩn 5, RAR4, 7Z, XZ, BZ2, ISO, CAB, WIM...)
+    // =====================================================================
+
+    private static java.util.List<ArchiveEntry> listWithSevenZipJBinding(File f) throws Exception {
+        java.util.List<ArchiveEntry> out = new java.util.ArrayList<>();
+        RandomAccessFile raf = new RandomAccessFile(f, "r");
+        Object inArchive = null;
+        try {
+            Class<?> rafInCls = Class.forName("net.sf.sevenzipjbinding.impl.RandomAccessFileInStream");
+            Class<?> szCls = Class.forName("net.sf.sevenzipjbinding.SevenZip");
+            Class<?> iInCls = Class.forName("net.sf.sevenzipjbinding.IInStream");
+            Class<?> fmtCls = Class.forName("net.sf.sevenzipjbinding.ArchiveFormat");
+            Object stream = rafInCls.getConstructor(RandomAccessFile.class).newInstance(raf);
+            inArchive = szCls.getMethod("openInArchive", fmtCls, iInCls).invoke(null, null, stream);
+            Object simple = inArchive.getClass().getMethod("getSimpleInterface").invoke(inArchive);
+            Object[] items = (Object[]) simple.getClass().getMethod("getArchiveItems").invoke(simple);
+            for (Object item : items) {
+                String path = (String) item.getClass().getMethod("getPath").invoke(item);
+                Boolean isDir = (Boolean) item.getClass().getMethod("isFolder").invoke(item);
+                Long sz = (Long) item.getClass().getMethod("getSize").invoke(item);
+                if (path != null && !path.isEmpty()) {
+                    out.add(new ArchiveEntry(path.replace('\\', '/'), sz == null ? 0L : sz, Boolean.TRUE.equals(isDir)));
+                }
+            }
+        } finally {
+            try { if (inArchive != null) inArchive.getClass().getMethod("close").invoke(inArchive); } catch (Exception ignored) {}
+            try { raf.close(); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    private static File extractSingleWithSevenZipJBinding(File f, String targetNorm, final File out) throws Exception {
+        RandomAccessFile raf = new RandomAccessFile(f, "r");
+        Object inArchive = null;
+        try {
+            Class<?> rafInCls = Class.forName("net.sf.sevenzipjbinding.impl.RandomAccessFileInStream");
+            Class<?> szCls = Class.forName("net.sf.sevenzipjbinding.SevenZip");
+            Class<?> iInCls = Class.forName("net.sf.sevenzipjbinding.IInStream");
+            Class<?> fmtCls = Class.forName("net.sf.sevenzipjbinding.ArchiveFormat");
+            Class<?> seqOutCls = Class.forName("net.sf.sevenzipjbinding.ISequentialOutStream");
+            Object stream = rafInCls.getConstructor(RandomAccessFile.class).newInstance(raf);
+            inArchive = szCls.getMethod("openInArchive", fmtCls, iInCls).invoke(null, null, stream);
+            Object simple = inArchive.getClass().getMethod("getSimpleInterface").invoke(inArchive);
+            Object[] items = (Object[]) simple.getClass().getMethod("getArchiveItems").invoke(simple);
+            for (Object item : items) {
+                String path = (String) item.getClass().getMethod("getPath").invoke(item);
+                if (path == null || !targetNorm.equals(path.replace('\\', '/'))) continue;
+                final OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 131072);
+                try {
+                    Object proxyOut = java.lang.reflect.Proxy.newProxyInstance(
+                            seqOutCls.getClassLoader(), new Class<?>[]{seqOutCls},
+                            new java.lang.reflect.InvocationHandler() {
+                                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                                    if ("write".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof byte[]) {
+                                        byte[] data = (byte[]) args[0];
+                                        os.write(data);
+                                        return data.length;
+                                    }
+                                    return 0;
+                                }
+                            });
+                    item.getClass().getMethod("extractSlow", seqOutCls).invoke(item, proxyOut);
+                } finally {
+                    os.close();
+                }
+                return out;
+            }
+            throw new IOException("Không tìm thấy mục trong tệp nén");
+        } finally {
+            try { if (inArchive != null) inArchive.getClass().getMethod("close").invoke(inArchive); } catch (Exception ignored) {}
+            try { raf.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static void extractWithSevenZipJBinding(final FileOps.Job j, File f) throws Exception {
+        RandomAccessFile raf = new RandomAccessFile(f, "r");
+        Object inArchive = null;
+        try {
+            Class<?> rafInCls = Class.forName("net.sf.sevenzipjbinding.impl.RandomAccessFileInStream");
+            Class<?> szCls = Class.forName("net.sf.sevenzipjbinding.SevenZip");
+            Class<?> iInCls = Class.forName("net.sf.sevenzipjbinding.IInStream");
+            Class<?> fmtCls = Class.forName("net.sf.sevenzipjbinding.ArchiveFormat");
+            Class<?> seqOutCls = Class.forName("net.sf.sevenzipjbinding.ISequentialOutStream");
+            Object stream = rafInCls.getConstructor(RandomAccessFile.class).newInstance(raf);
+            if (j.password != null && !j.password.isEmpty()) {
+                inArchive = szCls.getMethod("openInArchive", fmtCls, iInCls, String.class).invoke(null, null, stream, j.password);
+            } else {
+                inArchive = szCls.getMethod("openInArchive", fmtCls, iInCls).invoke(null, null, stream);
+            }
+            Object simple = inArchive.getClass().getMethod("getSimpleInterface").invoke(inArchive);
+            Object[] items = (Object[]) simple.getClass().getMethod("getArchiveItems").invoke(simple);
+            j.totalItems = items.length;
+            for (Object item : items) {
+                j.check();
+                String path = (String) item.getClass().getMethod("getPath").invoke(item);
+                Boolean isDir = (Boolean) item.getClass().getMethod("isFolder").invoke(item);
+                if (path == null || path.isEmpty()) continue;
+                File out = safeOut(j, path.replace('\\', '/'));
+                if (Boolean.TRUE.equals(isDir)) {
+                    out.mkdirs();
+                    j.doneItems++;
+                    continue;
+                }
+                File parent = out.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                j.current = out.getName();
+                boolean ok = false;
+                final OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 262144);
+                try {
+                    Object proxyOut = java.lang.reflect.Proxy.newProxyInstance(
+                            seqOutCls.getClassLoader(), new Class<?>[]{seqOutCls},
+                            new java.lang.reflect.InvocationHandler() {
+                                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                                    if ("write".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof byte[]) {
+                                        j.check();
+                                        byte[] data = (byte[]) args[0];
+                                        os.write(data);
+                                        j.doneBytes += data.length;
+                                        return data.length;
+                                    }
+                                    return 0;
+                                }
+                            });
+                    Object res;
+                    if (j.password != null && !j.password.isEmpty()) {
+                        res = item.getClass().getMethod("extractSlow", seqOutCls, String.class).invoke(item, proxyOut, j.password);
+                    } else {
+                        res = item.getClass().getMethod("extractSlow", seqOutCls).invoke(item, proxyOut);
+                    }
+                    if (res != null && "WRONG_PASSWORD".equals(res.toString())) {
+                        throw new FmZip.WrongPassword();
+                    }
+                    ok = true;
+                } finally {
+                    os.close();
+                    if (!ok) out.delete();
+                }
+                j.doneItems++;
+            }
+        } finally {
+            try { if (inArchive != null) inArchive.getClass().getMethod("close").invoke(inArchive); } catch (Exception ignored) {}
+            try { raf.close(); } catch (Exception ignored) {}
+        }
     }
 }
