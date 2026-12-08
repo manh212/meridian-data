@@ -105,7 +105,11 @@ internal object AssistantQueries {
     val wind = Regex("\\b(toc do gio|gio hom nay|gio co manh|gio bao nhieu)\\b").containsMatchIn(normalized)
     val humidity = Regex("\\b(do am)\\b").containsMatchIn(normalized)
     val sun = Regex("\\b(mat troi moc|mat troi lan|binh minh|hoang hon)\\b").containsMatchIn(normalized)
-    val advice = Regex("\\b(mang o|mang du|ao mua|ao khoac|canh bao thoi tiet)\\b").containsMatchIn(normalized)
+    if (Regex("\\b(mua|dat mua|tim mua|ban) (ao khoac|ao mua|o|du)\\b").containsMatchIn(normalized)) return null
+    val clothingAdvice = Regex("\\b(ao mua|ao khoac)\\b").containsMatchIn(normalized) &&
+      Regex("\\b(co can|co nen|nen mac|can mac|nen mang|can mang|nen dem|can dem|thoi tiet|troi)\\b").containsMatchIn(normalized)
+    val advice = clothingAdvice ||
+      Regex("\\b(mang o|mang du|canh bao thoi tiet)\\b").containsMatchIn(normalized)
     val multiDay = Regex("\\b([2-7] ngay toi|may ngay toi|cuoi tuan)\\b").containsMatchIn(normalized)
     val weather = uv || wind || humidity || sun || advice || multiDay ||
       Regex("\\b(thoi tiet|nhiet do|du bao|troi (hom nay|ngay mai|ngay kia|ngay mot|co nong|co lanh|the nao|ra sao))\\b").containsMatchIn(normalized)

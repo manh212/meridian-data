@@ -120,6 +120,10 @@ class AssistantQueriesTest {
 
   @Test fun rainDoesNotInterceptPurchases() {
     assertNull(AssistantQueries.weather("Mua áo khoác ở Cần Thơ"))
+    assertNull(AssistantQueries.weather("Mua áo mưa ở Cần Thơ"))
+    assertNull(AssistantQueries.weather("Tìm mua áo khoác", AssistantQueries.weather("Thời tiết Cần Thơ")))
+    assertEquals(AssistantQueries.WeatherKind.ADVICE,
+      AssistantQueries.weather("Hôm nay ở Cần Thơ có cần mặc áo khoác không")!!.kind)
     assertEquals(AssistantQueries.WeatherKind.AQI,
       AssistantQueries.weather("Chất lượng không khí tại Hà Nội")!!.kind)
   }
