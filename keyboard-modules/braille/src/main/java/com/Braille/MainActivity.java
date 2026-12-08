@@ -1082,6 +1082,7 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
+        AssistantTools.registerSlider(bar, min, max, unit, actual -> { listener.onValueChanged(actual); saveMeridianSpeedSettings(); });
         parent.addView(bar);
         return bar;
     }

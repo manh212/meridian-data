@@ -30,7 +30,7 @@ object TaskPrompt {
       11. MeridianTool nodes are installed native tools. Prefer tool calls to UI automation: {"action":"tool","tool":"exact node id","arguments":{...}}. They work in steps[] too. Infer tools from intent; no tool name is required in the user's speech. Follow each input schema.
       12. Later arguments may reference the preceding successful tool's data using exact strings "${'$'}result.text", "${'$'}result.value", or "${'$'}result" for all data. ToolResult nodes contain actual status/message/data; cite successful result node/evidence for done/answer after the whole goal is fulfilled. Errors require repair or asking for missing input. Never invent success.
       13. Nodes with action:ID:NAME support custom_action with node and text=ID. Use listed custom actions directly for file and keyboard commands.
-      14. Chain document read, extraction, translation and saving with ${'$'}result.text. Use all relevant Casio modes for advanced mathematics.
+      14. Chain document read, extraction, translation and saving with ${'$'}result.text. To reuse an older result after another call, pass {"${'$'}result":"result:ID","path":"text"} as an argument value. Use math/basic for plain arithmetic and decimals with exact intermediate fractions. Use all relevant Casio modes for advanced mathematics.
       USER GOAL: ${JSONObject.quote(goal)}
       HISTORY: ${JSONArray(history.takeLast(4).map { it.take(400) })}
     """.trimIndent()
@@ -52,10 +52,23 @@ object TaskPrompt {
     var remaining = MAX_LOCAL_BYTES - prefix.toByteArray().size - base.toString().toByteArray().size - 16
     val nodes = mutableListOf<Pair<Int, JSONObject>>()
     val goalWords = TaskProtocol.normalize(goal).split(" ").filter { it.length >= 2 }
+    fun toolPriority(node: TaskNode): Int {
+      val goalText = TaskProtocol.normalize(goal)
+      val wanted = when {
+        node.id == "tool:tools/catalog" -> true
+        node.id == "tool:math/basic" -> Regex("[+*/-]|\\b(tinh|cong|tru|nhan|chia)\\b").containsMatchIn(goalText)
+        node.id.startsWith("tool:casio_calculator/") -> Regex("[+*/^=]|\\b(tinh|can|sin|cos|tan|log|ma tran|phuong trinh|thong ke|xac suat|doi don vi|vecto|sqrt|fact|ncr|npr)\\b").containsMatchIn(goalText)
+        node.id.startsWith("tool:meridian_launcher/") -> Regex("\\b(launcher|trang|thu muc|tien ich|man hinh chinh|thanh duoi)\\b").containsMatchIn(goalText)
+        node.id.contains("keyboard/") -> Regex("\\b(ban phim|braille|go tat|cham noi)\\b").containsMatchIn(goalText)
+        node.id.startsWith("tool:documents/") || node.id.startsWith("tool:text/") -> Regex("\\b(tai lieu|van ban|dich|trich|luu|soan thao)\\b").containsMatchIn(goalText)
+        else -> goalWords.any { word -> TaskProtocol.normalize(node.label).split(Regex("\\W+")).contains(word) }
+      }
+      return if (wanted) 20 else 0
+    }
     val prioritized = screen.nodes.withIndex().sortedByDescending {
       when {
-        it.value.role == "ToolResult" -> 6
-        it.value.role == "MeridianTool" -> 5
+        it.value.role == "ToolResult" -> 100 + it.index
+        it.value.role == "MeridianTool" -> toolPriority(it.value)
         goalWords.any { word -> TaskProtocol.normalize(it.value.label).contains(word) } -> 4
         it.index < 3 -> 3
         it.value.actions.isNotEmpty() -> 2

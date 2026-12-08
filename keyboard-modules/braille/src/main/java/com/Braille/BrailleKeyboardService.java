@@ -1152,6 +1152,15 @@ public class BrailleKeyboardService extends InputMethodService {
                 + "Last user show: " + lastUserShowOutcome + "\n";
     }
 
+    public static void refreshFromAssistant() {
+        BrailleKeyboardService service = activeService;
+        if (service != null) {
+            service.grade2Buffer = null;
+            service.reloadAllSettings();
+            if (service.imeCanvasView != null) service.imeCanvasView.invalidate();
+        }
+    }
+
     public static boolean cycleTableFromMeridian(Context context) {
         if (context == null) return false;
         TableMode.cycle(context);

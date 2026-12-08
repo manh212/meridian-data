@@ -19,8 +19,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class AssistantTools : PluginToolProvider {
+  @Volatile private var generation = 0L
+  override fun cancel() { generation++ }
   override fun catalog(context: Context): String = JSONArray()
     .put(PluginToolProvider.tool("settings", "Đọc và đổi mọi cài đặt bàn phím tiếng Việt", "key?:exact setting key from settings result; value?:typed boolean|integer|string|string array. Omit key to list names, current values, choices and numeric limits. UI-only items must use open_settings.", false))
+    .put(PluginToolProvider.tool("symbols", "Đọc và chỉnh hàng ký hiệu bàn phím tiếng Việt", "position?:1..10; symbol?:one character from available; reset?:boolean. Omit position to read row and available symbols.", false))
     .put(PluginToolProvider.tool("shortcuts", "Quản lý gõ tắt bàn phím tiếng Việt", "operation:list|set|delete; code?:string; text?:string", false))
     .put(PluginToolProvider.tool("open_settings", "Mở cài đặt bàn phím tiếng Việt", "section?:main|typing|size|sound|timing|rows|symbols|shortcuts|gestures|android", false)).toString()
 
@@ -49,7 +52,8 @@ class AssistantTools : PluginToolProvider {
 
   override fun execute(context: Context, tool: String, arguments: String, completion: Consumer<String>) {
     if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-      android.os.Handler(android.os.Looper.getMainLooper()).post { execute(context, tool, arguments, completion) }
+      val token = ++generation
+      android.os.Handler(android.os.Looper.getMainLooper()).post { if (token == generation) execute(context, tool, arguments, completion) }
       return
     }
     try {
@@ -87,6 +91,18 @@ class AssistantTools : PluginToolProvider {
                 if (setting is SeekBarPreference) { put("min", setting.min); put("max", setting.max) }
               }
           })
+        }
+        "symbols" -> {
+          var row = VietnameseKeyboardSymbols.read(context, prefs)
+          if (args.optBoolean("reset")) row = VietnameseKeyboardSymbols.DEFAULT_ROW
+          else if (args.has("position")) {
+            val position = args.getInt("position")
+            val symbol = args.getString("symbol")
+            require(position in 1..VietnameseKeyboardSymbols.ROW_LENGTH && symbol.length == 1 && symbol[0] in VietnameseKeyboardSymbols.AVAILABLE_SYMBOLS) { "Vị trí hoặc ký hiệu không hợp lệ" }
+            row = VietnameseKeyboardSymbols.placeSymbolAt(row, symbol[0], position)
+          }
+          if (args.has("position") || args.optBoolean("reset")) check(prefs.edit().putString(context.getString(R.string.pref_vietnamese_keyboard_symbols_row_key), row).commit())
+          JSONObject().put("row", row).put("available", VietnameseKeyboardSymbols.AVAILABLE_SYMBOLS)
         }
         "shortcuts" -> {
           val entries = VietnameseKeyboardShortcuts.read(prefs).toMutableMap()

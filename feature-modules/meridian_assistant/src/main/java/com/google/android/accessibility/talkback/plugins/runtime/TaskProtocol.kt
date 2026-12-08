@@ -73,7 +73,8 @@ object TaskProtocol {
     val toolResult = screen.nodes.firstOrNull { it.id == step.node && it.role == "ToolResult" }
     if (toolResult != null) {
       val result = runCatching { JSONObject(toolResult.label) }.getOrNull()
-      return result?.optString("status") == "success" && step.evidence.isNotBlank() && toolResult.label.contains(step.evidence)
+      val documentSave = Regex("\\b(luu)\\b").containsMatchIn(normalize(goal)) && Regex("\\b(tai lieu|van ban|dich|trich|soan thao)\\b").containsMatchIn(normalize(goal))
+      return result?.optString("status") == "success" && (!documentSave || result.optString("tool") == "tool:documents/save") && step.evidence.isNotBlank() && toolResult.label.contains(step.evidence)
     }
     if (screen.truncated) return false
     val clauses = goalClauses(goal)
@@ -120,7 +121,10 @@ object TaskProtocol {
   fun confirmationMessage(screen: TaskScreen, step: TaskStep, explicitUserTarget: Boolean = false): String? {
     if (step.operation == TaskOperation.TOOL) {
       val tool = screen.nodes.firstOrNull { it.id == step.node } ?: return null
-      return if (tool.viewId == "important") "Thực hiện ${tool.label.substringBefore(':')}?" else null
+      val arguments = runCatching { JSONObject(step.text) }.getOrNull()
+      val action = listOf("operation", "action", "label", "kind").joinToString(" ") { arguments?.optString(it).orEmpty() }
+      val important = tool.viewId == "important" || step.sensitive || Regex("\\b(xoa|delete|remove|gui|send|thanh toan|pay|goi|call)\\b").containsMatchIn(normalize(action))
+      return if (important) "Thực hiện ${tool.label.substringBefore(':')}?" else null
     }
     if (step.operation == TaskOperation.DIRECT_ACTION) {
       val name = screen.nodes.firstOrNull { it.id == step.node }?.label ?: step.label
@@ -303,7 +307,7 @@ object TaskProtocol {
     require(!json.has("arguments") || json.opt("arguments") is JSONObject) { "Tham số công cụ phải là đối tượng JSON" }
     val arguments = json.optJSONObject("arguments") ?: JSONObject()
     require(arguments.toString().length <= 24000) { "Dữ liệu công cụ quá dài" }
-    return TaskStep(screen.id, TaskOperation.TOOL, id, text = arguments.toString())
+    return TaskStep(screen.id, TaskOperation.TOOL, id, text = arguments.toString(), sensitive = json.optBoolean("sensitive"))
   }
 
   private fun parseSequenceStep(json: JSONObject, screen: TaskScreen, apps: List<TaskApp>): TaskStep {
@@ -447,10 +451,12 @@ object TaskProtocol {
     Call {"action":"tool","tool":"exact node id","arguments":{...}} in single replies or steps[].
     Input schemas describe all supported operations; infer the correct tool from natural user requests, without requiring its name.
     In later tool arguments, an exact string "${'$'}result.text" or "${'$'}result.value" references the preceding successful tool data field; "${'$'}result" references its entire data.
+    To reuse an older result, an argument value may be {"${'$'}result":"result:ID","path":"text"}; use actual result IDs.
     Never invent results. ToolResult nodes contain actual status/message/data; after an error repair only unfinished work or ask for missing input.
     ToolResult success can be cited with node/evidence for done/answer only after the entire goal is fulfilled.
     Preserve all tool data; never truncate document text silently. Read documents by id from documents/list.
     Use tool sequences for read -> extract -> translate -> save, reusing ${'$'}result.text. Save a new document unless explicitly asked otherwise.
+    Prefer tool:math/basic for plain arithmetic and decimals with exact intermediate fractions.
     For Casio all scientific functions and advanced mode tools are available; select the correct mode and translate the user's data to its specified input format.
     The host executes native tools and screen actions.
     A node with role DirectAction is a native action published by the current app. You may use
