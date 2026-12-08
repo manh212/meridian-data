@@ -1,0 +1,503 @@
+package com.lephuong.filemanager;
+
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.FilterOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.io.SequenceInputStream;
+import java.nio.charset.Charset;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
+
+/**
+ * ZIP CÓ MẬT KHẨU VÀ XEM BÊN TRONG ZIP
+ * Tự đọc và ghi cấu trúc ZIP, không cần thư viện ngoài.
+ *  - Mật khẩu kiểu ZipCrypto (kiểu Windows, WinRAR, 7-Zip đều mở được).
+ *  - Tệp nén mã hoá AES (WinRAR/7-Zip chọn AES) chưa giải nén được: sẽ báo rõ.
+ *  - Chưa hỗ trợ ZIP lớn hơn 4 GB (ZIP64).
+ */
+public class FmZip {
+
+    public static class Entry {
+        public String name;
+        public int flags, method, time, date;
+        public long crc, csize, usize, offset;
+
+        public boolean encrypted() { return (flags & 1) != 0; }
+        public boolean isDir() { return name.endsWith("/"); }
+        public boolean aes() { return method == 99; }
+    }
+
+    public static class WrongPassword extends IOException {
+        public WrongPassword() { super("Sai mật khẩu"); }
+    }
+
+    // ----- Đọc danh sách -----
+
+    private static int u16(RandomAccessFile r) throws IOException {
+        int a = r.read(), b = r.read();
+        return a | (b << 8);
+    }
+
+    private static long u32(RandomAccessFile r) throws IOException {
+        long a = r.read(), b = r.read(), c = r.read(), d = r.read();
+        return a | (b << 8) | (c << 16) | (d << 24);
+    }
+
+    public static List<Entry> list(File zip) throws IOException {
+        RandomAccessFile r = new RandomAccessFile(zip, "r");
+        try {
+            long len = r.length();
+            long start = Math.max(0, len - 65557);
+            byte[] tail = new byte[(int) (len - start)];
+            r.seek(start);
+            r.readFully(tail);
+            int eocd = -1;
+            for (int i = tail.length - 22; i >= 0; i--) {
+                if (tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 5 && tail[i + 3] == 6) {
+                    eocd = i;
+                    break;
+                }
+            }
+            if (eocd < 0) throw new IOException("Không phải tệp ZIP hợp lệ");
+            r.seek(start + eocd + 10);
+            int count = u16(r);
+            u32(r); // kích thước mục lục
+            long cdOff = u32(r);
+            if (cdOff == 0xFFFFFFFFL || count == 0xFFFF) throw new IOException("Tệp ZIP lớn hơn 4 GB, bản này chưa hỗ trợ");
+            List<Entry> out = new ArrayList<>();
+            r.seek(cdOff);
+            for (int n = 0; n < count; n++) {
+                if (u32(r) != 0x02014b50L) throw new IOException("Mục lục ZIP bị hỏng");
+                Entry e = new Entry();
+                u16(r);
+                u16(r);
+                e.flags = u16(r);
+                e.method = u16(r);
+                e.time = u16(r);
+                e.date = u16(r);
+                e.crc = u32(r);
+                e.csize = u32(r);
+                e.usize = u32(r);
+                int nl = u16(r), xl = u16(r), cl = u16(r);
+                u16(r);
+                u16(r);
+                u32(r);
+                e.offset = u32(r);
+                byte[] nb = new byte[nl];
+                r.readFully(nb);
+                e.name = decodeName(nb, (e.flags & 0x800) != 0);
+                r.skipBytes(xl + cl);
+                out.add(e);
+            }
+            return out;
+        } finally {
+            r.close();
+        }
+    }
+
+    private static String decodeName(byte[] b, boolean utf8) {
+        if (utf8) return new String(b, Charset.forName("UTF-8"));
+        // Không có cờ UTF-8: thử UTF-8 trước, sai thì dùng bảng mã Windows cũ
+        String s = new String(b, Charset.forName("UTF-8"));
+        if (s.indexOf('�') < 0) return s;
+        return new String(b, Charset.forName("IBM437"));
+    }
+
+    public static boolean isEncrypted(File zip) {
+        try {
+            for (Entry e : list(zip)) if (e.encrypted() && !e.isDir()) return true;
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    public static boolean hasAes(File zip) {
+        try {
+            for (Entry e : list(zip)) if (e.aes()) return true;
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    // ----- ZipCrypto -----
+
+    private static final int[] CRC = new int[256];
+    static {
+        for (int i = 0; i < 256; i++) {
+            int c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+            CRC[i] = c;
+        }
+    }
+
+    static class Keys {
+        int k0 = 0x12345678, k1 = 0x23456789, k2 = 0x34567890;
+
+        Keys(String password) {
+            for (byte b : password.getBytes(Charset.forName("UTF-8"))) update(b & 0xff);
+        }
+
+        void update(int c) {
+            k0 = (k0 >>> 8) ^ CRC[(k0 ^ c) & 0xff];
+            k1 = k1 + (k0 & 0xff);
+            k1 = k1 * 134775813 + 1;
+            k2 = (k2 >>> 8) ^ CRC[(k2 ^ (k1 >>> 24)) & 0xff];
+        }
+
+        int stream() {
+            int t = (k2 | 2) & 0xffff;
+            return ((t * (t ^ 1)) >>> 8) & 0xff;
+        }
+
+        int decrypt(int c) {
+            int p = (c ^ stream()) & 0xff;
+            update(p);
+            return p;
+        }
+
+        int encrypt(int p) {
+            int c = (p ^ stream()) & 0xff;
+            update(p);
+            return c;
+        }
+    }
+
+    /** Đọc một đoạn liên tục trong tệp. */
+    static class RangeStream extends InputStream {
+        final RandomAccessFile r;
+        long left;
+
+        RangeStream(RandomAccessFile r, long start, long len) throws IOException {
+            this.r = r;
+            r.seek(start);
+            left = len;
+        }
+
+        public int read() throws IOException {
+            if (left <= 0) return -1;
+            left--;
+            return r.read();
+        }
+
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (left <= 0) return -1;
+            int n = r.read(b, off, (int) Math.min(len, left));
+            if (n > 0) left -= n;
+            return n;
+        }
+    }
+
+    static class DecryptStream extends InputStream {
+        final InputStream in;
+        final Keys k;
+
+        DecryptStream(InputStream in, Keys k) { this.in = in; this.k = k; }
+
+        public int read() throws IOException {
+            int c = in.read();
+            return c < 0 ? -1 : k.decrypt(c);
+        }
+
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = in.read(b, off, len);
+            for (int i = 0; i < n; i++) b[off + i] = (byte) k.decrypt(b[off + i] & 0xff);
+            return n;
+        }
+    }
+
+    /** Giải nén một mục ra out. password có thể null nếu mục không có mật khẩu. */
+    public static void extract(File zip, Entry e, String password, OutputStream out, FileOps.Job j) throws Exception {
+        if (e.aes()) throw new IOException("Tệp nén dùng mã hoá AES, bản này chưa giải nén được. Hãy dùng ứng dụng khác như ZArchiver");
+        if (e.method != 0 && e.method != 8) throw new IOException("Kiểu nén chưa hỗ trợ: " + e.name);
+        RandomAccessFile r = new RandomAccessFile(zip, "r");
+        try {
+            r.seek(e.offset);
+            if (u32(r) != 0x04034b50L) throw new IOException("Tệp ZIP bị hỏng ở " + e.name);
+            r.seek(e.offset + 26);
+            int nl = u16(r), xl = u16(r);
+            long data = e.offset + 30 + nl + xl;
+            InputStream in = new RangeStream(r, data, e.csize);
+            if (e.encrypted()) {
+                if (password == null) throw new WrongPassword();
+                Keys k = new Keys(password);
+                int last = 0;
+                for (int i = 0; i < 12; i++) last = k.decrypt(in.read());
+                int check = (e.flags & 8) != 0 ? (e.time >> 8) & 0xff : (int) ((e.crc >>> 24) & 0xff);
+                if (last != check) throw new WrongPassword();
+                in = new DecryptStream(in, k);
+            }
+            if (e.method == 8) {
+                in = new InflaterInputStream(new SequenceInputStream(in, new ByteArrayInputStream(new byte[1])),
+                        new Inflater(true), 65536);
+            }
+            CRC32 crc = new CRC32();
+            byte[] buf = new byte[262144];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (j != null) {
+                    while (j.paused && !j.cancelled) Thread.sleep(200);
+                    if (j.cancelled) throw new InterruptedException("Đã huỷ");
+                    j.doneBytes += n;
+                }
+                crc.update(buf, 0, n);
+                out.write(buf, 0, n);
+            }
+            if (crc.getValue() != e.crc) {
+                throw e.encrypted() ? new WrongPassword() : new IOException("Dữ liệu bị hỏng: " + e.name);
+            }
+        } finally {
+            r.close();
+        }
+    }
+
+    /** Giải nén toàn bộ vào j.dest, có mật khẩu j.password. */
+    static void extractAll(FileOps.Job j) throws Exception {
+        File zip = j.sources.get(0);
+        List<Entry> entries = list(zip);
+        long total = 0;
+        for (Entry e : entries) total += e.usize;
+        j.totalBytes = total;
+        j.totalItems = entries.size();
+        if (!j.dest.exists() && !j.dest.mkdirs()) throw new IOException("Không tạo được thư mục " + j.dest.getName());
+        j.created.add(j.dest.getAbsolutePath());
+        String root = Fm.canon(j.dest) + "/";
+        for (Entry e : entries) {
+            if (j.cancelled) throw new InterruptedException("Đã huỷ");
+            File out = new File(j.dest, e.name);
+            if (!(Fm.canon(out) + (e.isDir() ? "/" : "")).startsWith(root)) {
+                throw new IOException("Tệp nén có đường dẫn không an toàn: " + e.name);
+            }
+            if (e.isDir()) {
+                out.mkdirs();
+                j.doneItems++;
+                continue;
+            }
+            File parent = out.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            j.current = out.getName();
+            boolean ok = false;
+            OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 262144);
+            try {
+                extract(zip, e, j.password, os, j);
+                ok = true;
+            } finally {
+                os.close();
+                if (!ok) out.delete();
+            }
+            out.setLastModified(dosToMillis(e.date, e.time));
+            j.doneItems++;
+        }
+    }
+
+    /** Lấy một tệp trong ZIP ra (dùng khi xem bên trong ZIP). */
+    public static File extractOne(File zip, Entry e, String password, File dest) throws Exception {
+        File parent = dest.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        boolean ok = false;
+        OutputStream os = new BufferedOutputStream(new FileOutputStream(dest), 262144);
+        try {
+            extract(zip, e, password, os, null);
+            ok = true;
+        } finally {
+            os.close();
+            if (!ok) dest.delete();
+        }
+        return dest;
+    }
+
+    // ----- Ghi ZIP có mật khẩu -----
+
+    static class CountOut extends FilterOutputStream {
+        long count;
+
+        CountOut(OutputStream o) { super(o); }
+
+        public void write(int b) throws IOException {
+            out.write(b);
+            count++;
+        }
+
+        public void write(byte[] b, int off, int len) throws IOException {
+            out.write(b, off, len);
+            count += len;
+        }
+    }
+
+    private static void w16(OutputStream o, int v) throws IOException {
+        o.write(v & 0xff);
+        o.write((v >>> 8) & 0xff);
+    }
+
+    private static void w32(OutputStream o, long v) throws IOException {
+        o.write((int) (v & 0xff));
+        o.write((int) ((v >>> 8) & 0xff));
+        o.write((int) ((v >>> 16) & 0xff));
+        o.write((int) ((v >>> 24) & 0xff));
+    }
+
+    private static int[] dos(long ms) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        int year = Math.max(1980, c.get(Calendar.YEAR));
+        int time = (c.get(Calendar.HOUR_OF_DAY) << 11) | (c.get(Calendar.MINUTE) << 5) | (c.get(Calendar.SECOND) / 2);
+        int date = ((year - 1980) << 9) | ((c.get(Calendar.MONTH) + 1) << 5) | c.get(Calendar.DAY_OF_MONTH);
+        return new int[]{time, date};
+    }
+
+    static long dosToMillis(int date, int time) {
+        Calendar c = Calendar.getInstance();
+        c.set(((date >> 9) & 0x7f) + 1980, ((date >> 5) & 0xf) - 1, date & 0x1f,
+                (time >> 11) & 0x1f, (time >> 5) & 0x3f, (time & 0x1f) * 2);
+        return c.getTimeInMillis();
+    }
+
+    static class Rec {
+        byte[] name;
+        int flags, method, time, date;
+        long crc, csize, usize, offset;
+        boolean dir;
+    }
+
+    /** Nén j.sources thành j.dest, đặt mật khẩu j.password. */
+    static void writeEncrypted(FileOps.Job j) throws Exception {
+        File tmp = new File(j.dest.getParentFile(), "." + j.dest.getName() + ".dangnen");
+        CountOut out = new CountOut(new BufferedOutputStream(new FileOutputStream(tmp), 262144));
+        List<Rec> recs = new ArrayList<>();
+        SecureRandom rnd = new SecureRandom();
+        try {
+            for (File s : j.sources) addRec(j, out, recs, s, s.getName(), rnd);
+            long cdStart = out.count;
+            for (Rec r : recs) {
+                w32(out, 0x02014b50L);
+                w16(out, 20);
+                w16(out, 20);
+                w16(out, r.flags);
+                w16(out, r.method);
+                w16(out, r.time);
+                w16(out, r.date);
+                w32(out, r.crc);
+                w32(out, r.csize);
+                w32(out, r.usize);
+                w16(out, r.name.length);
+                w16(out, 0);
+                w16(out, 0);
+                w16(out, 0);
+                w16(out, 0);
+                w32(out, r.dir ? 0x10 : 0);
+                w32(out, r.offset);
+                out.write(r.name);
+            }
+            long cdSize = out.count - cdStart;
+            if (out.count > 0xFFFFFFFFL || recs.size() > 0xFFFF) throw new IOException("Tệp ZIP quá 4 GB, bản này chưa hỗ trợ");
+            w32(out, 0x06054b50L);
+            w16(out, 0);
+            w16(out, 0);
+            w16(out, recs.size());
+            w16(out, recs.size());
+            w32(out, cdSize);
+            w32(out, cdStart);
+            w16(out, 0);
+            out.close();
+            out = null;
+            if (!tmp.renameTo(j.dest)) throw new IOException("Không ghi được " + j.dest.getName());
+            j.created.add(j.dest.getAbsolutePath());
+        } finally {
+            if (out != null) try {
+                out.close();
+            } catch (Exception ignored) {
+            }
+            if (tmp.exists()) tmp.delete();
+        }
+    }
+
+    private static void addRec(FileOps.Job j, CountOut out, List<Rec> recs, File f, String name, SecureRandom rnd) throws Exception {
+        if (j.cancelled) throw new InterruptedException("Đã huỷ");
+        Rec r = new Rec();
+        int[] dt = dos(f.lastModified());
+        r.time = dt[0];
+        r.date = dt[1];
+        r.offset = out.count;
+        r.dir = f.isDirectory();
+        r.name = (r.dir ? name + "/" : name).getBytes(Charset.forName("UTF-8"));
+        r.flags = 0x800 | (r.dir ? 0 : 0x0009); // UTF-8; tệp: có mật khẩu + kích thước ghi sau
+        r.method = r.dir ? 0 : 8;
+        w32(out, 0x04034b50L);
+        w16(out, 20);
+        w16(out, r.flags);
+        w16(out, r.method);
+        w16(out, r.time);
+        w16(out, r.date);
+        w32(out, 0);
+        w32(out, 0);
+        w32(out, 0);
+        w16(out, r.name.length);
+        w16(out, 0);
+        out.write(r.name);
+        if (r.dir) {
+            recs.add(r);
+            File[] l = f.listFiles();
+            if (l != null) for (File c : l) addRec(j, out, recs, c, name + "/" + c.getName(), rnd);
+            j.doneItems++;
+            return;
+        }
+        j.current = f.getName();
+        Keys k = new Keys(j.password);
+        long dataStart = out.count;
+        byte[] head = new byte[12];
+        rnd.nextBytes(head);
+        head[11] = (byte) ((r.time >> 8) & 0xff); // kiểm tra mật khẩu theo giờ (có cờ kích thước ghi sau)
+        for (byte b : head) out.write(k.encrypt(b & 0xff));
+        Deflater def = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        CRC32 crc = new CRC32();
+        byte[] buf = new byte[262144], obuf = new byte[262144];
+        InputStream in = new FileInputStream(f);
+        long usize = 0;
+        try {
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                while (j.paused && !j.cancelled) Thread.sleep(200);
+                if (j.cancelled) throw new InterruptedException("Đã huỷ");
+                crc.update(buf, 0, n);
+                usize += n;
+                j.doneBytes += n;
+                def.setInput(buf, 0, n);
+                while (!def.needsInput()) {
+                    int m = def.deflate(obuf);
+                    for (int i = 0; i < m; i++) obuf[i] = (byte) k.encrypt(obuf[i] & 0xff);
+                    out.write(obuf, 0, m);
+                }
+            }
+            def.finish();
+            while (!def.finished()) {
+                int m = def.deflate(obuf);
+                for (int i = 0; i < m; i++) obuf[i] = (byte) k.encrypt(obuf[i] & 0xff);
+                out.write(obuf, 0, m);
+            }
+        } finally {
+            in.close();
+            def.end();
+        }
+        r.crc = crc.getValue();
+        r.usize = usize;
+        r.csize = out.count - dataStart;
+        w32(out, 0x08074b50L);
+        w32(out, r.crc);
+        w32(out, r.csize);
+        w32(out, r.usize);
+        recs.add(r);
+        j.doneItems++;
+    }
+}

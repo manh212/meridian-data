@@ -359,6 +359,7 @@ public class LauncherActivity extends ContextWrapper {
         boolean favorite;
         boolean isSettingsEntry;
         boolean isSectionHeader;
+        String filePath;
         String meridianCommand;
         String shortcutId;   // lối tắt ghim ra màn hình chính (ví dụ từ Chrome, Zalo)
         android.os.UserHandle userHandle;
@@ -1786,6 +1787,16 @@ public class LauncherActivity extends ContextWrapper {
             shown.add(heading);
             shown.addAll(commandSearchResults);
         }
+        if (q.length() >= 2 && prefs.getBoolean("universal_search", true)) {
+            List<AppItem> fileHits = searchFilesAndPinned(q);
+            if (!fileHits.isEmpty()) {
+                AppItem heading = new AppItem();
+                heading.isSectionHeader = true;
+                heading.label = "Tệp và thư mục";
+                shown.add(heading);
+                shown.addAll(fileHits);
+            }
+        }
         adapter.notifyDataSetChanged();
     }
 
@@ -1804,7 +1815,77 @@ public class LauncherActivity extends ContextWrapper {
         launchUnlockedApp(a);
     }
 
+    private List<AppItem> searchFilesAndPinned(String q) {
+        List<AppItem> out = new ArrayList<>();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        try {
+            java.io.File pinFile = new java.io.File(getFilesDir(), "fm_pinned_export.json");
+            if (pinFile.isFile()) {
+                byte[] b = new byte[(int) Math.min(pinFile.length(), 65536)];
+                try (java.io.FileInputStream in = new java.io.FileInputStream(pinFile)) {
+                    int n = in.read(b);
+                    if (n > 0) {
+                        org.json.JSONArray arr = new org.json.JSONArray(new String(b, 0, n, "UTF-8"));
+                        for (int i = 0; i < arr.length() && out.size() < 8; i++) {
+                            String fp = arr.optString(i, "");
+                            java.io.File f = new java.io.File(fp);
+                            if (f.exists() && normalize(f.getName()).contains(q) && seen.add(f.getAbsolutePath())) {
+                                AppItem it = new AppItem();
+                                it.label = f.getName() + " (Thư mục đã ghim)";
+                                it.origLabel = f.getName();
+                                it.filePath = f.getAbsolutePath();
+                                out.add(it);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        java.io.File extRoot = android.os.Environment.getExternalStorageDirectory();
+        java.io.File[] dirs = new java.io.File[]{
+            new java.io.File(extRoot, "Download"),
+            new java.io.File(extRoot, "Documents"),
+            new java.io.File(extRoot, "Recordings/Meridian")
+        };
+        for (java.io.File d : dirs) {
+            if (out.size() >= 10) break;
+            if (!d.isDirectory()) continue;
+            java.io.File[] list = d.listFiles();
+            if (list == null) continue;
+            for (java.io.File f : list) {
+                if (out.size() >= 10) break;
+                if (f.getName().startsWith(".")) continue;
+                if (normalize(f.getName()).contains(q) && seen.add(f.getAbsolutePath())) {
+                    AppItem it = new AppItem();
+                    it.label = f.getName() + (f.isDirectory() ? " (Thư mục)" : " (Tệp trong " + d.getName() + ")");
+                    it.origLabel = f.getName();
+                    it.filePath = f.getAbsolutePath();
+                    out.add(it);
+                }
+            }
+        }
+        return out;
+    }
+
     private void launchUnlockedApp(final AppItem a) {
+        if (a.filePath != null) {
+            try {
+                java.io.File f = new java.io.File(a.filePath);
+                java.io.File targetDir = f.isDirectory() ? f : f.getParentFile();
+                Intent i = new Intent();
+                i.setClassName(getPackageName(), "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
+                i.putExtra("meridian_plugin_id", "meridian_file_manager");
+                if (targetDir != null) i.putExtra("path", targetDir.getAbsolutePath());
+                if (!f.isDirectory()) i.putExtra("focus_name", f.getName());
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(i);
+                if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
+            } catch (Exception e) {
+                say("Không mở được " + a.origLabel + " trong Quản lý tệp");
+            }
+            return;
+        }
         if (a.meridianCommand != null) {
             try {
                 runtime.runMeridianCommand(a.meridianCommand);
@@ -4222,9 +4303,6 @@ public class LauncherActivity extends ContextWrapper {
         final List<QuickAction> dest = new ArrayList<>();
         dest.add(new QuickAction("Thêm vào màn hình chính", () -> addToChosenScreenPage(a)));
         dest.add(new QuickAction("Thêm vào thanh dưới", () -> addToChosenDockPage(a)));
-        if (!layoutLocked()) {
-            dest.add(new QuickAction("Di chuyển chọn vị trí", () -> moveFromListToPage(a.key, SRC_DRAWER)));
-        }
         showActionDialog("Đưa " + a.label + " ra màn hình", dest);
     }
 
