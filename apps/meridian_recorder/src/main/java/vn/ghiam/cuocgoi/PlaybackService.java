@@ -76,6 +76,13 @@ public final class PlaybackService extends Service {
     private boolean completed;
     private boolean resumeAfterFocus;
     private long lastSaved;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable saveProgress = new Runnable() {
+        @Override public void run() {
+            if (!id.isEmpty() && playing() && SystemClock.elapsedRealtime() - lastSaved > 5000) save();
+            handler.postDelayed(this, 5000);
+        }
+    };
     private final AudioManager.OnAudioFocusChangeListener focus = change -> {
         if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             if (player != null) player.setVolume(.2f, .2f);
@@ -97,6 +104,11 @@ public final class PlaybackService extends Service {
     static Snapshot snapshot() {
         PlaybackService current = activeService;
         return current != null && !current.id.isEmpty() ? current.current() : null;
+    }
+
+    static void stopIfActive() {
+        PlaybackService current = activeService;
+        if (current != null && !current.id.isEmpty()) current.stopPlayback();
     }
 
     static void open(Context context, String fileId, List<String> playlist) {
@@ -144,6 +156,7 @@ public final class PlaybackService extends Service {
             @Override public void onSeekTo(long position) { seekTo(position); }
         });
         activeService = this;
+        handler.postDelayed(saveProgress, 5000);
     }
 
     @Override
@@ -349,6 +362,11 @@ public final class PlaybackService extends Service {
 
     private void resume() {
         shouldPlay = true;
+        if (RecordService.recording || RecordService.starting) {
+            shouldPlay = false;
+            pause();
+            return;
+        }
         if (!ready || player == null) return;
         if (!requestFocus()) {
             shouldPlay = false;
@@ -434,6 +452,7 @@ public final class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         closePlayer();
         RecorderHostBridge.setPlaybackActive(false);
         if (session != null) session.release();

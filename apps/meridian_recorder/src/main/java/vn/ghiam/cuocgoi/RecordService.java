@@ -116,7 +116,7 @@ public final class RecordService extends Service {
                 DebugJournal.event("projection.pending","ticket="+pendingConsentTicket+"; automatic="+pendingAutomatic);RecorderHostBridge.launchPluginActivity(this,callConsentIntent());
                 return sticky();
             }
-            projectionGranted=projection;starting=true;paused=false;stopping=false;pendingAutomatic=intent.getBooleanExtra("automatic",false);if(!pendingAutomatic)getSharedPreferences("recorder",0).edit().putBoolean("controls_hidden",false).apply();final int ticket=++generation;
+            PlaybackService.stopIfActive();projectionGranted=projection;starting=true;paused=false;stopping=false;pendingAutomatic=intent.getBooleanExtra("automatic",false);if(!pendingAutomatic)getSharedPreferences("recorder",0).edit().putBoolean("controls_hidden",false).apply();final int ticket=++generation;
             activeKind=isVideo?"video":intent.getStringExtra("kind")==null?"call":intent.getStringExtra("kind");foregroundType=(projection?ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION:0)|(camera?ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA:0)|(mic?ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE:0);
             if(!foreground()){starting=false;projectionGranted=false;return sticky();}holdWake();int seconds=MediaPrefs.countdown(this,activeKind);countdown(intent,ticket,seconds);
         }

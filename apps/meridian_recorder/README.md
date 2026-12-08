@@ -205,3 +205,27 @@ or swipe gestures. On-device review must verify horizontal traversal through
 recording rows, vertical action selection and activation, focus after rename,
 favorite filtering/deletion, large text and light/dark appearance, playback,
 permissions and all five capture modes.
+
+## Screen-off audio playback
+
+Audio recordings are played by the Recorder plugin's foreground media-playback service,
+not by the visible Activity. The service owns MediaPlayer, the wake lock, audio focus,
+the MediaSession and the private playback notification. Locking the screen or opening
+another application leaves a normal, unprotected recording playing. The notification,
+lock-screen media controls and headset media buttons can pause, resume, skip tracks or
+stop playback. The existing player remains available when the Activity is reopened;
+video playback still belongs to the visible Activity and pauses in the background.
+
+The onStop security policy does not allow background playback for an individual file
+protected with a PIN or when the Recorder app PIN is enabled. In these cases playback
+is stopped before the temporary decrypted cache is locked or removed. An incoming
+recording session also stops audio playback so it cannot interfere with microphone
+capture. The foreground service uses mediaPlayback only and does not acquire a
+microphone, camera or media-projection permission. The host API 19 manifest contains
+the service declaration and must be installed before this Recorder package.
+
+GitHub Actions runs PlaybackBackgroundPolicyTest whenever Recorder changes and checks
+normal audio, video, per-file PIN and app-level PIN cases. Source-level checks and
+Android compilation cannot substitute for testing lock-screen playback, notification
+controls, headset buttons, audio-focus interruptions and vendor battery management
+on a real phone.

@@ -3,7 +3,7 @@
   "id": "meridian_recorder",
   "type": "app",
   "name": "Meridian Recorder",
-  "minHostApi": 15,
+  "minHostApi": 19,
   "entryClass": "vn.ghiam.cuocgoi.MainActivity",
   "summary": "Ghi âm, ghi âm cuộc gọi tự động, quay màn hình/camera và biên tập âm thanh điều khiển trực tiếp qua Meridian.",
   "description": "Meridian Recorder là bộ công cụ ghi âm, ghi hình và quản lý bản ghi được xây dựng để phối hợp trực tiếp với trình đọc màn hình Meridian — mọi thao tác ghi, phát lại và cắt ghép đều có phản hồi giọng nói rõ ràng.\n\nNhững điểm làm nên khác biệt khi dùng hằng ngày:\n– Ghi đa chế độ: Ghi âm thông thường, tự động ghi âm cuộc gọi kèm bộ quy tắc chọn lọc theo người gọi, quay màn hình, quay camera hoặc quay đồng thời màn hình và camera.\n– Điều khiển rảnh tay: Hỗ trợ sẵn 24 lệnh gắn trực tiếp vào cử chỉ, giọng nói và Menu TalkBack/Meridian (ghi nhanh, chuyển chế độ ghi, phát bản ghi gần nhất, chuyển loa/tai nghe, bỏ qua khoảng lặng). Có thêm kích hoạt bằng lắc máy, gõ mặt lưng và hẹn giờ ghi định kỳ.\n– Biên tập & bảo mật tại chỗ: Đánh dấu điểm đầu A – điểm cuối B ngay lúc nghe để cắt giữ hoặc xóa đoạn thừa, lọc nhiễu giọng nói DSP, điều chỉnh tốc độ phát không biến giọng, đặt khóa mã PIN riêng cho tệp nhạy cảm và sao lưu cài đặt.\n\nLưu ý sử dụng: Cần cấp quyền micro, bộ nhớ và các quyền hệ thống tương ứng (như hiển thị trên ứng dụng khác khi quay màn hình). Khả năng ghi âm cuộc gọi hai chiều có thể phụ thuộc vào giới hạn của từng dòng máy và phiên bản Android.",
@@ -130,5 +130,5 @@
       "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$TrimRemoveAB"
     }
   ],
-  "changelog": "Thiết kế lại ba tab Ghi và quay, Bản ghi, Cài đặt. Chọn đủ năm kiểu ghi tại một nơi. Mỗi bản ghi là một điểm dừng trợ năng; vuốt lên hoặc xuống trong Thao tác để dùng đầy đủ lệnh, không phải đi qua nút Tùy chọn. Bổ sung thanh phát thu gọn, giao diện sáng tối và cài đặt theo chức năng. Dùng lại quyền Meridian đã cấp, hỏi quyền còn thiếu khi cần. Hộp thoại kết thúc cho biết bản ghi đã được lưu."
+  "changelog": "Cho phép nghe bản ghi âm thông thường khi tắt màn hình hoặc chuyển ứng dụng, với thông báo phát/tạm dừng, chuyển bản ghi và điều khiển tai nghe. Bản ghi có PIN và ứng dụng có mã khóa vẫn ngừng phát khi rời màn hình để giữ an toàn. Khắc phục việc bản ghi bị tạm dừng ngoài ý muốn khi khóa điện thoại."
 }

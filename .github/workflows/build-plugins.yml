@@ -185,6 +185,17 @@ jobs:
             apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/CallInputFlowTest.java
           java -cp "$test_dir" vn.ghiam.cuocgoi.CallInputFlowTest
 
+      - name: Test Recorder background playback security policy
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/recorder-background-tests"
+          mkdir -p "$out"
+          javac --release 8 -d "$out" \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/PlaybackBackgroundPolicy.java \
+            apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/PlaybackBackgroundPolicyTest.java
+          java -cp "$out" vn.ghiam.cuocgoi.PlaybackBackgroundPolicyTest
+
       - name: Test Recorder file accessibility actions
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')
         run: |
