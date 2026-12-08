@@ -216,6 +216,10 @@ lock-screen media controls and headset media buttons can pause, resume, skip tra
 stop playback. The existing player remains available when the Activity is reopened;
 video playback still belongs to the visible Activity and pauses in the background.
 
+The background playlist never opens a PIN-protected entry, including when a temporary
+unlock session is still active. Changing a file PIN or enabling the application PIN
+stops the corresponding playback before private audio files are locked or encrypted.
+
 The onStop security policy does not allow background playback for an individual file
 protected with a PIN or when the Recorder app PIN is enabled. In these cases playback
 is stopped before the temporary decrypted cache is locked or removed. An incoming
