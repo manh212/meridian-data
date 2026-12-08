@@ -65,10 +65,10 @@ def main():
             try:
                 apk, contract_dir, host_api = published_host(Path(temp))
                 break
-            except HostPublicationMismatch:
+            except (HostPublicationMismatch, subprocess.CalledProcessError):
                 if attempt == 59:
                     raise
-                print("Waiting for the published host ABI and dev APK to match", flush=True)
+                print("Waiting for a complete published host SDK and matching dev APK", flush=True)
                 time.sleep(20)
         command = [
             sys.executable, str(contract_dir / "check_store_compatibility.py"),
