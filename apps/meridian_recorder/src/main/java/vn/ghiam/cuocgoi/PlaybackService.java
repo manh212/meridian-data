@@ -242,7 +242,9 @@ public final class PlaybackService extends Service {
 
     private void load(String fileId, List<String> playlist, boolean autoplay) {
         closePlayer();
-        if (!RecordingStore.validId(fileId)) {
+        if (!RecordingStore.validId(fileId)
+                || !PlaybackBackgroundPolicy.canContinue(false, FileVault.protectedFile(this, fileId),
+                        getSharedPreferences("recorder", 0).contains("pin_hash"))) {
             stopPlayback();
             return;
         }
@@ -328,7 +330,8 @@ public final class PlaybackService extends Service {
         int start = queue.indexOf(id);
         for (int index = start + step; index >= 0 && index < queue.size(); index += step) {
             String nextId = queue.get(index);
-            if (store.media(nextId).isFile() && FileVault.unlocked(this, nextId)) {
+            if (store.media(nextId).isFile() && !FileVault.protectedFile(this, nextId)
+                    && !getSharedPreferences("recorder", 0).contains("pin_hash")) {
                 load(nextId, new ArrayList<>(queue), true);
                 return true;
             }
