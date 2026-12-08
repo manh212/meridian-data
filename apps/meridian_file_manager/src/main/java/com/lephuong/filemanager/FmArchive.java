@@ -758,7 +758,7 @@ public class FmArchive {
             Object[] items = (Object[]) simple.getClass().getMethod("getArchiveItems").invoke(simple);
             j.totalItems = items.length;
             for (Object item : items) {
-                j.check();
+                if (j.cancelled) throw new IOException("Đã huỷ");
                 String path = (String) item.getClass().getMethod("getPath").invoke(item);
                 Boolean isDir = (Boolean) item.getClass().getMethod("isFolder").invoke(item);
                 if (path == null || path.isEmpty()) continue;
@@ -779,7 +779,7 @@ public class FmArchive {
                             new java.lang.reflect.InvocationHandler() {
                                 public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
                                     if ("write".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof byte[]) {
-                                        j.check();
+                                        if (j.cancelled) throw new IOException("Đã huỷ");
                                         byte[] data = (byte[]) args[0];
                                         os.write(data);
                                         j.doneBytes += data.length;
