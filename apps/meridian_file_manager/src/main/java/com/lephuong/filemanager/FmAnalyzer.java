@@ -79,13 +79,14 @@ public final class FmAnalyzer {
     }
 
     private static long dirSize(File d, int depth) {
-        if (depth > 16) return 0;
+        if (depth > 16 || Fm.isSymlink(d)) return 0;
         File[] list = d.listFiles();
         if (list == null) return 0;
         long sum = 0;
         for (File f : list) {
-            if (f.isDirectory()) sum += dirSize(f, depth + 1);
-            else sum += Math.max(0L, f.length());
+            if (f.isDirectory()) {
+                if (!Fm.isSymlink(f)) sum += dirSize(f, depth + 1);
+            } else sum += Math.max(0L, f.length());
         }
         return sum;
     }
@@ -127,7 +128,7 @@ public final class FmAnalyzer {
     }
 
     private static void collectFiles(File dir, long minSize, Map<Long, List<File>> bySize, int depth) {
-        if (dir == null || !dir.isDirectory() || depth > 10) return;
+        if (dir == null || !dir.isDirectory() || depth > 10 || Fm.isSymlink(dir)) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {

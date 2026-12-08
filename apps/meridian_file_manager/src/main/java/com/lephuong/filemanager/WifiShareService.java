@@ -88,6 +88,7 @@ public class WifiShareService extends Service {
             }
             JSONObject o = new JSONObject()
                     .put("running", true)
+                    .put("pid", android.os.Process.myPid())
                     .put("ip", s.ip)
                     .put("port", s.port)
                     .put("code", s.code)
@@ -103,7 +104,13 @@ public class WifiShareService extends Service {
         if (f == null || !f.isFile()) return null;
         try {
             JSONObject o = new JSONObject(FmViewers.readText(f, 8192));
-            return o.optBoolean("running", false) ? o : null;
+            if (!o.optBoolean("running", false)) return null;
+            int pid = o.optInt("pid", -1);
+            if (pid > 0 && !new File("/proc/" + pid).exists()) {
+                f.delete();
+                return null;
+            }
+            return o;
         } catch (Exception ignored) {
             return null;
         }
@@ -441,6 +448,10 @@ public class WifiShareService extends Service {
                 html(out, 403, "Không được phép", "<h1>Không được phép xem đường dẫn này</h1>");
                 return;
             }
+            if ("100-continue".equalsIgnoreCase(headers.get("expect"))) {
+                out.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes("UTF-8"));
+                out.flush();
+            }
             if ("POST".equals(method) && "/up".equals(path)) upload(in, out, headers, f);
             else if ("POST".equals(method) && "/mkdir".equals(path)) mkdir(in, out, headers, f);
             else if ("/dl".equals(path)) download(out, f);
@@ -565,17 +576,18 @@ public class WifiShareService extends Service {
         out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename*=UTF-8''"
                 + enc(name).replace("+", "%20") + "\r\nConnection: close\r\n\r\n").getBytes("UTF-8"));
         ZipOutputStream zo = new ZipOutputStream(out);
-        zipRec(zo, dir, dir.getName());
+        zipRec(zo, dir, dir.getName(), 0);
         zo.finish();
         out.flush();
     }
 
-    private void zipRec(ZipOutputStream zo, File f, String name) throws IOException {
+    private void zipRec(ZipOutputStream zo, File f, String name, int depth) throws IOException {
+        if (depth > 64 || Fm.isSymlink(f)) return;
         if (f.isDirectory()) {
             zo.putNextEntry(new ZipEntry(name + "/"));
             zo.closeEntry();
             File[] l = f.listFiles();
-            if (l != null) for (File c : l) zipRec(zo, c, name + "/" + c.getName());
+            if (l != null) for (File c : l) zipRec(zo, c, name + "/" + c.getName(), depth + 1);
             return;
         }
         ZipEntry e = new ZipEntry(name);
@@ -670,27 +682,37 @@ public class WifiShareService extends Service {
             int[] lps = buildLps(delim);
             int m = 0, b;
             boolean found = false;
-            while ((b = in.read()) != -1) {
-                while (m > 0 && b != (delim[m] & 0xff)) {
-                    int next = lps[m - 1];
-                    if (fo != null) fo.write(delim, 0, m - next);
-                    m = next;
-                }
-                if (b == (delim[m] & 0xff)) {
-                    if (++m == delim.length) {
-                        found = true;
-                        break;
+            boolean saved = false;
+            try {
+                while ((b = in.read()) != -1) {
+                    while (m > 0 && b != (delim[m] & 0xff)) {
+                        int next = lps[m - 1];
+                        if (fo != null) fo.write(delim, 0, m - next);
+                        m = next;
                     }
-                } else {
-                    if (fo != null) fo.write(b);
+                    if (b == (delim[m] & 0xff)) {
+                        if (++m == delim.length) {
+                            found = true;
+                            break;
+                        }
+                    } else {
+                        if (fo != null) fo.write(b);
+                    }
                 }
-            }
-            if (fo != null) {
-                fo.close();
-                if (found && tmp.renameTo(target)) {
-                    count++;
-                    if (names.length() < 300) names.append(names.length() > 0 ? ", " : "").append(target.getName());
-                } else tmp.delete();
+                if (fo != null) {
+                    fo.close();
+                    fo = null;
+                    if (found && tmp.renameTo(target)) {
+                        saved = true;
+                        count++;
+                        if (names.length() < 300) names.append(names.length() > 0 ? ", " : "").append(target.getName());
+                    }
+                }
+            } finally {
+                if (fo != null) {
+                    try { fo.close(); } catch (Exception ignored) {}
+                }
+                if (!saved && tmp != null && tmp.exists()) tmp.delete();
             }
             if (!found) break;
             int c1 = in.read(), c2 = in.read();

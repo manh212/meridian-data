@@ -27,6 +27,7 @@ public final class FileManagerServiceHost implements PluginServiceHost {
     private Service host;
     private boolean opsActive;
     private boolean wifiActive;
+    private boolean foregroundPromoted;
 
     public static Intent buildIntent(Context c, String module, String action) {
         Intent i = new Intent();
@@ -51,7 +52,7 @@ public final class FileManagerServiceHost implements PluginServiceHost {
         if (h == null) return;
         if (MODULE_OPS.equals(module)) h.opsActive = false;
         if (MODULE_WIFI.equals(module)) h.wifiActive = false;
-        h.stopIfIdle();
+        h.refreshOrStop();
     }
 
     @Override
@@ -69,38 +70,60 @@ public final class FileManagerServiceHost implements PluginServiceHost {
             if (intent != null && "stop".equals(intent.getAction())) {
                 WifiShareService.stopServer(host);
                 wifiActive = false;
-                stopIfIdle();
+                ensureForegroundBeforeStop();
+                refreshOrStop();
             } else {
                 wifiActive = WifiShareService.handleStart(host, intent);
-                if (wifiActive) promoteForeground(WifiShareService.ID, WifiShareService.buildNotification(host));
-                else stopIfIdle();
+                if (wifiActive) {
+                    promoteForeground(WifiShareService.ID, WifiShareService.buildNotification(host));
+                } else {
+                    ensureForegroundBeforeStop();
+                    refreshOrStop();
+                }
             }
         } else {
             String act = intent == null ? null : intent.getAction();
             if ("stop".equals(act)) {
                 opsActive = false;
-                stopIfIdle();
+                ensureForegroundBeforeStop();
+                refreshOrStop();
             } else {
                 opsActive = FileOpService.handleStart(host, intent);
                 if (opsActive) {
                     String title = intent == null ? null : intent.getStringExtra("title");
                     promoteForeground(FileOpService.ID_RUN, FileOpService.buildNotification(host, FileOps.current, title));
                 } else {
-                    stopIfIdle();
+                    ensureForegroundBeforeStop();
+                    refreshOrStop();
                 }
             }
         }
         return Service.START_NOT_STICKY;
     }
 
-    private void promoteForeground(int id, Notification n) {
-        if (host == null || n == null) return;
-        if (Build.VERSION.SDK_INT >= 29) host.startForeground(id, n, 1 /* DATA_SYNC */);
-        else host.startForeground(id, n);
+    private void ensureForegroundBeforeStop() {
+        if (foregroundPromoted || host == null) return;
+        Notification n = FileOpService.buildNotification(host, FileOps.current, "Quản lý tệp");
+        promoteForeground(FileOpService.ID_RUN, n);
     }
 
-    private void stopIfIdle() {
-        if (!opsActive && !wifiActive && host != null) {
+    private void promoteForeground(int id, Notification n) {
+        if (host == null || n == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) host.startForeground(id, n, 1 /* DATA_SYNC */);
+            else host.startForeground(id, n);
+            foregroundPromoted = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void refreshOrStop() {
+        if (host == null) return;
+        if (opsActive) {
+            promoteForeground(FileOpService.ID_RUN, FileOpService.buildNotification(host, FileOps.current, null));
+        } else if (wifiActive) {
+            promoteForeground(WifiShareService.ID, WifiShareService.buildNotification(host));
+        } else {
             host.stopSelf();
         }
     }
@@ -128,6 +151,7 @@ public final class FileManagerServiceHost implements PluginServiceHost {
         WifiShareService.detachHost(host);
         opsActive = false;
         wifiActive = false;
+        foregroundPromoted = false;
         if (instance == this) instance = null;
         host = null;
     }

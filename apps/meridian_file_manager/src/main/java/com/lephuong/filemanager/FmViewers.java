@@ -177,6 +177,25 @@ public class FmViewers {
     //  ẢNH
     // =====================================================================
 
+    private static Bitmap applyExifRotation(File f, Bitmap bm) {
+        try {
+            android.media.ExifInterface ex = new android.media.ExifInterface(f.getAbsolutePath());
+            int ori = ex.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+            int deg = 0;
+            if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_90) deg = 90;
+            else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_180) deg = 180;
+            else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_270) deg = 270;
+            if (deg == 0) return bm;
+            android.graphics.Matrix mx = new android.graphics.Matrix();
+            mx.postRotate(deg);
+            Bitmap rotated = Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), mx, true);
+            if (rotated != bm) bm.recycle();
+            return rotated;
+        } catch (Throwable ignored) {
+            return bm;
+        }
+    }
+
     static void showImage(Activity a, File f) {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
@@ -201,6 +220,7 @@ public class FmViewers {
             FileActivity.say(a, "Không mở được ảnh này");
             return;
         }
+        bm = applyExifRotation(f, bm);
         final Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         ImageView iv = new ImageView(a);
         iv.setImageBitmap(bm);
@@ -224,6 +244,19 @@ public class FmViewers {
 
     private static MediaPlayer player;
     private static AudioManager audioMgr;
+    private static final AudioManager.OnAudioFocusChangeListener focusListener = new AudioManager.OnAudioFocusChangeListener() {
+        public void onAudioFocusChange(int change) {
+            MediaPlayer p = player;
+            if (p == null) return;
+            try {
+                if ((change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) && p.isPlaying()) {
+                    p.pause();
+                    if (audioStateListener != null && main != null) main.post(audioStateListener);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    };
     private static File currentAudioFile;
     private static List<File> currentPlaylist;
     private static int currentTrackIndex;
@@ -323,17 +356,48 @@ public class FmViewers {
                 currentTrackIndex = idx[0];
                 name.setText((idx[0] + 1) + " trên " + playlist.size() + ": " + f.getName());
                 try {
-                    MediaPlayer p = new MediaPlayer();
+                    final MediaPlayer p = new MediaPlayer();
+                    player = p;
                     p.setDataSource(f.getAbsolutePath());
-                    p.prepare();
-                    int saved = prefs.getInt("pos_" + f.getAbsolutePath(), 0);
-                    if (saved > 5000 && saved < p.getDuration() - 5000) p.seekTo(saved);
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        try {
-                            p.setPlaybackParams(p.getPlaybackParams().setSpeed(speeds[speedIdx[0]]));
-                        } catch (Exception ignored) {
+                    p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                        public void onPrepared(MediaPlayer mp) {
+                            if (player != mp) {
+                                try { mp.release(); } catch (Exception ignored) {}
+                                return;
+                            }
+                            try {
+                                int saved = prefs.getInt("pos_" + f.getAbsolutePath(), 0);
+                                if (saved > 5000 && saved < mp.getDuration() - 5000) mp.seekTo(saved);
+                                if (Build.VERSION.SDK_INT >= 23) {
+                                    try {
+                                        mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speeds[speedIdx[0]]));
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                                try {
+                                    audioMgr = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
+                                    if (audioMgr != null) audioMgr.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                                } catch (Exception ignored) {
+                                }
+                                mp.start();
+                                if (audioStateListener != null && main != null) main.post(audioStateListener);
+                                FileActivity.say(a, "Đang phát " + f.getName() + (saved > 5000 ? ", tiếp từ " + Fm.duration(saved) : ""));
+                                updateButtons.run();
+                                main.removeCallbacks(tick);
+                                main.post(tick);
+                            } catch (Exception e) {
+                                FileActivity.say(a, "Không phát được " + f.getName());
+                            }
                         }
-                    }
+                    });
+                    p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                        public boolean onError(MediaPlayer mp, int what, int extra) {
+                            if (player == mp) stopAudio();
+                            FileActivity.say(a, "Không phát được " + f.getName());
+                            updateButtons.run();
+                            return true;
+                        }
+                    });
                     p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                         public void onCompletion(MediaPlayer mp) {
                             prefs.edit().remove("pos_" + f.getAbsolutePath()).apply();
@@ -345,21 +409,12 @@ public class FmViewers {
                             }
                         }
                     });
-                    try {
-                        audioMgr = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
-                        if (audioMgr != null) audioMgr.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-                    } catch (Exception ignored) {
-                    }
-                    p.start();
-                    player = p;
-                    if (audioStateListener != null && main != null) main.post(audioStateListener);
-                    FileActivity.say(a, "Đang phát " + f.getName() + (saved > 5000 ? ", tiếp từ " + Fm.duration(saved) : ""));
+                    p.prepareAsync();
                 } catch (Exception e) {
+                    stopAudio();
                     FileActivity.say(a, "Không phát được " + f.getName());
                 }
                 updateButtons.run();
-                main.removeCallbacks(tick);
-                main.post(tick);
             }
         };
 
@@ -478,7 +533,7 @@ public class FmViewers {
         audioMgr = null;
         if (am != null) {
             try {
-                am.abandonAudioFocus(null);
+                am.abandonAudioFocus(focusListener);
             } catch (Exception ignored) {
             }
         }

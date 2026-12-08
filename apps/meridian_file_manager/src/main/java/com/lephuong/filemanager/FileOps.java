@@ -351,35 +351,40 @@ public class FileOps {
         if (!existed) j.created.add(target.getAbsolutePath());
     }
 
-    private static void copyRec(Job j, File src, File dst, int depth) throws Exception {
+    private static boolean copyRec(Job j, File src, File dst, int depth) throws Exception {
         checkStop(j);
         if (depth > 64) throw new IOException("Thư mục lồng quá sâu: " + src);
         if (src.isDirectory()) {
+            if (dst.exists() && !dst.isDirectory()) deleteRec(null, dst);
             if (!dst.exists() && !dst.mkdirs()) throw new IOException("Không tạo được thư mục " + dst.getName());
+            boolean allCopied = true;
             File[] list = src.listFiles();
             if (list != null) {
                 for (File f : list) {
                     File t = new File(dst, f.getName());
-                    if (t.exists() && depth >= 0 && !t.isDirectory()) {
-                        int a = j.ask(f.getName(), false);
+                    if (t.exists() && depth >= 0 && (!t.isDirectory() || !f.isDirectory())) {
+                        int a = j.ask(f.getName(), t.isDirectory());
                         if (a == CANCEL) throw new InterruptedException("Đã huỷ");
                         if (a == SKIP) {
                             j.skipped++;
-                            j.doneBytes += f.length();
+                            j.doneBytes += f.isDirectory() ? 0 : f.length();
+                            allCopied = false;
                             continue;
                         }
                         if (a == KEEP_BOTH) t = Fm.unique(dst, f.getName());
+                        else if (a == REPLACE && t.isDirectory()) deleteRec(null, t);
                     }
-                    copyRec(j, f, t, depth + 1);
+                    if (!copyRec(j, f, t, depth + 1)) allCopied = false;
                 }
             }
             dst.setLastModified(src.lastModified());
             j.doneItems++;
-            return;
+            return allCopied;
         }
         j.current = src.getName();
         copyFile(j, src, dst);
         j.doneItems++;
+        return true;
     }
 
     private static void copyFile(Job j, File src, File dst) throws Exception {
@@ -440,10 +445,12 @@ public class FileOps {
             j.moved.add(new String[]{src.getAbsolutePath(), target.getAbsolutePath()});
             return;
         }
-        // Khác ổ hoặc gộp thư mục: chép rồi xoá nguồn
-        copyRec(j, src, target, 0);
-        deleteRec(null, src);
-        j.moved.add(new String[]{src.getAbsolutePath(), target.getAbsolutePath()});
+        // Khác ổ hoặc gộp thư mục: chép rồi xoá nguồn (chỉ xoá nguồn nếu không có mục nào bị bỏ qua)
+        boolean copiedAll = copyRec(j, src, target, 0);
+        if (copiedAll) {
+            deleteRec(null, src);
+            if (!merge) j.moved.add(new String[]{src.getAbsolutePath(), target.getAbsolutePath()});
+        }
     }
 
     // ----- Xoá -----
@@ -711,7 +718,7 @@ public class FileOps {
 
         static synchronized String put(Context c, File f) throws IOException {
             if (isTrashPath(f)) throw new IOException(f.getName() + " đã ở trong thùng rác");
-            String id = String.valueOf(System.currentTimeMillis()) + (int) (Math.random() * 1000);
+            String id = System.currentTimeMillis() + "_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8);
             File stored = new File(dirFor(c, f), id + "_" + f.getName());
             Item it = new Item();
             it.id = id;

@@ -273,14 +273,24 @@ public class Fm {
     }
 
     /** Dung lượng thư mục (có thể chậm; chạy ở luồng nền). counts[0]=tệp, counts[1]=thư mục. */
+    public static boolean isSymlink(File f) {
+        try {
+            File p = f.getParentFile();
+            return p != null && !canon(f).equals(new File(canon(p), f.getName()).getPath());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static long folderSize(File dir, long[] counts, int depth) {
-        if (depth > 64) return 0;
+        if (depth > 64 || isSymlink(dir)) return 0;
         File[] list = dir.listFiles();
         if (list == null) return 0;
         long total = 0;
         for (File f : list) {
             if (Thread.currentThread().isInterrupted()) return total;
             if (f.isDirectory()) {
+                if (isSymlink(f)) continue;
                 if (counts != null) counts[1]++;
                 total += folderSize(f, counts, depth + 1);
             } else {

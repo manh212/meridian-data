@@ -110,6 +110,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         host.finish();
     }
 
+    private boolean isHostDead() {
+        return host == null || host.isFinishing() || (Build.VERSION.SDK_INT >= 17 && host.isDestroyed());
+    }
+
     public void requestPermissions(String[] permissions, int requestCode) {
         if (Build.VERSION.SDK_INT >= 23) {
             host.requestPermissions(permissions, requestCode);
@@ -253,11 +257,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         visible = true;
         instance = this;
         FileOps.setListener(this);
-        WifiShareService.listener = new WifiShareService.Listener() {
-            public void onReceived(File dir, int count) {
-                onWifiReceived(dir, count);
-            }
-        };
+        // Nhận thông báo qua wifiReceiver (tránh gọi trùng 2 lần với WifiShareService.listener)
         if (wifiReceiver == null) {
             wifiReceiver = new BroadcastReceiver() {
                 @Override
@@ -1690,10 +1690,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 try {
                     startActivity(Intent.createChooser(any, "Mở " + f.getName() + " bằng"));
                     return;
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                 }
             }
             say("Không có ứng dụng nào mở được " + Fm.typeName(f).toLowerCase());
+        } catch (Throwable ex) {
+            say("Không mở được tệp này bằng ứng dụng ngoài");
         }
     }
 
@@ -1910,6 +1912,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         });
         wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        if (isHostDead()) return;
         final AlertDialog d = new AlertDialog.Builder(this)
                 .setView(wrap)
                 .setNegativeButton("Đóng", null)
@@ -2218,7 +2221,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         else if (j.ok) msg = j.message + (j.skipped > 0 ? ", bỏ qua " + j.skipped + " mục" : "");
         else msg = "Không thành công. " + (j.errors.isEmpty() ? "" : j.errors.get(0));
         say(msg);
-        if (!j.ok && !j.cancelled && !j.errors.isEmpty()) {
+        if (!j.ok && !j.cancelled && !j.errors.isEmpty() && !isHostDead()) {
             new AlertDialog.Builder(this).setTitle(j.title).setMessage(msg + "\nĐã ghi vào Nhật ký sự cố.")
                     .setPositiveButton("Đóng", null).show();
         }
@@ -3339,7 +3342,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void openInMeridianEditor(File f) {
-        if (PluginHostBridge.openFileInEditor(this, f)) {
+        if (PluginHostBridge.openFileInEditor(host, f)) {
             beep(TONE_DIR);
             return;
         }
@@ -3359,7 +3362,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             return;
                         }
                         beep(TONE_DONE);
-                        if (!PluginHostBridge.openTextInEditor(FileActivity.this, "OCR - " + f.getName(), text)) {
+                        if (!PluginHostBridge.openTextInEditor(host, "OCR - " + f.getName(), text)) {
                             copyText(text, "Đã chép chữ nhận dạng được vào bảng nhớ tạm");
                         }
                     }
@@ -3391,7 +3394,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                         return;
                                     }
                                     beep(TONE_DONE);
-                                    PluginHostBridge.openTextInEditor(FileActivity.this, "Bản dịch - " + f.getName(), translated);
+                                    PluginHostBridge.openTextInEditor(host, "Bản dịch - " + f.getName(), translated);
                                 }
                             });
                         }
@@ -3470,13 +3473,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 ? llmOut.trim() : FmQuickPeek.extractiveSummary(text, 5);
                         h.post(new Runnable() {
                             public void run() {
+                                if (isHostDead()) return;
                                 beep(TONE_DONE);
                                 new AlertDialog.Builder(FileActivity.this)
                                         .setTitle("Tóm tắt: " + f.getName())
                                         .setMessage(summary)
                                         .setPositiveButton("Mở trong Trình soạn thảo", new DialogInterface.OnClickListener() {
                                             public void onClick(DialogInterface d, int w) {
-                                                PluginHostBridge.openTextInEditor(FileActivity.this, "Tóm tắt - " + f.getName(), summary);
+                                                PluginHostBridge.openTextInEditor(host, "Tóm tắt - " + f.getName(), summary);
                                             }
                                         })
                                         .setNeutralButton("Sao chép", new DialogInterface.OnClickListener() {
@@ -3511,13 +3515,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                         ? llmOut.trim() : FmQuickPeek.answerLocalFallback(text, q);
                                 h.post(new Runnable() {
                                     public void run() {
+                                        if (isHostDead()) return;
                                         beep(TONE_DONE);
                                         new AlertDialog.Builder(FileActivity.this)
                                                 .setTitle("Trả lời: " + f.getName())
                                                 .setMessage(ans)
                                                 .setPositiveButton("Mở trong Trình soạn thảo", new DialogInterface.OnClickListener() {
                                                     public void onClick(DialogInterface d, int w) {
-                                                        PluginHostBridge.openTextInEditor(FileActivity.this, "Hỏi đáp - " + f.getName(), "Câu hỏi: " + q + "\n\n" + ans);
+                                                        PluginHostBridge.openTextInEditor(host, "Hỏi đáp - " + f.getName(), "Câu hỏi: " + q + "\n\n" + ans);
                                                     }
                                                 })
                                                 .setNegativeButton("Đóng", null).show();
