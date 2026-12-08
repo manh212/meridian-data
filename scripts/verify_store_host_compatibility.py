@@ -20,7 +20,7 @@ def published_host(directory):
         check=True,
     )
     subprocess.run(
-        ["gh", "release", "download", "host-sdk-v1", "--repo", HOST_REPOSITORY,
+        ["gh", "release", "download", "host-sdk-v1", "--repo", "manh212/meridian-data",
          "--pattern", "meridian-plugin-compatibility.zip", "--dir", str(directory), "--clobber"],
         check=True,
     )
