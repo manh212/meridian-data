@@ -191,16 +191,38 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       reply(appCtx, host, token, "Bạn muốn hỏi ngày tháng hay thông tin nào khác?", "waiting")
       return true
     }
-    if (AssistantQueries.calendarQuery(trimmed)) {
+    // 0a. Current time & world clock (#time)
+    AssistantVietnameseDates.handleTimeOrWorldClock(trimmed)?.let { answer ->
       lastWeatherQuery = null
       awaitingWeatherPlace = false
       lastExchange = null
-      val date = runCatching { AssistantQueries.calendarDate(trimmed) }.getOrElse {
-        reply(appCtx, host, token, "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm", "error")
+      reply(appCtx, host, token, answer)
+      return true
+    }
+
+    // 0b. Enhanced solar calendar, relative weekdays, week number, days in month, date diff
+    runCatching { AssistantVietnameseDates.handleSolarCalendarQuery(trimmed) }.fold(
+      onSuccess = { answer ->
+        if (answer != null) {
+          lastWeatherQuery = null
+          awaitingWeatherPlace = false
+          lastExchange = null
+          reply(appCtx, host, token, answer)
+          return true
+        }
+      },
+      onFailure = {
+        reply(appCtx, host, token, "Ngày tháng chưa hợp lệ. Bạn hãy nêu rõ ngày, tháng và năm.", "error")
         return true
       }
-      reply(appCtx, host, token, date.format(java.time.format.DateTimeFormatter.ofPattern(
-        "EEEE, 'ngày' d 'tháng' M 'năm' yyyy", Locale("vi", "VN"))))
+    )
+
+    // 0c. Offline device/system, personal/wellness widgets & calculators
+    AssistantPersonalHandlers.handle(appCtx, launcherPrefs, trimmed)?.let { answer ->
+      lastWeatherQuery = null
+      awaitingWeatherPlace = false
+      lastExchange = null
+      reply(appCtx, host, token, answer)
       return true
     }
     AssistantQueries.address(trimmed)?.let { query ->
@@ -243,21 +265,42 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     lastWeatherQuery = null
     awaitingWeatherPlace = false
 
-    // 1. Vietnamese Lunar Calendar (#lunar) — instant offline calculation
-    if (isLunarQuery(norm)) {
-      lastExchange = null
-      val result = runCatching { computeLunarSummary(trimmed) }
-      reply(appCtx, host, token, result.getOrElse { "Ngày tháng chưa hợp lệ. Hãy nêu ngày, tháng và năm" },
-        if (result.isSuccess) "success" else "error")
-      return true
-    }
+    // 1. Vietnamese Lunar Calendar (#lunar) — bidirectional Solar <-> Lunar, relative weekdays, Rằm/Mùng 1, Tiết khí, Can Chi
+    runCatching { AssistantVietnameseDates.handleLunarQuery(trimmed) }.fold(
+      onSuccess = { answer ->
+        if (answer != null) {
+          lastExchange = null
+          reply(appCtx, host, token, answer)
+          return true
+        }
+      },
+      onFailure = {
+        reply(appCtx, host, token, "Ngày tháng chưa hợp lệ. Bạn hãy nêu rõ ngày, tháng và năm.", "error")
+        return true
+      }
+    )
 
-    // 2. Tet Countdown (#countdown) — instant offline calculation
-    if (isTetCountdownQuery(norm)) {
+    // 2. Countdown (#countdown) — Tết, Vietnamese holidays, custom launcher countdown
+    runCatching { AssistantVietnameseDates.handleCountdownQuery(trimmed, launcherPrefs) }.fold(
+      onSuccess = { answer ->
+        if (answer != null) {
+          lastExchange = null
+          reply(appCtx, host, token, answer)
+          return true
+        }
+      },
+      onFailure = {
+        reply(appCtx, host, token, "Năm hoặc ngày chưa hợp lệ.", "error")
+        return true
+      }
+    )
+
+    // 2b. FX top-5 summary ("bảng tỷ giá hôm nay", "tỷ giá ngoại tệ hôm nay")
+    if (Regex("\\b(bang ty gia|ty gia ngoai te|ty gia hom nay|cac ngoai te)\\b").containsMatchIn(norm)) {
       lastExchange = null
-      val result = runCatching { computeTetCountdown(trimmed) }
-      reply(appCtx, host, token, result.getOrElse { "Năm chưa hợp lệ. Hiện hỗ trợ năm từ 1900 đến 2199" },
-        if (result.isSuccess) "success" else "error")
+      runDataQuery(appCtx, launcherPrefs, host, "ext_fx_summary", 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchFxSummary()
+      }
       return true
     }
 
@@ -282,26 +325,25 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     }
     lastExchange = null
 
-    // 7. Gold price (#gold)
+    // 7. Gold price (#gold) — direct live fetch for both SJC/9999 domestic & world XAU/USD
     if (isGoldQuery(norm)) {
-      if (Regex("\\b(sjc|nhan|trong nuoc|mua vao|ban ra|hom qua|ngay mai|ngay kia|tuan sau|tuan truoc|nam \\d|ngay \\d|thang \\d)").containsMatchIn(norm)) {
-        requestEvents.abandon(token)
-        host.runTaskPrompt(appCtx, "Tra cứu $trimmed. Đọc nguồn đang cập nhật, nêu loại vàng, đơn vị, thời điểm và nguồn dữ liệu trong câu trả lời.")
+      val wantsDomestic = Regex("\\b(sjc|nhan|9999|24k|trong nuoc|mua vao|ban ra|viet nam|pnj|doji)\\b").containsMatchIn(norm)
+      if (wantsDomestic) {
+        runDataQuery(appCtx, launcherPrefs, host, "gold_dom_${if (norm.contains("nhan") || norm.contains("9999")) "nhan" else "sjc"}", 15 * 60_000L, token) {
+          AssistantExtendedFetchers.fetchGoldDomestic(norm)
+        }
       } else {
         runDataQuery(appCtx, launcherPrefs, host, "gold_world", 15 * 60_000L, token, ::fetchGold)
       }
       return true
     }
 
-    // 9. On this day in history (#onthisday)
-    if (isOnThisDayQuery(norm)) {
-      val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
-      val response = AssistantResponses.history(launcherPrefs.getString("w_otd_list", null),
-        launcherPrefs.getString("w_otd_day", null), launcherPrefs.getLong("w_otd_ts", 0L), date, System.currentTimeMillis())
-      if (response != null) reply(appCtx, host, token, response)
-      else {
-        requestEvents.abandon(token)
-        host.runTaskPrompt(appCtx, "Tra cứu danh sách các sự kiện ngày ${date.dayOfMonth} tháng ${date.monthValue} trong lịch sử từ Wikipedia. Đọc đầy đủ danh sách thay vì chỉ sự kiện đầu tiên, nêu nguồn; nếu chưa đọc hết phải nói rõ còn nội dung và cho phép đọc tiếp.")
+    // 9. On this day in history (#onthisday) — live Wikipedia VN for today or any date
+    if (isOnThisDayQuery(norm) || (norm.contains("trong lich su") && norm.contains("ngay"))) {
+      val date = runCatching { AssistantVietnameseDates.resolveSolarDate(trimmed) }.getOrNull()
+        ?: java.time.LocalDate.now(AssistantVietnameseDates.VN_ZONE)
+      runDataQuery(appCtx, launcherPrefs, host, "ext_otd_${date.monthValue}_${date.dayOfMonth}", 12 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchOnThisDay(date.monthValue, date.dayOfMonth)
       }
       return true
     }
@@ -323,96 +365,119 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     raw: String,
     token: Long,
   ): Boolean {
-    // 1. Giá xăng dầu
-    if (listOf("gia xang", "xang dau", "gia dau", "ron 95", "ron95", "e5 ron").any { norm.contains(it) }) {
-      runDataQuery(appCtx, launcherPrefs, host, "ext_fuel", 60 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchFuel()
+    val clean = AssistantVietnameseDates.stripPoliteness(norm)
+
+    // 1. Giá xăng dầu (hỗ trợ RON 95, E5, dầu DO, dầu hỏa, vùng 2)
+    if (listOf("gia xang", "xang dau", "gia dau", "ron 95", "ron95", "e5 ron", "xang e5", "dau diesel", "dau do", "dau hoa").any { clean.contains(it) }) {
+      val fKey = when {
+        clean.contains("95") -> "95"
+        clean.contains("e5") || clean.contains("92") -> "e5"
+        clean.contains("diesel") || clean.contains("dau do") -> "do"
+        clean.contains("vung 2") || clean.contains("vung hai") -> "r2"
+        else -> "all"
+      }
+      runDataQuery(appCtx, launcherPrefs, host, "ext_fuel_$fKey", 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchFuel(clean)
       }
       return true
     }
-    // 2. Tử vi 12 cung hoàng đạo (nhận diện cả tên cung cụ thể)
+
+    // 2. Tử vi 12 cung hoàng đạo + đổi cung mặc định
     val zodiacNames = listOf(
       "bach duong", "kim nguu", "song tu", "cu giai", "su tu", "xu nu",
-      "thien binh", "bo cap", "thien yet", "nhan ma", "ma ket", "bao binh", "song ngu",
+      "thien binh", "bo cap", "thien yet", "ho cap", "than nong",
+      "nhan ma", "ma ket", "nam duong", "bao binh", "thuy binh", "song ngu",
     )
-    if (norm.contains("tu vi") || norm.contains("cung hoang dao") || zodiacNames.any { norm.contains(it) }) {
+    if (clean.contains("tu vi") || clean.contains("cung hoang dao") || zodiacNames.any { clean.contains(it) }) {
       val defaultIdx = launcherPrefs.getInt("w_horo_sign", 0)
-      val idx = AssistantExtendedFetchers.detectZodiacIndex(norm, defaultIdx)
+      val idx = AssistantExtendedFetchers.detectZodiacIndex(clean, defaultIdx)
+      if (clean.contains("doi cung") || clean.contains("mac dinh")) {
+        launcherPrefs.edit().putInt("w_horo_sign", idx).apply()
+        reply(appCtx, host, token, "Đã đặt cung hoàng đạo mặc định của bạn là cung ${AssistantExtendedFetchers.zodiacName(idx)}.")
+        return true
+      }
       runDataQuery(appCtx, launcherPrefs, host, "ext_horo_$idx", 4 * 60 * 60_000L, token) {
         AssistantExtendedFetchers.fetchHoroscope(idx)
       }
       return true
     }
-    // 3. Chứng khoán
-    if (listOf("chung khoan", "vn index", "vnindex", "hnx index", "co phieu").any { norm.contains(it) }) {
-      runDataQuery(appCtx, launcherPrefs, host, "ext_stocks", 10 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchStocks()
+
+    // 3. Chứng khoán (VN-Index, HNX, UPCoM, hoặc từng mã cổ phiếu VCB, FPT, HPG...)
+    if (listOf("chung khoan", "vn index", "vnindex", "hnx index", "hnx", "upcom", "co phieu", "thi truong chung khoan").any { clean.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_stocks_${clean.hashCode()}", 10 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchStocks(clean)
       }
       return true
     }
-    // 4. Lịch truyền hình VTV
-    if (listOf("lich truyen hinh", "lich phat song", "vtv1", "vtv2", "vtv3", "vtv4", "vtv5", "vtv7", "vtv8", "vtv9").any { norm.contains(it) }) {
-      val chMatch = Regex("vtv\\s*([1-9])").find(norm)
+
+    // 4. Lịch truyền hình VTV (kênh VTV1-VTV9, đang chiếu gì, tối nay chiếu gì)
+    if (listOf("lich truyen hinh", "lich phat song", "dang chieu", "chieu phim gi", "vtv1", "vtv2", "vtv3", "vtv4", "vtv5", "vtv7", "vtv8", "vtv9", "vtv 1", "vtv 2", "vtv 3").any { clean.contains(it) }) {
+      val chMatch = Regex("vtv\\s*([1-9])").find(clean)
       val channel = if (chMatch != null) "VTV${chMatch.groupValues[1]}" else launcherPrefs.getString("w_tv_channel", "VTV1").orEmpty().ifEmpty { "VTV1" }
-      runDataQuery(appCtx, launcherPrefs, host, "ext_tv_$channel", 2 * 60 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchTv(channel)
+      val mode = when {
+        clean.contains("dang chieu") || clean.contains("dang phat") -> "now"
+        clean.contains("toi nay") || clean.contains("buoi toi") -> "eve"
+        else -> "day"
+      }
+      val ttl = if (mode == "now") 5 * 60_000L else 2 * 60 * 60_000L
+      runDataQuery(appCtx, launcherPrefs, host, "ext_tv_${channel}_$mode", ttl, token) {
+        AssistantExtendedFetchers.fetchTv(channel, clean)
       }
       return true
     }
-    // 5. Lịch cắt điện
-    if (listOf("lich cat dien", "cat dien", "cup dien", "lich cup dien").any { norm.contains(it) }) {
+
+    // 5. Lịch cắt điện (đủ 63 tỉnh/thành + lọc quận/huyện)
+    if (listOf("lich cat dien", "cat dien", "cup dien", "lich cup dien", "mat dien").any { clean.contains(it) }) {
       val defaultCity = launcherPrefs.getString("w_city_name", "Hà Nội").orEmpty().ifEmpty { "Hà Nội" }
-      val city = when {
-        norm.contains("ho chi minh") || norm.contains("sai gon") || norm.contains("hcm") -> "TP. Hồ Chí Minh"
-        norm.contains("da nang") -> "Đà Nẵng"
-        norm.contains("hai phong") -> "Hải Phòng"
-        norm.contains("can tho") -> "Cần Thơ"
-        norm.contains("hue") -> "Huế"
-        norm.contains("ha noi") -> "Hà Nội"
-        else -> defaultCity
-      }
-      runDataQuery(appCtx, launcherPrefs, host, "ext_outage_${AssistantExtendedFetchers.fold(city)}", 2 * 60 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchOutages(city)
+      val (provName, slug) = AssistantExtendedFetchers.detectProvince(clean, defaultCity)
+      runDataQuery(appCtx, launcherPrefs, host, "ext_outage_${slug}_${clean.hashCode()}", 2 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchOutages(provName, slug, clean)
       }
       return true
     }
-    // 6. Lãi suất tiết kiệm
-    if (listOf("lai suat tiet kiem", "lai suat ngan hang", "gui tiet kiem").any { norm.contains(it) }) {
-      runDataQuery(appCtx, launcherPrefs, host, "ext_interest", 4 * 60 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchInterest()
+
+    // 6. Lãi suất tiết kiệm (lọc theo ngân hàng hoặc kỳ hạn)
+    if (listOf("lai suat tiet kiem", "lai suat ngan hang", "gui tiet kiem", "lai suat").any { clean.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_interest_${clean.hashCode()}", 4 * 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchInterest(clean)
       }
       return true
     }
-    // 7. Điểm tin nhanh
-    if (listOf("diem tin", "tin nong", "tin tuc hom nay", "doc bao", "tin moi nhat").any { norm.contains(it) }) {
-      runDataQuery(appCtx, launcherPrefs, host, "ext_news_${norm.hashCode()}", 15 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchNewsBrief(norm)
+
+    // 7. Điểm tin nhanh (đủ 10 chuyên mục VnExpress)
+    if (listOf(
+      "diem tin", "tin nong", "tin tuc", "doc bao", "tin moi",
+      "tin thoi su", "tin cong nghe", "tin kinh doanh", "tin the thao",
+      "tin suc khoe", "tin the gioi", "tin doi song", "tin phap luat", "tin giao duc",
+    ).any { clean.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_news_${clean.hashCode()}", 15 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchNewsBrief(clean)
       }
       return true
     }
-    // 8. Kết quả Xổ số 3 miền
-    if (listOf("ket qua xo so", "xo so hom nay", "xo so 3 mien", "xo so mien", "xsmb", "xsmn", "xsmt").any { norm.contains(it) }) {
-      val regKey = when {
-        norm.contains("mien nam") || norm.contains("xsmn") -> "mn"
-        norm.contains("mien trung") || norm.contains("xsmt") -> "mt"
-        else -> "mb"
-      }
-      runDataQuery(appCtx, launcherPrefs, host, "ext_lottery_$regKey", 60 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchLottery(norm)
+
+    // 8. Kết quả Xổ số 3 miền (hỗ trợ giải đặc biệt & tên tỉnh)
+    if (listOf("ket qua xo so", "xo so", "xsmb", "xsmn", "xsmt", "giai dac biet").any { clean.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_lottery_${clean.hashCode()}", 60 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchLottery(clean)
       }
       return true
     }
-    // 9. Lịch & Tỷ số Bóng đá
-    if (listOf("ty so bong da", "lich thi dau bong da", "bong da hom nay", "ngoai hang anh", "cup c1").any { norm.contains(it) }) {
-      runDataQuery(appCtx, launcherPrefs, host, "ext_football", 10 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchFootball()
+
+    // 9. Lịch & Tỷ số Bóng đá (Ngoại hạng Anh, Cúp C1, La Liga)
+    if (listOf("ty so bong da", "lich thi dau", "bong da", "ngoai hang anh", "cup c1", "la liga", "v league").any { clean.contains(it) }) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_football_${clean.hashCode()}", 10 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchFootball(clean)
       }
       return true
     }
-    // 10. Tra cứu Wikipedia
-    if (norm.contains("wikipedia") || norm.startsWith("tra wiki ") || norm.startsWith("wiki ")) {
+
+    // 10. Tra cứu Wikipedia (tự nhiên: "wikipedia...", "wiki...", "tra cứu về...", "tiểu sử...")
+    if (clean.contains("wikipedia") || clean.startsWith("tra wiki ") || clean.startsWith("wiki ") ||
+      clean.startsWith("tra cuu ve ") || clean.startsWith("tieu su ")
+    ) {
       val q = raw
-        .replace(Regex("(?i)^(?:hãy\\s+)?(?:tra\\s+cứu|tra|tìm|hỏi|xem)?\\s*(?:trên\\s+)?(?:wikipedia|wiki)\\s*(?:về|là)?\\s*"), "")
+        .replace(Regex("(?i)^(?:hãy\\s+)?(?:tra\\s+cứu|tra|tìm|hỏi|xem)?\\s*(?:trên\\s+)?(?:wikipedia|wiki|tiểu\\s+sử)?\\s*(?:về|là)?\\s*"), "")
         .trim()
         .ifEmpty { "Việt Nam" }
       runDataQuery(appCtx, launcherPrefs, host, "ext_wiki_${AssistantExtendedFetchers.fold(q)}", 6 * 60 * 60_000L, token) {
@@ -420,25 +485,23 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       }
       return true
     }
-    // 11. Quanh đây & Trạm xe buýt gần nhất
-    if (listOf("quanh day co gi", "dia diem quanh day", "tram xe buyt", "xe buyt gan nhat").any { norm.contains(it) }) {
+
+    // 11. Địa điểm quanh đây & Trạm xe buýt (lọc theo loại: xe buýt, nhà thuốc, ATM, bệnh viện, quán ăn, siêu thị)
+    if (listOf(
+      "quanh day", "gan day", "xung quanh", "tram xe buyt", "xe buyt gan nhat",
+      "nha thuoc gan", "hieu thuoc gan", "atm gan", "ngan hang gan",
+      "benh vien gan", "phong kham gan", "quan an gan", "sieu thi gan", "ca phe gan",
+    ).any { clean.contains(it) }) {
       val lat = launcherPrefs.getString("w_last_gps_lat", null)?.toDoubleOrNull()
         ?: launcherPrefs.getString("w_city_lat", "21.0285")?.toDoubleOrNull() ?: 21.0285
       val lon = launcherPrefs.getString("w_last_gps_lon", null)?.toDoubleOrNull()
         ?: launcherPrefs.getString("w_city_lon", "105.8542")?.toDoubleOrNull() ?: 105.8542
-      runDataQuery(appCtx, launcherPrefs, host, "ext_nearby", 5 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchNearby(lat, lon)
+      runDataQuery(appCtx, launcherPrefs, host, "ext_nearby_${clean.hashCode()}", 5 * 60_000L, token) {
+        AssistantExtendedFetchers.fetchNearby(lat, lon, clean)
       }
       return true
     }
-    // 12. Bước chân hôm nay
-    if (norm.contains("buoc chan") || norm.contains("di bo bao nhieu")) {
-      val steps = launcherPrefs.getLong("w_steps_today", 0L)
-      val goal = launcherPrefs.getInt("w_steps_goal", 6000)
-      val km = steps * 0.00072
-      reply(appCtx, host, token, String.format(java.util.Locale.getDefault(), "Hôm nay bạn đã đi %d trên %d bước, khoảng %.2f kilômét.", steps, goal, km))
-      return true
-    }
+
     return false
   }
 
@@ -718,12 +781,13 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     val (lat, lon, city) = coords
     val json = JSONObject(httpGet(
       "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-        "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m" +
+        "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,uv_index" +
         "&hourly=precipitation_probability,precipitation" +
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset" +
         "&timezone=auto&forecast_days=8"
     ))
     val daily = json.getJSONObject("daily")
+    val dayIdx = query.day.coerceIn(0, daily.getJSONArray("time").length() - 1)
     fun forecast(day: Int): AssistantResponses.Forecast = AssistantResponses.Forecast(city,
       daily.getJSONArray("time").getString(day),
       weatherCodeVi(daily.getJSONArray("weather_code").getInt(day)),
@@ -731,8 +795,72 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       daily.getJSONArray("temperature_2m_max").getDouble(day),
       daily.getJSONArray("precipitation_probability_max").getInt(day))
 
-    if (query.day > 0) return forecast(query.day).spoken() + " Nguồn Open-Meteo."
     val current = json.getJSONObject("current")
+
+    when (query.kind) {
+      AssistantQueries.WeatherKind.UV -> {
+        val uvCur = current.optDouble("uv_index", -1.0)
+        val uvMax = daily.optJSONArray("uv_index_max")?.optDouble(dayIdx, -1.0) ?: -1.0
+        val level = when {
+          uvMax >= 11 -> "rất nguy hại"
+          uvMax >= 8 -> "rất cao, nên tránh nắng gắt"
+          uvMax >= 6 -> "cao, nên che chắn kỹ"
+          uvMax >= 3 -> "trung bình"
+          else -> "thấp"
+        }
+        val curPart = if (dayIdx == 0 && uvCur >= 0) String.format(Locale.forLanguageTag("vi-VN"), "hiện tại là %.1f, ", uvCur) else ""
+        return String.format(Locale.forLanguageTag("vi-VN"), "Chỉ số tia UV tại %s %smức cao nhất trong ngày khoảng %.1f, mức %s. Nguồn Open-Meteo.", city, curPart, uvMax.coerceAtLeast(0.0), level)
+      }
+      AssistantQueries.WeatherKind.WIND -> {
+        val wind = current.getDouble("wind_speed_10m")
+        val desc = when {
+          wind >= 40 -> "gió rất mạnh"
+          wind >= 25 -> "gió khá mạnh"
+          wind >= 12 -> "gió vừa"
+          else -> "gió nhẹ"
+        }
+        return String.format(Locale.forLanguageTag("vi-VN"), "Gió tại %s hiện tại khoảng %.1f kilômét mỗi giờ, %s. Nguồn Open-Meteo.", city, wind, desc)
+      }
+      AssistantQueries.WeatherKind.HUMIDITY -> {
+        val hum = current.getInt("relative_humidity_2m")
+        return "Độ ẩm không khí tại $city hiện tại là $hum phần trăm. Nguồn Open-Meteo."
+      }
+      AssistantQueries.WeatherKind.SUN -> {
+        val rise = daily.optJSONArray("sunrise")?.optString(dayIdx, "").orEmpty().substringAfter('T').replace(":", " giờ ")
+        val set = daily.optJSONArray("sunset")?.optString(dayIdx, "").orEmpty().substringAfter('T').replace(":", " giờ ")
+        return "Tại $city, mặt trời mọc lúc $rise phút và lặn lúc $set phút. Nguồn Open-Meteo."
+      }
+      AssistantQueries.WeatherKind.ADVICE -> {
+        val f = forecast(dayIdx)
+        val curTemp = Math.round(current.getDouble("temperature_2m"))
+        val rainAdvice = if (f.rainChance >= 50) "Khả năng mưa cao tới ${f.rainChance} phần trăm, bạn nên mang theo ô hoặc áo mưa."
+          else if (f.rainChance >= 25) "Khả năng mưa khoảng ${f.rainChance} phần trăm, nên mang ô dự phòng."
+          else "Khả năng mưa thấp, chỉ khoảng ${f.rainChance} phần trăm, không cần mang áo mưa."
+        val tempAdvice = when {
+          f.low <= 18 -> "Trời lạnh, nhiệt độ thấp nhất ${Math.round(f.low)} độ, bạn nên mặc áo khoác ấm."
+          f.high >= 34 -> "Trời khá nóng, cao nhất ${Math.round(f.high)} độ, nhớ uống đủ nước và che nắng."
+          else -> "Nhiệt độ dễ chịu, khoảng ${Math.round(f.low)} đến ${Math.round(f.high)} độ, hiện tại $curTemp độ."
+        }
+        return "Thời tiết tại $city: $rainAdvice $tempAdvice"
+      }
+      AssistantQueries.WeatherKind.MULTI_DAY -> {
+        val count = minOf(4, daily.getJSONArray("time").length())
+        val items = (0 until count).map { idx ->
+          val f = forecast(idx)
+          val dLabel = when (idx) {
+            0 -> "Hôm nay"
+            1 -> "Ngày mai"
+            2 -> "Ngày kia"
+            else -> "Ngày " + f.date.substring(8, 10) + " tháng " + f.date.substring(5, 7)
+          }
+          "$dLabel: ${f.condition}, từ ${Math.round(f.low)} đến ${Math.round(f.high)} độ, mưa ${f.rainChance} phần trăm"
+        }
+        return "Dự báo thời tiết $city những ngày tới. ${items.joinToString(". ")}. Nguồn Open-Meteo."
+      }
+      else -> {}
+    }
+
+    if (query.day > 0) return forecast(dayIdx).spoken() + " Nguồn Open-Meteo."
     if (query.kind == AssistantQueries.WeatherKind.RAIN) {
       val hourly = json.getJSONObject("hourly")
       val times = hourly.getJSONArray("time")
@@ -742,7 +870,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       val range = start until minOf(start + 6, times.length())
       val chance = range.maxOf { hourly.getJSONArray("precipitation_probability").getInt(it) }
       val rain = range.sumOf { hourly.getJSONArray("precipitation").getDouble(it) }
-      return String.format(Locale.forLanguageTag("vi-VN"), "Dự báo mưa %s, %d giờ tới, khả năng cao nhất %d%%, lượng khoảng %.1f mm. Nguồn Open-Meteo.", city, range.count(), chance, rain)
+      return String.format(Locale.forLanguageTag("vi-VN"), "Dự báo mưa %s trong %d giờ tới: khả năng cao nhất %d phần trăm, lượng mưa khoảng %.1f milimét. Nguồn Open-Meteo.", city, range.count(), chance, rain)
     }
     return AssistantResponses.weather(AssistantResponses.CurrentWeather(city,
       current.getDouble("temperature_2m"), current.getDouble("apparent_temperature"),

@@ -7,7 +7,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 internal object AssistantQueries {
-  enum class WeatherKind { WEATHER, RAIN, AQI }
+  enum class WeatherKind { WEATHER, RAIN, AQI, UV, WIND, HUMIDITY, SUN, MULTI_DAY, ADVICE }
 
   class LocationClarification(message: String) : IllegalArgumentException(message)
 
@@ -33,10 +33,10 @@ internal object AssistantQueries {
     "do la my" to "USD", "do la uc" to "AUD", "do la canada" to "CAD",
     "do la singapore" to "SGD", "do la hong kong" to "HKD", "do uc" to "AUD", "do my" to "USD", "do la" to "USD",
     "bang anh" to "GBP", "nhan dan te" to "CNY", "yen nhat" to "JPY",
-    "won han" to "KRW", "dong viet nam" to "VND", "tien viet" to "VND",
+    "won han" to "KRW", "baht thai" to "THB", "bat thai" to "THB", "dai te" to "TWD", "ringgit" to "MYR", "franc thuy si" to "CHF", "dong viet nam" to "VND", "tien viet" to "VND",
     "euro" to "EUR", "usd" to "USD", "aud" to "AUD", "cad" to "CAD",
     "sgd" to "SGD", "hkd" to "HKD", "gbp" to "GBP", "cny" to "CNY",
-    "jpy" to "JPY", "krw" to "KRW", "eur" to "EUR", "vnd" to "VND", "dong" to "VND",
+    "jpy" to "JPY", "krw" to "KRW", "eur" to "EUR", "thb" to "THB", "twd" to "TWD", "myr" to "MYR", "chf" to "CHF", "vnd" to "VND", "dong" to "VND",
   )
 
   fun normalize(text: String): String =
@@ -98,13 +98,20 @@ internal object AssistantQueries {
 
   fun weather(text: String, previous: WeatherQuery? = null, awaitingPlace: Boolean = false,
     today: LocalDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))): WeatherQuery? {
-    val normalized = normalize(text)
+    val normalized = AssistantVietnameseDates.stripPoliteness(normalize(text))
     if (cancelCommand(text) || actionCommand(text)) return null
     if (normalized.contains("la gi") || normalized.startsWith("giai thich ") || calendarQuery(text) || addressQuery(text)) return null
-    val weather = Regex("\\b(thoi tiet|nhiet do|du bao|troi (hom nay|co nong|co lanh))\\b").containsMatchIn(normalized)
+    val uv = Regex("\\b(chi so uv|tia uv|tia cuc tim|uv hom nay)\\b").containsMatchIn(normalized)
+    val wind = Regex("\\b(toc do gio|gio hom nay|gio co manh|gio bao nhieu)\\b").containsMatchIn(normalized)
+    val humidity = Regex("\\b(do am)\\b").containsMatchIn(normalized)
+    val sun = Regex("\\b(mat troi moc|mat troi lan|binh minh|hoang hon)\\b").containsMatchIn(normalized)
+    val advice = Regex("\\b(mang o|mang du|ao mua|ao khoac|canh bao thoi tiet)\\b").containsMatchIn(normalized)
+    val multiDay = Regex("\\b([2-7] ngay toi|may ngay toi|cuoi tuan)\\b").containsMatchIn(normalized)
+    val weather = uv || wind || humidity || sun || advice || multiDay ||
+      Regex("\\b(thoi tiet|nhiet do|du bao|troi (hom nay|ngay mai|ngay kia|ngay mot|co nong|co lanh|the nao|ra sao))\\b").containsMatchIn(normalized)
     val rain = Regex("\\bmưa\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
-      Regex("\\b(du bao mua|troi co mua|sap mua|kha nang mua|canh bao mua|hom nay co mua)\\b").containsMatchIn(normalized)
-    val aqi = Regex("\\b(chat luong khong khi|aqi|bui min|o nhiem khong khi)\\b").containsMatchIn(normalized)
+      Regex("\\b(du bao mua|troi co mua|sap mua|kha nang mua|canh bao mua|hom nay co mua|ngay mai co mua|toi nay co mua|chieu nay co mua)\\b").containsMatchIn(normalized)
+    val aqi = Regex("\\b(chat luong khong khi|aqi|bui min|o nhiem khong khi|pm2 5|pm25)\\b").containsMatchIn(normalized)
     val knownPlaces = cities.entries.filter { containsWords(normalized, it.key) }.map { it.value }.distinct()
     val knownPlace = knownPlaces.singleOrNull()
     val placeReply = weatherPlaceReply(normalized, awaitingPlace)
@@ -128,11 +135,12 @@ internal object AssistantQueries {
       placeReply != null -> originalFragment(text, placeReply)
       else -> previous?.location.takeIf { continuation && !weather && !rain && !aqi }
     }
+    val resolvedSolar = runCatching { AssistantVietnameseDates.resolveSolarDate(text, today) }.getOrNull()
     val day = when {
-      Regex("(?:ngay )?\\d{1,2}(?:/| thang )\\d{1,2}").containsMatchIn(normalized) ->
-        java.time.temporal.ChronoUnit.DAYS.between(today, calendarDate(text, today)).toInt()
+      resolvedSolar != null ->
+        java.time.temporal.ChronoUnit.DAYS.between(today, resolvedSolar).toInt()
       normalized.contains("hom qua") -> -1
-      normalized.contains("ngay kia") -> 2
+      normalized.contains("ngay kia") || normalized.contains("ngay mot") -> 2
       normalized.contains("ngay mai") -> 1
       normalized.contains("tuan sau") -> 7
       normalized.contains("hom nay") || normalized.contains("hien tai") || normalized.contains("bay gio") -> 0
@@ -141,6 +149,12 @@ internal object AssistantQueries {
     }
     val kind = when {
       aqi -> WeatherKind.AQI
+      uv -> WeatherKind.UV
+      wind -> WeatherKind.WIND
+      humidity -> WeatherKind.HUMIDITY
+      sun -> WeatherKind.SUN
+      advice -> WeatherKind.ADVICE
+      multiDay && !rain -> WeatherKind.MULTI_DAY
       rain -> WeatherKind.RAIN
       weather -> WeatherKind.WEATHER
       else -> previous?.kind ?: WeatherKind.WEATHER
@@ -223,6 +237,7 @@ internal object AssistantQueries {
   }
 
   fun calendarDate(text: String, today: LocalDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))): LocalDate {
+    AssistantVietnameseDates.resolveSolarDate(text, today)?.let { return it }
     val normalized = normalize(text)
     if (normalized.contains("hom qua")) return today.minusDays(1)
     if (normalized.contains("ngay mai")) return today.plusDays(1)
