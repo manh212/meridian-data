@@ -10,6 +10,7 @@ on:
       - 'scripts/update_store_descriptions.py'
       - 'scripts/select_feature_targets.py'
       - 'scripts/feature_payload.py'
+      - 'scripts/verify_store_host_compatibility.py'
       - 'scripts/tests/test_feature_payload.py'
       - 'scripts/tests/test_select_feature_targets.py'
       - 'models/vn_currency_yolo11n.tflite'

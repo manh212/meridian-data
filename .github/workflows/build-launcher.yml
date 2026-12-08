@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/meridian_launcher/**'
       - '.github/workflows/build-launcher.yml'
+      - 'scripts/verify_store_host_compatibility.py'
   workflow_dispatch:
 
 concurrency:
