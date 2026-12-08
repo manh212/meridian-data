@@ -505,15 +505,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         searchRow.addView(close, weight());
         filesTabPanel.addView(searchRow);
 
-        // Dãy chip lọc nhanh (Tất cả / Thư mục / Tài liệu / Ảnh / Âm thanh)
-        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
-        chipScroll.setHorizontalScrollBarEnabled(false);
-        chipScroll.setPadding(0, 0, 0, dp(6));
-        filterChipsRow = new LinearLayout(this);
-        filterChipsRow.setOrientation(LinearLayout.HORIZONTAL);
-        chipScroll.addView(filterChipsRow);
-        filesTabPanel.addView(chipScroll);
-        rebuildFilterChips();
+        // Sắp xếp và Lọc nằm gọn trong nút Tùy chọn của Tab Tệp.
 
         statusTv = new TextView(this);
         statusTv.setTextSize(14);
@@ -710,6 +702,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void rebuildFilterChips() {
+        if (true) return;
         if (filterChipsRow == null) return;
         filterChipsRow.removeAllViews();
         int sm = prefs.getInt("sort_mode", 0);
@@ -851,12 +844,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             int pct = (int) Math.min(100, Math.round(used * 100.0 / total));
             LinearLayout card = appStyle.makeActionCard(
                     v.label + " — Còn trống " + Fm.size(free),
-                    "Đã dùng " + Fm.size(used) + " / " + Fm.size(total) + " (" + pct + "%). Chạm để duyệt hoặc giữ để phân tích",
+                    "Đã dùng " + Fm.size(used) + " / " + Fm.size(total) + " (" + pct + "%). Chạm để phân tích dung lượng",
                     false,
                     new View.OnClickListener() {
                         public void onClick(View vw) {
-                            selectTab(TAB_FILES, false);
-                            open(v.root, true, null, true);
+                            showStorageAnalyzer(v.root);
                         }
                     });
             card.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -1033,18 +1025,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 new View.OnClickListener() { public void onClick(View v) { trashDialog(); } }));
 
         addSpacedCard(toolsBody, appStyle.makeActionCard(
-                "Lưu bảng nhớ tạm thành tệp văn bản",
-                "Lưu đoạn văn bản vừa sao chép thành tệp .txt trong thư mục đang mở",
-                false,
-                new View.OnClickListener() { public void onClick(View v) { saveClipboardToFile(); } }));
-
-        addSpacedCard(toolsBody, appStyle.makeActionCard(
-                "Ghép lịch sử bảng nhớ tạm thành tệp",
-                "Chọn nhiều đoạn từ lịch sử bảng nhớ tạm Meridian để gộp thành 1 tệp",
-                false,
-                new View.OnClickListener() { public void onClick(View v) { mergeClipboardHistoryToFile(); } }));
-
-        addSpacedCard(toolsBody, appStyle.makeActionCard(
                 "Dọn dẹp bộ nhớ",
                 "Tìm tệp lớn, thư mục rỗng và gói APK cũ",
                 false,
@@ -1061,13 +1041,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         heading.setPadding(0, dp(4), 0, dp(8));
         settingsBody.addView(heading);
 
-        addSectionHeader(settingsBody, "Hiển thị và sắp xếp");
-        addSpacedCard(settingsBody, appStyle.makeActionCard(
-                "Sắp xếp mặc định",
-                SORT_NAMES[prefs.getInt("sort_mode", 0)],
-                false,
-                new View.OnClickListener() { public void onClick(View v) { chooseSort(); } }));
-
+        addSectionHeader(settingsBody, "Hiển thị tệp ẩn");
         final boolean dot = prefs.getBoolean("show_dot", false);
         addSpacedCard(settingsBody, appStyle.makeActionCard(
                 "Hiện tệp ẩn hệ thống (dấu chấm)",
@@ -2862,7 +2836,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
 
         // ----- Tầng 2: 4 lối tắt chính -----
-        a.add(new Act("Truy cập nhanh", new Runnable() { public void run() { quickAccess(); } }));
         if (!resultsMode) {
             List<Act> newG = new ArrayList<>();
             newG.add(new Act("Thư mục mới", new Runnable() { public void run() { newItem(true); } }));
@@ -2882,13 +2855,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 }
             }
         }));
-        a.add(new Act("Thùng rác, " + FileOps.Trash.list(this).size() + " mục", new Runnable() {
-            public void run() { trashDialog(); }
-        }));
 
         // ----- Tầng 3: 3 nhóm chức năng gọn -----
         List<Act> goFindG = new ArrayList<>();
-        goFindG.add(new Act("Thư viện: ảnh, nhạc, video, tài liệu, gần đây", new Runnable() { public void run() { libraries(); } }));
         goFindG.add(new Act("Ổ lưu trữ", new Runnable() { public void run() { volumes(); } }));
         goFindG.add(new Act("Thẻ, " + tabs.size() + " thẻ, đang ở thẻ " + (tabIdx + 1), new Runnable() { public void run() { tabsMenu(); } }));
         if (!shown.isEmpty()) {
@@ -3997,6 +3966,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private void queryFiles(final String title, final Filter fl, final String order, final int limit) {
         final int gen = ++searchGen;
         final boolean dot = prefs.getBoolean("show_dot", false);
+        resultsMode = true;
+        resultsTitle = "Đang tìm " + title.toLowerCase() + "...";
+        shown.clear();
+        adapter.notifyDataSetChanged();
+        updateHeader();
         say("Đang tìm " + title.toLowerCase());
         background(new Runnable() {
             public void run() {
@@ -4020,6 +3994,13 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 } finally {
                     if (c != null) c.close();
                 }
+                // Dự phòng quét trực tiếp bộ nhớ (khi Android 13-15 / HyperOS lọc MediaStore cho Ảnh/Video)
+                if (found.isEmpty() && gen == searchGen) {
+                    scanDirectForFilter(Fm.internalRoot(), fl, found, limit, dot, gen, 0);
+                    Collections.sort(found, new Comparator<File>() {
+                        public int compare(File a, File b) { return Long.compare(b.lastModified(), a.lastModified()); }
+                    });
+                }
                 h.post(new Runnable() {
                     public void run() {
                         if (gen != searchGen) return;
@@ -4029,6 +4010,24 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 });
             }
         });
+    }
+
+
+    private void scanDirectForFilter(File dir, Filter fl, List<File> out, int limit, boolean dot, int gen, int depth) {
+        if (dir == null || !dir.isDirectory() || depth > 7 || out.size() >= limit || gen != searchGen) return;
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (out.size() >= limit || gen != searchGen) return;
+            String n = f.getName();
+            if (!dot && n.startsWith(".")) continue;
+            if (f.isDirectory()) {
+                if ("Android".equals(n)) continue;
+                scanDirectForFilter(f, fl, out, limit, dot, gen, depth + 1);
+            } else if (!isUserHidden(f)) {
+                if (fl.ok(f.getAbsolutePath(), n, f.length(), f.lastModified())) out.add(f);
+            }
+        }
     }
 
     private Filter catFilter(final String cat) {
