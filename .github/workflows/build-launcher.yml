@@ -110,6 +110,23 @@ jobs:
           )
           PYTHON
           git archive --format=zip --output="$out/meridian-launcher-mpk-project.zip" HEAD:apps/meridian_launcher
+      - name: Verify new Store packages against the published host APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/launcher"
+          python3 scripts/verify_store_host_compatibility.py \
+            --report "$RUNNER_TEMP/store-compatibility/report.json" "$out"/meridian_launcher-*.mpk
+
+      - name: Preserve Store compatibility diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-compatibility
+          path: ${{ runner.temp }}/store-compatibility
+          if-no-files-found: ignore
+
       - name: Publish the launcher and update the Store catalog
         env:
           GH_TOKEN: ${{ github.token }}

@@ -274,12 +274,39 @@ jobs:
             fi
           done
           python3 scripts/update_store_descriptions.py "$catalog"
+      - name: Verify new Store packages against the published host APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/features-out"
+          if [[ -s "$out/publish-list.txt" ]]; then
+            mapfile -t mpks < "$out/publish-list.txt"
+            python3 scripts/verify_store_host_compatibility.py \
+              --report "$RUNNER_TEMP/store-compatibility/report.json" "${mpks[@]}"
+          fi
+
+      - name: Publish verified features and catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/features-out"
           if [[ -f "$out/publish-list.txt" ]]; then
             while IFS= read -r package; do
               gh release upload plugins-v1 "$package" --clobber
             done < "$out/publish-list.txt"
           fi
-          gh release upload plugins-v1 "$catalog" --clobber
+          gh release upload plugins-v1 "$out/catalog.json" --clobber
+
+      - name: Preserve Store compatibility diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-compatibility
+          path: ${{ runner.temp }}/store-compatibility
+          if-no-files-found: ignore
+
       - name: Preserve feature build diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

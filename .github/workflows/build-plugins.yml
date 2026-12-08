@@ -600,6 +600,27 @@ jobs:
             fi
           done
 
+      - name: Verify new Store packages against the published host APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/plugins-out"
+          shopt -s nullglob
+          mpks=("$out"/*.mpk)
+          if (( ${#mpks[@]} > 0 )); then
+            python3 scripts/verify_store_host_compatibility.py \
+              --report "$RUNNER_TEMP/store-compatibility/report.json" "${mpks[@]}"
+          fi
+
+      - name: Preserve Store compatibility diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-compatibility
+          path: ${{ runner.temp }}/store-compatibility
+          if-no-files-found: ignore
+
       - name: Publish .mpk packages and catalog to plugins-v1 release
         if: steps.select.outputs.has_targets == 'true'
         env:
