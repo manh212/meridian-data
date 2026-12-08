@@ -7,10 +7,15 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZipFile
 
 
 HOST_REPOSITORY = "manh212/pkg-7f3c9a2e"
+
+
+class HostPublicationMismatch(RuntimeError):
+    pass
 
 
 def published_host(directory):
@@ -25,7 +30,7 @@ def published_host(directory):
         check=True,
     )
     contract_dir = directory / "contract"
-    contract_dir.mkdir()
+    contract_dir.mkdir(exist_ok=True)
     with ZipFile(directory / "meridian-plugin-compatibility.zip") as archive:
         archive.extractall(contract_dir)
     contract = json.loads((contract_dir / "contract.json").read_text())
@@ -33,7 +38,7 @@ def published_host(directory):
     with apk.open("rb") as data:
         actual = hashlib.file_digest(data, "sha256").hexdigest()
     if actual != contract["apk_sha256"]:
-        raise ValueError("Published host SDK does not match the current dev APK")
+        raise HostPublicationMismatch("Published host SDK does not match the current dev APK")
     required = ("check_store_compatibility.py", "check_plugin_host_abi.py",
                 "dex_references.py", "meridian-host-stubs.jar")
     if any(not (contract_dir / name).is_file() for name in required):
@@ -56,7 +61,15 @@ def main():
     if any(not path.is_file() for path in packages):
         raise SystemExit("One or more built .mpk packages are missing")
     with tempfile.TemporaryDirectory(prefix="meridian-host-verify-") as temp:
-        apk, contract_dir, host_api = published_host(Path(temp))
+        for attempt in range(60):
+            try:
+                apk, contract_dir, host_api = published_host(Path(temp))
+                break
+            except HostPublicationMismatch:
+                if attempt == 59:
+                    raise
+                print("Waiting for the published host ABI and dev APK to match", flush=True)
+                time.sleep(20)
         command = [
             sys.executable, str(contract_dir / "check_store_compatibility.py"),
             "--apk", str(apk),
