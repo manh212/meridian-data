@@ -117,15 +117,19 @@ jobs:
         if: steps.select.outputs.has_targets == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGETS: ${{ steps.select.outputs.targets }}
         run: |
           set -euo pipefail
           mkdir -p sdk
           for attempt in {1..60}; do
             if gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk --clobber &&
-                unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginToolProvider.class'; then
+                unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginToolProvider.class' &&
+                { [[ " $TARGETS " != *" meridian_recorder "* ]] ||
+                  { javap -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.RecorderHostBridge |
+                    grep -Fq 'public static void setPlaybackActive(boolean);'; }; }; then
               break
             fi
-            if [[ "$attempt" == 60 ]]; then echo "Required tool host ABI has not been published" >&2; exit 1; fi
+            if [[ "$attempt" == 60 ]]; then echo "Required published host ABI, including Recorder playback, is unavailable" >&2; exit 1; fi
             sleep 20
           done
 
