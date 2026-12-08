@@ -72,6 +72,7 @@ object TaskProtocol {
     apps: List<TaskApp> = emptyList(), verifiedInput: String = ""): Boolean {
     val toolResult = screen.nodes.firstOrNull { it.id == step.node && it.role == "ToolResult" }
     if (toolResult != null) {
+      if (!toolResult.id.startsWith("result:")) return false
       val result = runCatching { JSONObject(toolResult.label) }.getOrNull()
       val documentSave = Regex("\\b(luu)\\b").containsMatchIn(normalize(goal)) && Regex("\\b(tai lieu|van ban|dich|trich|soan thao)\\b").containsMatchIn(normalize(goal))
       return result?.optString("status") == "success" && (!documentSave || result.optString("tool") == "tool:documents/save") && step.evidence.isNotBlank() && toolResult.label.contains(step.evidence)
