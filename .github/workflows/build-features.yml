@@ -275,6 +275,7 @@ jobs:
           done
           python3 scripts/update_store_descriptions.py "$catalog"
       - name: Verify new Store packages against the published host APK
+        if: steps.select.outputs.targets != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -287,6 +288,7 @@ jobs:
           fi
 
       - name: Publish verified features and catalog
+        if: steps.select.outputs.targets != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
