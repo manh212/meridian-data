@@ -51,6 +51,7 @@ import com.google.android.accessibility.utils.output.SpeechController.SpeakOptio
 import com.google.android.accessibility.utils.output.SpeechController.UTTERANCE_GROUP_KEYBOARD
 import com.google.android.accessibility.utils.output.SpeechController.UTTERANCE_GROUP_TEXT_SELECTION
 import com.google.android.accessibility.utils.output.SpeechControllerImpl
+import com.google.android.accessibility.utils.output.FailoverTextToSpeech
 import com.google.android.accessibility.utils.output.VoiceProfiles
 import java.util.Locale
 import kotlin.math.abs
@@ -99,6 +100,7 @@ class VietnameseKeyboardService : InputMethodService() {
   private var autoSwitchLettersOnSpace = true
   private var voiceProfileId = ""
   private var voiceProfileSignature = ""
+  private var voiceAudioStream = android.media.AudioManager.STREAM_ACCESSIBILITY
   private var showNumberRow = true
   private var showSymbolsRow = false
   private var symbolsRow = VietnameseKeyboardSymbols.DEFAULT_ROW
@@ -169,6 +171,9 @@ class VietnameseKeyboardService : InputMethodService() {
       key == getString(R.string.pref_vietnamese_keyboard_size_landscape_key) ||
       key == getString(R.string.pref_vietnamese_keyboard_mic_enabled_key) ||
       key == getString(R.string.pref_vietnamese_keyboard_voice_profile_key) ||
+      key == "pref_vietnamese_keyboard_audio_stream" ||
+      key == FailoverTextToSpeech.PREF_SPEECH_STREAM_KEY ||
+      key == VoiceProfiles.PREF_ACTIVE ||
       key == getString(R.string.pref_vietnamese_keyboard_auto_switch_letters_on_space_key) ||
       key.startsWith(VoiceProfiles.PREF_PREFIX) ||
       key == getString(R.string.pref_vietnamese_keyboard_show_language_key) ||
@@ -494,6 +499,9 @@ class VietnameseKeyboardService : InputMethodService() {
       getString(R.string.pref_vietnamese_keyboard_voice_profile_key), "",
     ).orEmpty()
     val newVoiceProfileSignature = voiceProfileSignature(prefs, newVoiceProfileId)
+    val newVoiceAudioStream = FailoverTextToSpeech.audioStreamForValue(
+      FailoverTextToSpeech.profileSpeechStream(this, newVoiceProfileId,
+        prefs.getString("pref_vietnamese_keyboard_audio_stream", "accessibility")))
     val newShowLanguageKey = prefs.getBoolean(
       getString(R.string.pref_vietnamese_keyboard_show_language_key), false,
     )
@@ -573,7 +581,8 @@ class VietnameseKeyboardService : InputMethodService() {
     keySounds = newKeySounds
     vibrateIntensityPercent = newVibrateIntensityPercent
     val profileChanged = voiceProfileId != newVoiceProfileId ||
-      voiceProfileSignature != newVoiceProfileSignature
+      voiceProfileSignature != newVoiceProfileSignature || voiceAudioStream != newVoiceAudioStream
+    voiceAudioStream = newVoiceAudioStream
     voiceProfileId = newVoiceProfileId
     voiceProfileSignature = newVoiceProfileSignature
     if (ownVoice != newOwnVoice) {
@@ -1775,7 +1784,7 @@ class VietnameseKeyboardService : InputMethodService() {
 
   private fun warmUpKeyboardVoice() {
     if (voiceWarmedUp) return
-    val voice = keyboardVoice ?: VietnameseKeyboardVoice(this, currentVoiceProfile()).also {
+    val voice = keyboardVoice ?: VietnameseKeyboardVoice(this, currentVoiceProfile(), voiceAudioStream).also {
       keyboardVoice = it
     }
     voiceWarmedUp = true

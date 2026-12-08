@@ -73,6 +73,7 @@ class TypingSettingsStructureTest {
         "pref_vietnamese_keyboard_android_settings",
         "pref_vietnamese_keyboard_own_voice",
         "pref_vietnamese_keyboard_voice_profile",
+        "pref_vietnamese_keyboard_audio_stream",
         "pref_vietnamese_keyboard_layout",
         "pref_vietnamese_keyboard_size_screen",
         "pref_vietnamese_keyboard_sound_screen",
@@ -86,6 +87,7 @@ class TypingSettingsStructureTest {
     )
     assertEquals(
       listOf(
+        null,
         null,
         null,
         null,

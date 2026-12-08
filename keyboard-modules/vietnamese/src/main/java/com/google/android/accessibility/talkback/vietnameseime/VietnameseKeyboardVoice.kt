@@ -2,6 +2,8 @@ package com.google.android.accessibility.talkback.vietnameseime
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
+import com.google.android.accessibility.utils.output.FailoverTextToSpeech
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -25,6 +27,7 @@ import java.util.function.IntSupplier
 internal class VietnameseKeyboardVoice(
   context: Context,
   private val profile: VoiceProfile? = null,
+  private val audioStream: Int = AudioManager.STREAM_ACCESSIBILITY,
 ) {
   private val appContext = context.applicationContext
   private val main = Handler(Looper.getMainLooper())
@@ -32,7 +35,7 @@ internal class VietnameseKeyboardVoice(
   private val worker = Handler(workerThread.looper)
   private val player = AudioTrackSpeechCachePlayer(
     Executor { runnable -> main.post(runnable) },
-    IntSupplier { AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY },
+    IntSupplier { FailoverTextToSpeech.audioUsageForStream(audioStream) },
   )
   private val targetLocale: Locale =
     profile?.language?.takeIf { it.isNotEmpty() }?.let { Locale.forLanguageTag(it) } ?: VIETNAMESE
@@ -203,7 +206,7 @@ internal class VietnameseKeyboardVoice(
         starting = false
         engine.setOnUtteranceProgressListener(progressListener)
         engine.setAudioAttributes(
-          AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+          AudioAttributes.Builder().setUsage(FailoverTextToSpeech.audioUsageForStream(audioStream))
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
         )
         applyProfileSettings(engine)

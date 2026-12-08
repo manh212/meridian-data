@@ -298,7 +298,7 @@ jobs:
                 --meta-json "$meta" \
                 --version-code "$ver" \
                 --version-name "$vname" \
-                --min-host-api 17 \
+                --min-host-api 18 \
                 --output-dir "$RUNNER_TEMP/plugins-out" \
                 --catalog "$catalog"
               continue
