@@ -86,12 +86,12 @@ public final class FmQuickPeek {
 
     /** Trích chữ cơ bản từ tệp PDF (luồng văn bản ASCII/UTF-8), hoặc trả về rỗng nếu là PDF ảnh quét. */
     public static String extractPdfTextLight(File f, int maxChars) {
-        if (f == null || !f.isFile() || f.length() > 15 * 1024 * 1024) return "";
+        if (f == null || !f.isFile()) return "";
         try {
-            String raw = FmViewers.readText(f, Math.min(f.length(), 1024 * 1024));
+            String raw = FmViewers.readText(f, FmViewers.MAX_READ);
             StringBuilder sb = new StringBuilder();
             Matcher m = Pattern.compile("\\(([^()\\\\]{2,200})\\)\\s*Tj").matcher(raw);
-            while (m.find() && sb.length() < maxChars) {
+            while (m.find() && (maxChars <= 0 || sb.length() < maxChars)) {
                 String seg = m.group(1).trim();
                 if (seg.length() >= 2 && isReadableText(seg)) {
                     if (sb.length() > 0) sb.append(' ');
@@ -131,7 +131,7 @@ public final class FmQuickPeek {
             }
             if (text == null) return "";
             text = text.trim();
-            return text.length() > maxChars ? text.substring(0, maxChars) : text;
+            return (maxChars > 0 && text.length() > maxChars) ? text.substring(0, maxChars) : text;
         } catch (Throwable ignored) {
             return "";
         }

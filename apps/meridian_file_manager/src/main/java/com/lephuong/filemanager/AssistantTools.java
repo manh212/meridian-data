@@ -190,7 +190,7 @@ public final class AssistantTools implements PluginToolProvider {
     }
 
     private static void searchWalk(File dir, String q, List<File> out, int limit, int depth) {
-        if (depth > 8 || out.size() >= limit) return;
+        if (depth > 64 || out.size() >= limit) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
@@ -289,7 +289,7 @@ public final class AssistantTools implements PluginToolProvider {
         if (f == null || !f.isFile()) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp: " + raw, null);
         }
-        int max = Math.max(200, Math.min(4000, args.optInt("max_chars", 2500)));
+        int max = args.optInt("max_chars", 0);
         String ext = Fm.ext(f.getName());
         String content;
         if ("docx".equals(ext)) {
@@ -297,7 +297,7 @@ public final class AssistantTools implements PluginToolProvider {
         } else {
             content = FmViewers.readText(f, FmViewers.MAX_READ);
         }
-        boolean truncated = content.length() > max;
+        boolean truncated = max > 0 && content.length() > max;
         if (truncated) content = content.substring(0, max);
         return PluginToolProvider.result("success",
                 "Đã đọc tệp " + f.getName() + (truncated ? " (đã rút gọn)." : "."),

@@ -42,7 +42,7 @@ import java.util.zip.ZipFile;
 /** Xem và sửa văn bản, đọc chữ trong Word (DOCX), xem ảnh, nghe âm thanh: ngay trong ứng dụng. */
 public class FmViewers {
 
-    static final long MAX_EDIT = 1024 * 1024, MAX_READ = 2 * 1024 * 1024;
+    static final long MAX_EDIT = Long.MAX_VALUE, MAX_READ = Long.MAX_VALUE;
     private static final Handler main = Looper.getMainLooper() != null ? new Handler(Looper.getMainLooper()) : null;
 
     // =====================================================================
@@ -56,7 +56,7 @@ public class FmViewers {
             byte[] buf = new byte[65536];
             int n;
             long total = 0;
-            while ((n = in.read(buf)) > 0 && total < limit) {
+            while ((n = in.read(buf)) > 0 && (limit <= 0 || total < limit)) {
                 bo.write(buf, 0, n);
                 total += n;
             }
@@ -160,7 +160,6 @@ public class FmViewers {
             int n;
             while ((n = in.read(buf)) > 0) {
                 bo.write(buf, 0, n);
-                if (bo.size() > 16 * 1024 * 1024) break;
             }
             in.close();
             String xml = bo.toString("UTF-8");
@@ -183,10 +182,21 @@ public class FmViewers {
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(f.getAbsolutePath(), o);
         int sample = 1;
-        while (Math.max(o.outWidth, o.outHeight) / sample > 2048) sample *= 2;
-        BitmapFactory.Options o2 = new BitmapFactory.Options();
-        o2.inSampleSize = sample;
-        Bitmap bm = BitmapFactory.decodeFile(f.getAbsolutePath(), o2);
+        while (o.outWidth > 0 && o.outHeight > 0
+                && ((long) (o.outWidth / sample) * (long) (o.outHeight / sample) * 4L) > 96L * 1024L * 1024L) {
+            sample *= 2;
+        }
+        Bitmap bm = null;
+        for (int attempt = 0; attempt < 5 && bm == null; attempt++) {
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            try {
+                bm = BitmapFactory.decodeFile(f.getAbsolutePath(), o2);
+                if (bm == null) break;
+            } catch (OutOfMemoryError oom) {
+                sample *= 2;
+            }
+        }
         if (bm == null) {
             FileActivity.say(a, "Không mở được ảnh này");
             return;

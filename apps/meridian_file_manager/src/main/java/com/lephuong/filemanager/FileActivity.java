@@ -225,7 +225,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             final long since = System.currentTimeMillis() - 7L * 86400000L;
             queryFiles("Tệp gần đây", new Filter() {
                 public boolean ok(String p, String n, long size, long mod) { return mod >= since; }
-            }, BY_DATE, 500);
+            }, BY_DATE, Integer.MAX_VALUE);
         } else if ("search".equals(a)) toggleSearch(true);
         else if ("wifi".equals(a)) wifiDialog();
         else if ("export_from_editor".equals(a)) {
@@ -916,7 +916,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 final long since = System.currentTimeMillis() - 7L * 86400000L;
                                 queryFiles("Tệp gần đây", new Filter() {
                                     public boolean ok(String p, String n, long size, long mod) { return mod >= since; }
-                                }, BY_DATE, 500);
+                                }, BY_DATE, Integer.MAX_VALUE);
                             } else {
                                 queryFiles(c[0], new Filter() {
                                     public boolean ok(String p, String n, long size, long mod) {
@@ -925,7 +925,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                         if (Fm.CAT_ARCHIVE.equals(c[2])) return Fm.CAT_ARCHIVE.equals(fc) || Fm.CAT_APK.equals(fc);
                                         return c[2].equals(fc);
                                     }
-                                }, BY_DATE, 400);
+                                }, BY_DATE, Integer.MAX_VALUE);
                             }
                         }
                     }));
@@ -3380,7 +3380,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         h.post(new Runnable() { public void run() { say("Tệp không có nội dung để dịch"); } });
                         return;
                     }
-                    final String body = raw.length() > 8000 ? raw.substring(0, 8000) : raw;
+                    final String body = raw;
                     PluginHostBridge.translateText(FileActivity.this, body, new java.util.function.Consumer<String>() {
                         public void accept(final String translated) {
                             h.post(new Runnable() {
@@ -3458,7 +3458,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         say("Đang tóm tắt " + f.getName());
         background(new Runnable() {
             public void run() {
-                final String text = FmQuickPeek.readDocumentText(FileActivity.this, f, 6000);
+                final String text = FmQuickPeek.readDocumentText(FileActivity.this, f, Integer.MAX_VALUE);
                 if (text.isEmpty()) {
                     h.post(new Runnable() { public void run() { beep(TONE_ERR); say("Không đọc được chữ trong " + f.getName()); } });
                     return;
@@ -3498,7 +3498,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 say("Đang tìm câu trả lời trong " + f.getName());
                 background(new Runnable() {
                     public void run() {
-                        final String text = FmQuickPeek.readDocumentText(FileActivity.this, f, 6000);
+                        final String text = FmQuickPeek.readDocumentText(FileActivity.this, f, Integer.MAX_VALUE);
                         if (text.isEmpty()) {
                             h.post(new Runnable() { public void run() { beep(TONE_ERR); say("Không đọc được nội dung tệp"); } });
                             return;
@@ -4014,7 +4014,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
 
     private void scanDirectForFilter(File dir, Filter fl, List<File> out, int limit, boolean dot, int gen, int depth) {
-        if (dir == null || !dir.isDirectory() || depth > 7 || out.size() >= limit || gen != searchGen) return;
+        if (dir == null || !dir.isDirectory() || depth > 64 || out.size() >= limit || gen != searchGen) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
@@ -4051,7 +4051,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 {"document", "Tài liệu và văn bản"}, {"archive", "Tệp nén và tệp cài đặt"}};
         for (final String[] l : libs) {
             a.add(new Act(l[1], new Runnable() {
-                public void run() { queryFiles("Thư viện " + l[1], catFilter(l[0]), BY_DATE, 2000); }
+                public void run() { queryFiles("Thư viện " + l[1], catFilter(l[0]), BY_DATE, Integer.MAX_VALUE); }
             }));
         }
         a.add(new Act("Gần đây, tệp sửa trong 7 ngày qua", new Runnable() {
@@ -4059,7 +4059,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 final long since = System.currentTimeMillis() - 7L * 86400000L;
                 queryFiles("Tệp gần đây", new Filter() {
                     public boolean ok(String p, String n, long size, long mod) { return mod >= since; }
-                }, BY_DATE, 500);
+                }, BY_DATE, Integer.MAX_VALUE);
             }
         }));
         a.add(new Act("Thư mục Tải xuống", new Runnable() {
@@ -4141,7 +4141,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 }
                                 return true;
                             }
-                        }, si >= 1 && si <= 4 ? MediaStore.MediaColumns.SIZE + " DESC" : BY_DATE, 1000);
+                        }, si >= 1 && si <= 4 ? MediaStore.MediaColumns.SIZE + " DESC" : BY_DATE, Integer.MAX_VALUE);
                     }
                 })
                 .setNegativeButton("Huỷ", null).show();
@@ -4183,7 +4183,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             final String lq = q.toLowerCase(), fq = Fm.fold(q);
 
             void walk(File dir, int depth) {
-                if (depth > 30 || gen != searchGen || found.size() >= 300) return;
+                if (depth > 64 || gen != searchGen) return;
                 File[] l = dir.listFiles();
                 if (l == null) return;
                 for (File f : l) {
@@ -4194,8 +4194,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         continue;
                     }
                     String cat = Fm.category(f), e = Fm.ext(f.getName());
-                    boolean txt = Fm.CAT_TEXT.equals(cat) && f.length() <= FmViewers.MAX_READ;
-                    boolean docx = "docx".equals(e) && f.length() <= 16 * 1024 * 1024;
+                    boolean txt = Fm.CAT_TEXT.equals(cat);
+                    boolean docx = "docx".equals(e);
                     if (!txt && !docx) continue;
                     seen++;
                     try {
@@ -4205,7 +4205,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             found.add(f);
                             notes.put(f.getAbsolutePath(), "có đoạn: " + snip);
                         }
-                    } catch (Exception ignored) {
+                    } catch (Throwable ignored) {
                     }
                     if (System.currentTimeMillis() - lastSay > 6000) {
                         lastSay = System.currentTimeMillis();
@@ -4273,7 +4273,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 final long before = System.currentTimeMillis() - 90L * 86400000L;
                 queryFiles("Tệp tải về cũ", new Filter() {
                     public boolean ok(String p, String n, long s, long m) { return p.startsWith(dl) && m < before; }
-                }, MediaStore.MediaColumns.SIZE + " DESC", 1000);
+                }, MediaStore.MediaColumns.SIZE + " DESC", Integer.MAX_VALUE);
             }
         }));
         showActs("Dọn dẹp bộ nhớ. Kết quả hiện thành danh sách, dùng Chọn nhiều rồi Xoá để dọn", a);
