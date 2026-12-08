@@ -838,7 +838,7 @@ final class OnlineWidgetClient {
     String getNearbyDetail() { return getCached("w_nearby_det", getNearbySummary()); }
     void refreshNearby(boolean force, UpdateCallback cb) {
         runFetch("#nearby", "w_nearby_ts", TTL_SHORT_MS, force, cb, () -> {
-            double[] c = resolveCoordinates();
+            double[] c = resolveCoords();
             return OnlineExtraFetchers.fetchNearby(c[0], c[1]);
         }, "w_nearby_sum", "w_nearby_det");
     }
