@@ -240,9 +240,9 @@ final class OnlineWidgetClient {
                 String placeLabel = resolvePlaceLabel(coords);
                 String url = String.format(Locale.US,
                         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-                                + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
+                                + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,uv_index"
                                 + "&hourly=precipitation_probability,precipitation,temperature_2m"
-                                + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+                                + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max"
                                 + "&timezone=auto&forecast_days=7",
                         coords[0], coords[1]);
                 JSONObject root = new JSONObject(httpGet(url));
@@ -251,11 +251,23 @@ final class OnlineWidgetClient {
                 int feels = (int) Math.round(cur.optDouble("apparent_temperature", temp));
                 int hum = (int) Math.round(cur.optDouble("relative_humidity_2m", 0));
                 int wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
-                String cond = weatherCodeVi(cur.optInt("weather_code", 0));
+                int gust = (int) Math.round(cur.optDouble("wind_gusts_10m", 0));
+                double uv = cur.optDouble("uv_index", -1.0);
+                int wCode = cur.optInt("weather_code", 0);
+                String cond = weatherCodeVi(wCode);
+
+                List<String> alerts = new ArrayList<>();
+                if (temp >= 37) alerts.add("Nắng nóng gay gắt");
+                else if (temp <= 13) alerts.add("Trời rét");
+                if (uv >= 8.0) alerts.add(String.format(Locale.US, "UV rất cao (%.0f)", uv));
+                if (gust >= 45) alerts.add("Gió giật mạnh " + gust + " km/h");
+                if (wCode >= 95 || wCode == 65 || wCode == 82) alerts.add("Cảnh báo mưa giông");
+                String alertPart = alerts.isEmpty() ? "" : (" · Cảnh báo: " + String.join(", ", alerts));
+                String uvPart = uv >= 0 ? String.format(Locale.US, ", UV %.0f", uv) : "";
 
                 String summary = String.format(Locale.getDefault(),
-                        "Thời tiết %s: %d°C (cảm giác %d°C), %s, ẩm %d%%, gió %d km/h",
-                        placeLabel, temp, feels, cond, hum, wind);
+                        "Thời tiết %s: %d°C (cảm giác %d°C), %s, ẩm %d%%, gió %d km/h%s%s",
+                        placeLabel, temp, feels, cond, hum, wind, uvPart, alertPart);
 
                 // Hourly rain next 6 hours
                 JSONObject hourly = root.optJSONObject("hourly");
@@ -656,9 +668,12 @@ final class OnlineWidgetClient {
                 if (resolved == null || resolved.trim().isEmpty()) {
                     resolved = String.format(Locale.US, "%.5f, %.5f", lat, lon);
                 }
+                String extra = OnlineExtraFetchers.fetchWhereAmIExtra(lat, lon);
                 String prefix = fromLiveGps ? "Vị trí: " : "Vị trí gần nhất: ";
+                String full = prefix + resolved.trim() + (extra.isEmpty() ? "" : (". " + extra));
                 prefs.edit()
-                        .putString("w_addr_summary", prefix + resolved.trim())
+                        .putString("w_addr_summary", full)
+                        .putString("w_addr_detail", full + String.format(Locale.US, "\nTọa độ: %.5f, %.5f", lat, lon))
                         .putLong("w_addr_ts", System.currentTimeMillis())
                         .apply();
                 notifyUi(cb, "#address");
@@ -763,5 +778,114 @@ final class OnlineWidgetClient {
         if (aqi <= 200) return "Kém";
         if (aqi <= 300) return "Rất xấu";
         return "Nguy hại";
+    }
+
+    // =========================================================================
+    //  TIỆN ÍCH ONLINE MỞ RỘNG (NHỊP SỐNG TOÀN CẢNH & TRA CỨU NHANH)
+    // =========================================================================
+
+    private static final long TTL_MEDIUM_MS = 30 * 60_000L;
+    private static final long TTL_SHORT_MS = 10 * 60_000L;
+    private static final long TTL_DAILY_MS = 4 * 60 * 60_000L;
+
+    private String getCached(String prefKey, String def) {
+        return prefs.getString(prefKey, def);
+    }
+
+    private void runFetch(final String widgetKey, final String tsKey, long ttlMs, boolean force,
+                          final UpdateCallback cb, final java.util.concurrent.Callable<OnlineExtraFetchers.FetchResult> task,
+                          final String sumKey, final String detKey) {
+        long now = System.currentTimeMillis();
+        if (!force && now - prefs.getLong(tsKey, 0L) < ttlMs && !prefs.getString(sumKey, "").isEmpty()) {
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                OnlineExtraFetchers.FetchResult res = task.call();
+                if (res != null && res.summary != null && !res.summary.isEmpty()) {
+                    prefs.edit()
+                            .putString(sumKey, res.summary)
+                            .putString(detKey, res.detail)
+                            .putLong(tsKey, System.currentTimeMillis())
+                            .apply();
+                    notifyUi(cb, widgetKey);
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    String getOutageSummary() { return getCached("w_outage_sum", "Lịch cắt điện (" + getSelectedCityName() + "): chạm đúp để kiểm tra"); }
+    String getOutageDetail() { return getCached("w_outage_det", getOutageSummary()); }
+    void refreshOutage(boolean force, UpdateCallback cb) {
+        final String city = getSelectedCityName();
+        runFetch("#outage", "w_outage_ts", TTL_DAILY_MS, force, cb, () -> OnlineExtraFetchers.fetchOutages(city), "w_outage_sum", "w_outage_det");
+    }
+
+    String getFuelSummary() { return getCached("w_fuel_sum", "Giá xăng dầu hôm nay: chạm đúp để cập nhật"); }
+    String getFuelDetail() { return getCached("w_fuel_det", getFuelSummary()); }
+    void refreshFuel(boolean force, UpdateCallback cb) {
+        runFetch("#fuel", "w_fuel_ts", TTL_DAILY_MS, force, cb, OnlineExtraFetchers::fetchFuel, "w_fuel_sum", "w_fuel_det");
+    }
+
+    String getStocksSummary() { return getCached("w_stocks_sum", "Chứng khoán (VN-Index): chạm đúp để cập nhật"); }
+    String getStocksDetail() { return getCached("w_stocks_det", getStocksSummary()); }
+    void refreshStocks(boolean force, UpdateCallback cb) {
+        final String watch = prefs.getString("w_stocks_watch", "FPT,VNM,VCB");
+        runFetch("#stocks", "w_stocks_ts", TTL_SHORT_MS, force, cb, () -> OnlineExtraFetchers.fetchStocks(watch), "w_stocks_sum", "w_stocks_det");
+    }
+
+    String getNearbySummary() { return getCached("w_nearby_sum", "Quanh đây & Xe buýt: chạm đúp để quét bán kính 500 m"); }
+    String getNearbyDetail() { return getCached("w_nearby_det", getNearbySummary()); }
+    void refreshNearby(boolean force, UpdateCallback cb) {
+        runFetch("#nearby", "w_nearby_ts", TTL_SHORT_MS, force, cb, () -> {
+            double[] c = resolveCoordinates();
+            return OnlineExtraFetchers.fetchNearby(c[0], c[1]);
+        }, "w_nearby_sum", "w_nearby_det");
+    }
+
+    String getInterestSummary() { return getCached("w_interest_sum", "Lãi suất tiết kiệm: chạm đúp để xem 6–12 tháng"); }
+    String getInterestDetail() { return getCached("w_interest_det", getInterestSummary()); }
+    void refreshInterest(boolean force, UpdateCallback cb) {
+        runFetch("#interest", "w_interest_ts", TTL_DAILY_MS, force, cb, OnlineExtraFetchers::fetchInterest, "w_interest_sum", "w_interest_det");
+    }
+
+    String getHoroscopeSummary() { return getCached("w_horo_sum", "Tử vi 12 cung hôm nay: chạm đúp để xem"); }
+    String getHoroscopeDetail() { return getCached("w_horo_det", getHoroscopeSummary()); }
+    void refreshHoroscope(boolean force, UpdateCallback cb) {
+        final int idx = prefs.getInt("w_horo_sign", 0);
+        runFetch("#horoscope", "w_horo_ts", TTL_DAILY_MS, force, cb, () -> OnlineExtraFetchers.fetchHoroscope(idx), "w_horo_sum", "w_horo_det");
+    }
+
+    String getTvSummary() { return getCached("w_tv_sum", "Lịch truyền hình VTV: chạm đúp để xem hôm nay"); }
+    String getTvDetail() { return getCached("w_tv_det", getTvSummary()); }
+    void refreshTv(boolean force, UpdateCallback cb) {
+        final String ch = prefs.getString("w_tv_channel", "VTV1");
+        runFetch("#tv", "w_tv_ts", TTL_DAILY_MS, force, cb, () -> OnlineExtraFetchers.fetchTvSchedule(ch), "w_tv_sum", "w_tv_det");
+    }
+
+    String getNewsBriefSummary() { return getCached("w_news_sum", "Điểm tin nhanh: chạm đúp để nghe 5 tin nóng"); }
+    String getNewsBriefDetail() { return getCached("w_news_det", getNewsBriefSummary()); }
+    void refreshNewsBrief(boolean force, UpdateCallback cb) {
+        final int idx = prefs.getInt("w_news_cat", 0);
+        runFetch("#news_brief", "w_news_ts", TTL_MEDIUM_MS, force, cb, () -> OnlineExtraFetchers.fetchNewsBrief(idx), "w_news_sum", "w_news_det");
+    }
+
+    String getWikiSummary() { return getCached("w_wiki_sum", "Tra cứu Wikipedia: chạm đúp để hỏi từ khóa"); }
+    String getWikiDetail() { return getCached("w_wiki_det", getWikiSummary()); }
+    void searchWiki(final String query, UpdateCallback cb) {
+        runFetch("#wiki", "w_wiki_ts", 0L, true, cb, () -> OnlineExtraFetchers.fetchWiki(query), "w_wiki_sum", "w_wiki_det");
+    }
+
+    String getLotterySummary() { return getCached("w_lot_sum", "Kết quả Xổ số 3 miền: chạm đúp để xem"); }
+    String getLotteryDetail() { return getCached("w_lot_det", getLotterySummary()); }
+    void refreshLottery(boolean force, UpdateCallback cb) {
+        final int reg = prefs.getInt("w_lot_region", 0);
+        runFetch("#lottery", "w_lot_ts", TTL_DAILY_MS, force, cb, () -> OnlineExtraFetchers.fetchLottery(reg), "w_lot_sum", "w_lot_det");
+    }
+
+    String getFootballSummary() { return getCached("w_fb_sum", "Bóng đá hôm nay: chạm đúp để xem tỷ số & lịch đá"); }
+    String getFootballDetail() { return getCached("w_fb_det", getFootballSummary()); }
+    void refreshFootball(boolean force, UpdateCallback cb) {
+        runFetch("#football", "w_fb_ts", TTL_SHORT_MS, force, cb, OnlineExtraFetchers::fetchFootball, "w_fb_sum", "w_fb_det");
     }
 }

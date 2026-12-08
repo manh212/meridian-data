@@ -306,8 +306,43 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       return true
     }
 
+    // 10. Extended Meridian Launcher widgets (cached summaries in meridian_launcher_prefs)
+    val cachedWidgetVoice = matchExtendedLauncherWidget(norm, launcherPrefs)
+    if (cachedWidgetVoice != null) {
+      reply(appCtx, host, token, cachedWidgetVoice)
+      return true
+    }
+
     requestEvents.abandon(token)
     return false
+  }
+
+  private fun matchExtendedLauncherWidget(norm: String, prefs: android.content.SharedPreferences): String? {
+    val checks = listOf(
+      Pair(listOf("lich cat dien", "cat dien", "cup dien", "lich cup dien"), Pair("w_outage_sum", "Bạn hãy mở thẻ Lịch cắt điện trên màn hình chính để tải dữ liệu mới.")),
+      Pair(listOf("gia xang", "xang dau", "gia dau", "ron 95", "ron95"), Pair("w_fuel_sum", "Bạn hãy mở thẻ Giá xăng dầu trên màn hình chính để cập nhật giá hôm nay.")),
+      Pair(listOf("chung khoan", "vn index", "vnindex", "co phieu"), Pair("w_stocks_sum", "Bạn hãy mở thẻ Chứng khoán trên màn hình chính để cập nhật chỉ số mới.")),
+      Pair(listOf("quanh day co gi", "dia diem quanh day", "tram xe buyt", "xe buyt gan nhat"), Pair("w_nearby_sum", "Bạn hãy mở thẻ Quanh đây và Trạm xe buýt trên màn hình chính để quét vị trí.")),
+      Pair(listOf("lai suat tiet kiem", "lai suat ngan hang"), Pair("w_interest_sum", "Bạn hãy mở thẻ Lãi suất tiết kiệm trên màn hình chính để tải bảng lãi suất.")),
+      Pair(listOf("tu vi hom nay", "xem tu vi", "tu vi 12 cung"), Pair("w_horo_sum", "Bạn hãy mở thẻ Tử vi trên màn hình chính để xem dự báo hôm nay.")),
+      Pair(listOf("lich truyen hinh", "lich phat song", "vtv1", "vtv3"), Pair("w_tv_sum", "Bạn hãy mở thẻ Lịch phát sóng truyền hình trên màn hình chính để xem lịch hôm nay.")),
+      Pair(listOf("diem tin", "tin nong", "tin tuc hom nay", "doc bao"), Pair("w_news_sum", "Bạn hãy mở thẻ Điểm tin nhanh trên màn hình chính để nghe 5 tin mới nhất.")),
+      Pair(listOf("ket qua xo so", "xo so hom nay", "xo so 3 mien"), Pair("w_lot_sum", "Bạn hãy mở thẻ Kết quả Xổ số trên màn hình chính để xem kết quả mới nhất.")),
+      Pair(listOf("ty so bong da", "lich thi dau bong da", "bong da hom nay"), Pair("w_fb_sum", "Bạn hãy mở thẻ Bóng đá trên màn hình chính để cập nhật tỷ số và lịch đá."))
+    )
+    for ((keywords, prefPair) in checks) {
+      if (keywords.any { norm.contains(it) }) {
+        val cached = prefs.getString(prefPair.first, null)
+        return if (!cached.isNullOrBlank()) cached else prefPair.second
+      }
+    }
+    if (norm.contains("buoc chan") || norm.contains("di bo bao nhieu")) {
+      val steps = prefs.getLong("w_steps_today", 0L)
+      val goal = prefs.getInt("w_steps_goal", 6000)
+      val km = steps * 0.00072
+      return String.format(java.util.Locale.getDefault(), "Hôm nay bạn đã đi %d trên %d bước, khoảng %.2f kilômét.", steps, goal, km)
+    }
+    return null
   }
 
   fun hasPendingWork(): Boolean = pendingDataToken != 0L || recovery.active

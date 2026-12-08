@@ -68,6 +68,21 @@ final class LauncherWidgets {
     static final String W_FX = "#fx";
     static final String W_GOLD = "#gold";
     static final String W_ONTHISDAY = "#onthisday";
+    static final String W_OUTAGE = "#outage";
+    static final String W_FUEL = "#fuel";
+    static final String W_STOCKS = "#stocks";
+    static final String W_NEARBY = "#nearby";
+    static final String W_INTEREST = "#interest";
+    static final String W_HOROSCOPE = "#horoscope";
+    static final String W_TV = "#tv";
+    static final String W_RECENT_NOTIF = "#recent_notif";
+    static final String W_STEPS = "#steps";
+    static final String W_BREATHE = "#breathe";
+    static final String W_NEWS_BRIEF = "#news_brief";
+    static final String W_WIKI = "#wiki";
+    static final String W_LOTTERY = "#lottery";
+    static final String W_FOOTBALL = "#football";
+    static final String W_ANNIVERSARY = "#anniversary";
 
     static final class Action {
         final String label;
@@ -148,10 +163,28 @@ final class LauncherWidgets {
         CATALOG.add(new WidgetDef(W_FX, "Tỷ giá ngoại tệ", CAT_FINANCE, true, false, "USD, EUR, JPY, KRW, CNY sang VND và quy đổi nhanh"));
         CATALOG.add(new WidgetDef(W_GOLD, "Giá vàng & Thị trường", CAT_FINANCE, true, false, "Giá vàng thế giới XAU/USD quy đổi triệu/lượng"));
         CATALOG.add(new WidgetDef(W_ONTHISDAY, "Ngày này năm xưa (Wikipedia VN)", CAT_FINANCE, true, false, "Sự kiện lịch sử nổi bật hôm nay"));
+
+        CATALOG.add(new WidgetDef(W_OUTAGE, "Lịch cắt điện & Tính tiền điện", CAT_LIFE, true, false, "Lịch cắt điện theo tỉnh, tính tiền điện 5 bậc và gọi EVN 1558"));
+        CATALOG.add(new WidgetDef(W_ANNIVERSARY, "Sinh nhật & Kỷ niệm (Âm/Dương)", CAT_LIFE, false, false, "Nhắc sinh nhật, ngày kỷ niệm theo cả lịch Âm và Dương"));
+        CATALOG.add(new WidgetDef(W_STEPS, "Đếm bước chân hôm nay", CAT_LIFE, false, false, "Đếm bước đi bộ, quãng đường và calo ngoại tuyến"));
+        CATALOG.add(new WidgetDef(W_BREATHE, "Bài tập thở thư giãn", CAT_LIFE, false, false, "Hướng dẫn thở 4-7-8 hoặc 4-4-4 bằng giọng nói và rung"));
+        CATALOG.add(new WidgetDef(W_RECENT_NOTIF, "Đọc lại thông báo mới nhất", CAT_SYSTEM, false, false, "Lưu và đọc lại 5 thông báo quan trọng vừa đến"));
+        CATALOG.add(new WidgetDef(W_NEARBY, "Quanh đây & Trạm xe buýt", CAT_CONTACT, true, false, "Tìm trạm xe buýt, nhà thuốc, ATM, quán ăn gần bạn"));
+
+        CATALOG.add(new WidgetDef(W_FUEL, "Giá xăng dầu hôm nay", CAT_FINANCE, true, false, "Bảng giá xăng RON95, E5, dầu DO Petrolimex"));
+        CATALOG.add(new WidgetDef(W_STOCKS, "Chỉ số chứng khoán", CAT_FINANCE, true, false, "VN-Index, HNX và mã cổ phiếu theo dõi"));
+        CATALOG.add(new WidgetDef(W_INTEREST, "Lãi suất tiết kiệm ngân hàng", CAT_FINANCE, true, false, "Lãi suất kỳ hạn 6–12 tháng cao nhất"));
+        CATALOG.add(new WidgetDef(W_NEWS_BRIEF, "Điểm tin nhanh trong ngày", CAT_FINANCE, true, false, "Đọc 5 tiêu đề nóng nhất theo chuyên mục RSS"));
+        CATALOG.add(new WidgetDef(W_WIKI, "Tra cứu Wikipedia tức thì", CAT_FINANCE, true, false, "Tìm và nghe tóm tắt Wikipedia tiếng Việt"));
+        CATALOG.add(new WidgetDef(W_LOTTERY, "Kết quả Xổ số 3 miền", CAT_FINANCE, true, false, "Cập nhật kết quả xổ số Bắc, Trung, Nam"));
+        CATALOG.add(new WidgetDef(W_FOOTBALL, "Lịch & Tỷ số Bóng đá", CAT_FINANCE, true, false, "Tỷ số và lịch thi đấu các giải bóng đá lớn"));
+        CATALOG.add(new WidgetDef(W_HOROSCOPE, "Tử vi 12 cung hôm nay", CAT_FINANCE, true, false, "Xem tổng quan tử vi theo cung hoàng đạo"));
+        CATALOG.add(new WidgetDef(W_TV, "Lịch phát sóng truyền hình", CAT_FINANCE, true, false, "Lịch phát sóng VTV1, VTV3... hôm nay"));
     }
 
     private final Host host;
     private final OnlineWidgetClient online;
+    private final WellnessWidgets wellness;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     // Stopwatch state
@@ -199,17 +232,23 @@ final class LauncherWidgets {
     LauncherWidgets(Host host) {
         this.host = host;
         this.online = new OnlineWidgetClient(host.getUiContext(), host.getPrefs());
+        this.wellness = new WellnessWidgets(host.getUiContext(), host.getPrefs(), new WellnessWidgets.Callback() {
+            @Override public void say(String text) { host.say(text); }
+            @Override public void refresh() { host.refreshInfoViews(); }
+        });
         initFlashlight();
     }
 
     void onResume() {
         refreshOnlineIfPinned(false);
         scheduleTickIfNeeded();
+        wellness.onResume(host.getAllPinnedWidgetKeys().contains(W_STEPS));
     }
 
     void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         online.shutdown();
+        wellness.onDestroy();
         try {
             if (torchCallback != null) {
                 CameraManager cm = (CameraManager) host.getUiContext().getSystemService(Context.CAMERA_SERVICE);
@@ -277,6 +316,21 @@ final class LauncherWidgets {
         if (W_FX.equals(key)) return online.getFxSummary();
         if (W_GOLD.equals(key)) return online.getGoldSummary();
         if (W_ONTHISDAY.equals(key)) return online.getOnThisDaySummary();
+        if (W_OUTAGE.equals(key)) return online.getOutageSummary();
+        if (W_FUEL.equals(key)) return online.getFuelSummary();
+        if (W_STOCKS.equals(key)) return online.getStocksSummary();
+        if (W_NEARBY.equals(key)) return online.getNearbySummary();
+        if (W_INTEREST.equals(key)) return online.getInterestSummary();
+        if (W_HOROSCOPE.equals(key)) return online.getHoroscopeSummary();
+        if (W_TV.equals(key)) return online.getTvSummary();
+        if (W_NEWS_BRIEF.equals(key)) return online.getNewsBriefSummary();
+        if (W_WIKI.equals(key)) return online.getWikiSummary();
+        if (W_LOTTERY.equals(key)) return online.getLotterySummary();
+        if (W_FOOTBALL.equals(key)) return online.getFootballSummary();
+        if (W_RECENT_NOTIF.equals(key)) return wellness.getRecentNotifsSummary();
+        if (W_STEPS.equals(key)) return wellness.getStepsSummary();
+        if (W_BREATHE.equals(key)) return wellness.getBreatheSummary();
+        if (W_ANNIVERSARY.equals(key)) return wellness.getAnniversarySummary();
         return getTitle(key);
     }
 
@@ -353,6 +407,67 @@ final class LauncherWidgets {
         } else if (W_ONTHISDAY.equals(key)) {
             online.refreshOnThisDay(false, k -> host.refreshInfoViews());
             showOnThisDayDialog();
+        } else if (W_OUTAGE.equals(key)) {
+            online.refreshOutage(true, k -> host.refreshInfoViews());
+            showTextDialog("Lịch cắt điện (" + online.getSelectedCityName() + ")", online.getOutageDetail(), () -> {
+                online.refreshOutage(true, k -> { host.refreshInfoViews(); host.say(online.getOutageSummary()); });
+            });
+        } else if (W_FUEL.equals(key)) {
+            online.refreshFuel(true, k -> host.refreshInfoViews());
+            showTextDialog("Giá xăng dầu Petrolimex", online.getFuelDetail(), () -> {
+                online.refreshFuel(true, k -> { host.refreshInfoViews(); host.say(online.getFuelSummary()); });
+            });
+        } else if (W_STOCKS.equals(key)) {
+            online.refreshStocks(true, k -> host.refreshInfoViews());
+            showTextDialog("Chỉ số Chứng khoán", online.getStocksDetail(), () -> {
+                online.refreshStocks(true, k -> { host.refreshInfoViews(); host.say(online.getStocksSummary()); });
+            });
+        } else if (W_NEARBY.equals(key)) {
+            host.say("Đang quét địa điểm quanh bạn...");
+            online.refreshNearby(true, k -> host.refreshInfoViews());
+            showTextDialog("Quanh đây & Trạm xe buýt", online.getNearbyDetail(), () -> {
+                online.refreshNearby(true, k -> { host.refreshInfoViews(); host.say(online.getNearbySummary()); });
+            });
+        } else if (W_INTEREST.equals(key)) {
+            online.refreshInterest(true, k -> host.refreshInfoViews());
+            showTextDialog("Lãi suất tiết kiệm", online.getInterestDetail(), () -> {
+                online.refreshInterest(true, k -> { host.refreshInfoViews(); host.say(online.getInterestSummary()); });
+            });
+        } else if (W_HOROSCOPE.equals(key)) {
+            online.refreshHoroscope(true, k -> host.refreshInfoViews());
+            showTextDialog("Tử vi 12 cung hôm nay", online.getHoroscopeDetail(), () -> {
+                online.refreshHoroscope(true, k -> { host.refreshInfoViews(); host.say(online.getHoroscopeSummary()); });
+            });
+        } else if (W_TV.equals(key)) {
+            online.refreshTv(true, k -> host.refreshInfoViews());
+            showTextDialog("Lịch phát sóng truyền hình", online.getTvDetail(), () -> {
+                online.refreshTv(true, k -> { host.refreshInfoViews(); host.say(online.getTvSummary()); });
+            });
+        } else if (W_NEWS_BRIEF.equals(key)) {
+            online.refreshNewsBrief(true, k -> host.refreshInfoViews());
+            showTextDialog("Điểm tin nhanh trong ngày", online.getNewsBriefDetail(), () -> {
+                online.refreshNewsBrief(true, k -> { host.refreshInfoViews(); host.say(online.getNewsBriefSummary()); });
+            });
+        } else if (W_WIKI.equals(key)) {
+            showWikiSearchDialog();
+        } else if (W_LOTTERY.equals(key)) {
+            online.refreshLottery(true, k -> host.refreshInfoViews());
+            showTextDialog("Kết quả Xổ số", online.getLotteryDetail(), () -> {
+                online.refreshLottery(true, k -> { host.refreshInfoViews(); host.say(online.getLotterySummary()); });
+            });
+        } else if (W_FOOTBALL.equals(key)) {
+            online.refreshFootball(true, k -> host.refreshInfoViews());
+            showTextDialog("Lịch & Tỷ số Bóng đá", online.getFootballDetail(), () -> {
+                online.refreshFootball(true, k -> { host.refreshInfoViews(); host.say(online.getFootballSummary()); });
+            });
+        } else if (W_RECENT_NOTIF.equals(key)) {
+            wellness.showRecentNotifsDialog(host.getUiContext());
+        } else if (W_STEPS.equals(key)) {
+            wellness.showStepsDialog(host.getUiContext());
+        } else if (W_BREATHE.equals(key)) {
+            wellness.toggleBreathing();
+        } else if (W_ANNIVERSARY.equals(key)) {
+            wellness.showAnniversaryDialog(host.getUiContext());
         }
     }
 
@@ -442,6 +557,36 @@ final class LauncherWidgets {
                 host.say("Đang tải lại...");
                 online.refreshOnThisDay(true, k -> { host.refreshInfoViews(); host.say(online.getOnThisDaySummary()); });
             }));
+        } else if (W_OUTAGE.equals(key)) {
+            acts.add(new Action("Tính tiền điện 5 bậc EVN", () -> WellnessWidgets.showElectricityCalculator(host.getUiContext(), new WellnessWidgets.Callback() {
+                @Override public void say(String t) { host.say(t); }
+                @Override public void refresh() { host.refreshInfoViews(); }
+            })));
+            acts.add(new Action("Gọi tổng đài EVN 1558", () -> {
+                Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:1558"));
+                host.startActivitySafe(i, "Không mở được trình quay số");
+            }));
+            acts.add(new Action("Chọn tỉnh/thành theo dõi", this::showCityPickerDialog));
+        } else if (W_STOCKS.equals(key)) {
+            acts.add(new Action("Đổi mã cổ phiếu theo dõi", this::showStocksWatchDialog));
+            acts.add(new Action("Làm mới ngay", () -> online.refreshStocks(true, k -> { host.refreshInfoViews(); host.say(online.getStocksSummary()); })));
+        } else if (W_HOROSCOPE.equals(key)) {
+            acts.add(new Action("Chọn cung hoàng đạo", this::showHoroscopePickerDialog));
+        } else if (W_TV.equals(key)) {
+            acts.add(new Action("Chọn kênh VTV", this::showTvChannelPickerDialog));
+        } else if (W_NEWS_BRIEF.equals(key)) {
+            acts.add(new Action("Chọn chuyên mục tin tức", this::showNewsCategoryPickerDialog));
+        } else if (W_WIKI.equals(key)) {
+            acts.add(new Action("Tra từ khóa mới trên Wikipedia", this::showWikiSearchDialog));
+        } else if (W_LOTTERY.equals(key)) {
+            acts.add(new Action("Chọn miền (Bắc / Trung / Nam)", this::showLotteryRegionPickerDialog));
+        } else if (W_BREATHE.equals(key)) {
+            acts.add(new Action("Bắt đầu / Dừng tập thở", wellness::toggleBreathing));
+            acts.add(new Action("Đổi nhịp thở (4-7-8 / 4-4-4)", wellness::switchBreathePattern));
+        } else if (W_STEPS.equals(key)) {
+            acts.add(new Action("Cài đặt bước chân", () -> wellness.showStepsDialog(host.getUiContext())));
+        } else if (W_ANNIVERSARY.equals(key)) {
+            acts.add(new Action("Quản lý sinh nhật & kỷ niệm", () -> wellness.showAnniversaryDialog(host.getUiContext())));
         }
         return acts;
     }
@@ -527,6 +672,16 @@ final class LauncherWidgets {
         if (pinned.contains(W_GOLD)) online.refreshGold(force, k -> host.refreshInfoViews());
         if (pinned.contains(W_ONTHISDAY)) online.refreshOnThisDay(force, k -> host.refreshInfoViews());
         if (pinned.contains(W_ADDRESS)) online.refreshAddress(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_OUTAGE)) online.refreshOutage(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_FUEL)) online.refreshFuel(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_STOCKS)) online.refreshStocks(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_NEARBY)) online.refreshNearby(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_INTEREST)) online.refreshInterest(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_HOROSCOPE)) online.refreshHoroscope(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_TV)) online.refreshTv(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_NEWS_BRIEF)) online.refreshNewsBrief(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_LOTTERY)) online.refreshLottery(force, k -> host.refreshInfoViews());
+        if (pinned.contains(W_FOOTBALL)) online.refreshFootball(force, k -> host.refreshInfoViews());
     }
 
     private void refreshSingleOnline(String key, boolean force) {
@@ -536,6 +691,17 @@ final class LauncherWidgets {
         else if (W_GOLD.equals(key)) online.refreshGold(force, k -> host.refreshInfoViews());
         else if (W_ONTHISDAY.equals(key)) online.refreshOnThisDay(force, k -> host.refreshInfoViews());
         else if (W_ADDRESS.equals(key)) online.refreshAddress(force, k -> host.refreshInfoViews());
+        else if (W_OUTAGE.equals(key)) online.refreshOutage(force, k -> host.refreshInfoViews());
+        else if (W_FUEL.equals(key)) online.refreshFuel(force, k -> host.refreshInfoViews());
+        else if (W_STOCKS.equals(key)) online.refreshStocks(force, k -> host.refreshInfoViews());
+        else if (W_NEARBY.equals(key)) online.refreshNearby(force, k -> host.refreshInfoViews());
+        else if (W_INTEREST.equals(key)) online.refreshInterest(force, k -> host.refreshInfoViews());
+        else if (W_HOROSCOPE.equals(key)) online.refreshHoroscope(force, k -> host.refreshInfoViews());
+        else if (W_TV.equals(key)) online.refreshTv(force, k -> host.refreshInfoViews());
+        else if (W_NEWS_BRIEF.equals(key)) online.refreshNewsBrief(force, k -> host.refreshInfoViews());
+        else if (W_LOTTERY.equals(key)) online.refreshLottery(force, k -> host.refreshInfoViews());
+        else if (W_FOOTBALL.equals(key)) online.refreshFootball(force, k -> host.refreshInfoViews());
+        else if (W_STEPS.equals(key)) wellness.startStepSensor();
     }
 
     // =========================================================================
@@ -1556,4 +1722,98 @@ final class LauncherWidgets {
         throw new IllegalArgumentException("Thao tác tiện ích không còn khả dụng");
     }
 
+
+    // =========================================================================
+    //  HỘP THOẠI TÙY CHỌN CHO CÁC TIỆN ÍCH MỞ RỘNG
+    // =========================================================================
+
+    private void showWikiSearchDialog() {
+        final EditText et = new EditText(host.getUiContext());
+        et.setHint("Nhập từ khóa cần tra Wikipedia (vd: Hà Nội, Trái Đất)");
+        new AlertDialog.Builder(host.getUiContext())
+                .setTitle("Tra cứu Wikipedia tiếng Việt")
+                .setView(et)
+                .setPositiveButton("Tra cứu", (d, w) -> {
+                    String q = et.getText().toString().trim();
+                    if (q.isEmpty()) return;
+                    host.say("Đang tra cứu " + q + " trên Wikipedia...");
+                    online.searchWiki(q, k -> {
+                        host.refreshInfoViews();
+                        host.say(online.getWikiSummary());
+                        showTextDialog("Wikipedia: " + q, online.getWikiDetail(), null);
+                    });
+                })
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void showStocksWatchDialog() {
+        final EditText et = new EditText(host.getUiContext());
+        et.setText(host.getPrefs().getString("w_stocks_watch", "FPT,VNM,VCB"));
+        et.setHint("Nhập mã cổ phiếu cách nhau bởi dấu phẩy (vd: FPT,VNM,VCB)");
+        new AlertDialog.Builder(host.getUiContext())
+                .setTitle("Mã cổ phiếu theo dõi")
+                .setView(et)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    String v = et.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    if (!v.isEmpty()) {
+                        host.getPrefs().edit().putString("w_stocks_watch", v).apply();
+                        online.refreshStocks(true, k -> { host.refreshInfoViews(); host.say(online.getStocksSummary()); });
+                    }
+                })
+                .setNegativeButton("Hủy", null)
+                .show();
+    }
+
+    private void showHoroscopePickerDialog() {
+        List<Action> acts = new ArrayList<>();
+        for (int i = 0; i < OnlineExtraFetchers.ZODIAC_SIGNS.length; i++) {
+            final int idx = i;
+            acts.add(new Action(OnlineExtraFetchers.ZODIAC_SIGNS[i][0], () -> {
+                host.getPrefs().edit().putInt("w_horo_sign", idx).apply();
+                host.say("Đang tải tử vi " + OnlineExtraFetchers.ZODIAC_SIGNS[idx][0] + "...");
+                online.refreshHoroscope(true, k -> { host.refreshInfoViews(); host.say(online.getHoroscopeSummary()); });
+            }));
+        }
+        host.showActions("Chọn cung hoàng đạo", acts);
+    }
+
+    private void showTvChannelPickerDialog() {
+        String[] channels = {"VTV1", "VTV2", "VTV3", "VTV4", "VTV5", "VTV7", "VTV8", "VTV9"};
+        List<Action> acts = new ArrayList<>();
+        for (final String ch : channels) {
+            acts.add(new Action(ch, () -> {
+                host.getPrefs().edit().putString("w_tv_channel", ch).apply();
+                host.say("Đang tải lịch " + ch + "...");
+                online.refreshTv(true, k -> { host.refreshInfoViews(); host.say(online.getTvSummary()); });
+            }));
+        }
+        host.showActions("Chọn kênh truyền hình VTV", acts);
+    }
+
+    private void showNewsCategoryPickerDialog() {
+        List<Action> acts = new ArrayList<>();
+        for (int i = 0; i < OnlineExtraFetchers.NEWS_FEEDS.length; i++) {
+            final int idx = i;
+            acts.add(new Action(OnlineExtraFetchers.NEWS_FEEDS[i][0], () -> {
+                host.getPrefs().edit().putInt("w_news_cat", idx).apply();
+                host.say("Đang tải điểm tin " + OnlineExtraFetchers.NEWS_FEEDS[idx][0] + "...");
+                online.refreshNewsBrief(true, k -> { host.refreshInfoViews(); host.say(online.getNewsBriefSummary()); });
+            }));
+        }
+        host.showActions("Chọn chuyên mục điểm tin", acts);
+    }
+
+    private void showLotteryRegionPickerDialog() {
+        List<Action> acts = new ArrayList<>();
+        for (int i = 0; i < OnlineExtraFetchers.LOTTERY_FEEDS.length; i++) {
+            final int idx = i;
+            acts.add(new Action(OnlineExtraFetchers.LOTTERY_FEEDS[i][0], () -> {
+                host.getPrefs().edit().putInt("w_lot_region", idx).apply();
+                host.say("Đang tải kết quả xổ số " + OnlineExtraFetchers.LOTTERY_FEEDS[idx][0] + "...");
+                online.refreshLottery(true, k -> { host.refreshInfoViews(); host.say(online.getLotterySummary()); });
+            }));
+        }
+        host.showActions("Chọn miền Xổ số", acts);
+    }
 }
