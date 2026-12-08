@@ -83,6 +83,8 @@ final class FmAppearance {
         button.setMinimumWidth(0);
         button.setPadding(dp(12), dp(8), dp(12), dp(8));
         button.setBackgroundTintList(null);
+        if (Build.VERSION.SDK_INT >= 21) button.setStateListAnimator(null);
+        if (Build.VERSION.SDK_INT >= 29) button.setForceDarkAllowed(false);
         GradientDrawable bg = pillDrawable(primary ? green : surface, 14);
         if (!primary) bg.setStroke(dp(1), line);
         button.setBackground(new RippleDrawable(
@@ -100,9 +102,25 @@ final class FmAppearance {
         button.setMinimumWidth(0);
         button.setPadding(dp(12), dp(6), dp(12), dp(6));
         button.setBackgroundTintList(null);
+        if (Build.VERSION.SDK_INT >= 21) button.setStateListAnimator(null);
+        if (Build.VERSION.SDK_INT >= 29) button.setForceDarkAllowed(false);
         GradientDrawable bg = pillDrawable(active ? green : surface, 18);
         if (!active) bg.setStroke(dp(1), line);
         button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf((green & 0x00FFFFFF) | 0x22000000), bg, null));
+    }
+
+
+    void styleTab(TextView tv, boolean selected) {
+        tv.setTextSize(13);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextColor(selected ? onGreen : ink);
+        tv.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        tv.setMinHeight(dp(44));
+        tv.setPadding(dp(6), dp(10), dp(6), dp(10));
+        if (Build.VERSION.SDK_INT >= 29) tv.setForceDarkAllowed(false);
+        GradientDrawable bg = pillDrawable(selected ? green : Color.TRANSPARENT, 14);
+        tv.setBackground(new RippleDrawable(
                 ColorStateList.valueOf((green & 0x00FFFFFF) | 0x22000000), bg, null));
     }
 

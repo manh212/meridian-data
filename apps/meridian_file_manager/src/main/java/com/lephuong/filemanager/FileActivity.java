@@ -95,7 +95,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private LinearLayout miniPlayerBar, bottomTabBar, filterChipsRow;
     private TextView miniPlayerTitle;
     private Button miniPlayerToggle;
-    private final Button[] tabButtons = new Button[4];
+    private final TextView[] tabButtons = new TextView[4];
 
     public FileActivity(Activity host) {
         super(host);
@@ -389,6 +389,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(appStyle.background);
+        if (Build.VERSION.SDK_INT >= 29) root.setForceDarkAllowed(false);
+        try {
+            if (host != null && host.getWindow() != null && Build.VERSION.SDK_INT >= 21) {
+                host.getWindow().setStatusBarColor(appStyle.background);
+                host.getWindow().setNavigationBarColor(appStyle.surface);
+            }
+        } catch (Throwable ignored) {
+        }
 
         // ----- Khung nội dung Tab 1: Tệp -----
         filesTabPanel = new LinearLayout(this);
@@ -641,8 +649,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         String[] tabLabels = {"Trang chủ", "Tệp", "Công cụ", "Cài đặt"};
         for (int i = 0; i < 4; i++) {
             final int tabIndex = i;
-            Button tb = new Button(this);
+            TextView tb = new TextView(this);
             tb.setText(tabLabels[i]);
+            tb.setClickable(true);
+            tb.setFocusable(true);
+            tb.setSingleLine(true);
             tb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { selectTab(tabIndex, true); }
             });
@@ -653,6 +664,34 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             bottomTabBar.addView(tb, lp);
         }
         root.addView(bottomTabBar);
+
+        // Xử lý WindowInsets (Android 15+ edge-to-edge) để không đè lên thanh trạng thái và thanh điều hướng
+        if (Build.VERSION.SDK_INT >= 20) {
+            root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
+                    int top = 0, bottom = 0, left = 0, right = 0;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.graphics.Insets sb = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+                        top = sb.top;
+                        bottom = sb.bottom;
+                        left = sb.left;
+                        right = sb.right;
+                    } else {
+                        top = insets.getSystemWindowInsetTop();
+                        bottom = insets.getSystemWindowInsetBottom();
+                        left = insets.getSystemWindowInsetLeft();
+                        right = insets.getSystemWindowInsetRight();
+                    }
+                    v.setPadding(left, top, right, 0);
+                    if (bottomTabBar != null) {
+                        bottomTabBar.setPadding(dp(6), dp(6), dp(6), dp(8) + bottom);
+                    }
+                    return insets;
+                }
+            });
+            root.requestApplyInsets();
+        }
 
         rootView = root;
     }
@@ -727,9 +766,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         String[] names = {"Trang chủ", "Tệp", "Công cụ", "Cài đặt"};
         for (int i = 0; i < 4; i++) {
             boolean sel = (i == tabIndex);
-            Button tb = tabButtons[i];
+            TextView tb = tabButtons[i];
             if (tb != null) {
-                appStyle.styleChip(tb, sel);
+                appStyle.styleTab(tb, sel);
                 tb.setSelected(sel);
                 tb.setContentDescription(names[i] + ", tab " + (i + 1) + " trên 4" + (sel ? ", đang chọn" : ""));
             }

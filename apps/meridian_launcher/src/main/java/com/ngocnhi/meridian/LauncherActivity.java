@@ -360,6 +360,7 @@ public class LauncherActivity extends ContextWrapper {
         boolean isSettingsEntry;
         boolean isSectionHeader;
         String filePath;
+        String pluginId;
         String meridianCommand;
         String shortcutId;   // lối tắt ghim ra màn hình chính (ví dụ từ Chrome, Zalo)
         android.os.UserHandle userHandle;
@@ -1195,6 +1196,7 @@ public class LauncherActivity extends ContextWrapper {
         docks.load(defaultDockPage(), "");
         addPinnedShortcutItems();
         addPinnedCommandItems();
+        syncFileManagerDockShortcut();
         renderScreen();
         renderDock();
         if (getIntent() != null && ACTION_OPEN_APPS.equals(getIntent().getAction())) {
@@ -1868,7 +1870,83 @@ public class LauncherActivity extends ContextWrapper {
         return out;
     }
 
+    private static final String FM_PLUGIN_ID = "meridian_file_manager";
+    private static final String FM_PLUGIN_KEY = "plugin:" + FM_PLUGIN_ID;
+
+    private boolean isPluginInstalledLocal(String pluginId) {
+        try {
+            Class<?> pm = Class.forName("com.google.android.accessibility.talkback.appstore.PluginManager");
+            Object res = pm.getMethod("isInstalled", Context.class, String.class).invoke(null, this, pluginId);
+            if (res instanceof Boolean) return (Boolean) res;
+        } catch (Throwable ignored) {
+        }
+        return new java.io.File(getFilesDir(), "plugins/" + pluginId + "/manifest.json").isFile();
+    }
+
+    /** Khi cài Quản lý tệp Meridian, tự động đăng ký mục ứng dụng và thêm lối tắt vào thanh dưới (Dock). */
+    private boolean syncFileManagerDockShortcut() {
+        boolean installed = isPluginInstalledLocal(FM_PLUGIN_ID);
+        boolean changed = false;
+        if (installed) {
+            AppItem fm = appsByKey.get(FM_PLUGIN_KEY);
+            if (fm == null) {
+                fm = new AppItem();
+                fm.key = FM_PLUGIN_KEY;
+                fm.label = "Quản lý tệp";
+                fm.origLabel = "Quản lý tệp";
+                fm.pluginId = FM_PLUGIN_ID;
+                appsByKey.put(FM_PLUGIN_KEY, fm);
+                allApps.add(fm);
+                changed = true;
+            }
+            if (!prefs.getBoolean("fm_dock_pinned_v1", false)) {
+                boolean alreadyOnDock = false;
+                for (List<String> page : docks.pages) {
+                    if (page.contains(FM_PLUGIN_KEY)) { alreadyOnDock = true; break; }
+                }
+                if (!alreadyOnDock) {
+                    List<String> targetPage = null;
+                    for (List<String> page : docks.pages) {
+                        if (page.size() < DOCK_MAX) { targetPage = page; break; }
+                    }
+                    if (targetPage == null) {
+                        targetPage = new ArrayList<>();
+                        docks.pages.add(targetPage);
+                    }
+                    targetPage.add(FM_PLUGIN_KEY);
+                    docks.save();
+                    changed = true;
+                }
+                prefs.edit().putBoolean("fm_dock_pinned_v1", true).apply();
+            }
+        } else {
+            if (appsByKey.remove(FM_PLUGIN_KEY) != null) {
+                for (int i = allApps.size() - 1; i >= 0; i--) {
+                    if (FM_PLUGIN_KEY.equals(allApps.get(i).key)) allApps.remove(i);
+                }
+                for (List<String> page : docks.pages) page.remove(FM_PLUGIN_KEY);
+                docks.save();
+                prefs.edit().putBoolean("fm_dock_pinned_v1", false).apply();
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     private void launchUnlockedApp(final AppItem a) {
+        if (a.pluginId != null) {
+            try {
+                Intent i = new Intent();
+                i.setClassName(getPackageName(), "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
+                i.putExtra("meridian_plugin_id", a.pluginId);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(i);
+                if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
+            } catch (Exception e) {
+                say("Không mở được " + a.origLabel);
+            }
+            return;
+        }
         if (a.filePath != null) {
             try {
                 java.io.File f = new java.io.File(a.filePath);
