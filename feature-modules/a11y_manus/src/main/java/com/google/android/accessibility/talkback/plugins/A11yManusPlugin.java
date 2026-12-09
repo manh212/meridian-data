@@ -39,6 +39,8 @@ import java.util.Set;
  *   <li>Labels the 5-star rating row below assistant responses ("1 sao" through "5 sao").
  *   <li>Labels high-confidence unlabeled icons in the top bar (Menu, Tùy chọn khác), message
  *       action bar (Sao chép), and composer toolbar (Đính kèm, Nhập bằng giọng nói, Gửi).
+ *   <li>Assigns {@code ROLE_BUTTON} to clickable icon controls, model selector, and suggestion
+ *       cards.
  *   <li>Exposes a direct "Sao chép nội dung" action in Meridian's Actions menu on message bubbles.
  * </ul>
  */
@@ -48,6 +50,9 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
   private static final int ACTION_ID_COPY_MESSAGE = 0x5f440001;
   private static final int STAR_COUNT = 5;
   private static final int ROW_Y_TOLERANCE_PX = 16;
+  private static final int WRAPPER_BOUNDS_TOLERANCE_PX = 8;
+  private static final int TOP_BAR_MAX_BOTTOM_PX = 320;
+  private static final int ICON_BUTTON_MAX_SIZE_PX = 200;
 
   @Override
   public String pluginId() {
@@ -81,7 +86,15 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
         if (!TextUtils.isEmpty(parentDesc)) {
           return parentDesc;
         }
+        AccessibilityNodeInfoCompat grandParent = parent.getParent();
+        if (grandParent != null) {
+          CharSequence grandParentDesc = grandParent.getContentDescription();
+          if (!TextUtils.isEmpty(grandParentDesc)) {
+            return grandParentDesc;
+          }
+        }
       }
+      return contentDescription;
     }
 
     if (!TextUtils.isEmpty(contentDescription) || !TextUtils.isEmpty(node.getText())) {
@@ -98,10 +111,7 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
 
   @Override
   public Integer getRoleOverride(AccessibilityNodeInfoCompat node) {
-    if (node == null || !node.isClickable()) {
-      return null;
-    }
-    if (isEditText(node)) {
+    if (node == null || !node.isClickable() || isEditText(node)) {
       return null;
     }
     CharSequence desc = node.getContentDescription();
@@ -111,7 +121,7 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
       }
       return null;
     }
-    if (inferUnlabeledButtonLabel(node) != null) {
+    if (inferUnlabeledButtonLabel(node) != null || isSmallUnlabeledIconButton(node)) {
       return Role.ROLE_BUTTON;
     }
     return null;
@@ -216,13 +226,18 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
     if (!isImageView(node)) {
       return null;
     }
+    Rect nodeBounds = new Rect();
+    node.getBoundsInScreen(nodeBounds);
+    if (nodeBounds.isEmpty() || nodeBounds.bottom > TOP_BAR_MAX_BOTTOM_PX) {
+      return null;
+    }
     AccessibilityNodeInfoCompat parent = node.getParent();
-    if (parent == null || parent.getChildCount() < 3) {
+    if (parent == null || parent.getChildCount() < 2) {
       return null;
     }
 
-    int modelIndex = -1;
     Rect modelBounds = new Rect();
+    boolean hasModelSelector = false;
     int childCount = parent.getChildCount();
     for (int i = 0; i < childCount; i++) {
       AccessibilityNodeInfoCompat sibling = parent.getChild(i);
@@ -231,29 +246,17 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
       }
       CharSequence desc = sibling.getContentDescription();
       if (sibling.isClickable() && !TextUtils.isEmpty(desc) && desc.toString().startsWith("Manus")) {
-        modelIndex = i;
         sibling.getBoundsInScreen(modelBounds);
+        hasModelSelector = !modelBounds.isEmpty();
         break;
       }
     }
-    if (modelIndex < 0 || modelBounds.isEmpty()) {
-      return null;
-    }
 
-    Rect nodeBounds = new Rect();
-    node.getBoundsInScreen(nodeBounds);
-    if (nodeBounds.isEmpty()
-        || nodeBounds.bottom < modelBounds.top - 40
-        || nodeBounds.top > modelBounds.bottom + 40) {
-      return null;
-    }
-
-    if (nodeBounds.right <= modelBounds.left + 20) {
-      return "Menu";
-    }
-
+    AccessibilityNodeInfoCompat leftmost = null;
     AccessibilityNodeInfoCompat rightmost = null;
+    int minLeft = Integer.MAX_VALUE;
     int maxRight = Integer.MIN_VALUE;
+    int rowButtonCount = 0;
     for (int i = 0; i < childCount; i++) {
       AccessibilityNodeInfoCompat sibling = parent.getChild(i);
       if (sibling == null || !isUnlabeledClickableImageView(sibling)) {
@@ -261,15 +264,33 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
       }
       Rect sb = new Rect();
       sibling.getBoundsInScreen(sb);
-      if (sb.isEmpty() || sb.bottom < modelBounds.top - 40 || sb.top > modelBounds.bottom + 40) {
+      if (sb.isEmpty() || sb.bottom > TOP_BAR_MAX_BOTTOM_PX) {
         continue;
+      }
+      if (hasModelSelector
+          && (sb.bottom < modelBounds.top - 40 || sb.top > modelBounds.bottom + 40)) {
+        continue;
+      }
+      rowButtonCount++;
+      if (sb.left < minLeft) {
+        minLeft = sb.left;
+        leftmost = sibling;
       }
       if (sb.right > maxRight) {
         maxRight = sb.right;
         rightmost = sibling;
       }
     }
-    if (rightmost != null && rightmost.equals(node) && nodeBounds.left > modelBounds.right) {
+
+    if (rowButtonCount < 2) {
+      return null;
+    }
+    if (leftmost != null && leftmost.equals(node) && nodeBounds.left <= 160) {
+      return "Menu";
+    }
+    if (rightmost != null
+        && rightmost.equals(node)
+        && (!hasModelSelector || nodeBounds.left > modelBounds.right)) {
       return "Tùy chọn khác";
     }
     return null;
@@ -414,7 +435,13 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
     Rect childBounds = new Rect();
     node.getBoundsInScreen(parentBounds);
     child.getBoundsInScreen(childBounds);
-    return !parentBounds.isEmpty() && parentBounds.equals(childBounds);
+    if (parentBounds.isEmpty() || childBounds.isEmpty()) {
+      return false;
+    }
+    return Math.abs(parentBounds.left - childBounds.left) <= WRAPPER_BOUNDS_TOLERANCE_PX
+        && Math.abs(parentBounds.top - childBounds.top) <= WRAPPER_BOUNDS_TOLERANCE_PX
+        && Math.abs(parentBounds.right - childBounds.right) <= WRAPPER_BOUNDS_TOLERANCE_PX
+        && Math.abs(parentBounds.bottom - childBounds.bottom) <= WRAPPER_BOUNDS_TOLERANCE_PX;
   }
 
   private static boolean isTopBarModelSelector(
@@ -433,6 +460,20 @@ public final class A11yManusPlugin implements AppAccessibilityPlugin {
     }
     CharSequence parentClass = parent.getClassName();
     return parentClass != null && parentClass.toString().endsWith("HorizontalScrollView");
+  }
+
+  private static boolean isSmallUnlabeledIconButton(AccessibilityNodeInfoCompat node) {
+    if (!node.isClickable() || node.getChildCount() > 1) {
+      return false;
+    }
+    if (!TextUtils.isEmpty(node.getContentDescription()) || !TextUtils.isEmpty(node.getText())) {
+      return false;
+    }
+    Rect bounds = new Rect();
+    node.getBoundsInScreen(bounds);
+    return !bounds.isEmpty()
+        && bounds.width() <= ICON_BUTTON_MAX_SIZE_PX
+        && bounds.height() <= ICON_BUTTON_MAX_SIZE_PX;
   }
 
   private static boolean isCopyableMessageNode(AccessibilityNodeInfoCompat node) {
