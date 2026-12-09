@@ -34,6 +34,7 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
+import android.widget.AbsListView;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
@@ -343,6 +344,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     public void onDestroy() {
+        closeLazyQuery();
         FmViewers.audioStateListener = null;
         h.removeCallbacksAndMessages(null);
         if (wifiReceiver != null) {
@@ -596,6 +598,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         list.setPadding(0, dp(4), 0, dp(8));
         adapter = new Adapter();
         list.setAdapter(adapter);
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {}
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+                if (totalItemCount > 0 && firstVisibleItem + visibleItemCount >= totalItemCount - FmLazyScanner.PREFETCH_THRESHOLD) {
+                    maybeLoadMoreLazyQuery();
+                }
+            }
+        });
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 if (pos < shown.size()) itemClicked(shown.get(pos));
@@ -1267,6 +1280,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             lastFocusName = f.getName();
                             if (!resultsMode && cur != null) focusMem.put(cur.getAbsolutePath(), f.getName());
                         }
+                        if (pos >= shown.size() - FmLazyScanner.PREFETCH_THRESHOLD) {
+                            maybeLoadMoreLazyQuery();
+                        }
                     }
                     return super.performAccessibilityAction(hostView, action, args);
                 }
@@ -1375,6 +1391,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             if (backStack.size() > 100) backStack.remove(0);
             fwdStack.clear();
         }
+        closeLazyQuery();
         boolean wasResults = resultsMode;
         cur = dir;
         resultsMode = false;
@@ -2991,6 +3008,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void showResultsKeep(String title, List<File> found, final String q) {
+        closeLazyQuery();
         resultsMode = true;
         resultsTitle = title;
         all.clear();
@@ -4182,70 +4200,140 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         boolean ok(String path, String name, long size, long modMs);
     }
 
+    private FmLazyScanner activeLazyQuery;
+    private int activeLazyGen = -1;
+    private String activeLazyTitle = "";
+    private boolean activeLazyLoading = false;
+    private boolean activeLazyFocused = false;
+
+    private void closeLazyQuery() {
+        final FmLazyScanner old = activeLazyQuery;
+        activeLazyQuery = null;
+        activeLazyGen = -1;
+        activeLazyTitle = "";
+        activeLazyLoading = false;
+        activeLazyFocused = false;
+        if (old != null) {
+            background(new Runnable() {
+                public void run() { old.close(); }
+            });
+        }
+    }
+
     private void queryFiles(final String title, final Filter fl, final String order, final int limit) {
+        closeLazyQuery();
         final int gen = ++searchGen;
         final boolean dot = prefs.getBoolean("show_dot", false);
         resultsMode = true;
-        resultsTitle = "Đang tìm " + title.toLowerCase() + "...";
+        resultsTitle = title;
+        activeLazyTitle = title;
+        activeLazyGen = gen;
+        activeLazyFocused = false;
+        all.clear();
         shown.clear();
+        resultNotes.clear();
+        countCache.clear();
         adapter.notifyDataSetChanged();
         updateHeader();
-        say("Đang tìm " + title.toLowerCase());
+
+        FmLazyScanner scanner = new FmLazyScanner(
+                new FmLazyScanner.CursorFactory() {
+                    public Cursor openCursor() {
+                        return getContentResolver().query(
+                                MediaStore.Files.getContentUri("external"),
+                                new String[]{MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE,
+                                        MediaStore.MediaColumns.DATE_MODIFIED},
+                                null, null, order);
+                    }
+                },
+                Fm.internalRoot(),
+                new FmLazyScanner.FileMatcher() {
+                    public boolean matches(String path, String name, long size, long modMs) {
+                        return fl.ok(path, name, size, modMs);
+                    }
+                },
+                new FmLazyScanner.HiddenCheck() {
+                    public boolean isHidden(File file) {
+                        return isUserHidden(file);
+                    }
+                },
+                dot,
+                limit);
+        activeLazyQuery = scanner;
+        loadLazyQueryBatch(scanner, gen, true);
+    }
+
+    private void maybeLoadMoreLazyQuery() {
+        FmLazyScanner scanner = activeLazyQuery;
+        if (!resultsMode || scanner == null || activeLazyLoading || activeLazyGen != searchGen) return;
+        if (!scanner.hasMore()) return;
+        loadLazyQueryBatch(scanner, activeLazyGen, false);
+    }
+
+    private void loadLazyQueryBatch(final FmLazyScanner scanner, final int gen, final boolean isFirstBatch) {
+        if (activeLazyLoading) return;
+        activeLazyLoading = true;
         background(new Runnable() {
             public void run() {
-                final List<File> found = new ArrayList<>();
-                Cursor c = null;
-                try {
-                    c = getContentResolver().query(MediaStore.Files.getContentUri("external"),
-                            new String[]{MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE,
-                                    MediaStore.MediaColumns.DATE_MODIFIED}, null, null, order);
-                    while (c != null && c.moveToNext() && found.size() < limit && gen == searchGen) {
-                        String p = c.getString(0);
-                        if (p == null) continue;
-                        if (!dot && (p.contains("/.") || p.contains("/Android/data/") || p.contains("/Android/obb/"))) continue;
-                        String n = p.substring(p.lastIndexOf('/') + 1);
-                        if (!fl.ok(p, n, c.getLong(1), c.getLong(2) * 1000L)) continue;
-                        File f = new File(p);
-                        if (f.isFile() && !isUserHidden(f)) found.add(f);
+                FmLazyScanner.CancelCheck cancel = new FmLazyScanner.CancelCheck() {
+                    public boolean isCancelled() {
+                        return gen != searchGen || scanner != activeLazyQuery;
                     }
-                } catch (Exception e) {
-                    FmLog.log(FileActivity.this, "Truy vấn tệp: " + title, FmLog.stack(e), false);
-                } finally {
-                    if (c != null) c.close();
-                }
-                // Dự phòng quét trực tiếp bộ nhớ (khi Android 13-15 / HyperOS lọc MediaStore cho Ảnh/Video)
-                if (found.isEmpty() && gen == searchGen) {
-                    scanDirectForFilter(Fm.internalRoot(), fl, found, limit, dot, gen, 0);
-                    Collections.sort(found, new Comparator<File>() {
-                        public int compare(File a, File b) { return Long.compare(b.lastModified(), a.lastModified()); }
-                    });
-                }
+                };
+                FmLazyScanner.BatchSink sink = isFirstBatch ? new FmLazyScanner.BatchSink() {
+                    public void onChunk(final List<File> chunk) {
+                        if (chunk == null || chunk.isEmpty()) return;
+                        h.post(new Runnable() {
+                            public void run() {
+                                if (gen != searchGen || scanner != activeLazyQuery || !resultsMode) return;
+                                appendLazyItems(chunk, true);
+                            }
+                        });
+                    }
+                } : null;
+                final FmLazyScanner.BatchResult res = scanner.loadNextBatch(
+                        FmLazyScanner.BATCH_SIZE, isFirstBatch, cancel, sink);
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != searchGen) return;
-                        showResults(title + ", " + found.size() + " tệp" + (found.size() >= limit ? ", chỉ hiện " + limit + " tệp đầu" : ""),
-                                found, null);
+                        if (gen != searchGen || scanner != activeLazyQuery || !resultsMode) return;
+                        activeLazyLoading = false;
+                        if (!res.remaining.isEmpty()) {
+                            appendLazyItems(res.remaining, res.hasMore);
+                        } else if (!res.hasMore) {
+                            if (shown.isEmpty()) {
+                                resultsTitle = activeLazyTitle + ", 0 tệp";
+                                updateHeader();
+                                say(activeLazyTitle + ", không có tệp nào");
+                            } else {
+                                updateLazyTitleSilently(false);
+                            }
+                        }
                     }
                 });
             }
         });
     }
 
+    private void appendLazyItems(List<File> items, boolean hasMore) {
+        shown.addAll(items);
+        adapter.notifyDataSetChanged();
+        if (!activeLazyFocused) {
+            activeLazyFocused = true;
+            resultsTitle = activeLazyTitle;
+            updateHeader();
+            focusAfterLoad(activeLazyTitle + ". ");
+        } else {
+            updateLazyTitleSilently(hasMore);
+        }
+    }
 
-    private void scanDirectForFilter(File dir, Filter fl, List<File> out, int limit, boolean dot, int gen, int depth) {
-        if (dir == null || !dir.isDirectory() || depth > 64 || out.size() >= limit || gen != searchGen) return;
-        File[] list = dir.listFiles();
-        if (list == null) return;
-        for (File f : list) {
-            if (out.size() >= limit || gen != searchGen) return;
-            String n = f.getName();
-            if (!dot && n.startsWith(".")) continue;
-            if (f.isDirectory()) {
-                if ("Android".equals(n)) continue;
-                scanDirectForFilter(f, fl, out, limit, dot, gen, depth + 1);
-            } else if (!isUserHidden(f)) {
-                if (fl.ok(f.getAbsolutePath(), n, f.length(), f.lastModified())) out.add(f);
-            }
+    private void updateLazyTitleSilently(boolean hasMore) {
+        resultsTitle = hasMore
+                ? activeLazyTitle
+                : (activeLazyTitle + ", " + shown.size() + " tệp");
+        if (titleTv != null) {
+            titleTv.setText(resultsTitle);
+            titleTv.setContentDescription(resultsTitle + ". Chạm đúp để đóng danh sách kết quả");
         }
     }
 

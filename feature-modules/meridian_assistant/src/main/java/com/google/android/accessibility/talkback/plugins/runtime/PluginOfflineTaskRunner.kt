@@ -288,16 +288,24 @@ class PluginOfflineTaskRunner(
           OfflineTaskScreen.Decision.Ambiguous -> handleStepNotFound(current, step)
           OfflineTaskScreen.Decision.Unavailable -> handleStepNotFound(current, step)
           is OfflineTaskScreen.Decision.Confirm -> {
-            current.awaitingConfirmation = true
-            current.deadline = 0L
-            val accepted = askConfirm?.invoke(decision.question) {
+            if (!AssistantConfirmationSettings.enabled(service)) {
               if (run === current && canOperate()) {
                 current.approval = decision.key
                 current.awaitingConfirmation = false
                 schedule(0L)
               }
-            } == true
-            if (!accepted) finishText("Cần xác nhận thao tác trước khi tiếp tục")
+            } else {
+              current.awaitingConfirmation = true
+              current.deadline = 0L
+              val accepted = askConfirm?.invoke(decision.question) {
+                if (run === current && canOperate()) {
+                  current.approval = decision.key
+                  current.awaitingConfirmation = false
+                  schedule(0L)
+                }
+              } == true
+              if (!accepted) finishText("Cần xác nhận thao tác trước khi tiếp tục")
+            }
           }
           is OfflineTaskScreen.Decision.Act -> error("Unresolved offline action")
         }
