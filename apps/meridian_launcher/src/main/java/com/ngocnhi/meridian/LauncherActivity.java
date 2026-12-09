@@ -322,6 +322,7 @@ public class LauncherActivity extends ContextWrapper {
     private String openFolderId = null;   // khác null: danh sách đang hiện nội dung một thư mục
     private TextView drawerTitle;
     private LinearLayout drawerTopBar;
+    private static final String KEY_DRAWER_SEARCH_POSITION = "drawer_search_position";
     private android.widget.Button allAppsButton;
     private android.widget.Button clearSearchBtn;
     private android.widget.Button drawerMoreBtn;
@@ -1141,8 +1142,7 @@ public class LauncherActivity extends ContextWrapper {
         drawerTopBar.addView(clearSearchBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        drawer.addView(drawerTopBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        applyDrawerSearchPlacement();
         drawer.setVisibility(View.GONE);
         frame.addView(drawer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2199,7 +2199,8 @@ public class LauncherActivity extends ContextWrapper {
             home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
         search.postDelayed(() -> {
-            if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null) {
+            if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null
+                    && settingsNavigation.current() == null) {
                 focus(search);
             }
         }, 150);
@@ -2222,6 +2223,25 @@ public class LauncherActivity extends ContextWrapper {
         return gridMode() ? list : drawerListView;
     }
 
+    private LauncherDrawerSearchPlacement drawerSearchPlacement() {
+        return LauncherDrawerSearchPlacement.fromPreference(
+                prefs.getString(KEY_DRAWER_SEARCH_POSITION, ""));
+    }
+
+    private void applyDrawerSearchPlacement() {
+        if (drawer == null || drawerTopBar == null || drawerMoreBtn == null) return;
+        LauncherDrawerSearchPlacement placement = drawerSearchPlacement();
+        int current = drawer.indexOfChild(drawerTopBar);
+        int desired = placement.insertionIndex(drawer.indexOfChild(drawerMoreBtn),
+                drawer.getChildCount() - (current >= 0 ? 1 : 0));
+        if (current != desired) {
+            if (current >= 0) drawer.removeView(drawerTopBar);
+            drawer.addView(drawerTopBar, desired, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        updateDrawerTraversal();
+    }
+
     private void updateDrawerTraversal() {
         if (openFolderId != null) {
             if (allAppsButton != null && drawerTitle != null) {
@@ -2232,12 +2252,17 @@ public class LauncherActivity extends ContextWrapper {
             }
         } else {
             AbsListView active = activeDrawerList();
-            if (active != null && drawerMoreBtn != null) {
-                active.setAccessibilityTraversalAfter(drawerMoreBtn.getId());
-            }
-            if (search != null && active != null) {
-                search.setAccessibilityTraversalAfter(active.getId());
-            }
+            if (active == null || drawerMoreBtn == null || search == null || clearSearchBtn == null) return;
+            LauncherDrawerSearchPlacement placement = drawerSearchPlacement();
+            boolean clearVisible = clearSearchBtn.getVisibility() == View.VISIBLE;
+            int moreId = drawerMoreBtn.getId();
+            int searchId = search.getId();
+            int clearId = clearSearchBtn.getId();
+            int previousForApps = placement.previousForApps(moreId, searchId, clearId, clearVisible);
+            list.setAccessibilityTraversalAfter(previousForApps);
+            drawerListView.setAccessibilityTraversalAfter(previousForApps);
+            search.setAccessibilityTraversalAfter(placement.previousForSearch(moreId, active.getId()));
+            clearSearchBtn.setAccessibilityTraversalAfter(searchId);
         }
     }
 
@@ -6862,7 +6887,29 @@ public class LauncherActivity extends ContextWrapper {
                 startActivity(new Intent(Settings.ACTION_SETTINGS));
             }
         }));
+        acts.add(new QuickAction("Vị trí thanh tìm kiếm: " + drawerSearchPositionLabel(),
+                this::showDrawerSearchPositionSettings));
         return acts;
+    }
+
+    private String drawerSearchPositionLabel() {
+        return drawerSearchPlacement() == LauncherDrawerSearchPlacement.TOP ? "Ở trên" : "Ở dưới";
+    }
+
+    private void showDrawerSearchPositionSettings() {
+        showSettingsMenu("Vị trí thanh tìm kiếm", () -> {
+            List<QuickAction> acts = new ArrayList<>();
+            for (LauncherDrawerSearchPlacement placement : LauncherDrawerSearchPlacement.values()) {
+                String label = placement == LauncherDrawerSearchPlacement.TOP
+                        ? "Ở trên danh sách ứng dụng" : "Ở dưới danh sách ứng dụng";
+                if (placement == drawerSearchPlacement()) label += ", đang chọn";
+                acts.add(new QuickAction(label, () -> {
+                    prefs.edit().putString(KEY_DRAWER_SEARCH_POSITION, placement.preferenceValue).apply();
+                    applyDrawerSearchPlacement();
+                }, LauncherSettingsNavigation.Selection.RETURN));
+            }
+            return acts;
+        });
     }
 
     private void showHomeLayoutSettings() {
