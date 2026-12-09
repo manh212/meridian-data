@@ -1639,7 +1639,7 @@ public final class AssistantTools implements PluginToolProvider {
 
     private static String runReadPdfEpub(Context context, JSONObject args) throws Exception {
         String raw = args.optString("path", "").trim();
-        File f = resolveNaturalPath(context, raw);
+        File f = resolveNaturalPath(context, raw, "doc");
         if (f == null || !f.isFile() || !FmDocumentReader.isSupported(f)) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp PDF hoặc EPUB hợp lệ: " + raw, null);
         }
@@ -1698,7 +1698,7 @@ public final class AssistantTools implements PluginToolProvider {
 
     private static String runReadTable(Context context, JSONObject args) throws Exception {
         String raw = args.optString("path", "").trim();
-        File f = resolveNaturalPath(context, raw);
+        File f = resolveNaturalPath(context, raw, "doc");
         if (f == null || !f.isFile() || !FmTableReader.isTableFile(f)) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp bảng CSV hoặc Excel (XLSX): " + raw, null);
         }
@@ -1731,7 +1731,7 @@ public final class AssistantTools implements PluginToolProvider {
     private static void runDescribeImage(final Context context, JSONObject args, final Consumer<String> completion) throws Exception {
         String raw = args.optString("path", "").trim();
         final boolean openEditor = args.optBoolean("open_in_editor", false);
-        final File f = resolveNaturalPath(context, raw);
+        final File f = resolveNaturalPath(context, raw, "image");
         if (f == null || !f.isFile() || !Fm.CAT_IMAGE.equals(Fm.category(f))) {
             completion.accept(PluginToolProvider.result("error", "Không tìm thấy tệp ảnh: " + raw, null));
             return;
@@ -1777,7 +1777,7 @@ public final class AssistantTools implements PluginToolProvider {
         String raw = args.optString("path", "").trim();
         boolean pushLauncher = args.optBoolean("push_to_launcher", false);
         String qrLabel = args.optString("qr_label", "").trim();
-        File f = resolveNaturalPath(context, raw);
+        File f = resolveNaturalPath(context, raw, "image");
         if (f == null || !f.isFile() || !Fm.CAT_IMAGE.equals(Fm.category(f))) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp ảnh để quét QR: " + raw, null);
         }
@@ -1878,7 +1878,7 @@ public final class AssistantTools implements PluginToolProvider {
         boolean pinned = args.optBoolean("pinned", true);
         boolean asQr = args.optBoolean("as_qr", false);
         String qrLabel = args.optString("qr_label", "").trim();
-        File f = resolveNaturalPath(context, raw);
+        File f = resolveNaturalPath(context, raw, null);
         if (f == null || !f.exists()) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp hoặc thư mục để ghim: " + raw, null);
         }
@@ -1925,7 +1925,7 @@ public final class AssistantTools implements PluginToolProvider {
                             : "Không mở được Trình soạn thảo Meridian.",
                     new JSONObject().put("title", t));
         }
-        File f = resolveNaturalPath(context, rawPath);
+        File f = resolveNaturalPath(context, rawPath, null);
         if (f == null || !f.isFile()) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp để mở trong Trình soạn thảo: " + rawPath, null);
         }
