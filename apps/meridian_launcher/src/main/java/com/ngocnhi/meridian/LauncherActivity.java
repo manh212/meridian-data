@@ -306,6 +306,7 @@ public class LauncherActivity extends ContextWrapper {
 
     private PageSet screens;   // các trang màn hình phía trên
     private PageSet docks;     // các trang thanh dưới
+    private boolean homeLayoutLoaded;
     private final String[] dockKeysOnScreen = new String[DOCK_MAX];
 
     private final Map<String, List<QuickAction>> shortcutCache = new HashMap<>();
@@ -1230,6 +1231,7 @@ public class LauncherActivity extends ContextWrapper {
         lastFocus = prefs.getString(KEY_LAST_FOCUS, null);
         screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
         docks.load(defaultDockPage(), "");
+        homeLayoutLoaded = true;
         addPinnedShortcutItems();
         addPinnedCommandItems();
         syncFileManagerDockShortcut();
@@ -2651,6 +2653,7 @@ public class LauncherActivity extends ContextWrapper {
     private void removeFromScreen(String key) {
         removeFromScreenPage(screens.page(), key);
         screens.save();
+        unpinHomeShortcutIfUnused(key);
         renderScreen();
     }
 
@@ -2778,6 +2781,7 @@ public class LauncherActivity extends ContextWrapper {
     private void removeFromDock(AppItem a) {
         docks.page().remove(a.key);
         docks.save();
+        unpinHomeShortcutIfUnused(a.key);
         renderDock();
     }
 
@@ -3044,10 +3048,12 @@ public class LauncherActivity extends ContextWrapper {
             toggleLockedKey("folder:" + f.id, "thư mục " + f.name);
         }));
         acts.add(new QuickAction("Xóa thư mục", () -> {
+            List<String> removedItems = new ArrayList<>(f.items);
             for (List<String> page : screens.pages) removeFromScreenPage(page, key);
             folders.remove(f.id);
             screens.save();
             saveFolders();
+            for (String itemKey : removedItems) unpinHomeShortcutIfUnused(itemKey);
             renderScreen();
             say("Đã xóa thư mục " + f.name);
             focusFirstOnHome();
@@ -3069,6 +3075,7 @@ public class LauncherActivity extends ContextWrapper {
             acts.add(new QuickAction("Bỏ khỏi thư mục", () -> {
                 f.items.remove(a.key);
                 saveFolders();
+                unpinHomeShortcutIfUnused(a.key);
                 applyFilter();
                 renderScreen();
                 say("Đã bỏ " + a.label + " khỏi thư mục " + f.name);
@@ -3297,6 +3304,7 @@ public class LauncherActivity extends ContextWrapper {
         screens.save();
         docks.save();
         saveFolders();
+        addPinnedShortcutItems();
         selectMode = false;
         selected.clear();
         closeDrawer(false);
@@ -4845,7 +4853,23 @@ public class LauncherActivity extends ContextWrapper {
                     // dùng loại này cho các đoạn chat gần nhất). FLAG_MATCH_CACHED = 1 << 4.
                     if (Build.VERSION.SDK_INT >= 30) flags |= (1 << 4);
                     q.setQueryFlags(flags);
-                    List<ShortcutInfo> infos = la.getShortcuts(q, android.os.Process.myUserHandle());
+                    List<ShortcutInfo> rawInfos = la.getShortcuts(q, android.os.Process.myUserHandle());
+                    List<ShortcutInfo> infos = null;
+                    if (rawInfos != null) {
+                        Set<String> homeShortcutIds = LauncherPinnedShortcutHelper.collectPlacedShortcutIds(
+                                a.packageName, allPlacedKeys());
+                        homeShortcutIds.addAll(LauncherPinnedShortcutHelper.collectHomeShortcutIdsFromPrefKeys(
+                                a.packageName, prefs.getAll().keySet()));
+                        infos = new ArrayList<>(rawInfos.size());
+                        for (ShortcutInfo si : rawInfos) {
+                            if (LauncherPinnedShortcutHelper.shouldHideHomePinnedShortcutFromAppActions(
+                                    si.getId(), si.isPinned(), si.isDynamic(),
+                                    si.isDeclaredInManifest(), homeShortcutIds)) {
+                                continue;
+                            }
+                            infos.add(si);
+                        }
+                    }
                     List<ShortcutEntry> ordered = infos != null ? orderShortcuts(a.packageName, infos) : Collections.emptyList();
                     for (final ShortcutEntry e : filterShortcuts(a.packageName, ordered)) {
                         acts.add(new QuickAction(e.spoken, new Runnable() {
@@ -5629,17 +5653,76 @@ public class LauncherActivity extends ContextWrapper {
     static final String SHORTCUT_PREFIX = "#s:";
     static final String KEY_PIN_PENDING = "pin_pending";
 
-    /** Mục lối tắt trên màn hình được xem như một ứng dụng, để dùng chung cách vẽ và thao tác. */
-    private void addPinnedShortcutItems() {
-        Set<String> keys = new HashSet<>();
+    private List<String> allPlacedKeys() {
+        List<String> keys = new ArrayList<>();
         if (screens != null) for (List<String> p : screens.pages) keys.addAll(p);
         if (docks != null) for (List<String> p : docks.pages) keys.addAll(p);
         if (folders != null) for (Folder f : folders.values()) keys.addAll(f.items);
+        return keys;
+    }
+
+    private boolean isKeyPendingPlacement(String key) {
+        if (key == null || key.isEmpty()) return false;
+        String raw = prefs.getString(KEY_PIN_PENDING, "");
+        if (raw.isEmpty()) return false;
+        for (String line : raw.split("\n")) {
+            if (key.equals(line.trim())) return true;
+        }
+        return false;
+    }
+
+    private void unpinHomeShortcutIfUnused(String key) {
+        if (!LauncherPinnedShortcutHelper.shouldUnpinHomeShortcut(
+                key, homeLayoutLoaded, isKeyPlacedAnywhere(key), isKeyPendingPlacement(key))) return;
+        String[] parsed = LauncherPinnedShortcutHelper.parseHomeShortcutKey(key);
+        String pkg = parsed[0];
+        String shortcutId = parsed[1];
+        shortcutCache.remove(pkg);
+        appsByKey.remove(key);
+        if (Build.VERSION.SDK_INT < 25) return;
+        try {
+            LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            if (la == null || !la.hasShortcutHostPermission()) return;
+            LauncherApps.ShortcutQuery q = new LauncherApps.ShortcutQuery();
+            q.setPackage(pkg);
+            q.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+            List<ShortcutInfo> infos = la.getShortcuts(q, android.os.Process.myUserHandle());
+            if (infos == null) return;
+            List<String> pinnedIds = new ArrayList<>();
+            for (ShortcutInfo s : infos) {
+                if (s.isPinned() && s.getId() != null && !pinnedIds.contains(s.getId())) {
+                    pinnedIds.add(s.getId());
+                }
+            }
+            List<String> remaining = LauncherPinnedShortcutHelper.computeRemainingPinnedIds(
+                    pinnedIds, shortcutId);
+            if (remaining != null) {
+                la.pinShortcuts(pkg, remaining, android.os.Process.myUserHandle());
+            }
+            prefs.edit()
+                    .remove("pin_label_" + key)
+                    .remove(KEY_NAME_PREFIX + key)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    /** Mục lối tắt trên màn hình được xem như một ứng dụng, để dùng chung cách vẽ và thao tác. */
+    private void addPinnedShortcutItems() {
+        Set<String> keys = new HashSet<>(allPlacedKeys());
+        List<String> orphanedPrefShortcutKeys = new ArrayList<>();
         for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
             String pk = e.getKey();
             if (pk != null && pk.startsWith("pin_label_" + SHORTCUT_PREFIX)) {
-                keys.add(pk.substring("pin_label_".length()));
+                String k = pk.substring("pin_label_".length());
+                if (!homeLayoutLoaded || keys.contains(k) || isKeyPendingPlacement(k)) {
+                    keys.add(k);
+                } else {
+                    orphanedPrefShortcutKeys.add(k);
+                }
             }
+        }
+        for (String orphanKey : orphanedPrefShortcutKeys) {
+            unpinHomeShortcutIfUnused(orphanKey);
         }
         for (String k : keys) {
             if (k == null || !k.startsWith(SHORTCUT_PREFIX)) continue;
@@ -6133,6 +6216,7 @@ public class LauncherActivity extends ContextWrapper {
         lastFocus = null;
         screens.page();
         screens.save();
+        addPinnedShortcutItems();
         renderScreen();
         say("Đã xoá " + removed + ". Còn " + screens.pages.size() + " trang màn hình. Đang ở " + screens.title());
         focusFirstOnHome();
@@ -6166,6 +6250,7 @@ public class LauncherActivity extends ContextWrapper {
         lastFocus = null;
         docks.page();
         docks.save();
+        addPinnedShortcutItems();
         renderDock();
         say("Đã xoá " + removed + ". Thanh dưới còn " + docks.pages.size() + " trang.");
         focusLater(dockButtons[0]);
@@ -7199,10 +7284,13 @@ public class LauncherActivity extends ContextWrapper {
         }
         layout.forEach(edit::putString);
         edit.apply();
+        homeLayoutLoaded = false;
         loadApps();
         loadFolders();
         screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
         docks.load(defaultDockPage(), "");
+        homeLayoutLoaded = true;
+        addPinnedShortcutItems();
         renderScreen();
         renderDock();
         say("Đã khôi phục bố cục");
@@ -7670,6 +7758,7 @@ public class LauncherActivity extends ContextWrapper {
                 else throw new IllegalArgumentException("Loại mục cần xóa không hợp lệ");
                 screens.save(); docks.save(); saveFolders(); output = assistantState();
             } else throw new IllegalArgumentException("Không có lệnh Launcher này");
+            addPinnedShortcutItems();
             closeDrawer(false); renderScreen(); renderDock(); applyFilter();
         }
         return com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("success", "Đã đối chiếu trạng thái Launcher", output);
