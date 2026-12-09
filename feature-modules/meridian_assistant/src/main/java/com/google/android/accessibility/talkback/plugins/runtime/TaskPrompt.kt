@@ -58,6 +58,7 @@ object TaskPrompt {
         node.id == "tool:tools/catalog" -> true
         node.id == "tool:math/basic" -> Regex("[+*/-]|\\b(tinh|cong|tru|nhan|chia)\\b").containsMatchIn(goalText)
         node.id.startsWith("tool:casio_calculator/") -> Regex("[+*/^=]|\\b(tinh|can|sin|cos|tan|log|ma tran|phuong trinh|thong ke|xac suat|doi don vi|vecto|sqrt|fact|ncr|npr)\\b").containsMatchIn(goalText)
+        node.id.startsWith("tool:meridian_file_manager/") -> Regex("\\b(tep|file|thu muc|tai xuong|download|bo nho|the nho|dung luong|thung rac|zip|rar|7z|pdf|epub|excel|xlsx|csv|ocr|qr|wifi|gan day|ghi am|tai lieu|anh chup|giai nen|nen|sao chep|di chuyen|doi ten|chia se|xoa)\\b").containsMatchIn(goalText)
         node.id.startsWith("tool:meridian_launcher/") -> Regex("\\b(launcher|trang|thu muc|tien ich|man hinh chinh|thanh duoi)\\b").containsMatchIn(goalText)
         node.id.contains("keyboard/") -> Regex("\\b(ban phim|braille|go tat|cham noi)\\b").containsMatchIn(goalText)
         node.id.startsWith("tool:documents/") || node.id.startsWith("tool:text/") -> Regex("\\b(tai lieu|van ban|dich|trich|luu|soan thao)\\b").containsMatchIn(goalText)

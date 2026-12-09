@@ -36,6 +36,19 @@ object OfflineCommandParser {
     private val namedScreenClick = Regex("nhap(?:\\s+(?:vao|nut|muc|cai))*\\s+(.+)")
     private val readScreen = Regex("(?:(?:doc|xem|cho toi biet) )?(?:tren )?man hinh(?: hien tai)?(?: (?:co gi|co nhung gi|dang co gi))?|(?:doc|xem) (?:het |tat ca |toan bo )?(?:noi dung (?:tren |cua )?)?man hinh(?: hien tai)?")
     private val search = Regex("tim(?:\\s+kiem)?\\s+(.+)", RegexOption.DOT_MATCHES_ALL)
+    // Tool-domain phrases belong to the Dedicated Tool Calling Tier (Quản lý tệp, Máy tính, Màn hình chính, Bàn phím, Tài liệu)
+    // and must NEVER be hijacked by offline UI automation (e.g., "mở các tệp tin gần đây", "mở thư mục tải xuống").
+    private val toolDomainGuard = Regex(
+      "^(?:" +
+        "(?:mo|xem|hien|vao)\\s+(?:cac\\s+|nhung\\s+|danh\\s+sach\\s+)?(?:tep\\s+tin|tep|file|tai\\s+lieu)\\s+(?:gan\\s+day|moi\\s+nhat|moi\\s+tai(?:\\s+ve)?|vua\\s+tai(?:\\s+ve)?)|" +
+        "(?:mo|vao)\\s+thu\\s+muc\\b.*|" +
+        "(?:mo|vao)\\s+(?:bo\\s+nho\\s+trong|the\\s+nho|tai\\s+xuong|download|downloads|anh\\s+chup\\s+man\\s+hinh|screenshots|thung\\s+rac(?:\\s+quan\\s+ly\\s+tep)?)\\b.*|" +
+        "(?:mo|vao)\\s+cai\\s+dat\\s+(?:man\\s+hinh\\s+chinh|launcher|ban\\s+phim(?:\\s+tieng\\s+viet)?)|" +
+        "(?:tim(?:\\s+kiem)?\\s+(?:cac\\s+)?(?:tep\\s+tin|tep|file|thu\\s+muc)\\b.*)|" +
+        "(?:bat|mo|tat|dung)\\s+(?:che\\s+do\\s+)?(?:chep|chia\\s+se|truyen)\\s+(?:tep\\s+|file\\s+)?qua\\s+wi\\s*fi|" +
+        "(?:kiem\\s+tra|xem|doc)\\s+(?:dung\\s+luong|bo\\s+nho)\\b.*" +
+      ")$"
+    )
     private val connector = Regex("\\s*[,;]\\s*|\\s+(?:xong\\s+roi|sau\\s+do|tiep\\s+theo|roi|va)\\s+")
     private val quoted = Regex("\"[^\"]*\"|“[^”]*”", RegexOption.DOT_MATCHES_ALL)
     private val commandStart = Regex("^(?:nhan|bam|cham|chon|mo|vao|tim|nhap|dien|viet|soan|go|them|bat|tat|cuon|vuot|giu|keo|quay|tro|lui|ve|cho|doi|xoa|di\\s+chuyen|chuyen\\s+tieu\\s+diem|dat\\s+tieu\\s+diem|doc|xem|ung\\s+dung\\s+gan\\s+day|man\\s+hinh\\s+chinh|trang\\s+chu|do\\s+sang|tang|giam|am\\s+luong|toc\\s+do|hen\\s+gio|dat\\s+hen\\s+gio|bao\\s+thuc|tra\\s+google)\\b")
@@ -225,6 +238,7 @@ object OfflineCommandParser {
       fun MatchResult.part(index: Int): String = groups[index]?.range?.let { raw.substring(it) }?.trim().orEmpty()
 
       val command = folded.trimEnd('.', '!', '?').trimEnd()
+      if (toolDomainGuard.matches(command)) return null
       if (readScreen.matches(command)) return ReadScreen
       if (raw.lowercase(Locale.ROOT).startsWith("nhấp ")) {
         screenClick.matchEntire(command)?.let { return ScreenItem(ordinal(it.groupValues[1]) ?: return null) }
