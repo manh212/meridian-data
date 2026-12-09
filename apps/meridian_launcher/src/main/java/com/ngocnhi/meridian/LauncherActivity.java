@@ -2190,13 +2190,17 @@ public class LauncherActivity extends ContextWrapper {
         syncDrawerGrid();
         if (drawer.getVisibility() != View.VISIBLE || openFolderId != null) {
             openFolderId = null;
+            loadApps();
             updateDrawerHeader();
-            search.setText("");
-            applyFilter();
-            activeDrawerList().setSelection(0);
+            if (search.getText().length() > 0) {
+                search.setText("");
+            } else {
+                applyFilter();
+            }
             setPaneTitle(drawer, "Danh sách ứng dụng");
             drawer.setVisibility(View.VISIBLE);
             home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            resetDrawerScrollToTop();
         }
         search.postDelayed(() -> {
             if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null
@@ -2204,6 +2208,31 @@ public class LauncherActivity extends ContextWrapper {
                 focus(search);
             }
         }, 150);
+    }
+
+    private void resetDrawerScrollToTop() {
+        final AbsListView active = activeDrawerList();
+        if (active == null) return;
+        if (active instanceof ListView) {
+            ((ListView) active).setSelectionFromTop(0, 0);
+        } else {
+            active.setSelection(0);
+        }
+        active.scrollTo(0, 0);
+        active.post(() -> {
+            if (destroyed || drawer == null || drawer.getVisibility() != View.VISIBLE || openFolderId != null) {
+                return;
+            }
+            AbsListView current = activeDrawerList();
+            if (current instanceof ListView) {
+                ((ListView) current).setSelectionFromTop(0, 0);
+            } else if (current != null) {
+                current.setSelection(0);
+            }
+            if (current != null) {
+                current.scrollTo(0, 0);
+            }
+        });
     }
 
     private void updateDrawerHeader() {
@@ -2273,6 +2302,13 @@ public class LauncherActivity extends ContextWrapper {
         openFolderId = null;
         updateDrawerHeader();
         if (search.getText().length() > 0) search.setText("");
+        AbsListView active = activeDrawerList();
+        if (active instanceof ListView) {
+            ((ListView) active).setSelectionFromTop(0, 0);
+        } else if (active != null) {
+            active.setSelection(0);
+        }
+        if (active != null) active.scrollTo(0, 0);
         if (announce) say(screens.title());
         focusFirstOnHome();
     }
