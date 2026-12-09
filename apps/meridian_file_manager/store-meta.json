@@ -3,6 +3,7 @@
   "id": "meridian_file_manager",
   "type": "app",
   "name": "Quản lý tệp Meridian",
+  "author": "Huỳnh Ngọc Nghi và Phương Lê",
   "minHostApi": 17,
   "entryClass": "com.lephuong.filemanager.FileManagerPlugin",
   "summary": "Trình quản lý tệp nhanh gọn lấy cảm hứng từ Windows File Explorer, đồng bộ sâu với trình đọc màn hình, Trình soạn thảo, OCR, Dịch thuật và Trợ lý Meridian.",

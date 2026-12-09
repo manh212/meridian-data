@@ -1161,6 +1161,16 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 "Xem hoặc sao chép chi tiết lỗi kỹ thuật nội bộ",
                 false,
                 new View.OnClickListener() { public void onClick(View v) { incidentLog(); } }));
+
+        addSpacedCard(settingsBody, appStyle.makeActionCard(
+                "Tác giả Quản lý tệp Meridian",
+                "Huỳnh Ngọc Nghi và Phương Lê",
+                false,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        say("Tác giả Quản lý tệp Meridian: Huỳnh Ngọc Nghi và Phương Lê");
+                    }
+                }));
     }
     // =====================================================================
     //  DANH SÁCH
