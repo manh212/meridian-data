@@ -1749,12 +1749,9 @@ public final class AssistantTools implements PluginToolProvider {
         final String fallback = (ocr != null && !ocr.trim().isEmpty())
                 ? ("Ảnh có chữ: " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 200)))
                 : (!qrInfo.isEmpty() ? ("Ảnh chứa " + qrInfo) : ("Tệp ảnh " + f.getName() + " (" + Fm.size(f.length()) + ")"));
-        String prompt = "Mô tả ngắn gọn bằng tiếng Việt (1-3 câu) về tệp ảnh " + f.getName() + " để lưu làm chú thích tìm kiếm.
-"
-                + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ trong ảnh: " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "
-") : "")
-                + (!qrInfo.isEmpty() ? ("Mã QR: " + qrInfo + "
-") : "");
+        String prompt = "Mô tả ngắn gọn bằng tiếng Việt (1-3 câu) về tệp ảnh " + f.getName() + " để lưu làm chú thích tìm kiếm.\n"
+                + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ trong ảnh: " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "\n") : "")
+                + (!qrInfo.isEmpty() ? ("Mã QR: " + qrInfo + "\n") : "");
         PluginHostBridge.askLocalLlm(context, prompt, new Consumer<String>() {
             @Override
             public void accept(String aiOut) {
@@ -1834,10 +1831,7 @@ public final class AssistantTools implements PluginToolProvider {
                 String text = FmQuickPeek.readDocumentText(context, c, 2500);
                 if (text == null || text.trim().isEmpty()) continue;
                 scanned++;
-                corpus.append("
---- TỆP: ").append(c.getName()).append(" ---
-").append(text.trim()).append("
-");
+                corpus.append("\n--- TỆP: ").append(c.getName()).append(" ---\n").append(text.trim()).append("\n");
             }
         }
         if (corpus.length() == 0) {
@@ -1847,9 +1841,7 @@ public final class AssistantTools implements PluginToolProvider {
         final String combined = corpus.toString();
         final int finalScanned = scanned;
         String prompt = "Dựa trên nội dung các tệp sau (nêu rõ tên tệp chứa thông tin), hãy trả lời ngắn gọn bằng tiếng Việt: "
-                + question + "
-
-" + combined;
+                + question + "\n\n" + combined;
         PluginHostBridge.askLocalLlm(context, prompt, new Consumer<String>() {
             @Override
             public void accept(String llmOut) {
@@ -1863,10 +1855,7 @@ public final class AssistantTools implements PluginToolProvider {
                     String msg = answer;
                     if (!saveTo.isEmpty()) {
                         File out = saveTextOutput(context, saveTo, dir.getName() + "_hoidap.txt",
-                                "Câu hỏi: " + question + "
-
-Trả lời:
-" + answer);
+                                "Câu hỏi: " + question + "\n\nTrả lời:\n" + answer);
                         if (out != null) {
                             data.put("saved_path", out.getAbsolutePath());
                             msg += " (Đã lưu vào " + out.getName() + ")";
@@ -1874,10 +1863,7 @@ Trả lời:
                     }
                     if (openEditor) {
                         PluginHostBridge.openTextInEditor(context, "Hỏi đáp - " + dir.getName(),
-                                "Câu hỏi: " + question + "
-
-Trả lời:
-" + answer);
+                                "Câu hỏi: " + question + "\n\nTrả lời:\n" + answer);
                     }
                     completion.accept(PluginToolProvider.result("success", msg, data));
                 } catch (Exception e) {
@@ -1935,7 +1921,7 @@ Trả lời:
             String t = title.isEmpty() ? "Tài liệu từ Trợ lý" : title;
             boolean ok = PluginHostBridge.openTextInEditor(context, t, text);
             return PluginToolProvider.result(ok ? "success" : "error",
-                    ok ? ("Đã mở "" + t + "" trong Trình soạn thảo Meridian.")
+                    ok ? ("Đã mở \"" + t + "\" trong Trình soạn thảo Meridian.")
                             : "Không mở được Trình soạn thảo Meridian.",
                     new JSONObject().put("title", t));
         }

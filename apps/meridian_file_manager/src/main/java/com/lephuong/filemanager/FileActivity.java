@@ -5138,7 +5138,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 return;
                             }
                             beep(TONE_DONE);
-                            String title = searchQuery == null ? f.getName() : ("Tìm "" + searchQuery + "" — " + f.getName());
+                            String title = searchQuery == null ? f.getName() : ("Tìm \"" + searchQuery + "\" — " + f.getName());
                             if (!PluginHostBridge.openTextInEditor(host, title, text)) {
                                 copyText(text, "Đã chép nội dung bảng vào bảng nhớ tạm");
                             }
@@ -5332,15 +5332,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     fallbackDesc = (cam != null ? cam : "Ảnh") + " (" + o.outWidth + "x" + o.outHeight + ", " + Fm.size(f.length()) + ")";
                 }
 
-                String prompt = "Hãy viết một mô tả ngắn gọn, rõ ràng bằng tiếng Việt (1-3 câu) cho người khiếm thị về tệp ảnh sau để lưu làm chú thích tìm kiếm.
-"
-                        + "Thông tin ảnh: " + meta + "
-"
-                        + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ nhận dạng được (OCR): " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "
-") : "Không có chữ trong ảnh.
-")
-                        + (!qrInfo.isEmpty() ? ("Mã QR trong ảnh: " + qrInfo + "
-") : "");
+                String prompt = "Hãy viết một mô tả ngắn gọn, rõ ràng bằng tiếng Việt (1-3 câu) cho người khiếm thị về tệp ảnh sau để lưu làm chú thích tìm kiếm.\n"
+                        + "Thông tin ảnh: " + meta + "\n"
+                        + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ nhận dạng được (OCR): " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "\n") : "Không có chữ trong ảnh.\n")
+                        + (!qrInfo.isEmpty() ? ("Mã QR trong ảnh: " + qrInfo + "\n") : "");
 
                 PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
                     public void accept(final String aiOut) {
@@ -5377,41 +5372,33 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         background(new Runnable() {
             public void run() {
                 final StringBuilder report = new StringBuilder();
-                report.append("Báo cáo phân tích ").append(images.size()).append(" ảnh
-
-");
+                report.append("Báo cáo phân tích ").append(images.size()).append(" ảnh\n\n");
                 for (int i = 0; i < images.size(); i++) {
                     File img = images.get(i);
                     String ocr = PluginHostBridge.recognizeImageText(FileActivity.this, img);
                     List<FmQrScanner.QrResult> qrs = FmQrScanner.scanImageFile(FileActivity.this, img);
-                    report.append("=== ").append(i + 1).append(". ").append(img.getName()).append(" ===
-");
+                    report.append("=== ").append(i + 1).append(". ").append(img.getName()).append(" ===\n");
                     StringBuilder noteSummary = new StringBuilder();
                     if (!qrs.isEmpty()) {
                         String qrText = qrs.get(0).friendlyLabel + ": " + qrs.get(0).content;
                         FmNotesStore.saveQr(FileActivity.this, img.getAbsolutePath(), qrText);
-                        report.append("Mã QR: ").append(qrText).append("
-");
+                        report.append("Mã QR: ").append(qrText).append("\n");
                         noteSummary.append(qrText);
                     }
                     if (ocr != null && !ocr.trim().isEmpty()) {
                         FmNotesStore.saveOcr(FileActivity.this, img.getAbsolutePath(), ocr.trim());
-                        report.append("Chữ nhận dạng (OCR):
-").append(ocr.trim()).append("
-");
+                        report.append("Chữ nhận dạng (OCR):\n").append(ocr.trim()).append("\n");
                         if (noteSummary.length() == 0) {
                             String t = ocr.trim();
                             noteSummary.append(t.length() > 120 ? t.substring(0, 117) + "..." : t);
                         }
                     } else if (qrs.isEmpty()) {
-                        report.append("(Không phát hiện chữ hoặc mã QR)
-");
+                        report.append("(Không phát hiện chữ hoặc mã QR)\n");
                     }
                     if (noteSummary.length() > 0) {
                         FmNotesStore.saveDescription(FileActivity.this, img.getAbsolutePath(), noteSummary.toString());
                     }
-                    report.append("
-");
+                    report.append("\n");
                 }
                 final String body = report.toString().trim();
                 h.post(new Runnable() {
@@ -5470,11 +5457,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 for (int i = 0; i < res.size(); i++) {
                                     FmQrScanner.QrResult r = res.get(i);
                                     full.append(i + 1).append(". ").append(r.friendlyLabel)
-                                            .append(" (").append(r.format).append("):
-")
-                                            .append(r.content).append("
-
-");
+                                            .append(" (").append(r.format).append("):\n")
+                                            .append(r.content).append("\n\n");
                                 }
                                 PluginHostBridge.openTextInEditor(host, "Mã QR - " + f.getName(), full.toString().trim());
                             }
@@ -5514,11 +5498,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             String content = FmQuickPeek.readDocumentText(FileActivity.this, cf, 2500);
                             if (content == null || content.trim().isEmpty()) continue;
                             scanned++;
-                            corpus.append("
---- TỆP: ").append(cf.getName()).append(" ---
-");
-                            corpus.append(content.trim()).append("
-");
+                            corpus.append("\n--- TỆP: ").append(cf.getName()).append(" ---\n");
+                            corpus.append(content.trim()).append("\n");
                         }
                         if (corpus.length() == 0) {
                             h.post(new Runnable() {
@@ -5532,9 +5513,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         final String combined = corpus.toString();
                         final int finalScanned = scanned;
                         String prompt = "Dựa trên nội dung các tệp sau (luôn nêu rõ tên tệp chứa thông tin), hãy trả lời ngắn gọn, chính xác bằng tiếng Việt cho câu hỏi: "
-                                + q.trim() + "
-
-" + combined;
+                                + q.trim() + "\n\n" + combined;
                         PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
                             public void accept(final String llmOut) {
                                 final String answer = (llmOut != null && !llmOut.trim().isEmpty())
@@ -5546,17 +5525,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                         say(answer);
                                         new AlertDialog.Builder(FileActivity.this)
                                                 .setTitle("Hỏi đáp trên " + label + " (" + finalScanned + " tệp)")
-                                                .setMessage("Câu hỏi: " + q.trim() + "
-
-Trả lời:
-" + answer)
+                                                .setMessage("Câu hỏi: " + q.trim() + "\n\nTrả lời:\n" + answer)
                                                 .setPositiveButton("Mở trong Trình soạn thảo", new DialogInterface.OnClickListener() {
                                                     public void onClick(DialogInterface d, int w) {
                                                         PluginHostBridge.openTextInEditor(host, "Hỏi đáp - " + label,
-                                                                "Câu hỏi: " + q.trim() + "
-
-Trả lời:
-" + answer);
+                                                                "Câu hỏi: " + q.trim() + "\n\nTrả lời:\n" + answer);
                                                     }
                                                 })
                                                 .setNeutralButton("Sao chép", new DialogInterface.OnClickListener() {
