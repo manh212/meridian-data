@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * MERIDIAN LAUNCHER - phiên bản 5
@@ -95,6 +96,7 @@ public class LauncherActivity extends ContextWrapper {
     };
     private Runnable runtimeTimeout;
     private View rootView;
+    private final LauncherSettingsNavigation<SettingsMenu> settingsNavigation = new LauncherSettingsNavigation<>();
 
     private void requestRuntimeState() {
         if (!resumed || destroyed) return;
@@ -376,9 +378,36 @@ public class LauncherActivity extends ContextWrapper {
     static class QuickAction {
         final String label;
         final Runnable run;
+        final LauncherSettingsNavigation.Selection behavior;
+
         QuickAction(String label, Runnable run) {
+            this(label, run, LauncherSettingsNavigation.Selection.STAY);
+        }
+
+        QuickAction(String label, Runnable run, LauncherSettingsNavigation.Selection behavior) {
             this.label = label;
             this.run = run;
+            this.behavior = behavior;
+        }
+    }
+
+    private final class SettingsMenu {
+        final Supplier<List<QuickAction>> provider;
+        final ArrayAdapter<String> adapter;
+        final AlertDialog dialog;
+        List<QuickAction> actions;
+        List<String> labels;
+        boolean restoreFocus;
+
+        SettingsMenu(String title, Supplier<List<QuickAction>> provider) {
+            this.provider = provider;
+            actions = provider.get();
+            labels = actionLabels(actions);
+            AlertDialog.Builder builder = new AlertDialog.Builder(LauncherActivity.this);
+            adapter = new ArrayAdapter<>(builder.getContext(), android.R.layout.select_dialog_item,
+                    new ArrayList<>(labels));
+            dialog = builder.setTitle(title).setAdapter(adapter, null)
+                    .setNegativeButton("Quay lại", null).create();
         }
     }
 
@@ -814,12 +843,19 @@ public class LauncherActivity extends ContextWrapper {
                 }
                 return out;
             }
-            @Override public void showActions(String title, List<LauncherWidgets.Action> actions) {
-                List<QuickAction> qa = new ArrayList<>();
-                for (LauncherWidgets.Action a : actions) {
-                    qa.add(new QuickAction(a.label, a.run));
-                }
-                showActionDialog(title, qa);
+            @Override public void showActions(String title, Supplier<List<LauncherWidgets.Action>> actions) {
+                Supplier<List<QuickAction>> provider = () -> {
+                    List<QuickAction> qa = new ArrayList<>();
+                    for (LauncherWidgets.Action action : actions.get()) {
+                        qa.add(new QuickAction(action.label, action.run, action.behavior));
+                    }
+                    return qa;
+                };
+                if (settingsNavigation.current() != null) showSettingsMenu(title, provider);
+                else showActionDialog(title, provider.get());
+            }
+            @Override public boolean isSettingsMenuActive() {
+                return settingsNavigation.current() != null;
             }
             @Override public void showSearchPinCommand() { showSearchPinCommandDialog(); }
             @Override public void startActivitySafe(Intent intent, String failMsg) {
@@ -1244,7 +1280,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         // Về màn hình chính: trình đọc màn hình đọc tên cửa sổ. Thay tên cửa sổ bằng
         // "tên trang, lời chào" để chỉ nghe một câu gọn, rồi đặt tiêu điểm vào mục đã nhớ.
-        if (drawer.getVisibility() != View.VISIBLE) {
+        if (drawer.getVisibility() != View.VISIBLE && settingsNavigation.current() == null) {
             pendingRestoreFocus = lastFocus;
             restoreFocusPage();
             restorePending = true;
@@ -1487,6 +1523,7 @@ public class LauncherActivity extends ContextWrapper {
     void onDestroy() {
         resumed = false;
         destroyed = true;
+        closeSettingsMenus();
         runtimeHandler.removeCallbacksAndMessages(null);
         if (widgets != null) widgets.onDestroy();
         MeridianNotificationService.detach();
@@ -1497,6 +1534,11 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     public void onBackPressed() {
+        LauncherSettingsNavigation.Page<SettingsMenu> page = settingsNavigation.current();
+        if (page != null) {
+            if (page.value.dialog.getListView().hasWindowFocus()) page.value.dialog.dismiss();
+            return;
+        }
         if (drawer == null) return;
         if (isMoving()) {
             cancelMove(true);
@@ -1519,6 +1561,7 @@ public class LauncherActivity extends ContextWrapper {
             runtimeHandler.post(refreshRuntime);
             return;
         }
+        closeSettingsMenus();
         if (intent != null && ACTION_OPEN_APPS.equals(intent.getAction())) {
             openDrawer();
             return;
@@ -5872,6 +5915,10 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showActionDialog(String title, final List<QuickAction> acts) {
+        if (settingsNavigation.current() != null) {
+            showSettingsMenu(title, () -> acts);
+            return;
+        }
         String[] labels = new String[acts.size()];
         for (int i = 0; i < acts.size(); i++) labels[i] = acts.get(i).label;
         new AlertDialog.Builder(this)
@@ -5883,6 +5930,88 @@ public class LauncherActivity extends ContextWrapper {
                 })
                 .setNegativeButton("Đóng", null)
                 .show();
+    }
+
+    private List<String> actionLabels(List<QuickAction> actions) {
+        List<String> labels = new ArrayList<>();
+        for (QuickAction action : actions) labels.add(action.label);
+        return labels;
+    }
+
+    private void showSettingsMenu(String title, Supplier<List<QuickAction>> provider) {
+        SettingsMenu menu = new SettingsMenu(title, provider);
+        LauncherSettingsNavigation.Page<SettingsMenu> page = settingsNavigation.open(menu);
+        menu.dialog.setOnDismissListener(dialog -> {
+            if (!settingsNavigation.close(page)) return;
+            LauncherSettingsNavigation.Page<SettingsMenu> parent = settingsNavigation.current();
+            if (parent != null) {
+                parent.value.restoreFocus = true;
+                parent.value.dialog.getListView().post(() -> refreshSettingsMenu(parent));
+            }
+        });
+        try {
+            menu.dialog.show();
+            ListView rows = menu.dialog.getListView();
+            rows.setOnItemClickListener((list, view, position, id) -> {
+                if (settingsNavigation.current() != page || position >= menu.actions.size()) return;
+                page.select(position);
+                QuickAction action = menu.actions.get(position);
+                menu.restoreFocus = true;
+                if (action.behavior == LauncherSettingsNavigation.Selection.EXIT) {
+                    closeSettingsMenus();
+                    action.run.run();
+                    return;
+                }
+                action.run.run();
+                if (settingsNavigation.current() != page) return;
+                if (action.behavior == LauncherSettingsNavigation.Selection.RETURN) {
+                    menu.dialog.dismiss();
+                } else {
+                    rows.post(() -> refreshSettingsMenu(page));
+                }
+            });
+            rows.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
+                if (hasFocus) rows.post(() -> refreshSettingsMenu(page));
+            });
+        } catch (RuntimeException e) {
+            settingsNavigation.close(page);
+            menu.dialog.dismiss();
+            throw e;
+        }
+    }
+
+    private void refreshSettingsMenu(LauncherSettingsNavigation.Page<SettingsMenu> page) {
+        SettingsMenu menu = page.value;
+        if (destroyed || settingsNavigation.current() != page || !menu.dialog.isShowing()) return;
+        ListView rows = menu.dialog.getListView();
+        if (!rows.hasWindowFocus()) return;
+        menu.actions = menu.provider.get();
+        List<String> labels = actionLabels(menu.actions);
+        boolean changed = !menu.labels.equals(labels);
+        if (changed) {
+            menu.labels = labels;
+            menu.adapter.setNotifyOnChange(false);
+            menu.adapter.clear();
+            menu.adapter.addAll(labels);
+            menu.adapter.notifyDataSetChanged();
+        }
+        int position = page.selection(menu.actions.size());
+        if (position < 0 || (!menu.restoreFocus && !changed)) return;
+        menu.restoreFocus = false;
+        rows.setSelection(position);
+        rows.post(() -> {
+            if (settingsNavigation.current() != page || !rows.hasWindowFocus()) return;
+            View row = rows.getChildAt(position - rows.getFirstVisiblePosition());
+            if (row != null && !row.isAccessibilityFocused()) {
+                row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+            }
+        });
+    }
+
+    private void closeSettingsMenus() {
+        for (LauncherSettingsNavigation.Page<SettingsMenu> page : settingsNavigation.clear()) {
+            page.value.dialog.dismiss();
+        }
     }
 
     // ----- Thêm trang (dùng trong Thao tác nhanh và Cài đặt) -----
@@ -6591,9 +6720,15 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showDrawerMoreOptions() {
+        showSettingsMenu("Tùy chọn khác", this::drawerMoreOptionsActions);
+    }
+
+    private List<QuickAction> drawerMoreOptionsActions() {
         final List<QuickAction> acts = new ArrayList<>();
-        acts.add(new QuickAction("Nhảy tới chữ cái", this::showLetterJumpDialog));
-        acts.add(new QuickAction("Sắp xếp: " + drawerSortLabel(), this::chooseDrawerSort));
+        acts.add(new QuickAction("Nhảy tới chữ cái", this::showLetterJumpDialog,
+                LauncherSettingsNavigation.Selection.EXIT));
+        acts.add(new QuickAction("Sắp xếp: " + drawerSortLabel(), this::chooseDrawerSort,
+                LauncherSettingsNavigation.Selection.EXIT));
         int hiddenCount = prefs.getStringSet(KEY_HIDDEN, new HashSet<String>()).size();
         String hiddenLabel = hiddenCount > 0
                 ? "Hiện lại ứng dụng đã ẩn (" + hiddenCount + ")"
@@ -6602,9 +6737,9 @@ public class LauncherActivity extends ContextWrapper {
             prefs.edit().putStringSet(KEY_HIDDEN, new HashSet<String>()).apply();
             say("Đã hiện lại tất cả ứng dụng");
             loadApps();
-        }));
+        }, LauncherSettingsNavigation.Selection.EXIT));
         acts.add(new QuickAction("Cài đặt trình khởi chạy", this::showLauncherSettings));
-        showActionDialog("Tùy chọn khác", acts);
+        return acts;
     }
 
     private void showLetterJumpDialog() {
@@ -6709,6 +6844,10 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showLauncherSettings() {
+        showSettingsMenu("Cài đặt trình khởi chạy", this::launcherSettingsActions);
+    }
+
+    private List<QuickAction> launcherSettingsActions() {
         final List<QuickAction> acts = new ArrayList<>();
         acts.add(new QuickAction("Quản lý tiện ích màn hình chính", () -> {
             if (widgets != null) widgets.showWidgetManager();
@@ -6723,10 +6862,14 @@ public class LauncherActivity extends ContextWrapper {
                 startActivity(new Intent(Settings.ACTION_SETTINGS));
             }
         }));
-        showActionDialog("Cài đặt trình khởi chạy", acts);
+        return acts;
     }
 
     private void showHomeLayoutSettings() {
+        showSettingsMenu("Giao diện và bố cục", this::homeLayoutSettingsActions);
+    }
+
+    private List<QuickAction> homeLayoutSettingsActions() {
         final List<QuickAction> acts = new ArrayList<>();
         String displayMode = gridMode() ? ("Lưới " + gridCols() + "×" + gridRows()) : "Danh sách";
         acts.add(new QuickAction("Kiểu hiển thị: " + displayMode, this::chooseDisplayMode));
@@ -6739,15 +6882,19 @@ public class LauncherActivity extends ContextWrapper {
             say(next ? "Đã bật thông báo khi chỉ có 1 trang" : "Đã tắt thông báo khi chỉ có 1 trang");
         }));
         acts.add(new QuickAction("Lời đọc khi về màn hình chính", this::showGreetingDialog));
-        showActionDialog("Giao diện và bố cục", acts);
+        return acts;
     }
 
     private void chooseDisplayMode() {
+        showSettingsMenu("Kiểu hiển thị", this::displayModeActions);
+    }
+
+    private List<QuickAction> displayModeActions() {
         final List<QuickAction> acts = new ArrayList<>();
         acts.add(new QuickAction("Danh sách", () -> {
             prefs.edit().putBoolean("grid_mode", false).apply();
             applyGridSettings("Đã chọn kiểu danh sách");
-        }));
+        }, LauncherSettingsNavigation.Selection.RETURN));
         final int[][] presets = {{3, 4}, {4, 5}, {4, 6}, {5, 5}, {5, 6}};
         for (final int[] sz : presets) {
             acts.add(new QuickAction("Lưới " + sz[0] + "×" + sz[1], () -> {
@@ -6757,12 +6904,16 @@ public class LauncherActivity extends ContextWrapper {
                         .putInt("grid_rows", sz[1])
                         .apply();
                 applyGridSettings("Đã chọn lưới " + sz[0] + " cột, " + sz[1] + " hàng");
-            }));
+            }, LauncherSettingsNavigation.Selection.RETURN));
         }
-        showActionDialog("Kiểu hiển thị", acts);
+        return acts;
     }
 
     private void showAppsDisplaySettings() {
+        showSettingsMenu("Ứng dụng và thông báo", this::appsDisplaySettingsActions);
+    }
+
+    private List<QuickAction> appsDisplaySettingsActions() {
         final List<QuickAction> acts = new ArrayList<>();
         final boolean showUnread = prefs.getBoolean("show_unread_count", true);
         acts.add(new QuickAction("Đọc số thông báo chưa đọc: " + (showUnread ? "Bật" : "Tắt"), () -> {
@@ -6797,7 +6948,7 @@ public class LauncherActivity extends ContextWrapper {
             say("Đã hiện lại tất cả ứng dụng");
             loadApps();
         }));
-        showActionDialog("Ứng dụng và thông báo", acts);
+        return acts;
     }
 
     public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
@@ -6837,6 +6988,10 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showBackupRestoreMenu() {
+        showSettingsMenu("Sao lưu và khôi phục", this::backupRestoreMenuActions);
+    }
+
+    private List<QuickAction> backupRestoreMenuActions() {
         final List<QuickAction> acts = new ArrayList<>();
         acts.add(new QuickAction("Sao lưu bố cục ra tệp JSON", () -> {
             try {
@@ -6867,7 +7022,7 @@ public class LauncherActivity extends ContextWrapper {
             renderDock();
             say("Đã đặt lại thanh dưới mặc định");
         }));
-        showActionDialog("Sao lưu và khôi phục", acts);
+        return acts;
     }
 
     private static boolean isLayoutBackupKey(String key) {

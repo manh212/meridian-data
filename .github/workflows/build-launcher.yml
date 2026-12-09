@@ -41,6 +41,15 @@ jobs:
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadStateTest
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadRefreshTest
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherLayoutPlacementTest
+      - name: Test launcher settings navigation
+        run: |
+          set -euo pipefail
+          test_dir="$RUNNER_TEMP/launcher-settings-tests"
+          mkdir -p "$test_dir"
+          javac --release 17 -d "$test_dir" \
+            apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherSettingsNavigation.java \
+            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherSettingsNavigationTest.java
+          java -cp "$test_dir" com.ngocnhi.meridian.LauncherSettingsNavigationTest
       - name: Download and verify the launcher host ABI
         env:
           GH_TOKEN: ${{ github.token }}

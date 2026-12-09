@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Kho tiện ích (Widget Hub) cho Meridian Launcher: quản lý tập trung toàn bộ tiện ích
@@ -87,9 +88,16 @@ final class LauncherWidgets {
     static final class Action {
         final String label;
         final Runnable run;
+        final LauncherSettingsNavigation.Selection behavior;
+
         Action(String label, Runnable run) {
+            this(label, run, LauncherSettingsNavigation.Selection.STAY);
+        }
+
+        Action(String label, Runnable run, LauncherSettingsNavigation.Selection behavior) {
             this.label = label;
             this.run = run;
+            this.behavior = behavior;
         }
     }
 
@@ -120,7 +128,11 @@ final class LauncherWidgets {
         void removeWidgetFromScreen(String key);
         boolean isWidgetOnCurrentPage(String key);
         List<String> getAllPinnedWidgetKeys();
-        void showActions(String title, List<Action> actions);
+        void showActions(String title, Supplier<List<Action>> actions);
+        default void showActions(String title, List<Action> actions) {
+            showActions(title, () -> actions);
+        }
+        boolean isSettingsMenuActive();
         void showSearchPinCommand();
         void startActivitySafe(Intent intent, String failMsg);
         String getBatteryText();
@@ -579,71 +591,83 @@ final class LauncherWidgets {
     // =========================================================================
 
     void showWidgetManager() {
-        List<Action> acts = new ArrayList<>();
-        List<String> pinned = host.getAllPinnedWidgetKeys();
-        acts.add(new Action("Tiện ích đang ghim trên màn hình (" + pinned.size() + ")", this::showPinnedWidgetsManager));
-
-        Map<String, List<WidgetDef>> byCat = new LinkedHashMap<>();
-        for (WidgetDef d : CATALOG) {
-            byCat.computeIfAbsent(d.category, k -> new ArrayList<>()).add(d);
-        }
-        for (final Map.Entry<String, List<WidgetDef>> entry : byCat.entrySet()) {
-            acts.add(new Action(entry.getKey() + " (" + entry.getValue().size() + ")",
-                    () -> showCategoryWidgets(entry.getKey(), entry.getValue())));
-        }
-        acts.add(new Action("Tìm và ghim lệnh Meridian", host::showSearchPinCommand));
-        host.showActions("Quản lý tiện ích màn hình chính", acts);
+        host.showActions("Quản lý tiện ích màn hình chính", () -> {
+            List<Action> acts = new ArrayList<>();
+            List<String> pinned = host.getAllPinnedWidgetKeys();
+            acts.add(new Action("Tiện ích đang ghim trên màn hình (" + pinned.size() + ")", this::showPinnedWidgetsManager));
+    
+            Map<String, List<WidgetDef>> byCat = new LinkedHashMap<>();
+            for (WidgetDef d : CATALOG) {
+                byCat.computeIfAbsent(d.category, k -> new ArrayList<>()).add(d);
+            }
+            for (final Map.Entry<String, List<WidgetDef>> entry : byCat.entrySet()) {
+                acts.add(new Action(entry.getKey() + " (" + entry.getValue().size() + ")",
+                        () -> showCategoryWidgets(entry.getKey(), entry.getValue())));
+            }
+            acts.add(new Action("Tìm và ghim lệnh Meridian", host::showSearchPinCommand));
+            return acts;
+        });
     }
 
     private void showPinnedWidgetsManager() {
-        List<String> pinned = host.getAllPinnedWidgetKeys();
-        if (pinned.isEmpty()) {
+        if (host.getAllPinnedWidgetKeys().isEmpty()) {
             host.say("Chưa có tiện ích nào trên màn hình chính");
             return;
         }
+        host.showActions("Tiện ích đang ghim", this::pinnedWidgetsActions);
+    }
+
+    private List<Action> pinnedWidgetsActions() {
         List<Action> acts = new ArrayList<>();
-        for (final String k : pinned) {
-            acts.add(new Action(getTitle(k) + " — chạm để tùy chọn hoặc bỏ", () -> {
-                List<Action> sub = new ArrayList<>(getWidgetActions(k));
-                sub.add(new Action("Bỏ khỏi màn hình chính", () -> {
-                    host.removeWidgetFromScreen(k);
-                    host.say("Đã bỏ " + getTitle(k));
-                }));
-                host.showActions(getTitle(k), sub);
-            }));
+        for (final String key : host.getAllPinnedWidgetKeys()) {
+            acts.add(new Action(getTitle(key) + " — chạm để tùy chọn hoặc bỏ",
+                    () -> showPinnedWidgetActions(key)));
         }
-        host.showActions("Tiện ích đang ghim", acts);
+        return acts;
+    }
+
+    private void showPinnedWidgetActions(String key) {
+        host.showActions(getTitle(key), () -> {
+            List<Action> actions = new ArrayList<>(getWidgetActions(key));
+            actions.add(new Action("Bỏ khỏi màn hình chính", () -> {
+                host.removeWidgetFromScreen(key);
+                host.say("Đã bỏ " + getTitle(key));
+            }, LauncherSettingsNavigation.Selection.RETURN));
+            return actions;
+        });
     }
 
     private void showCategoryWidgets(String category, List<WidgetDef> defs) {
-        List<Action> acts = new ArrayList<>();
-        for (final WidgetDef d : defs) {
-            if (d.multiInstance) {
-                String tag = d.online ? " [Online]" : " [Offline]";
-                acts.add(new Action("Thêm: " + d.title + tag + " — " + d.desc, () -> {
-                    if (W_NOTE_DEFAULT.equals(d.key)) {
-                        createNewNoteWidget();
-                    } else if (W_CONTACT_PREFIX.equals(d.key)) {
-                        String newKey = W_CONTACT_PREFIX + System.currentTimeMillis();
-                        showEditContactDialog(newKey, true);
-                    }
-                }));
-            } else {
-                final boolean onPage = host.isWidgetOnCurrentPage(d.key);
-                String status = onPage ? " (đã có trên trang)" : "";
-                String tag = d.online ? " [Online]" : " [Offline]";
-                acts.add(new Action(d.title + tag + status + " — " + d.desc, () -> {
-                    if (onPage) {
-                        host.removeWidgetFromScreen(d.key);
-                        host.say("Đã bỏ " + d.title + " khỏi màn hình");
-                    } else if (host.addWidgetToScreen(d.key, d.title)) {
-                        host.say("Đã thêm " + d.title);
-                        refreshSingleOnline(d.key, true);
-                    }
-                }));
+        host.showActions(category, () -> {
+            List<Action> acts = new ArrayList<>();
+            for (final WidgetDef d : defs) {
+                if (d.multiInstance) {
+                    String tag = d.online ? " [Online]" : " [Offline]";
+                    acts.add(new Action("Thêm: " + d.title + tag + " — " + d.desc, () -> {
+                        if (W_NOTE_DEFAULT.equals(d.key)) {
+                            createNewNoteWidget();
+                        } else if (W_CONTACT_PREFIX.equals(d.key)) {
+                            String newKey = W_CONTACT_PREFIX + System.currentTimeMillis();
+                            showEditContactDialog(newKey, true);
+                        }
+                    }));
+                } else {
+                    final boolean onPage = host.isWidgetOnCurrentPage(d.key);
+                    String status = onPage ? " (đã có trên trang)" : "";
+                    String tag = d.online ? " [Online]" : " [Offline]";
+                    acts.add(new Action(d.title + tag + status + " — " + d.desc, () -> {
+                        if (onPage) {
+                            host.removeWidgetFromScreen(d.key);
+                            host.say("Đã bỏ " + d.title + " khỏi màn hình");
+                        } else if (host.addWidgetToScreen(d.key, d.title)) {
+                            host.say("Đã thêm " + d.title);
+                            refreshSingleOnline(d.key, true);
+                        }
+                    }));
+                }
             }
-        }
-        host.showActions(category, acts);
+            return acts;
+        });
     }
 
     void refreshOnlineIfPinned(boolean force) {
@@ -705,21 +729,23 @@ final class LauncherWidgets {
     }
 
     private void showTimeSettingsDialog() {
-        final boolean sec = host.getPrefs().getBoolean("w_time_seconds", false);
-        final boolean wk = host.getPrefs().getBoolean("w_time_week", false);
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("Đọc cả giây: " + (sec ? "Bật" : "Tắt"), () -> {
-            host.getPrefs().edit().putBoolean("w_time_seconds", !sec).apply();
-            scheduleTickIfNeeded();
-            host.refreshInfoViews();
-            host.say(sec ? "Đã tắt đọc giây" : "Đã bật đọc giây");
-        }));
-        acts.add(new Action("Đọc tuần thứ mấy trong năm: " + (wk ? "Bật" : "Tắt"), () -> {
-            host.getPrefs().edit().putBoolean("w_time_week", !wk).apply();
-            host.refreshInfoViews();
-            host.say(wk ? "Đã tắt đọc số tuần" : "Đã bật đọc số tuần");
-        }));
-        host.showActions("Cài đặt Giờ và ngày dương", acts);
+        host.showActions("Cài đặt Giờ và ngày dương", () -> {
+            final boolean sec = host.getPrefs().getBoolean("w_time_seconds", false);
+            final boolean wk = host.getPrefs().getBoolean("w_time_week", false);
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("Đọc cả giây: " + (sec ? "Bật" : "Tắt"), () -> {
+                host.getPrefs().edit().putBoolean("w_time_seconds", !sec).apply();
+                scheduleTickIfNeeded();
+                host.refreshInfoViews();
+                host.say(sec ? "Đã tắt đọc giây" : "Đã bật đọc giây");
+            }));
+            acts.add(new Action("Đọc tuần thứ mấy trong năm: " + (wk ? "Bật" : "Tắt"), () -> {
+                host.getPrefs().edit().putBoolean("w_time_week", !wk).apply();
+                host.refreshInfoViews();
+                host.say(wk ? "Đã tắt đọc số tuần" : "Đã bật đọc số tuần");
+            }));
+            return acts;
+        });
     }
 
     // =========================================================================
@@ -727,12 +753,14 @@ final class LauncherWidgets {
     // =========================================================================
 
     private void showLunarMenu() {
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("Đọc chi tiết hôm nay", () -> host.say(VietnameseLunar.summaryForToday())));
-        acts.add(new Action("Xem lịch âm 7 ngày tới", this::showLunarWeekDialog));
-        acts.add(new Action("Đổi ngày Dương sang Âm", () -> showLunarConvertDialog(true)));
-        acts.add(new Action("Đổi ngày Âm sang Dương", () -> showLunarConvertDialog(false)));
-        host.showActions("Lịch Âm – Dương Việt Nam", acts);
+        host.showActions("Lịch Âm – Dương Việt Nam", () -> {
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("Đọc chi tiết hôm nay", () -> host.say(VietnameseLunar.summaryForToday())));
+            acts.add(new Action("Xem lịch âm 7 ngày tới", this::showLunarWeekDialog));
+            acts.add(new Action("Đổi ngày Dương sang Âm", () -> showLunarConvertDialog(true)));
+            acts.add(new Action("Đổi ngày Âm sang Dương", () -> showLunarConvertDialog(false)));
+            return acts;
+        });
     }
 
     private void showLunarWeekDialog() {
@@ -856,15 +884,17 @@ final class LauncherWidgets {
     }
 
     private void showCountdownMenu() {
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("Đọc lại: " + countdownText(), () -> host.say(countdownText())));
-        acts.add(new Action("Đặt sự kiện đếm ngược riêng", this::showCustomCountdownDialog));
-        acts.add(new Action("Đếm ngược Tết Nguyên Đán", () -> {
-            host.getPrefs().edit().remove("w_cd_title").remove("w_cd_date").apply();
-            host.refreshInfoViews();
-            host.say(countdownText());
-        }));
-        host.showActions("Đếm ngược sự kiện", acts);
+        host.showActions("Đếm ngược sự kiện", () -> {
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("Đọc lại: " + countdownText(), () -> host.say(countdownText())));
+            acts.add(new Action("Đặt sự kiện đếm ngược riêng", this::showCustomCountdownDialog));
+            acts.add(new Action("Đếm ngược Tết Nguyên Đán", () -> {
+                host.getPrefs().edit().remove("w_cd_title").remove("w_cd_date").apply();
+                host.refreshInfoViews();
+                host.say(countdownText());
+            }));
+            return acts;
+        });
     }
 
     private void showCustomCountdownDialog() {
@@ -987,37 +1017,40 @@ final class LauncherWidgets {
     }
 
     private void showTimerPicker() {
-        List<Action> acts = new ArrayList<>();
-        int[] mins = {1, 3, 5, 10, 15, 30, 45, 60};
-        for (final int m : mins) {
-            acts.add(new Action(m + " phút", () -> startTimerMinutes(m)));
-        }
-        acts.add(new Action("Nhập số phút tùy chỉnh", () -> {
-            final EditText et = new EditText(host.getUiContext());
-            et.setInputType(InputType.TYPE_CLASS_NUMBER);
-            et.setHint("Nhập số phút");
-            new AlertDialog.Builder(host.getUiContext())
-                    .setTitle("Hẹn giờ tùy chỉnh")
-                    .setView(et)
-                    .setPositiveButton("Bắt đầu", (d, w) -> {
-                        try {
-                            int m = Integer.parseInt(et.getText().toString().trim());
-                            if (m > 0) startTimerMinutes(m);
-                        } catch (Exception ignored) {}
-                    })
-                    .setNegativeButton("Hủy", null)
-                    .show();
-        }));
-        if (timerEndElapsed > 0L) {
-            acts.add(new Action("Hủy hẹn giờ đang chạy", () -> {
-                timerEndElapsed = 0L;
-                timerLabel = "";
-                handler.removeCallbacks(timerDoneRunnable);
-                host.refreshInfoViews();
-                host.say("Đã hủy hẹn giờ");
+        host.showActions("Hẹn giờ đếm ngược nhanh", () -> {
+            List<Action> acts = new ArrayList<>();
+            int[] mins = {1, 3, 5, 10, 15, 30, 45, 60};
+            for (final int m : mins) {
+                acts.add(new Action(m + " phút", () -> startTimerMinutes(m),
+                        LauncherSettingsNavigation.Selection.RETURN));
+            }
+            acts.add(new Action("Nhập số phút tùy chỉnh", () -> {
+                final EditText et = new EditText(host.getUiContext());
+                et.setInputType(InputType.TYPE_CLASS_NUMBER);
+                et.setHint("Nhập số phút");
+                new AlertDialog.Builder(host.getUiContext())
+                        .setTitle("Hẹn giờ tùy chỉnh")
+                        .setView(et)
+                        .setPositiveButton("Bắt đầu", (d, w) -> {
+                            try {
+                                int m = Integer.parseInt(et.getText().toString().trim());
+                                if (m > 0) startTimerMinutes(m);
+                            } catch (Exception ignored) {}
+                        })
+                        .setNegativeButton("Hủy", null)
+                        .show();
             }));
-        }
-        host.showActions("Hẹn giờ đếm ngược nhanh", acts);
+            if (timerEndElapsed > 0L) {
+                acts.add(new Action("Hủy hẹn giờ đang chạy", () -> {
+                    timerEndElapsed = 0L;
+                    timerLabel = "";
+                    handler.removeCallbacks(timerDoneRunnable);
+                    host.refreshInfoViews();
+                    host.say("Đã hủy hẹn giờ");
+                }));
+            }
+            return acts;
+        });
     }
 
     private void startTimerMinutes(int minutes) {
@@ -1035,24 +1068,26 @@ final class LauncherWidgets {
     // =========================================================================
 
     private void showCityPickerDialog() {
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("Tự động theo GPS" + (online.isUseGps() ? " (đang chọn)" : ""), () -> {
-            online.setCity(online.getSelectedCityName(), 21.0285, 105.8542, true);
-            host.say("Đã chọn định vị tự động theo GPS");
-            online.refreshWeather(true, k -> host.refreshInfoViews());
-            online.refreshAqi(true, k -> host.refreshInfoViews());
-        }));
-        acts.add(new Action("Tìm tỉnh/thành phố khác...", this::showSearchCityDialog));
-        for (final String[] c : OnlineWidgetClient.VN_CITIES) {
-            boolean cur = !online.isUseGps() && c[0].equals(online.getSelectedCityName());
-            acts.add(new Action(c[0] + (cur ? " (đang chọn)" : ""), () -> {
-                online.setCity(c[0], Double.parseDouble(c[1]), Double.parseDouble(c[2]), false);
-                host.say("Đã chọn " + c[0] + ", đang tải thời tiết...");
-                online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(online.getWeatherSummary()); });
+        host.showActions("Chọn địa điểm thời tiết", () -> {
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("Tự động theo GPS" + (online.isUseGps() ? " (đang chọn)" : ""), () -> {
+                online.setCity(online.getSelectedCityName(), 21.0285, 105.8542, true);
+                host.say("Đã chọn định vị tự động theo GPS");
+                online.refreshWeather(true, k -> host.refreshInfoViews());
                 online.refreshAqi(true, k -> host.refreshInfoViews());
-            }));
-        }
-        host.showActions("Chọn địa điểm thời tiết", acts);
+            }, LauncherSettingsNavigation.Selection.RETURN));
+            acts.add(new Action("Tìm tỉnh/thành phố khác...", this::showSearchCityDialog));
+            for (final String[] c : OnlineWidgetClient.VN_CITIES) {
+                boolean cur = !online.isUseGps() && c[0].equals(online.getSelectedCityName());
+                acts.add(new Action(c[0] + (cur ? " (đang chọn)" : ""), () -> {
+                    online.setCity(c[0], Double.parseDouble(c[1]), Double.parseDouble(c[2]), false);
+                    host.say("Đã chọn " + c[0] + ", đang tải thời tiết...");
+                    online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(online.getWeatherSummary()); });
+                    online.refreshAqi(true, k -> host.refreshInfoViews());
+                }, LauncherSettingsNavigation.Selection.RETURN));
+            }
+            return acts;
+        });
     }
 
     private void showSearchCityDialog() {
@@ -1329,25 +1364,27 @@ final class LauncherWidgets {
     }
 
     private void showChecklistDialog() {
-        final List<String> items = loadChecklist();
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("+ Thêm việc mới", this::showAddChecklistItemDialog));
-        for (int i = 0; i < items.size(); i++) {
-            final int idx = i;
-            String raw = items.get(i);
-            final boolean done = raw.startsWith("[x] ");
-            final String text = raw.replaceFirst("^\\[[ x]\\] ", "");
-            acts.add(new Action((done ? "Đã xong: " : "Chưa xong: ") + text, () -> {
-                items.set(idx, (done ? "[ ] " : "[x] ") + text);
-                saveChecklist(items);
-                host.say((done ? "Đã bỏ đánh dấu " : "Đã hoàn thành ") + text);
-                showChecklistDialog();
-            }));
-        }
-        if (!items.isEmpty()) {
-            acts.add(new Action("Xóa các việc đã hoàn thành", this::clearDoneChecklistItems));
-        }
-        host.showActions("Danh sách việc cần làm", acts);
+        host.showActions("Danh sách việc cần làm", () -> {
+            final List<String> items = loadChecklist();
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("+ Thêm việc mới", this::showAddChecklistItemDialog));
+            for (int i = 0; i < items.size(); i++) {
+                final int idx = i;
+                String raw = items.get(i);
+                final boolean done = raw.startsWith("[x] ");
+                final String text = raw.replaceFirst("^\\[[ x]\\] ", "");
+                acts.add(new Action((done ? "Đã xong: " : "Chưa xong: ") + text, () -> {
+                    items.set(idx, (done ? "[ ] " : "[x] ") + text);
+                    saveChecklist(items);
+                    host.say((done ? "Đã bỏ đánh dấu " : "Đã hoàn thành ") + text);
+                    if (!host.isSettingsMenuActive()) showChecklistDialog();
+                }));
+            }
+            if (!items.isEmpty()) {
+                acts.add(new Action("Xóa các việc đã hoàn thành", this::clearDoneChecklistItems));
+            }
+            return acts;
+        });
     }
 
     private void showAddChecklistItemDialog() {
@@ -1407,18 +1444,20 @@ final class LauncherWidgets {
     }
 
     private void incrementWaterOrMedMenu() {
-        ensureWaterDayFresh();
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("Uống thêm 1 cốc nước (+1)", this::addWaterCup));
-        acts.add(new Action("Thuốc buổi sáng: " + (host.getPrefs().getBoolean("w_med_m", false) ? "Đã uống" : "Chưa uống"),
-                () -> toggleMed("w_med_m", "buổi sáng")));
-        acts.add(new Action("Thuốc buổi trưa: " + (host.getPrefs().getBoolean("w_med_n", false) ? "Đã uống" : "Chưa uống"),
-                () -> toggleMed("w_med_n", "buổi trưa")));
-        acts.add(new Action("Thuốc buổi tối: " + (host.getPrefs().getBoolean("w_med_e", false) ? "Đã uống" : "Chưa uống"),
-                () -> toggleMed("w_med_e", "buổi tối")));
-        acts.add(new Action("Đặt mục tiêu số cốc nước", this::showWaterGoalDialog));
-        acts.add(new Action("Đặt lại hôm nay về 0", this::resetWaterToday));
-        host.showActions("Nhắc uống nước & uống thuốc", acts);
+        host.showActions("Nhắc uống nước & uống thuốc", () -> {
+            ensureWaterDayFresh();
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("Uống thêm 1 cốc nước (+1)", this::addWaterCup));
+            acts.add(new Action("Thuốc buổi sáng: " + (host.getPrefs().getBoolean("w_med_m", false) ? "Đã uống" : "Chưa uống"),
+                    () -> toggleMed("w_med_m", "buổi sáng")));
+            acts.add(new Action("Thuốc buổi trưa: " + (host.getPrefs().getBoolean("w_med_n", false) ? "Đã uống" : "Chưa uống"),
+                    () -> toggleMed("w_med_n", "buổi trưa")));
+            acts.add(new Action("Thuốc buổi tối: " + (host.getPrefs().getBoolean("w_med_e", false) ? "Đã uống" : "Chưa uống"),
+                    () -> toggleMed("w_med_e", "buổi tối")));
+            acts.add(new Action("Đặt mục tiêu số cốc nước", this::showWaterGoalDialog));
+            acts.add(new Action("Đặt lại hôm nay về 0", this::resetWaterToday));
+            return acts;
+        });
     }
 
     private void addWaterCup() {
@@ -1554,13 +1593,15 @@ final class LauncherWidgets {
     // =========================================================================
 
     private void showAddressActionsDialog() {
-        List<Action> acts = new ArrayList<>();
-        acts.add(new Action("Cập nhật lại vị trí ngay", () -> {
-            host.say("Đang định vị địa chỉ hiện tại...");
-            online.refreshAddress(true, k -> { host.refreshInfoViews(); host.say(online.getAddressSummary()); });
-        }));
-        acts.add(new Action("Sao chép địa chỉ vào bộ nhớ tạm", this::copyAddressToClipboard));
-        host.showActions(online.getAddressSummary(), acts);
+        host.showActions(online.getAddressSummary(), () -> {
+            List<Action> acts = new ArrayList<>();
+            acts.add(new Action("Cập nhật lại vị trí ngay", () -> {
+                host.say("Đang định vị địa chỉ hiện tại...");
+                online.refreshAddress(true, k -> { host.refreshInfoViews(); host.say(online.getAddressSummary()); });
+            }));
+            acts.add(new Action("Sao chép địa chỉ vào bộ nhớ tạm", this::copyAddressToClipboard));
+            return acts;
+        });
     }
 
     private void copyAddressToClipboard() {
@@ -1578,20 +1619,22 @@ final class LauncherWidgets {
     // =========================================================================
 
     private void showFxConverterDialog() {
-        final String[] codes = {"USD", "EUR", "JPY", "KRW", "CNY"};
-        List<Action> acts = new ArrayList<>();
-        for (final String code : codes) {
-            final double rate = online.getRateToVnd(code);
-            String label = rate > 0
-                    ? ("Đổi " + code + " sang VND (1 " + code + " = " + new DecimalFormat("#,###.#").format(rate) + "đ)")
-                    : ("Đổi " + code + " sang VND");
-            acts.add(new Action(label, () -> showFxAmountInput(code)));
-        }
-        acts.add(new Action("Cập nhật tỷ giá mới", () -> {
-            host.say("Đang cập nhật tỷ giá...");
-            online.refreshFx(true, k -> { host.refreshInfoViews(); host.say(online.getFxSummary()); });
-        }));
-        host.showActions("Tỷ giá ngoại tệ", acts);
+        host.showActions("Tỷ giá ngoại tệ", () -> {
+            final String[] codes = {"USD", "EUR", "JPY", "KRW", "CNY"};
+            List<Action> acts = new ArrayList<>();
+            for (final String code : codes) {
+                final double rate = online.getRateToVnd(code);
+                String label = rate > 0
+                        ? ("Đổi " + code + " sang VND (1 " + code + " = " + new DecimalFormat("#,###.#").format(rate) + "đ)")
+                        : ("Đổi " + code + " sang VND");
+                acts.add(new Action(label, () -> showFxAmountInput(code)));
+            }
+            acts.add(new Action("Cập nhật tỷ giá mới", () -> {
+                host.say("Đang cập nhật tỷ giá...");
+                online.refreshFx(true, k -> { host.refreshInfoViews(); host.say(online.getFxSummary()); });
+            }));
+            return acts;
+        });
     }
 
     private void showFxAmountInput(final String code) {
@@ -1781,54 +1824,62 @@ final class LauncherWidgets {
     }
 
     private void showHoroscopePickerDialog() {
-        List<Action> acts = new ArrayList<>();
-        for (int i = 0; i < OnlineExtraFetchers.ZODIAC_SIGNS.length; i++) {
-            final int idx = i;
-            acts.add(new Action(OnlineExtraFetchers.ZODIAC_SIGNS[i][0], () -> {
-                host.getPrefs().edit().putInt("w_horo_sign", idx).apply();
-                host.say("Đang tải tử vi " + OnlineExtraFetchers.ZODIAC_SIGNS[idx][0] + "...");
-                online.refreshHoroscope(true, k -> { host.refreshInfoViews(); host.say(online.getHoroscopeSummary()); });
-            }));
-        }
-        host.showActions("Chọn cung hoàng đạo", acts);
+        host.showActions("Chọn cung hoàng đạo", () -> {
+            List<Action> acts = new ArrayList<>();
+            for (int i = 0; i < OnlineExtraFetchers.ZODIAC_SIGNS.length; i++) {
+                final int idx = i;
+                acts.add(new Action(OnlineExtraFetchers.ZODIAC_SIGNS[i][0], () -> {
+                    host.getPrefs().edit().putInt("w_horo_sign", idx).apply();
+                    host.say("Đang tải tử vi " + OnlineExtraFetchers.ZODIAC_SIGNS[idx][0] + "...");
+                    online.refreshHoroscope(true, k -> { host.refreshInfoViews(); host.say(online.getHoroscopeSummary()); });
+                }, LauncherSettingsNavigation.Selection.RETURN));
+            }
+            return acts;
+        });
     }
 
     private void showTvChannelPickerDialog() {
-        String[] channels = {"VTV1", "VTV2", "VTV3", "VTV4", "VTV5", "VTV7", "VTV8", "VTV9"};
-        List<Action> acts = new ArrayList<>();
-        for (final String ch : channels) {
-            acts.add(new Action(ch, () -> {
-                host.getPrefs().edit().putString("w_tv_channel", ch).apply();
-                host.say("Đang tải lịch " + ch + "...");
-                online.refreshTv(true, k -> { host.refreshInfoViews(); host.say(online.getTvSummary()); });
-            }));
-        }
-        host.showActions("Chọn kênh truyền hình VTV", acts);
+        host.showActions("Chọn kênh truyền hình VTV", () -> {
+            String[] channels = {"VTV1", "VTV2", "VTV3", "VTV4", "VTV5", "VTV7", "VTV8", "VTV9"};
+            List<Action> acts = new ArrayList<>();
+            for (final String ch : channels) {
+                acts.add(new Action(ch, () -> {
+                    host.getPrefs().edit().putString("w_tv_channel", ch).apply();
+                    host.say("Đang tải lịch " + ch + "...");
+                    online.refreshTv(true, k -> { host.refreshInfoViews(); host.say(online.getTvSummary()); });
+                }, LauncherSettingsNavigation.Selection.RETURN));
+            }
+            return acts;
+        });
     }
 
     private void showNewsCategoryPickerDialog() {
-        List<Action> acts = new ArrayList<>();
-        for (int i = 0; i < OnlineExtraFetchers.NEWS_FEEDS.length; i++) {
-            final int idx = i;
-            acts.add(new Action(OnlineExtraFetchers.NEWS_FEEDS[i][0], () -> {
-                host.getPrefs().edit().putInt("w_news_cat", idx).apply();
-                host.say("Đang tải điểm tin " + OnlineExtraFetchers.NEWS_FEEDS[idx][0] + "...");
-                online.refreshNewsBrief(true, k -> { host.refreshInfoViews(); host.say(online.getNewsBriefSummary()); });
-            }));
-        }
-        host.showActions("Chọn chuyên mục điểm tin", acts);
+        host.showActions("Chọn chuyên mục điểm tin", () -> {
+            List<Action> acts = new ArrayList<>();
+            for (int i = 0; i < OnlineExtraFetchers.NEWS_FEEDS.length; i++) {
+                final int idx = i;
+                acts.add(new Action(OnlineExtraFetchers.NEWS_FEEDS[i][0], () -> {
+                    host.getPrefs().edit().putInt("w_news_cat", idx).apply();
+                    host.say("Đang tải điểm tin " + OnlineExtraFetchers.NEWS_FEEDS[idx][0] + "...");
+                    online.refreshNewsBrief(true, k -> { host.refreshInfoViews(); host.say(online.getNewsBriefSummary()); });
+                }, LauncherSettingsNavigation.Selection.RETURN));
+            }
+            return acts;
+        });
     }
 
     private void showLotteryRegionPickerDialog() {
-        List<Action> acts = new ArrayList<>();
-        for (int i = 0; i < OnlineExtraFetchers.LOTTERY_FEEDS.length; i++) {
-            final int idx = i;
-            acts.add(new Action(OnlineExtraFetchers.LOTTERY_FEEDS[i][0], () -> {
-                host.getPrefs().edit().putInt("w_lot_region", idx).apply();
-                host.say("Đang tải kết quả xổ số " + OnlineExtraFetchers.LOTTERY_FEEDS[idx][0] + "...");
-                online.refreshLottery(true, k -> { host.refreshInfoViews(); host.say(online.getLotterySummary()); });
-            }));
-        }
-        host.showActions("Chọn miền Xổ số", acts);
+        host.showActions("Chọn miền Xổ số", () -> {
+            List<Action> acts = new ArrayList<>();
+            for (int i = 0; i < OnlineExtraFetchers.LOTTERY_FEEDS.length; i++) {
+                final int idx = i;
+                acts.add(new Action(OnlineExtraFetchers.LOTTERY_FEEDS[i][0], () -> {
+                    host.getPrefs().edit().putInt("w_lot_region", idx).apply();
+                    host.say("Đang tải kết quả xổ số " + OnlineExtraFetchers.LOTTERY_FEEDS[idx][0] + "...");
+                    online.refreshLottery(true, k -> { host.refreshInfoViews(); host.say(online.getLotterySummary()); });
+                }, LauncherSettingsNavigation.Selection.RETURN));
+            }
+            return acts;
+        });
     }
 }
