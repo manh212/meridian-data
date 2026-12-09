@@ -1228,6 +1228,10 @@ public class LauncherActivity extends ContextWrapper {
         runtimeHandler.post(refreshRuntime);
         scheduleMeridianCommandSearch();
         shortcutCache.clear();
+        if (syncFileManagerDockShortcut()) {
+            renderScreen();
+            renderDock();
+        }
         placePendingItems();
         if (widgets != null) widgets.onResume();
         refreshInfoViews();
@@ -1720,6 +1724,7 @@ public class LauncherActivity extends ContextWrapper {
                 if (!hidden.contains(pkg)) allApps.add(a);
             }
         }
+        addInstalledPluginApp(FM_PLUGIN_ID, FM_PLUGIN_KEY, "Quản lý tệp", favs, hidden);
         addPinnedShortcutItems();
         addPinnedCommandItems();
 
@@ -1734,6 +1739,8 @@ public class LauncherActivity extends ContextWrapper {
                     } catch (Exception ignored) {
                     }
                     installTimes.put(item.packageName, t);
+                } else if (item.pluginId != null && !installTimes.containsKey(item.key)) {
+                    installTimes.put(item.key, getPluginInstallTime(item.pluginId));
                 }
             }
         }
@@ -1741,8 +1748,10 @@ public class LauncherActivity extends ContextWrapper {
         Collections.sort(allApps, new Comparator<AppItem>() {
             public int compare(AppItem x, AppItem y) {
                 if ("recent".equals(sortMode)) {
-                    long tx = x.packageName != null ? installTimes.getOrDefault(x.packageName, 0L) : 0L;
-                    long ty = y.packageName != null ? installTimes.getOrDefault(y.packageName, 0L) : 0L;
+                    long tx = x.packageName != null ? installTimes.getOrDefault(x.packageName, 0L)
+                            : (x.pluginId != null ? installTimes.getOrDefault(x.key, 0L) : 0L);
+                    long ty = y.packageName != null ? installTimes.getOrDefault(y.packageName, 0L)
+                            : (y.pluginId != null ? installTimes.getOrDefault(y.key, 0L) : 0L);
                     if (tx != ty) return Long.compare(ty, tx);
                 } else if ("fav_name".equals(sortMode)) {
                     if (x.favorite != y.favorite) return x.favorite ? -1 : 1;
@@ -1810,7 +1819,8 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void launchApp(final AppItem a) {
-        if (a.packageName != null && isLockedKey("app:" + a.packageName)) {
+        String lockKey = appLockKey(a);
+        if (lockKey != null && isLockedKey(lockKey)) {
             authenticateThen("Mở " + a.label, () -> launchUnlockedApp(a));
             return;
         }
@@ -1873,6 +1883,42 @@ public class LauncherActivity extends ContextWrapper {
     private static final String FM_PLUGIN_ID = "meridian_file_manager";
     private static final String FM_PLUGIN_KEY = "plugin:" + FM_PLUGIN_ID;
 
+    private static String appPrefKey(AppItem a) {
+        if (a == null) return null;
+        if (a.shortcutId != null || a.pluginId != null || a.meridianCommand != null) return a.key;
+        if (a.userSerial != 0L) return a.key;
+        return a.packageName != null && !a.packageName.isEmpty() ? a.packageName : a.key;
+    }
+
+    private static String appLockKey(AppItem a) {
+        String pk = appPrefKey(a);
+        return pk != null && !pk.isEmpty() ? ("app:" + pk) : null;
+    }
+
+    private java.io.File pluginStateFile(String pluginId) {
+        java.io.File base = getNoBackupFilesDir();
+        if (base != null) {
+            java.io.File state = new java.io.File(base, "meridian-plugins/" + pluginId + "/state.json");
+            if (state.isFile()) return state;
+            java.io.File dir = new java.io.File(base, "meridian-plugins/" + pluginId);
+            java.io.File[] children = dir.listFiles();
+            if (children != null) {
+                for (java.io.File c : children) {
+                    if (c.isDirectory() && new java.io.File(c, "manifest.json").isFile()) {
+                        return new java.io.File(c, "manifest.json");
+                    }
+                }
+            }
+        }
+        java.io.File legacy = new java.io.File(getFilesDir(), "plugins/" + pluginId + "/manifest.json");
+        return legacy.isFile() ? legacy : null;
+    }
+
+    private long getPluginInstallTime(String pluginId) {
+        java.io.File f = pluginStateFile(pluginId);
+        return f != null ? f.lastModified() : 0L;
+    }
+
     private boolean isPluginInstalledLocal(String pluginId) {
         try {
             Class<?> pm = Class.forName("com.google.android.accessibility.talkback.appstore.PluginManager");
@@ -1880,53 +1926,122 @@ public class LauncherActivity extends ContextWrapper {
             if (res instanceof Boolean) return (Boolean) res;
         } catch (Throwable ignored) {
         }
-        return new java.io.File(getFilesDir(), "plugins/" + pluginId + "/manifest.json").isFile();
+        return pluginStateFile(pluginId) != null;
     }
 
-    /** Khi cài Quản lý tệp Meridian, tự động đăng ký mục ứng dụng và thêm lối tắt vào thanh dưới (Dock). */
+    private void addInstalledPluginApp(
+            String pluginId, String key, String defaultLabel, Set<String> favs, Set<String> hidden) {
+        if (!isPluginInstalledLocal(pluginId)) return;
+        AppItem fm = new AppItem();
+        fm.key = key;
+        fm.origLabel = defaultLabel;
+        String custom = prefs.getString(KEY_NAME_PREFIX + key, null);
+        fm.label = (custom != null && custom.length() > 0) ? custom : fm.origLabel;
+        fm.pluginId = pluginId;
+        fm.favorite = favs.contains(key);
+        appsByKey.put(key, fm);
+        if (!hidden.contains(key)) allApps.add(fm);
+    }
+
+    private boolean isKeyPlacedAnywhere(String key) {
+        if (docks != null) {
+            for (List<String> page : docks.pages) {
+                if (page.contains(key)) return true;
+            }
+        }
+        if (screens != null) {
+            for (List<String> page : screens.pages) {
+                if (page.contains(key)) return true;
+            }
+        }
+        if (folders != null) {
+            for (Folder f : folders.values()) {
+                if (f.items.contains(key)) return true;
+            }
+        }
+        return false;
+    }
+
+    private void placeOnHomeScreenAbove(String key) {
+        int targetScreen = -1;
+        for (int i = 0; i < screens.pages.size(); i++) {
+            if (filled(screens.pages.get(i)) < screens.max) {
+                targetScreen = i;
+                break;
+            }
+        }
+        if (targetScreen < 0) {
+            screens.pages.add(new ArrayList<String>());
+            screens.names.add("");
+            targetScreen = screens.pages.size() - 1;
+        }
+        placeInScreen(screens.pages.get(targetScreen), key);
+        screens.save();
+    }
+
+    /**
+     * Khi cài Quản lý tệp Meridian, tự động đồng bộ như một ứng dụng bình thường:
+     * luôn có trong Tất cả ứng dụng; khi tự đặt lần đầu, ưu tiên thanh dưới (trang 1) nếu còn chỗ,
+     * nếu thanh dưới đã đầy thì đặt lên màn hình chính ở trên chứ không tự tạo trang 2 thanh dưới.
+     */
     private boolean syncFileManagerDockShortcut() {
         boolean installed = isPluginInstalledLocal(FM_PLUGIN_ID);
         boolean changed = false;
         if (installed) {
-            AppItem fm = appsByKey.get(FM_PLUGIN_KEY);
-            if (fm == null) {
-                fm = new AppItem();
-                fm.key = FM_PLUGIN_KEY;
-                fm.label = "Quản lý tệp";
-                fm.origLabel = "Quản lý tệp";
-                fm.pluginId = FM_PLUGIN_ID;
-                appsByKey.put(FM_PLUGIN_KEY, fm);
-                allApps.add(fm);
+            if (appsByKey.get(FM_PLUGIN_KEY) == null) {
+                loadApps();
                 changed = true;
             }
-            if (!prefs.getBoolean("fm_dock_pinned_v1", false)) {
-                boolean alreadyOnDock = false;
-                for (List<String> page : docks.pages) {
-                    if (page.contains(FM_PLUGIN_KEY)) { alreadyOnDock = true; break; }
+            if (!prefs.getBoolean("fm_home_pinned_v2", false)) {
+                boolean oldPinned = prefs.getBoolean("fm_dock_pinned_v1", false);
+                boolean migrated = false;
+                if (oldPinned && docks.pages.size() > 1) {
+                    int lastIdx = docks.pages.size() - 1;
+                    List<String> lastDock = docks.pages.get(lastIdx);
+                    String lastName = lastIdx < docks.names.size() ? docks.names.get(lastIdx) : "";
+                    if (lastDock.size() == 1 && FM_PLUGIN_KEY.equals(lastDock.get(0))
+                            && (lastName == null || lastName.isEmpty())) {
+                        docks.pages.remove(lastIdx);
+                        if (lastIdx < docks.names.size()) docks.names.remove(lastIdx);
+                        if (docks.current >= docks.pages.size()) docks.current = Math.max(0, docks.pages.size() - 1);
+                        docks.save();
+                        if (!isKeyPlacedAnywhere(FM_PLUGIN_KEY)) {
+                            placeOnHomeScreenAbove(FM_PLUGIN_KEY);
+                        }
+                        migrated = true;
+                        changed = true;
+                    }
                 }
-                if (!alreadyOnDock) {
-                    List<String> targetPage = null;
-                    for (List<String> page : docks.pages) {
-                        if (page.size() < DOCK_MAX) { targetPage = page; break; }
+                if (!migrated && !oldPinned && !isKeyPlacedAnywhere(FM_PLUGIN_KEY)) {
+                    List<String> firstDock = docks.pages.isEmpty() ? null : docks.pages.get(0);
+                    if (firstDock != null && filled(firstDock) < DOCK_MAX) {
+                        firstDock.add(FM_PLUGIN_KEY);
+                        docks.save();
+                    } else {
+                        placeOnHomeScreenAbove(FM_PLUGIN_KEY);
                     }
-                    if (targetPage == null) {
-                        targetPage = new ArrayList<>();
-                        docks.pages.add(targetPage);
-                    }
-                    targetPage.add(FM_PLUGIN_KEY);
-                    docks.save();
                     changed = true;
                 }
-                prefs.edit().putBoolean("fm_dock_pinned_v1", true).apply();
+                prefs.edit()
+                        .putBoolean("fm_dock_pinned_v1", true)
+                        .putBoolean("fm_home_pinned_v2", true)
+                        .apply();
             }
         } else {
-            if (appsByKey.remove(FM_PLUGIN_KEY) != null) {
-                for (int i = allApps.size() - 1; i >= 0; i--) {
-                    if (FM_PLUGIN_KEY.equals(allApps.get(i).key)) allApps.remove(i);
-                }
-                for (List<String> page : docks.pages) page.remove(FM_PLUGIN_KEY);
+            boolean hadState = appsByKey.containsKey(FM_PLUGIN_KEY)
+                    || prefs.getBoolean("fm_dock_pinned_v1", false)
+                    || prefs.getBoolean("fm_home_pinned_v2", false)
+                    || isKeyPlacedAnywhere(FM_PLUGIN_KEY);
+            if (hadState) {
+                removeEverywhere(FM_PLUGIN_KEY);
+                screens.save();
                 docks.save();
-                prefs.edit().putBoolean("fm_dock_pinned_v1", false).apply();
+                saveFolders();
+                prefs.edit()
+                        .putBoolean("fm_dock_pinned_v1", false)
+                        .putBoolean("fm_home_pinned_v2", false)
+                        .apply();
+                loadApps();
                 changed = true;
             }
         }
@@ -2864,6 +2979,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Số thông báo chưa đọc của một ứng dụng (cần bật quyền Truy cập thông báo). */
     private static int notifCount(String pkg) {
+        if (pkg == null) return 0;
         Integer n = MeridianNotificationService.counts.get(pkg);
         return n == null ? 0 : n;
     }
@@ -3084,7 +3200,8 @@ public class LauncherActivity extends ContextWrapper {
         Set<String> hidden = new HashSet<>(prefs.getStringSet(KEY_HIDDEN, new HashSet<String>()));
         for (String k : keys) {
             AppItem a = appsByKey.get(k);
-            if (a != null) hidden.add(a.packageName);
+            String pk = appPrefKey(a);
+            if (pk != null && !pk.isEmpty()) hidden.add(pk);
         }
         prefs.edit().putStringSet(KEY_HIDDEN, hidden).apply();
         loadApps();
@@ -3102,7 +3219,9 @@ public class LauncherActivity extends ContextWrapper {
                         uninstallQueue.clear();
                         for (String k : keys) {
                             AppItem a = appsByKey.get(k);
-                            if (a != null && a.shortcutId == null && !uninstallQueue.contains(a.packageName))
+                            if (a != null && a.shortcutId == null && a.pluginId == null && a.meridianCommand == null
+                                    && a.packageName != null && !a.packageName.isEmpty()
+                                    && !uninstallQueue.contains(a.packageName))
                                 uninstallQueue.add(a.packageName);
                         }
                         selectMode = false;
@@ -4453,56 +4572,68 @@ public class LauncherActivity extends ContextWrapper {
 
     private List<QuickAction> systemActions(final AppItem a) {
         List<QuickAction> acts = new ArrayList<>();
-        if (a == null || a.shortcutId != null || a.meridianCommand != null
-                || a.packageName == null || a.packageName.isEmpty()) {
+        if (a == null || a.shortcutId != null || a.meridianCommand != null) {
             if (a != null && a.shortcutId != null) {
                 acts.add(new QuickAction("Đổi tên lối tắt", () -> showRenameDialog(a)));
             }
             return acts;
         }
-        if (isLockedKey("app:" + a.packageName)) {
-            acts.add(new QuickAction("Bỏ khóa khi mở từ Launcher",
-                    () -> toggleLockedKey("app:" + a.packageName, a.label)));
+        final boolean hasPkg = a.packageName != null && !a.packageName.isEmpty();
+        final boolean isPlugin = a.pluginId != null && !a.pluginId.isEmpty();
+        if (!hasPkg && !isPlugin) {
             return acts;
         }
-        acts.add(new QuickAction(a.favorite ? "Bỏ khỏi Yêu thích" : "Thêm vào Yêu thích", new Runnable() {
-            public void run() {
-                toggleSet(KEY_FAV, a.packageName);
-                say(a.favorite ? "Đã bỏ " + a.label + " khỏi Yêu thích"
-                        : "Đã thêm " + a.label + " vào Yêu thích");
-                loadApps();
-            }
-        }));
-        acts.add(new QuickAction("Đổi tên ứng dụng", new Runnable() {
-            public void run() { showRenameDialog(a); }
-        }));
-        acts.add(new QuickAction("Ẩn khỏi danh sách", new Runnable() {
-            public void run() {
-                toggleSet(KEY_HIDDEN, a.packageName);
-                say("Đã ẩn " + a.label);
-                loadApps();
-            }
-        }));
-        acts.add(new QuickAction("Yêu cầu xác thực khi mở từ Launcher", () -> {
-            toggleLockedKey("app:" + a.packageName, a.label);
-        }));
-        if (prefs.getBoolean("perm_in_actions", true)) {
-            final List<QuickAction> missingPerms = missingPermissionActions(a);
-            if (!missingPerms.isEmpty()) {
-                acts.add(new QuickAction("Quyền chưa cấp (" + missingPerms.size() + ")",
-                        () -> showActionDialog("Quyền chưa cấp của " + a.label, missingPerms)));
-            }
+        final String prefKey = appPrefKey(a);
+        final String lockKey = appLockKey(a);
+        if (lockKey != null && isLockedKey(lockKey)) {
+            acts.add(new QuickAction("Bỏ khóa khi mở từ Launcher",
+                    () -> toggleLockedKey(lockKey, a.label)));
+            return acts;
         }
-        acts.add(new QuickAction("Thiết lập Meridian cho ứng dụng này", () -> showMeridianAppSettings(a)));
-        acts.add(new QuickAction("Thông tin ứng dụng", new Runnable() {
-            public void run() {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + a.packageName)));
+        if (prefKey != null && !prefKey.isEmpty()) {
+            acts.add(new QuickAction(a.favorite ? "Bỏ khỏi Yêu thích" : "Thêm vào Yêu thích", new Runnable() {
+                public void run() {
+                    toggleSet(KEY_FAV, prefKey);
+                    say(a.favorite ? "Đã bỏ " + a.label + " khỏi Yêu thích"
+                            : "Đã thêm " + a.label + " vào Yêu thích");
+                    loadApps();
+                }
+            }));
+            acts.add(new QuickAction("Đổi tên ứng dụng", new Runnable() {
+                public void run() { showRenameDialog(a); }
+            }));
+            acts.add(new QuickAction("Ẩn khỏi danh sách", new Runnable() {
+                public void run() {
+                    toggleSet(KEY_HIDDEN, prefKey);
+                    say("Đã ẩn " + a.label);
+                    loadApps();
+                }
+            }));
+        }
+        if (lockKey != null) {
+            acts.add(new QuickAction("Yêu cầu xác thực khi mở từ Launcher", () -> {
+                toggleLockedKey(lockKey, a.label);
+            }));
+        }
+        if (hasPkg) {
+            if (prefs.getBoolean("perm_in_actions", true)) {
+                final List<QuickAction> missingPerms = missingPermissionActions(a);
+                if (!missingPerms.isEmpty()) {
+                    acts.add(new QuickAction("Quyền chưa cấp (" + missingPerms.size() + ")",
+                            () -> showActionDialog("Quyền chưa cấp của " + a.label, missingPerms)));
+                }
             }
-        }));
-        acts.add(new QuickAction("Gỡ cài đặt", new Runnable() {
-            public void run() { uninstallPackage(a.packageName, a.label); }
-        }));
+            acts.add(new QuickAction("Thiết lập Meridian cho ứng dụng này", () -> showMeridianAppSettings(a)));
+            acts.add(new QuickAction("Thông tin ứng dụng", new Runnable() {
+                public void run() {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + a.packageName)));
+                }
+            }));
+            acts.add(new QuickAction("Gỡ cài đặt", new Runnable() {
+                public void run() { uninstallPackage(a.packageName, a.label); }
+            }));
+        }
         return acts;
     }
 
@@ -5080,7 +5211,7 @@ public class LauncherActivity extends ContextWrapper {
     // ----- Kiểm tra trước khi lưu -----
 
     private AppItem appByPackage(String pkg) {
-        for (AppItem x : allApps) if (x.packageName.equals(pkg)) return x;
+        for (AppItem x : allApps) if (pkg != null && pkg.equals(x.packageName)) return x;
         return null;
     }
 
@@ -5417,6 +5548,7 @@ public class LauncherActivity extends ContextWrapper {
             }
             if (target < 0) {
                 screens.pages.add(new ArrayList<String>());
+                screens.names.add("");
                 target = screens.pages.size() - 1;
             }
             placeInScreen(screens.pages.get(target), k);
@@ -5431,6 +5563,7 @@ public class LauncherActivity extends ContextWrapper {
         screens.save();
         loadApps();
         renderScreen();
+        renderDock();
         say("Đã thêm " + android.text.TextUtils.join(", ", said));
     }
 
@@ -6411,7 +6544,10 @@ public class LauncherActivity extends ContextWrapper {
                 .setPositiveButton("Lưu", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         String name = input.getText().toString().trim();
-                        prefs.edit().putString(KEY_NAME_PREFIX + (a.shortcutId != null ? a.key : a.packageName), name).apply();
+                        String pk = appPrefKey(a);
+                        if (pk != null && !pk.isEmpty()) {
+                            prefs.edit().putString(KEY_NAME_PREFIX + pk, name).apply();
+                        }
                         say(name.length() == 0 ? "Đã trả về tên gốc " + a.origLabel : "Đã đổi tên thành " + name);
                         loadApps();
                         renderScreen();
@@ -6420,7 +6556,10 @@ public class LauncherActivity extends ContextWrapper {
                 })
                 .setNeutralButton("Tên gốc", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
-                        prefs.edit().remove(KEY_NAME_PREFIX + (a.shortcutId != null ? a.key : a.packageName)).apply();
+                        String pk = appPrefKey(a);
+                        if (pk != null && !pk.isEmpty()) {
+                            prefs.edit().remove(KEY_NAME_PREFIX + pk).apply();
+                        }
                         say("Đã trả về tên gốc " + a.origLabel);
                         loadApps();
                         renderScreen();
