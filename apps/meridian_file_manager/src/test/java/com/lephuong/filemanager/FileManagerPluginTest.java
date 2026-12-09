@@ -53,21 +53,38 @@ public class FileManagerPluginTest {
     }
 
     @Test
-    public void assistantToolsCatalogIsValidJsonWith16Tools() throws Exception {
+    public void assistantToolsCatalogIsValidJsonWith28Tools() throws Exception {
         AssistantTools tools = new AssistantTools();
         String raw = tools.catalog(null);
         JSONArray arr = new JSONArray(raw);
-        assertEquals(16, arr.length());
+        assertEquals(28, arr.length());
         String[] expected = {
             "storage", "list", "search", "recent", "open", "wifi_share",
             "read_text", "create_folder", "rename", "delete_to_trash",
-            "zip_files", "move_files", "copy_files", "ocr_image", "summarize_file", "find_large_files"
+            "zip_files", "move_files", "copy_files", "ocr_image", "summarize_file", "find_large_files",
+            "write_text", "extract_archive", "list_archive", "trash_manage",
+            "analyze_folder", "find_duplicates", "auto_organize", "file_info",
+            "share_file", "ask_file", "translate_file", "pin_folder"
         };
         for (int i = 0; i < expected.length; i++) {
             JSONObject obj = arr.getJSONObject(i);
             assertEquals(expected[i], obj.getString("id"));
             assertFalse(obj.getString("title").isEmpty());
         }
+    }
+
+    @Test
+    public void naturalVietnamesePathSegmentsParseCleanly() {
+        List<String> s1 = AssistantTools.splitNaturalSegments("vào thư mục Bộ nhớ trong sau đó vào thư mục Video");
+        assertEquals(2, s1.size());
+        assertEquals("Bộ nhớ trong", s1.get(0));
+        assertEquals("Video", s1.get(1));
+
+        List<String> s2 = AssistantTools.splitNaturalSegments("Bộ nhớ trong > Tải xuống > Hóa đơn");
+        assertEquals(3, s2.size());
+        assertEquals("Bộ nhớ trong", s2.get(0));
+        assertEquals("Tải xuống", s2.get(1));
+        assertEquals("Hóa đơn", s2.get(2));
     }
 
     @Test
