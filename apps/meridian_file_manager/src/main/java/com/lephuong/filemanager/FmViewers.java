@@ -281,6 +281,28 @@ public class FmViewers {
         }
     }
 
+    /** Trả về vị trí phát dở đã lưu (ms) cho tệp âm thanh, hoặc 0 nếu chưa có. */
+    public static int savedAudioPositionMs(Context ctx, File f) {
+        if (ctx == null || f == null) return 0;
+        return Math.max(0, ctx.getSharedPreferences(Fm.PREFS, Context.MODE_PRIVATE)
+                .getInt("pos_" + f.getAbsolutePath(), 0));
+    }
+
+    /** Xóa vị trí phát dở đã lưu để phát lại từ đầu. */
+    public static void clearAudioPosition(Context ctx, File f) {
+        if (ctx == null || f == null) return;
+        ctx.getSharedPreferences(Fm.PREFS, Context.MODE_PRIVATE)
+                .edit().remove("pos_" + f.getAbsolutePath()).apply();
+    }
+
+    /** Nhãn ngắn thông báo vị trí đang nghe dở khi vuốt qua tệp âm thanh dài. */
+    public static String savedAudioPositionLabel(Context ctx, File f) {
+        if (ctx == null || f == null || !Fm.CAT_AUDIO.equals(Fm.category(f))) return null;
+        int ms = savedAudioPositionMs(ctx, f);
+        if (ms <= 5000) return null;
+        return "đang nghe dở " + Fm.duration(ms);
+    }
+
     static void showAudio(final Activity a, final List<File> playlist, final int startIndex) {
         final SharedPreferences prefs = a.getSharedPreferences(Fm.PREFS, Activity.MODE_PRIVATE);
         final int[] idx = {startIndex};
@@ -301,6 +323,7 @@ public class FmViewers {
         final Button back = btn(a, "Lùi 10 giây"), play = btn(a, "Tạm dừng"), fwd = btn(a, "Tới 10 giây");
         final Button prev = btn(a, "Bài trước"), next = btn(a, "Bài sau"), speed = btn(a, "");
         final Button chainBtn = btn(a, "");
+        final Button restartBtn = btn(a, "Phát lại từ đầu");
         final Button routeBtn = btn(a, "Chuyển loa / tai nghe");
         row1.addView(back, wrap());
         row1.addView(play, wrap());
@@ -313,6 +336,7 @@ public class FmViewers {
         box.addView(seek);
         box.addView(row1);
         box.addView(row2);
+        box.addView(restartBtn);
         box.addView(chainBtn);
         box.addView(routeBtn);
 
@@ -327,13 +351,20 @@ public class FmViewers {
         final Runnable tick = new Runnable() {
             public void run() {
                 MediaPlayer p = player;
-                if (p == null || !d.isShowing()) return;
+                if (p == null) return;
                 try {
                     int pos = p.getCurrentPosition(), dur = p.getDuration();
-                    time.setText(Fm.clock(pos) + " / " + Fm.clock(dur));
-                    if (dur > 0) seek.setProgress((int) (pos * 1000L / dur));
-                    seek.setContentDescription("Vị trí " + Fm.duration(pos) + " trên " + Fm.duration(dur));
-                    prefs.edit().putInt("pos_" + playlist.get(idx[0]).getAbsolutePath(), pos).apply();
+                    if (d.isShowing()) {
+                        time.setText(Fm.clock(pos) + " / " + Fm.clock(dur));
+                        if (dur > 0) seek.setProgress((int) (pos * 1000L / dur));
+                        seek.setContentDescription("Vị trí " + Fm.duration(pos) + " trên " + Fm.duration(dur));
+                    }
+                    String key = "pos_" + playlist.get(idx[0]).getAbsolutePath();
+                    if (dur > 0 && pos >= (long) dur * 98 / 100) {
+                        prefs.edit().remove(key).apply();
+                    } else if (pos > 5000) {
+                        prefs.edit().putInt(key, pos).apply();
+                    }
                 } catch (Exception ignored) {
                 }
                 main.postDelayed(this, 1000);
@@ -367,7 +398,11 @@ public class FmViewers {
                             }
                             try {
                                 int saved = prefs.getInt("pos_" + f.getAbsolutePath(), 0);
-                                if (saved > 5000 && saved < mp.getDuration() - 5000) mp.seekTo(saved);
+                                int resumePos = 0;
+                                if (saved > 5000 && saved < mp.getDuration() - 5000) {
+                                    resumePos = Math.max(0, saved - 3000);
+                                    mp.seekTo(resumePos);
+                                }
                                 if (Build.VERSION.SDK_INT >= 23) {
                                     try {
                                         mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speeds[speedIdx[0]]));
@@ -381,7 +416,7 @@ public class FmViewers {
                                 }
                                 mp.start();
                                 if (audioStateListener != null && main != null) main.post(audioStateListener);
-                                FileActivity.say(a, "Đang phát " + f.getName() + (saved > 5000 ? ", tiếp từ " + Fm.duration(saved) : ""));
+                                FileActivity.say(a, "Đang phát " + f.getName() + (resumePos > 0 ? ", tiếp từ " + Fm.duration(resumePos) : ""));
                                 updateButtons.run();
                                 main.removeCallbacks(tick);
                                 main.post(tick);
@@ -469,6 +504,24 @@ public class FmViewers {
                 FileActivity.say(a, speed.getText().toString());
             }
         });
+        restartBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                File curAudio = playlist.get(idx[0]);
+                clearAudioPosition(a, curAudio);
+                MediaPlayer p = player;
+                if (p != null) {
+                    try {
+                        p.seekTo(0);
+                        if (!p.isPlaying()) p.start();
+                        updateButtons.run();
+                        FileActivity.say(a, "Đã phát lại từ đầu");
+                    } catch (Exception ignored) {
+                    }
+                } else {
+                    load[0].run();
+                }
+            }
+        });
         routeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 try {
@@ -496,9 +549,12 @@ public class FmViewers {
         });
         d.setOnDismissListener(new DialogInterface.OnDismissListener() {
             public void onDismiss(DialogInterface x) {
-                main.removeCallbacks(tick);
-                if (!minimize[0]) stopAudio();
-                else if (audioStateListener != null && main != null) main.post(audioStateListener);
+                if (!minimize[0]) {
+                    main.removeCallbacks(tick);
+                    stopAudio();
+                } else {
+                    if (audioStateListener != null && main != null) main.post(audioStateListener);
+                }
             }
         });
         d.show();

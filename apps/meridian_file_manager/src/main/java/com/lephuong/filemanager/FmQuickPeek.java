@@ -123,9 +123,23 @@ public final class FmQuickPeek {
                 text = FmViewers.docxText(f);
             } else if ("pdf".equals(ext)) {
                 text = extractPdfTextLight(f, maxChars);
+                if ((text == null || text.trim().length() < 25) && c != null) {
+                    text = FmDocumentReader.extractFullPdfText(c, f, true, 5);
+                }
+            } else if ("epub".equals(ext)) {
+                text = FmDocumentReader.extractFullEpubText(f, 30);
+            } else if ("csv".equals(ext) || "tsv".equals(ext) || "xlsx".equals(ext)) {
+                text = FmTableReader.readTableText(f, 0, null, 200);
             } else if (Fm.CAT_IMAGE.equals(Fm.category(f)) && c != null) {
+                String noteText = FmNotesStore.getCombinedText(c, f.getAbsolutePath());
                 String ocr = PluginHostBridge.recognizeImageText(c, f);
-                text = ocr == null ? "" : ocr;
+                if (noteText != null && !noteText.isEmpty() && ocr != null && !ocr.trim().isEmpty()) {
+                    text = noteText + "\n" + ocr.trim();
+                } else if (noteText != null && !noteText.isEmpty()) {
+                    text = noteText;
+                } else {
+                    text = ocr == null ? "" : ocr;
+                }
             } else {
                 text = FmViewers.readText(f, FmViewers.MAX_READ);
             }

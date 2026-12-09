@@ -238,6 +238,26 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             if (pendingExportText != null) {
                 say("Chọn thư mục muốn lưu rồi mở Tùy chọn, chọn Lưu tài liệu từ Trình soạn thảo vào đây");
             }
+        } else {
+            String fp = i.getStringExtra("file_path");
+            if (fp != null && !fp.isEmpty()) {
+                File target = new File(fp);
+                if (target.isFile()) {
+                    if ("open_file".equals(a)) openFile(target);
+                    else if ("notif_ocr".equals(a)) runOcrOnImage(target);
+                    else if ("notif_describe".equals(a)) describeImageWithAi(target);
+                    else if ("notif_qr".equals(a)) scanQrInImage(target);
+                    else if ("notif_table".equals(a)) openTableInEditor(target, null);
+                    else if ("notif_summarize".equals(a)) summarizeDocument(target);
+                    else if ("notif_editor".equals(a)) {
+                        if (FmDocumentReader.isSupported(target)) openPdfEpubPageInEditor(target, FmDocumentReader.getSavedPosition(this, target), true);
+                        else openInMeridianEditor(target);
+                    } else if ("notif_extract".equals(a)) {
+                        if ("zip".equals(Fm.ext(target.getName()))) unzip(target);
+                        else if (FmArchive.kind(target.getName()) != null) extractArchive(target, null);
+                    }
+                }
+            }
         }
     }
 
@@ -284,6 +304,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         if (currentTab == TAB_HOME) renderHomeTab();
         else if (currentTab == TAB_TOOLS) renderToolsTab();
         else if (currentTab == TAB_SETTINGS) renderSettingsTab();
+        if (hasAccess() && DownloadWatcher.isEnabled(this)) {
+            DownloadWatcher.start(this);
+        }
         if (Build.VERSION.SDK_INT >= 33 && hasAccess() && !prefs.getBoolean("asked_notif", false)
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             prefs.edit().putBoolean("asked_notif", true).apply();
@@ -1107,6 +1130,24 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     }
                 }));
 
+        addSectionHeader(settingsBody, "Thông báo thông minh");
+        final boolean smartNotif = DownloadWatcher.isEnabled(this);
+        addSpacedCard(settingsBody, appStyle.makeActionCard(
+                "Thông báo thông minh khi có tệp mới tải về",
+                smartNotif
+                        ? "Đang bật — Tự nhận diện tệp mới ở Tải xuống, Zalo, Messenger để đọc chữ (OCR), tóm tắt hoặc mở nhanh"
+                        : "Đang tắt",
+                smartNotif,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        boolean next = !smartNotif;
+                        DownloadWatcher.setEnabled(FileActivity.this, next);
+                        renderSettingsTab();
+                        say(next ? "Đã bật thông báo thông minh khi có tệp mới tải về"
+                                : "Đã tắt thông báo thông minh khi có tệp mới tải về");
+                    }
+                }));
+
         addSectionHeader(settingsBody, "Quyền và hệ thống");
         boolean granted = hasAccess();
         addSpacedCard(settingsBody, appStyle.makeActionCard(
@@ -1277,7 +1318,15 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         if (resultsMode && f.getParentFile() != null) b.append(", trong ").append(Fm.spokenPath(this, f.getParentFile()));
         String note = resultsMode ? resultNotes.get(f.getAbsolutePath()) : null;
         if (note != null) b.append(", ").append(note);
-        if (clipMove && clip.contains(f)) b.append(", đã cắt");
+        if (!f.isDirectory()) {
+            String audioPos = FmViewers.savedAudioPositionLabel(this, f);
+            if (audioPos != null) b.append(", ").append(audioPos);
+            String docPos = FmDocumentReader.savedPositionLabel(this, f);
+            if (docPos != null) b.append(", ").append(docPos);
+            String aiNote = FmNotesStore.getSpokenSummary(this, f.getAbsolutePath());
+            if (aiNote != null) b.append(", ").append(aiNote);
+        }
+        if (clip.contains(f)) b.append(clipMove ? ", trong khay cắt" : ", trong khay sao chép");
         if (isUserHidden(f)) b.append(", đã ẩn");
         return b.toString();
     }
@@ -1369,7 +1418,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         String q = Fm.fold(searchRow.getVisibility() == View.VISIBLE ? searchEd.getText().toString().trim() : "");
         for (File f : all) {
             if (!matchCat(f, cat)) continue;
-            if (q.length() > 0 && !Fm.fold(f.getName()).contains(q)) continue;
+            if (q.length() > 0 && !Fm.fold(f.getName()).contains(q)
+                    && !FmNotesStore.matches(this, f.getAbsolutePath(), q)) continue;
             shown.add(f);
         }
         sort(shown);
@@ -1652,7 +1702,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     })));
             return;
         }
-        if (Fm.CAT_TEXT.equals(cat) || "docx".equals(e) || "rtf".equals(e)) {
+        if (FmDocumentReader.isSupported(f)) {
+            openPdfEpubMenu(f);
+        } else if (FmTableReader.isTableFile(f)) {
+            openTableInEditor(f, null);
+        } else if (Fm.CAT_TEXT.equals(cat) || "docx".equals(e) || "rtf".equals(e)) {
             openInMeridianEditor(f);
         } else if (Fm.CAT_IMAGE.equals(cat) && !"svg".equals(e)) {
             FmViewers.showImage(host, f);
@@ -1758,8 +1812,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     public void run() { paste(f); }
                 }));
             }
+            a.add(new Act("Hỏi đáp AI trên thư mục này", new Runnable() { public void run() { askAboutFolderOrFiles(list(f), "thư mục " + f.getName()); } }));
             a.add(new Act("Sao chép", new Runnable() { public void run() { setClip(list(f), false); } }));
             a.add(new Act("Cắt", new Runnable() { public void run() { setClip(list(f), true); } }));
+            if (!clip.isEmpty()) {
+                a.add(new Act((clipMove ? "Thêm vào khay cắt (đang có " : "Thêm vào khay sao chép (đang có ") + clip.size() + " mục)", new Runnable() {
+                    public void run() { appendClip(list(f), clipMove); }
+                }));
+                more.add(new Act("Xem khay chờ (" + clip.size() + " mục)", new Runnable() {
+                    public void run() { showClipTrayDialog(); }
+                }));
+            }
             a.add(new Act("Đổi tên", new Runnable() { public void run() { rename(f); } }));
             a.add(new Act("Xoá", new Runnable() { public void run() { confirmDelete(list(f)); } }));
             final boolean pinned = pins().contains(p);
@@ -1779,33 +1842,59 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
         // ----- 2. TỆP (thao tác động theo đúng định dạng) -----
         final String cat = Fm.category(f), ext = Fm.ext(f.getName());
-        final boolean isTextDoc = Fm.CAT_TEXT.equals(cat) || "docx".equals(ext) || "rtf".equals(ext);
-        final boolean isPdf = "pdf".equals(ext);
+        final boolean isTable = FmTableReader.isTableFile(f);
+        final boolean isPdfOrEpub = FmDocumentReader.isSupported(f);
+        final boolean isTextDoc = !isTable && (Fm.CAT_TEXT.equals(cat) || "docx".equals(ext) || "rtf".equals(ext));
         final boolean isImg = Fm.CAT_IMAGE.equals(cat) && !"svg".equals(ext);
-        final boolean isMedia = Fm.CAT_AUDIO.equals(cat) || Fm.CAT_VIDEO.equals(cat);
+        final boolean isAudio = Fm.CAT_AUDIO.equals(cat);
+        final boolean isMedia = isAudio || Fm.CAT_VIDEO.equals(cat);
         final boolean isZip = "zip".equals(ext);
         final boolean isArchive = FmArchive.kind(f.getName()) != null;
         final boolean isSplitApk = FmApk.isSplitPackage(f.getName());
         final boolean isApk = "apk".equals(ext);
 
-        if (isTextDoc) {
+        if (isPdfOrEpub) {
+            int savedPos = FmDocumentReader.getSavedPosition(this, f);
+            String unit = FmDocumentReader.isPdf(f) ? "trang" : "chương";
+            a.add(new Act(savedPos > 0
+                    ? ("Đọc tiếp " + unit + " " + (savedPos + 1) + " trong Trình soạn thảo")
+                    : "Đọc trong Trình soạn thảo Meridian",
+                    new Runnable() { public void run() { openPdfEpubPageInEditor(f, FmDocumentReader.getSavedPosition(FileActivity.this, f), true); } }));
+            a.add(new Act("Nhảy tới " + unit + "...", new Runnable() { public void run() { jumpPdfEpubPosition(f); } }));
+            a.add(new Act("Tóm tắt nhanh tài liệu", new Runnable() { public void run() { summarizeDocument(f); } }));
+            a.add(new Act("Hỏi đáp về tệp này", new Runnable() { public void run() { askAboutFile(f); } }));
+            more.add(new Act("Xuất toàn bộ sang tệp văn bản (.txt)", new Runnable() { public void run() { exportPdfEpubToTxt(f); } }));
+            more.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
+        } else if (isTable) {
+            a.add(new Act("Xem bảng trong Trình soạn thảo Meridian", new Runnable() { public void run() { openTableInEditor(f, null); } }));
+            a.add(new Act("Tìm dữ liệu trong bảng", new Runnable() { public void run() { searchInTable(f); } }));
+            a.add(new Act("Hỏi đáp về bảng này", new Runnable() { public void run() { askAboutFile(f); } }));
+            more.add(new Act("Xuất bảng sang tệp văn bản (.txt)", new Runnable() { public void run() { exportTableToTxt(f); } }));
+        } else if (isTextDoc) {
             a.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
             a.add(new Act("Tóm tắt nhanh tài liệu", new Runnable() { public void run() { summarizeDocument(f); } }));
             a.add(new Act("Hỏi đáp về tệp này", new Runnable() { public void run() { askAboutFile(f); } }));
             if (PluginHostBridge.isFeatureInstalled(this, "offline_translation")) {
                 a.add(new Act("Dịch nội dung tệp", new Runnable() { public void run() { translateFileToEditor(f); } }));
             }
-        } else if (isPdf) {
-            a.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
-            a.add(new Act("Tóm tắt nhanh tài liệu", new Runnable() { public void run() { summarizeDocument(f); } }));
-            a.add(new Act("Hỏi đáp về tệp này", new Runnable() { public void run() { askAboutFile(f); } }));
         } else if (isImg) {
+            a.add(new Act("Mô tả ảnh bằng AI", new Runnable() { public void run() { describeImageWithAi(f); } }));
+            a.add(new Act("Quét mã QR / mã vạch trong ảnh", new Runnable() { public void run() { scanQrInImage(f); } }));
             if (PluginHostBridge.isFeatureInstalled(this, "offline_ocr")) {
                 a.add(new Act("Đọc chữ trong ảnh (OCR)", new Runnable() { public void run() { runOcrOnImage(f); } }));
                 more.add(new Act("Hỏi đáp về chữ trong ảnh", new Runnable() { public void run() { askAboutFile(f); } }));
             }
-            a.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
+            more.add(new Act("Đẩy ảnh mã QR này lên Màn hình chính Meridian", new Runnable() { public void run() { promptPushQrToLauncher(f, null); } }));
+            more.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
         } else if (isMedia) {
+            if (isAudio && FmViewers.savedAudioPositionMs(this, f) > 5000) {
+                a.add(new Act("Phát lại từ đầu", new Runnable() {
+                    public void run() {
+                        FmViewers.clearAudioPosition(FileActivity.this, f);
+                        openFile(f);
+                    }
+                }));
+            }
             a.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
         } else if (isZip) {
             a.add(new Act("Xem bên trong ZIP", new Runnable() { public void run() { browseZip(f, "", null); } }));
@@ -1824,11 +1913,25 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         // Thao tác cốt lõi cho mọi tệp
         a.add(new Act("Sao chép", new Runnable() { public void run() { setClip(list(f), false); } }));
         a.add(new Act("Cắt", new Runnable() { public void run() { setClip(list(f), true); } }));
+        if (!clip.isEmpty()) {
+            a.add(new Act((clipMove ? "Thêm vào khay cắt (đang có " : "Thêm vào khay sao chép (đang có ") + clip.size() + " mục)", new Runnable() {
+                public void run() { appendClip(list(f), clipMove); }
+            }));
+            more.add(new Act("Xem khay chờ (" + clip.size() + " mục)", new Runnable() {
+                public void run() { showClipTrayDialog(); }
+            }));
+        }
         a.add(new Act("Chia sẻ", new Runnable() { public void run() { share(list(f)); } }));
         a.add(new Act("Đổi tên", new Runnable() { public void run() { rename(f); } }));
         a.add(new Act("Xoá", new Runnable() { public void run() { confirmDelete(list(f)); } }));
 
         // Nhóm phụ phù hợp theo loại tệp
+        final boolean filePinned = pins().contains(p);
+        more.add(new Act(filePinned ? "Bỏ ghim khỏi Truy cập nhanh" : "Ghim vào Truy cập nhanh", new Runnable() {
+            public void run() { setPinned(p, !filePinned); }
+        }));
+        more.add(new Act("Đặt tệp này ra màn hình chính", new Runnable() { public void run() { pinToHome(f); } }));
+        more.add(new Act("Ghi chú tìm kiếm cho tệp này", new Runnable() { public void run() { editFileNote(f); } }));
         more.add(new Act("Mở bằng ứng dụng khác", new Runnable() { public void run() { openExternal(f, true); } }));
         boolean offerZip = !(isZip || isArchive || isApk || isSplitApk);
         addCommonMoreActs(more, f, p, offerZip, !(isZip || isArchive || isApk || isSplitApk));
@@ -1992,17 +2095,39 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         final int n = selected.size();
         // ----- Cần nhất -----
         if (n > 0) {
+            final List<File> selFiles = selectedFiles();
+            final List<File> selImages = new ArrayList<>();
+            for (File sf : selFiles) {
+                if (!sf.isDirectory() && Fm.CAT_IMAGE.equals(Fm.category(sf)) && !"svg".equals(Fm.ext(sf.getName()))) {
+                    selImages.add(sf);
+                }
+            }
+            if (selImages.size() >= 2) {
+                a.add(new Act("Phân tích & mô tả AI cho " + selImages.size() + " ảnh đã chọn", new Runnable() {
+                    public void run() { batchAnalyzeImages(selImages); exitSelect(false); }
+                }));
+            }
+            if (n >= 2) {
+                a.add(new Act("Hỏi đáp AI trên " + n + " mục đã chọn", new Runnable() {
+                    public void run() { askAboutFolderOrFiles(selFiles, n + " mục đã chọn"); exitSelect(false); }
+                }));
+            }
             a.add(new Act("Sao chép " + n + " mục", new Runnable() {
-                public void run() { setClip(selectedFiles(), false); exitSelect(false); }
+                public void run() { setClip(selFiles, false); exitSelect(false); }
             }));
             a.add(new Act("Cắt " + n + " mục", new Runnable() {
-                public void run() { setClip(selectedFiles(), true); exitSelect(false); }
+                public void run() { setClip(selFiles, true); exitSelect(false); }
             }));
+            if (!clip.isEmpty()) {
+                a.add(new Act((clipMove ? "Thêm " : "Thêm ") + n + (clipMove ? " mục vào khay cắt" : " mục vào khay sao chép"), new Runnable() {
+                    public void run() { appendClip(selFiles, clipMove); exitSelect(false); }
+                }));
+            }
             a.add(new Act("Chia sẻ " + n + " mục", new Runnable() {
-                public void run() { share(selectedFiles()); }
+                public void run() { share(selFiles); }
             }));
             a.add(new Act("Xoá " + n + " mục", new Runnable() {
-                public void run() { confirmDelete(selectedFiles()); }
+                public void run() { confirmDelete(selFiles); }
             }));
         }
 
@@ -3361,6 +3486,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             say("Không tìm thấy chữ trong ảnh " + f.getName());
                             return;
                         }
+                        FmNotesStore.saveOcr(FileActivity.this, f.getAbsolutePath(), text);
+                        adapter.notifyDataSetChanged();
                         beep(TONE_DONE);
                         if (!PluginHostBridge.openTextInEditor(host, "OCR - " + f.getName(), text)) {
                             copyText(text, "Đã chép chữ nhận dạng được vào bảng nhớ tạm");
@@ -4554,8 +4681,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         // Lối tắt nhanh được tích hợp qua FileManagerQuickCommand và pinToHome().
     }
 
-    /** Xin màn hình chính (Meridian Launcher hoặc launcher khác) đặt lối tắt mở thẳng thư mục này. */
-    private void pinToHome(File dir) {
+    /** Xin màn hình chính (Meridian Launcher hoặc launcher khác) đặt lối tắt mở thẳng thư mục hoặc tệp riêng lẻ. */
+    private void pinToHome(File target) {
         if (Build.VERSION.SDK_INT < 26) {
             say("Máy này chưa hỗ trợ đặt lối tắt ra màn hình chính");
             return;
@@ -4566,9 +4693,19 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 say("Màn hình chính đang dùng không nhận lối tắt");
                 return;
             }
-            String name = Fm.folderTitle(this, dir);
-            sm.requestPinShortcut(shortcut("home_" + Math.abs(dir.getAbsolutePath().hashCode()), name,
-                    "Mở thư mục " + name, shortcutIntent(dir.getAbsolutePath(), null), 0), null);
+            boolean isDir = target.isDirectory();
+            String name = isDir ? Fm.folderTitle(this, target) : target.getName();
+            Intent si;
+            if (isDir) {
+                si = shortcutIntent(target.getAbsolutePath(), null);
+            } else {
+                String parent = target.getParentFile() != null ? target.getParentFile().getAbsolutePath() : Fm.internalRoot().getAbsolutePath();
+                si = shortcutIntent(parent, "open_file");
+                si.putExtra("focus_name", target.getName());
+                si.putExtra("file_path", target.getAbsolutePath());
+            }
+            sm.requestPinShortcut(shortcut("home_" + Math.abs(target.getAbsolutePath().hashCode()), name,
+                    (isDir ? "Mở thư mục " : "Mở tệp ") + name, si, 0), null);
             say("Đã gửi lối tắt " + name + " ra màn hình chính");
         } catch (Exception e) {
             say("Không đặt được lối tắt: " + e.getMessage());
@@ -4788,5 +4925,651 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             return true;
         }
         return false;
+    }
+
+    // =====================================================================
+    //  GIAI ĐOẠN 1: TRÌNH ĐỌC PDF / EPUB & TRÌNH XEM BẢNG CSV / XLSX
+    // =====================================================================
+
+    private void openPdfEpubMenu(final File f) {
+        final boolean isPdf = FmDocumentReader.isPdf(f);
+        final String unit = isPdf ? "trang" : "chương";
+        final int saved = FmDocumentReader.getSavedPosition(this, f);
+        List<Act> acts = new ArrayList<>();
+        acts.add(new Act(saved > 0
+                ? ("Đọc tiếp " + unit + " " + (saved + 1) + " trong Trình soạn thảo Meridian")
+                : ("Đọc từ " + unit + " 1 trong Trình soạn thảo Meridian"),
+                new Runnable() { public void run() { openPdfEpubPageInEditor(f, saved, true); } }));
+        acts.add(new Act("Nhảy tới " + unit + " bất kỳ...", new Runnable() {
+            public void run() { jumpPdfEpubPosition(f); }
+        }));
+        acts.add(new Act("Đọc toàn bộ trong Trình soạn thảo Meridian", new Runnable() {
+            public void run() { openFullPdfEpubInEditor(f); }
+        }));
+        acts.add(new Act("Xuất toàn bộ sang tệp văn bản (.txt)", new Runnable() {
+            public void run() { exportPdfEpubToTxt(f); }
+        }));
+        acts.add(new Act("Mở bằng ứng dụng khác", new Runnable() {
+            public void run() { openExternal(f, true); }
+        }));
+        showActs(f.getName(), acts);
+    }
+
+    private void openPdfEpubPageInEditor(final File f, final int zeroBasedIndex, final boolean allowOcr) {
+        final boolean isPdf = FmDocumentReader.isPdf(f);
+        final String unit = isPdf ? "trang" : "chương";
+        say("Đang đọc " + unit + " " + (zeroBasedIndex + 1) + " của " + f.getName());
+        background(new Runnable() {
+            public void run() {
+                String title;
+                String body;
+                int clamped = zeroBasedIndex;
+                if (isPdf) {
+                    int total = FmDocumentReader.pdfPageCount(f);
+                    if (total <= 0) {
+                        h.post(new Runnable() { public void run() { say("Không đọc được tệp PDF này"); } });
+                        return;
+                    }
+                    clamped = Math.max(0, Math.min(zeroBasedIndex, total - 1));
+                    body = FmDocumentReader.extractPdfPageText(FileActivity.this, f, clamped, allowOcr);
+                    title = f.getName() + " — Trang " + (clamped + 1) + "/" + total;
+                } else {
+                    List<FmDocumentReader.Chapter> chs = FmDocumentReader.listEpubChapters(f);
+                    if (chs.isEmpty()) {
+                        h.post(new Runnable() { public void run() { say("Không đọc được danh sách chương của tệp EPUB"); } });
+                        return;
+                    }
+                    clamped = Math.max(0, Math.min(zeroBasedIndex, chs.size() - 1));
+                    FmDocumentReader.Chapter ch = chs.get(clamped);
+                    body = FmDocumentReader.extractEpubChapterText(f, ch);
+                    title = f.getName() + " — Chương " + (clamped + 1) + "/" + chs.size() + ": " + ch.title;
+                }
+                FmDocumentReader.savePosition(FileActivity.this, f, clamped);
+                final String finalTitle = title;
+                final String finalBody = body;
+                h.post(new Runnable() {
+                    public void run() {
+                        adapter.notifyDataSetChanged();
+                        if (finalBody == null || finalBody.trim().isEmpty()) {
+                            beep(TONE_ERR);
+                            say("Trang này trống hoặc chưa nhận dạng được chữ");
+                            return;
+                        }
+                        beep(TONE_DONE);
+                        if (!PluginHostBridge.openTextInEditor(host, finalTitle, finalBody)) {
+                            copyText(finalBody, "Đã chép nội dung vào bảng nhớ tạm");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void jumpPdfEpubPosition(final File f) {
+        final boolean isPdf = FmDocumentReader.isPdf(f);
+        background(new Runnable() {
+            public void run() {
+                if (isPdf) {
+                    final int total = FmDocumentReader.pdfPageCount(f);
+                    final int saved = FmDocumentReader.getSavedPosition(FileActivity.this, f);
+                    h.post(new Runnable() {
+                        public void run() {
+                            if (total <= 0) { say("Không đọc được số trang PDF"); return; }
+                            askText("Nhảy tới trang (1 đến " + total + ")", "Nhập số trang", String.valueOf(saved + 1), true, new Input() {
+                                public void done(String val) {
+                                    try {
+                                        int p = Integer.parseInt(val.trim());
+                                        if (p < 1 || p > total) { say("Số trang phải từ 1 đến " + total); return; }
+                                        openPdfEpubPageInEditor(f, p - 1, true);
+                                    } catch (Exception e) {
+                                        say("Hãy nhập một số trang hợp lệ");
+                                    }
+                                }
+                            });
+                        }
+                    });
+                } else {
+                    final List<FmDocumentReader.Chapter> chs = FmDocumentReader.listEpubChapters(f);
+                    h.post(new Runnable() {
+                        public void run() {
+                            if (chs.isEmpty()) { say("Không tìm thấy chương nào trong EPUB"); return; }
+                            List<Act> acts = new ArrayList<>();
+                            for (final FmDocumentReader.Chapter ch : chs) {
+                                acts.add(new Act("Chương " + (ch.index + 1) + ": " + ch.title, new Runnable() {
+                                    public void run() { openPdfEpubPageInEditor(f, ch.index, false); }
+                                }));
+                            }
+                            showActs("Chọn chương (" + chs.size() + " chương)", acts);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void openFullPdfEpubInEditor(final File f) {
+        say("Đang trích toàn bộ nội dung " + f.getName());
+        background(new Runnable() {
+            public void run() {
+                final String text = FmDocumentReader.isPdf(f)
+                        ? FmDocumentReader.extractFullPdfText(FileActivity.this, f, true, 40)
+                        : FmDocumentReader.extractFullEpubText(f, 100);
+                h.post(new Runnable() {
+                    public void run() {
+                        if (text == null || text.trim().isEmpty()) {
+                            beep(TONE_ERR);
+                            say("Không trích được văn bản từ " + f.getName());
+                            return;
+                        }
+                        beep(TONE_DONE);
+                        if (!PluginHostBridge.openTextInEditor(host, f.getName(), text)) {
+                            copyText(text, "Đã chép văn bản vào bảng nhớ tạm");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void exportPdfEpubToTxt(final File f) {
+        say("Đang xuất " + f.getName() + " sang tệp văn bản");
+        background(new Runnable() {
+            public void run() {
+                try {
+                    String text = FmDocumentReader.isPdf(f)
+                            ? FmDocumentReader.extractFullPdfText(FileActivity.this, f, true, 60)
+                            : FmDocumentReader.extractFullEpubText(f, 200);
+                    if (text == null || text.trim().isEmpty()) {
+                        h.post(new Runnable() { public void run() { beep(TONE_ERR); say("Không có nội dung để xuất"); } });
+                        return;
+                    }
+                    final File out = FmDocumentReader.exportToTxt(f, text);
+                    h.post(new Runnable() {
+                        public void run() {
+                            pendingFocus = out.getName();
+                            beep(TONE_DONE);
+                            reload(false);
+                            say("Đã xuất toàn bộ sang " + out.getName());
+                        }
+                    });
+                } catch (final Exception e) {
+                    h.post(new Runnable() { public void run() { beep(TONE_ERR); say("Không xuất được: " + e.getMessage()); } });
+                }
+            }
+        });
+    }
+
+    private void openTableInEditor(final File f, final String searchQuery) {
+        if (FmTableReader.isXlsx(f)) {
+            say("Đang đọc danh sách trang tính của " + f.getName());
+            background(new Runnable() {
+                public void run() {
+                    final List<FmTableReader.SheetInfo> sheets = FmTableReader.listXlsxSheets(f);
+                    h.post(new Runnable() {
+                        public void run() {
+                            if (sheets.isEmpty()) {
+                                beep(TONE_ERR);
+                                say("Không đọc được bảng tính " + f.getName());
+                            } else if (sheets.size() == 1) {
+                                openXlsxSheetInEditor(f, sheets.get(0), searchQuery);
+                            } else {
+                                List<Act> acts = new ArrayList<>();
+                                for (final FmTableReader.SheetInfo sh : sheets) {
+                                    acts.add(new Act("Trang tính " + (sh.index + 1) + ": " + sh.name, new Runnable() {
+                                        public void run() { openXlsxSheetInEditor(f, sh, searchQuery); }
+                                    }));
+                                }
+                                showActs("Chọn trang tính trong " + f.getName(), acts);
+                            }
+                        }
+                    });
+                }
+            });
+        } else {
+            say("Đang đọc bảng " + f.getName());
+            background(new Runnable() {
+                public void run() {
+                    final String text = FmTableReader.readTableText(f, 0, searchQuery, 2000);
+                    h.post(new Runnable() {
+                        public void run() {
+                            if (text == null || text.trim().isEmpty()) {
+                                beep(TONE_ERR);
+                                say("Bảng tính trống hoặc không đọc được");
+                                return;
+                            }
+                            beep(TONE_DONE);
+                            String title = searchQuery == null ? f.getName() : ("Tìm "" + searchQuery + "" — " + f.getName());
+                            if (!PluginHostBridge.openTextInEditor(host, title, text)) {
+                                copyText(text, "Đã chép nội dung bảng vào bảng nhớ tạm");
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void openXlsxSheetInEditor(final File f, final FmTableReader.SheetInfo sh, final String searchQuery) {
+        say("Đang đọc trang tính " + sh.name);
+        background(new Runnable() {
+            public void run() {
+                List<List<String>> rows = FmTableReader.parseXlsxSheet(f, sh, 2000);
+                final String text = FmTableReader.formatForEditor(f.getName(), sh.name, rows, searchQuery);
+                h.post(new Runnable() {
+                    public void run() {
+                        beep(TONE_DONE);
+                        String title = f.getName() + " — " + sh.name;
+                        if (!PluginHostBridge.openTextInEditor(host, title, text)) {
+                            copyText(text, "Đã chép nội dung bảng vào bảng nhớ tạm");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void searchInTable(final File f) {
+        askText("Tìm dữ liệu trong " + f.getName(), "Nhập từ khóa cần tìm trong bảng", "", false, new Input() {
+            public void done(String q) {
+                if (q == null || q.trim().isEmpty()) return;
+                openTableInEditor(f, q.trim());
+            }
+        });
+    }
+
+    private void exportTableToTxt(final File f) {
+        say("Đang xuất bảng " + f.getName() + " sang tệp văn bản");
+        background(new Runnable() {
+            public void run() {
+                try {
+                    String text = FmTableReader.readTableText(f, 0, null, 3000);
+                    final File out = FmDocumentReader.exportToTxt(f, text);
+                    h.post(new Runnable() {
+                        public void run() {
+                            pendingFocus = out.getName();
+                            beep(TONE_DONE);
+                            reload(false);
+                            say("Đã xuất bảng sang " + out.getName());
+                        }
+                    });
+                } catch (final Exception e) {
+                    h.post(new Runnable() { public void run() { beep(TONE_ERR); say("Không xuất được bảng: " + e.getMessage()); } });
+                }
+            }
+        });
+    }
+
+    // =====================================================================
+    //  GIAI ĐOẠN 2: KHAY SAO CHÉP / CẮT CỘNG DỒN NHIỀU THƯ MỤC & ĐẨY MÃ QR
+    // =====================================================================
+
+    private void appendClip(List<File> files, boolean move) {
+        if (files == null || files.isEmpty()) return;
+        if (clip.isEmpty()) {
+            setClip(files, move);
+            return;
+        }
+        int added = 0;
+        for (File f : files) {
+            String cp = Fm.canon(f);
+            boolean exists = false;
+            for (File c : clip) {
+                if (Fm.canon(c).equals(cp)) { exists = true; break; }
+            }
+            if (!exists) {
+                clip.add(f);
+                added++;
+            }
+        }
+        updateBars();
+        adapter.notifyDataSetChanged();
+        say("Đã thêm " + added + " mục vào khay " + (clipMove ? "cắt" : "sao chép")
+                + ". Tổng cộng " + clip.size() + " mục đang chờ");
+    }
+
+    private void showClipTrayDialog() {
+        if (clip.isEmpty()) {
+            say("Khay chờ đang trống");
+            return;
+        }
+        List<Act> acts = new ArrayList<>();
+        for (int i = 0; i < clip.size(); i++) {
+            final File item = clip.get(i);
+            String parentName = item.getParentFile() != null ? item.getParentFile().getName() : "";
+            acts.add(new Act("Bỏ khỏi khay: " + item.getName() + " (từ " + parentName + ")", new Runnable() {
+                public void run() {
+                    clip.remove(item);
+                    updateBars();
+                    adapter.notifyDataSetChanged();
+                    say("Đã bỏ " + item.getName() + " khỏi khay. Còn " + clip.size() + " mục");
+                }
+            }));
+        }
+        acts.add(new Act("Xóa toàn bộ khay chờ", new Runnable() {
+            public void run() {
+                clip.clear();
+                updateBars();
+                adapter.notifyDataSetChanged();
+                say("Đã xóa sạch khay chờ");
+            }
+        }));
+        showActs((clipMove ? "Khay cắt (" : "Khay sao chép (") + clip.size() + " mục)", acts);
+    }
+
+    private void promptPushQrToLauncher(final File imgFile, String suggested) {
+        String defName = (suggested != null && !suggested.trim().isEmpty())
+                ? suggested.trim() : imgFile.getName();
+        int dot = defName.lastIndexOf('.');
+        if (dot > 0 && suggested == null) defName = defName.substring(0, dot);
+        askText("Đặt tên mã QR trên Màn hình chính", "Ví dụ: Vietcombank, Wi-Fi nhà", defName, true, new Input() {
+            public void done(final String label) {
+                background(new Runnable() {
+                    public void run() {
+                        final String saved = FmQrScanner.pushQrImageToLauncher(FileActivity.this, imgFile, label);
+                        h.post(new Runnable() {
+                            public void run() {
+                                if (saved != null) {
+                                    beep(TONE_DONE);
+                                    say("Đã gửi ảnh mã QR " + saved + " lên khu vực QR của Màn hình chính Meridian");
+                                } else {
+                                    beep(TONE_ERR);
+                                    say("Không gửi được ảnh mã QR lên màn hình chính");
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    // =====================================================================
+    //  GIAI ĐOẠN 3: MÔ TẢ ẢNH AI + CHÚ THÍCH, QUÉT QR TỪ ẢNH, HỎI ĐÁP THƯ MỤC
+    // =====================================================================
+
+    private void editFileNote(final File f) {
+        org.json.JSONObject entry = FmNotesStore.getEntry(this, f.getAbsolutePath());
+        String existing = entry == null ? "" : entry.optString("note", "");
+        askText("Ghi chú cho " + f.getName(), "Nhập ghi chú tìm kiếm được (để trống để xóa)", existing, true, new Input() {
+            public void done(String text) {
+                FmNotesStore.saveUserNote(FileActivity.this, f.getAbsolutePath(), text);
+                adapter.notifyDataSetChanged();
+                say(text.trim().isEmpty() ? "Đã xóa ghi chú" : "Đã lưu ghi chú cho " + f.getName());
+            }
+        });
+    }
+
+    private void describeImageWithAi(final File f) {
+        say("Đang phân tích và mô tả ảnh " + f.getName());
+        background(new Runnable() {
+            public void run() {
+                String ocr = PluginHostBridge.recognizeImageText(FileActivity.this, f);
+                if (ocr != null && !ocr.trim().isEmpty()) {
+                    FmNotesStore.saveOcr(FileActivity.this, f.getAbsolutePath(), ocr.trim());
+                }
+                List<FmQrScanner.QrResult> qrs = FmQrScanner.scanImageFile(FileActivity.this, f);
+                String qrInfo = "";
+                if (!qrs.isEmpty()) {
+                    qrInfo = qrs.get(0).friendlyLabel + ": " + qrs.get(0).content;
+                    FmNotesStore.saveQr(FileActivity.this, f.getAbsolutePath(), qrInfo);
+                }
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+                String meta = "Tên tệp: " + f.getName()
+                        + ", kích thước ảnh: " + o.outWidth + "x" + o.outHeight
+                        + ", dung lượng: " + Fm.size(f.length())
+                        + ", ngày sửa: " + Fm.date(f.lastModified());
+                String cam = FmQuickPeek.friendlyCameraName(f.getName());
+                if (cam != null) meta += ", chụp: " + cam;
+
+                final String fallbackDesc;
+                if (ocr != null && !ocr.trim().isEmpty()) {
+                    fallbackDesc = "Ảnh có chữ: " + (ocr.trim().length() > 180 ? ocr.trim().substring(0, 177) + "..." : ocr.trim());
+                } else if (!qrInfo.isEmpty()) {
+                    fallbackDesc = "Ảnh chứa " + qrInfo;
+                } else {
+                    fallbackDesc = (cam != null ? cam : "Ảnh") + " (" + o.outWidth + "x" + o.outHeight + ", " + Fm.size(f.length()) + ")";
+                }
+
+                String prompt = "Hãy viết một mô tả ngắn gọn, rõ ràng bằng tiếng Việt (1-3 câu) cho người khiếm thị về tệp ảnh sau để lưu làm chú thích tìm kiếm.
+"
+                        + "Thông tin ảnh: " + meta + "
+"
+                        + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ nhận dạng được (OCR): " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "
+") : "Không có chữ trong ảnh.
+")
+                        + (!qrInfo.isEmpty() ? ("Mã QR trong ảnh: " + qrInfo + "
+") : "");
+
+                PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
+                    public void accept(final String aiOut) {
+                        final String finalDesc = (aiOut != null && !aiOut.trim().isEmpty()) ? aiOut.trim() : fallbackDesc;
+                        FmNotesStore.saveDescription(FileActivity.this, f.getAbsolutePath(), finalDesc);
+                        h.post(new Runnable() {
+                            public void run() {
+                                adapter.notifyDataSetChanged();
+                                beep(TONE_DONE);
+                                say("Đã lưu mô tả AI: " + finalDesc);
+                                new AlertDialog.Builder(FileActivity.this)
+                                        .setTitle("Mô tả AI — " + f.getName())
+                                        .setMessage(finalDesc)
+                                        .setPositiveButton("Mở trong Trình soạn thảo", new DialogInterface.OnClickListener() {
+                                            public void onClick(DialogInterface d, int w) {
+                                                PluginHostBridge.openTextInEditor(host, "Mô tả AI - " + f.getName(), finalDesc);
+                                            }
+                                        })
+                                        .setNeutralButton("Sao chép", new DialogInterface.OnClickListener() {
+                                            public void onClick(DialogInterface d, int w) { copyText(finalDesc, "Đã sao chép mô tả"); }
+                                        })
+                                        .setNegativeButton("Đóng", null).show();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    private void batchAnalyzeImages(final List<File> images) {
+        if (images == null || images.isEmpty()) return;
+        say("Đang phân tích " + images.size() + " ảnh đã chọn");
+        background(new Runnable() {
+            public void run() {
+                final StringBuilder report = new StringBuilder();
+                report.append("Báo cáo phân tích ").append(images.size()).append(" ảnh
+
+");
+                for (int i = 0; i < images.size(); i++) {
+                    File img = images.get(i);
+                    String ocr = PluginHostBridge.recognizeImageText(FileActivity.this, img);
+                    List<FmQrScanner.QrResult> qrs = FmQrScanner.scanImageFile(FileActivity.this, img);
+                    report.append("=== ").append(i + 1).append(". ").append(img.getName()).append(" ===
+");
+                    StringBuilder noteSummary = new StringBuilder();
+                    if (!qrs.isEmpty()) {
+                        String qrText = qrs.get(0).friendlyLabel + ": " + qrs.get(0).content;
+                        FmNotesStore.saveQr(FileActivity.this, img.getAbsolutePath(), qrText);
+                        report.append("Mã QR: ").append(qrText).append("
+");
+                        noteSummary.append(qrText);
+                    }
+                    if (ocr != null && !ocr.trim().isEmpty()) {
+                        FmNotesStore.saveOcr(FileActivity.this, img.getAbsolutePath(), ocr.trim());
+                        report.append("Chữ nhận dạng (OCR):
+").append(ocr.trim()).append("
+");
+                        if (noteSummary.length() == 0) {
+                            String t = ocr.trim();
+                            noteSummary.append(t.length() > 120 ? t.substring(0, 117) + "..." : t);
+                        }
+                    } else if (qrs.isEmpty()) {
+                        report.append("(Không phát hiện chữ hoặc mã QR)
+");
+                    }
+                    if (noteSummary.length() > 0) {
+                        FmNotesStore.saveDescription(FileActivity.this, img.getAbsolutePath(), noteSummary.toString());
+                    }
+                    report.append("
+");
+                }
+                final String body = report.toString().trim();
+                h.post(new Runnable() {
+                    public void run() {
+                        adapter.notifyDataSetChanged();
+                        beep(TONE_DONE);
+                        say("Đã phân tích xong " + images.size() + " ảnh và lưu chú thích tìm kiếm");
+                        PluginHostBridge.openTextInEditor(host, "Phân tích " + images.size() + " ảnh", body);
+                    }
+                });
+            }
+        });
+    }
+
+    private void scanQrInImage(final File f) {
+        if (!FmQrScanner.isModuleInstalled(this)) {
+            say("Chưa cài mô-đun Quét mã QR trực tiếp (live_qr_barcode). Hãy cài từ Kho tính năng Meridian");
+            return;
+        }
+        say("Đang quét mã QR trong " + f.getName());
+        background(new Runnable() {
+            public void run() {
+                final List<FmQrScanner.QrResult> res = FmQrScanner.scanImageFile(FileActivity.this, f);
+                h.post(new Runnable() {
+                    public void run() {
+                        if (res.isEmpty()) {
+                            beep(TONE_ERR);
+                            say("Không tìm thấy mã QR hoặc mã vạch nào trong " + f.getName());
+                            return;
+                        }
+                        final FmQrScanner.QrResult first = res.get(0);
+                        FmNotesStore.saveQr(FileActivity.this, f.getAbsolutePath(), first.friendlyLabel + ": " + first.content);
+                        adapter.notifyDataSetChanged();
+                        beep(TONE_DONE);
+                        say("Tìm thấy " + first.friendlyLabel + ": " + first.content);
+
+                        List<Act> acts = new ArrayList<>();
+                        if (FmQrScanner.KIND_URL.equals(first.kind)) {
+                            acts.add(new Act("Mở liên kết: " + first.content, new Runnable() {
+                                public void run() {
+                                    try {
+                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(first.content))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                                    } catch (Exception e) {
+                                        say("Không mở được liên kết");
+                                    }
+                                }
+                            }));
+                        }
+                        acts.add(new Act("Sao chép nội dung mã", new Runnable() {
+                            public void run() { copyText(first.content, "Đã sao chép nội dung mã QR"); }
+                        }));
+                        acts.add(new Act("Mở nội dung trong Trình soạn thảo Meridian", new Runnable() {
+                            public void run() {
+                                StringBuilder full = new StringBuilder();
+                                for (int i = 0; i < res.size(); i++) {
+                                    FmQrScanner.QrResult r = res.get(i);
+                                    full.append(i + 1).append(". ").append(r.friendlyLabel)
+                                            .append(" (").append(r.format).append("):
+")
+                                            .append(r.content).append("
+
+");
+                                }
+                                PluginHostBridge.openTextInEditor(host, "Mã QR - " + f.getName(), full.toString().trim());
+                            }
+                        }));
+                        acts.add(new Act("Đẩy ảnh mã QR này lên Màn hình chính Meridian", new Runnable() {
+                            public void run() { promptPushQrToLauncher(f, first.friendlyLabel); }
+                        }));
+                        showActs(first.friendlyLabel + " — " + f.getName(), acts);
+                    }
+                });
+            }
+        });
+    }
+
+    private void askAboutFolderOrFiles(final List<File> targets, final String label) {
+        askText("Hỏi đáp AI trên " + label, "Ví dụ: Tệp nào nhắc đến hạn nộp hồ sơ?", "", false, new Input() {
+            public void done(final String q) {
+                if (q == null || q.trim().isEmpty()) return;
+                say("Đang đọc và tìm câu trả lời trên " + label);
+                background(new Runnable() {
+                    public void run() {
+                        List<File> files = new ArrayList<>();
+                        for (File t : targets) {
+                            if (t.isDirectory()) {
+                                File[] ch = t.listFiles();
+                                if (ch != null) {
+                                    for (File c : ch) if (c.isFile() && !c.getName().startsWith(".")) files.add(c);
+                                }
+                            } else if (t.isFile()) {
+                                files.add(t);
+                            }
+                        }
+                        StringBuilder corpus = new StringBuilder();
+                        int scanned = 0;
+                        for (File cf : files) {
+                            if (scanned >= 25 || corpus.length() >= 18000) break;
+                            String content = FmQuickPeek.readDocumentText(FileActivity.this, cf, 2500);
+                            if (content == null || content.trim().isEmpty()) continue;
+                            scanned++;
+                            corpus.append("
+--- TỆP: ").append(cf.getName()).append(" ---
+");
+                            corpus.append(content.trim()).append("
+");
+                        }
+                        if (corpus.length() == 0) {
+                            h.post(new Runnable() {
+                                public void run() {
+                                    beep(TONE_ERR);
+                                    say("Không đọc được nội dung văn bản nào trong " + label);
+                                }
+                            });
+                            return;
+                        }
+                        final String combined = corpus.toString();
+                        final int finalScanned = scanned;
+                        String prompt = "Dựa trên nội dung các tệp sau (luôn nêu rõ tên tệp chứa thông tin), hãy trả lời ngắn gọn, chính xác bằng tiếng Việt cho câu hỏi: "
+                                + q.trim() + "
+
+" + combined;
+                        PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
+                            public void accept(final String llmOut) {
+                                final String answer = (llmOut != null && !llmOut.trim().isEmpty())
+                                        ? llmOut.trim()
+                                        : FmQuickPeek.answerLocalFallback(combined, q.trim());
+                                h.post(new Runnable() {
+                                    public void run() {
+                                        beep(TONE_DONE);
+                                        say(answer);
+                                        new AlertDialog.Builder(FileActivity.this)
+                                                .setTitle("Hỏi đáp trên " + label + " (" + finalScanned + " tệp)")
+                                                .setMessage("Câu hỏi: " + q.trim() + "
+
+Trả lời:
+" + answer)
+                                                .setPositiveButton("Mở trong Trình soạn thảo", new DialogInterface.OnClickListener() {
+                                                    public void onClick(DialogInterface d, int w) {
+                                                        PluginHostBridge.openTextInEditor(host, "Hỏi đáp - " + label,
+                                                                "Câu hỏi: " + q.trim() + "
+
+Trả lời:
+" + answer);
+                                                    }
+                                                })
+                                                .setNeutralButton("Sao chép", new DialogInterface.OnClickListener() {
+                                                    public void onClick(DialogInterface d, int w) { copyText(answer, "Đã sao chép câu trả lời"); }
+                                                })
+                                                .setNegativeButton("Đóng", null).show();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 }

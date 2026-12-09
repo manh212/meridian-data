@@ -53,11 +53,11 @@ public class FileManagerPluginTest {
     }
 
     @Test
-    public void assistantToolsCatalogIsValidJsonWith28Tools() throws Exception {
+    public void assistantToolsCatalogIsValidJsonWith35Tools() throws Exception {
         AssistantTools tools = new AssistantTools();
         String raw = tools.catalog(null);
         JSONArray arr = new JSONArray(raw);
-        assertEquals(28, arr.length());
+        assertEquals(35, arr.length());
         String[] expected = {
             "storage", "list", "search", "recent", "open", "wifi_share",
             "read_text", "create_folder", "rename", "delete_to_trash",
@@ -411,5 +411,77 @@ public class FileManagerPluginTest {
         File extracted = FmArchive.extractSingle(tarFile, "sub/hello.txt", outDir);
         assertTrue(extracted.isFile());
         assertEquals("Xin chào từ tệp TAR!", new String(Files.readAllBytes(extracted.toPath()), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void epubReaderExtractsChaptersAndPlainText() throws Exception {
+        File dir = tmp.newFolder("epubwork");
+        File epub = new File(dir, "book.epub");
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new FileOutputStream(epub))) {
+            zos.putNextEntry(new java.util.zip.ZipEntry("META-INF/container.xml"));
+            zos.write("<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/content.opf"));
+            zos.write("<package><manifest><item id=\"c1\" href=\"ch1.xhtml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/ch1.xhtml"));
+            zos.write("<html><body><h1>Lời mở đầu</h1><p>Xin chào &amp; chúc một ngày tốt lành.</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+
+        List<FmDocumentReader.Chapter> chs = FmDocumentReader.listEpubChapters(epub);
+        assertEquals(1, chs.size());
+        assertEquals("Lời mở đầu", chs.get(0).title);
+        String body = FmDocumentReader.extractEpubChapterText(epub, chs.get(0));
+        assertTrue(body.contains("Xin chào & chúc một ngày tốt lành."));
+    }
+
+    @Test
+    public void tableReaderParsesCsvAndFormatsWithColumnNames() throws Exception {
+        File dir = tmp.newFolder("tablework");
+        File csv = new File(dir, "ds.csv");
+        String content = "﻿Họ tên,Số tiền,Trạng thái\nNguyễn Văn A,500000,Đã nộp\nTrần Thị B,300000,Chưa nộp\n";
+        Files.write(csv.toPath(), content.getBytes(StandardCharsets.UTF_8));
+
+        String formatted = FmTableReader.readTableText(csv, 0, null, 100);
+        assertTrue(formatted.contains("Họ tên: Nguyễn Văn A | Số tiền: 500000 | Trạng thái: Đã nộp"));
+        String filtered = FmTableReader.readTableText(csv, 0, "chua nop", 100);
+        assertTrue(filtered.contains("Trần Thị B"));
+        assertFalse(filtered.contains("Nguyễn Văn A"));
+    }
+
+    @Test
+    public void qrScannerClassifiesCommonPayloads() {
+        assertEquals(FmQrScanner.KIND_URL, FmQrScanner.classify("https://meridian.vn/docs"));
+        assertEquals(FmQrScanner.KIND_WIFI, FmQrScanner.classify("WIFI:T:WPA;S:NhaMinh;P:12345678;;"));
+        assertEquals("NhaMinh", FmQrScanner.extractWifiField("WIFI:T:WPA;S:NhaMinh;P:12345678;;", "S"));
+        assertEquals(FmQrScanner.KIND_VIETQR, FmQrScanner.classify("00020101021238570010A000000727012700069704365802VN"));
+        assertEquals(FmQrScanner.KIND_TEXT, FmQrScanner.classify("Ghi chú bình thường"));
+    }
+
+    @Test
+    public void downloadWatcherIgnoresTempFilesAndClassifiesTypes() {
+        assertTrue(DownloadWatcher.shouldIgnoreFileName(".hidden.jpg"));
+        assertTrue(DownloadWatcher.shouldIgnoreFileName("file.crdownload"));
+        assertFalse(DownloadWatcher.shouldIgnoreFileName("hoadon.jpg"));
+        assertEquals("image", DownloadWatcher.actionKindForFile(new File("photo.jpg")));
+        assertEquals("table", DownloadWatcher.actionKindForFile(new File("baocao.xlsx")));
+        assertEquals("doc", DownloadWatcher.actionKindForFile(new File("sach.epub")));
+        assertEquals("archive", DownloadWatcher.actionKindForFile(new File("tailieu.zip")));
+    }
+
+    @Test
+    public void assistantCatalogIncludesAll35Tools() throws Exception {
+        AssistantTools tools = new AssistantTools();
+        String json = tools.catalog(null);
+        assertTrue(json.contains("read_pdf_epub"));
+        assertTrue(json.contains("read_table"));
+        assertTrue(json.contains("describe_image"));
+        assertTrue(json.contains("scan_qr_image"));
+        assertTrue(json.contains("ask_folder"));
+        assertTrue(json.contains("pin_file"));
+        assertTrue(json.contains("open_in_editor"));
     }
 }

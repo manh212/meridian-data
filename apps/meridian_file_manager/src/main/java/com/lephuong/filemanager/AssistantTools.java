@@ -124,6 +124,28 @@ public final class AssistantTools implements PluginToolProvider {
         tools.put(PluginToolProvider.tool("pin_folder",
                 "Ghim hoặc bỏ ghim thư mục vào Truy cập nhanh (đồng bộ sang Màn hình chính Meridian)",
                 "path:string; pinned?:boolean (mặc định true)", false));
+        // 29-35: Bộ công cụ thông minh cho PDF/EPUB, CSV/XLSX, Mô tả ảnh AI, Quét QR, Hỏi đáp thư mục, Ghim tệp & Trình soạn thảo
+        tools.put(PluginToolProvider.tool("read_pdf_epub",
+                "Đọc trang PDF hoặc chương EPUB (tự OCR nếu trang PDF là ảnh chụp), nhớ vị trí đọc dở, mở Trình soạn thảo hoặc xuất .txt",
+                "path:string; page?:number (1-based, mặc định tiếp tục trang/chương đang đọc dở); full?:boolean; allow_ocr?:boolean (mặc định true); open_in_editor?:boolean; export_txt?:boolean", false));
+        tools.put(PluginToolProvider.tool("read_table",
+                "Đọc hoặc tìm kiếm dữ liệu trong bảng CSV / TSV / Excel (XLSX) kèm rõ tên cột, có thể mở trong Trình soạn thảo hoặc xuất .txt",
+                "path:string; sheet_index?:number (0-based); query?:string; open_in_editor?:boolean; export_txt?:boolean", false));
+        tools.put(PluginToolProvider.tool("describe_image",
+                "Mô tả ảnh bằng AI, kết hợp OCR và mã QR rồi lưu làm chú thích tìm kiếm được",
+                "path:string (hỗ trợ 'anh_chup_man_hinh_moi_nhat' hoặc 'anh_moi_nhat'); open_in_editor?:boolean", false));
+        tools.put(PluginToolProvider.tool("scan_qr_image",
+                "Quét mã QR / mã vạch trực tiếp từ ảnh có sẵn trên máy và tùy chọn đẩy ảnh QR lên Màn hình chính Meridian",
+                "path:string; push_to_launcher?:boolean; qr_label?:string", false));
+        tools.put(PluginToolProvider.tool("ask_folder",
+                "Hỏi đáp ngữ nghĩa AI trên toàn bộ tài liệu và chú thích ảnh trong một thư mục (hoặc nhiều tệp)",
+                "path:string (thư mục cần hỏi); question:string; open_in_editor?:boolean; save_to?:string", false));
+        tools.put(PluginToolProvider.tool("pin_file",
+                "Ghim hoặc bỏ ghim một tệp riêng lẻ vào Truy cập nhanh, hoặc đẩy ảnh QR lên Màn hình chính Meridian",
+                "path:string; pinned?:boolean (mặc định true); as_qr?:boolean; qr_label?:string", false));
+        tools.put(PluginToolProvider.tool("open_in_editor",
+                "Mở trực tiếp tệp văn bản, PDF, EPUB, DOCX, CSV, XLSX hoặc một đoạn văn bản trong Trình soạn thảo Meridian",
+                "path?:string; title?:string; text?:string", false));
         return tools.toString();
     }
 
@@ -191,6 +213,20 @@ public final class AssistantTools implements PluginToolProvider {
                         runTranslateFile(context, args, completion);
                     } else if ("pin_folder".equals(tool)) {
                         completion.accept(runPinFolder(context, args));
+                    } else if ("read_pdf_epub".equals(tool)) {
+                        completion.accept(runReadPdfEpub(context, args));
+                    } else if ("read_table".equals(tool)) {
+                        completion.accept(runReadTable(context, args));
+                    } else if ("describe_image".equals(tool)) {
+                        runDescribeImage(context, args, completion);
+                    } else if ("scan_qr_image".equals(tool)) {
+                        completion.accept(runScanQrImage(context, args));
+                    } else if ("ask_folder".equals(tool)) {
+                        runAskFolder(context, args, completion);
+                    } else if ("pin_file".equals(tool)) {
+                        completion.accept(runPinFile(context, args));
+                    } else if ("open_in_editor".equals(tool)) {
+                        completion.accept(runOpenInEditor(context, args));
                     } else {
                         completion.accept(PluginToolProvider.result("error", "Không hỗ trợ công cụ: " + tool, null));
                     }
@@ -1595,5 +1631,333 @@ public final class AssistantTools implements PluginToolProvider {
                 pinned ? "Đã ghim thư mục " + title + " vào Truy cập nhanh."
                         : "Đã bỏ ghim thư mục " + title + ".",
                 new JSONObject().put("path", abs).put("pinned", pinned));
+    }
+
+    // =========================================================================
+    //  CÔNG CỤ MỚI (GIAI ĐOẠN 1-4): PDF/EPUB, BẢNG, MÔ TẢ ẢNH AI, QR, HỎI ĐÁP THƯ MỤC, GHIM TỆP, TRÌNH SOẠN THẢO
+    // =========================================================================
+
+    private static String runReadPdfEpub(Context context, JSONObject args) throws Exception {
+        String raw = args.optString("path", "").trim();
+        File f = resolveNaturalPath(context, raw);
+        if (f == null || !f.isFile() || !FmDocumentReader.isSupported(f)) {
+            return PluginToolProvider.result("error", "Không tìm thấy tệp PDF hoặc EPUB hợp lệ: " + raw, null);
+        }
+        boolean full = args.optBoolean("full", false);
+        boolean allowOcr = args.optBoolean("allow_ocr", true);
+        boolean openEditor = args.optBoolean("open_in_editor", false);
+        boolean exportTxt = args.optBoolean("export_txt", false);
+        int pageArg = args.optInt("page", 0);
+        int zeroIdx = pageArg > 0 ? (pageArg - 1) : FmDocumentReader.getSavedPosition(context, f);
+
+        String text;
+        String title;
+        if (full || exportTxt) {
+            text = FmDocumentReader.isPdf(f)
+                    ? FmDocumentReader.extractFullPdfText(context, f, allowOcr, 40)
+                    : FmDocumentReader.extractFullEpubText(f, 100);
+            title = f.getName();
+        } else if (FmDocumentReader.isPdf(f)) {
+            int total = FmDocumentReader.pdfPageCount(f);
+            int clamped = Math.max(0, Math.min(zeroIdx, Math.max(0, total - 1)));
+            text = FmDocumentReader.extractPdfPageText(context, f, clamped, allowOcr);
+            FmDocumentReader.savePosition(context, f, clamped);
+            title = f.getName() + " — Trang " + (clamped + 1) + "/" + total;
+        } else {
+            List<FmDocumentReader.Chapter> chs = FmDocumentReader.listEpubChapters(f);
+            if (chs.isEmpty()) {
+                return PluginToolProvider.result("error", "Không đọc được danh sách chương của " + f.getName(), null);
+            }
+            int clamped = Math.max(0, Math.min(zeroIdx, chs.size() - 1));
+            FmDocumentReader.Chapter ch = chs.get(clamped);
+            text = FmDocumentReader.extractEpubChapterText(f, ch);
+            FmDocumentReader.savePosition(context, f, clamped);
+            title = f.getName() + " — Chương " + (clamped + 1) + ": " + ch.title;
+        }
+
+        if (text == null || text.trim().isEmpty()) {
+            return PluginToolProvider.result("error", "Không trích được nội dung chữ từ " + f.getName(), null);
+        }
+        JSONObject data = new JSONObject()
+                .put("path", f.getAbsolutePath())
+                .put("name", f.getName())
+                .put("title", title)
+                .put("text", text.length() > 6000 ? text.substring(0, 6000) : text);
+        String msg = "Đã đọc " + title + ".";
+        if (exportTxt) {
+            File out = FmDocumentReader.exportToTxt(f, text);
+            data.put("saved_path", out.getAbsolutePath());
+            msg += " Đã xuất ra tệp " + out.getName() + ".";
+        }
+        if (openEditor) {
+            PluginHostBridge.openTextInEditor(context, title, text);
+            msg += " Đã mở trong Trình soạn thảo Meridian.";
+        }
+        return PluginToolProvider.result("success", msg, data);
+    }
+
+    private static String runReadTable(Context context, JSONObject args) throws Exception {
+        String raw = args.optString("path", "").trim();
+        File f = resolveNaturalPath(context, raw);
+        if (f == null || !f.isFile() || !FmTableReader.isTableFile(f)) {
+            return PluginToolProvider.result("error", "Không tìm thấy tệp bảng CSV hoặc Excel (XLSX): " + raw, null);
+        }
+        int sheetIdx = Math.max(0, args.optInt("sheet_index", 0));
+        String query = args.optString("query", "").trim();
+        boolean openEditor = args.optBoolean("open_in_editor", false);
+        boolean exportTxt = args.optBoolean("export_txt", false);
+
+        String text = FmTableReader.readTableText(f, sheetIdx, query.isEmpty() ? null : query, 500);
+        if (text == null || text.trim().isEmpty()) {
+            return PluginToolProvider.result("error", "Bảng tính trống hoặc không đọc được dữ liệu: " + f.getName(), null);
+        }
+        JSONObject data = new JSONObject()
+                .put("path", f.getAbsolutePath())
+                .put("name", f.getName())
+                .put("text", text.length() > 6000 ? text.substring(0, 6000) : text);
+        String msg = "Đã đọc bảng " + f.getName() + ".";
+        if (exportTxt) {
+            File out = FmDocumentReader.exportToTxt(f, text);
+            data.put("saved_path", out.getAbsolutePath());
+            msg += " Đã xuất ra " + out.getName() + ".";
+        }
+        if (openEditor) {
+            PluginHostBridge.openTextInEditor(context, f.getName(), text);
+            msg += " Đã mở trong Trình soạn thảo Meridian.";
+        }
+        return PluginToolProvider.result("success", msg, data);
+    }
+
+    private static void runDescribeImage(final Context context, JSONObject args, final Consumer<String> completion) throws Exception {
+        String raw = args.optString("path", "").trim();
+        final boolean openEditor = args.optBoolean("open_in_editor", false);
+        final File f = resolveNaturalPath(context, raw);
+        if (f == null || !f.isFile() || !Fm.CAT_IMAGE.equals(Fm.category(f))) {
+            completion.accept(PluginToolProvider.result("error", "Không tìm thấy tệp ảnh: " + raw, null));
+            return;
+        }
+        String ocr = PluginHostBridge.recognizeImageText(context, f);
+        if (ocr != null && !ocr.trim().isEmpty()) {
+            FmNotesStore.saveOcr(context, f.getAbsolutePath(), ocr.trim());
+        }
+        List<FmQrScanner.QrResult> qrs = FmQrScanner.scanImageFile(context, f);
+        String qrInfo = "";
+        if (!qrs.isEmpty()) {
+            qrInfo = qrs.get(0).friendlyLabel + ": " + qrs.get(0).content;
+            FmNotesStore.saveQr(context, f.getAbsolutePath(), qrInfo);
+        }
+        final String fallback = (ocr != null && !ocr.trim().isEmpty())
+                ? ("Ảnh có chữ: " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 200)))
+                : (!qrInfo.isEmpty() ? ("Ảnh chứa " + qrInfo) : ("Tệp ảnh " + f.getName() + " (" + Fm.size(f.length()) + ")"));
+        String prompt = "Mô tả ngắn gọn bằng tiếng Việt (1-3 câu) về tệp ảnh " + f.getName() + " để lưu làm chú thích tìm kiếm.
+"
+                + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ trong ảnh: " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "
+") : "")
+                + (!qrInfo.isEmpty() ? ("Mã QR: " + qrInfo + "
+") : "");
+        PluginHostBridge.askLocalLlm(context, prompt, new Consumer<String>() {
+            @Override
+            public void accept(String aiOut) {
+                try {
+                    String desc = (aiOut != null && !aiOut.trim().isEmpty()) ? aiOut.trim() : fallback;
+                    FmNotesStore.saveDescription(context, f.getAbsolutePath(), desc);
+                    if (openEditor) {
+                        PluginHostBridge.openTextInEditor(context, "Mô tả AI - " + f.getName(), desc);
+                    }
+                    JSONObject data = new JSONObject()
+                            .put("path", f.getAbsolutePath())
+                            .put("name", f.getName())
+                            .put("description", desc);
+                    completion.accept(PluginToolProvider.result("success", "Đã mô tả và lưu chú thích cho " + f.getName() + ": " + desc, data));
+                } catch (Exception e) {
+                    completion.accept(PluginToolProvider.result("error", "Lỗi lưu mô tả ảnh.", null));
+                }
+            }
+        });
+    }
+
+    private static String runScanQrImage(Context context, JSONObject args) throws Exception {
+        String raw = args.optString("path", "").trim();
+        boolean pushLauncher = args.optBoolean("push_to_launcher", false);
+        String qrLabel = args.optString("qr_label", "").trim();
+        File f = resolveNaturalPath(context, raw);
+        if (f == null || !f.isFile() || !Fm.CAT_IMAGE.equals(Fm.category(f))) {
+            return PluginToolProvider.result("error", "Không tìm thấy tệp ảnh để quét QR: " + raw, null);
+        }
+        List<FmQrScanner.QrResult> res = FmQrScanner.scanImageFile(context, f);
+        if (res.isEmpty()) {
+            return PluginToolProvider.result("error", "Không tìm thấy mã QR hoặc mã vạch nào trong " + f.getName(), null);
+        }
+        FmQrScanner.QrResult first = res.get(0);
+        FmNotesStore.saveQr(context, f.getAbsolutePath(), first.friendlyLabel + ": " + first.content);
+        JSONArray arr = new JSONArray();
+        for (FmQrScanner.QrResult r : res) {
+            arr.put(new JSONObject().put("format", r.format).put("kind", r.kind).put("label", r.friendlyLabel).put("content", r.content));
+        }
+        JSONObject data = new JSONObject()
+                .put("path", f.getAbsolutePath())
+                .put("qr_content", first.content)
+                .put("kind", first.kind)
+                .put("codes", arr);
+        String msg = "Tìm thấy " + first.friendlyLabel + " trong " + f.getName() + ": " + first.content;
+        if (pushLauncher) {
+            String savedName = FmQrScanner.pushQrImageToLauncher(context, f, qrLabel.isEmpty() ? first.friendlyLabel : qrLabel);
+            if (savedName != null) {
+                data.put("pushed_qr_name", savedName);
+                msg += ". Đã đẩy ảnh mã QR này lên Màn hình chính Meridian.";
+            }
+        }
+        return PluginToolProvider.result("success", msg, data);
+    }
+
+    private static void runAskFolder(final Context context, JSONObject args, final Consumer<String> completion) throws Exception {
+        String raw = args.optString("path", "").trim();
+        final String question = args.optString("question", "").trim();
+        final boolean openEditor = args.optBoolean("open_in_editor", false);
+        final String saveTo = args.optString("save_to", "").trim();
+        if (question.isEmpty()) {
+            completion.accept(PluginToolProvider.result("error", "Cần nhập câu hỏi để hỏi đáp trên thư mục.", null));
+            return;
+        }
+        final File dir = resolveNaturalDir(context, raw);
+        if (dir == null || !dir.isDirectory()) {
+            completion.accept(PluginToolProvider.result("error", "Không tìm thấy thư mục: " + raw, null));
+            return;
+        }
+        File[] children = dir.listFiles();
+        StringBuilder corpus = new StringBuilder();
+        int scanned = 0;
+        if (children != null) {
+            for (File c : children) {
+                if (!c.isFile() || c.getName().startsWith(".")) continue;
+                if (scanned >= 25 || corpus.length() >= 18000) break;
+                String text = FmQuickPeek.readDocumentText(context, c, 2500);
+                if (text == null || text.trim().isEmpty()) continue;
+                scanned++;
+                corpus.append("
+--- TỆP: ").append(c.getName()).append(" ---
+").append(text.trim()).append("
+");
+            }
+        }
+        if (corpus.length() == 0) {
+            completion.accept(PluginToolProvider.result("error", "Không đọc được nội dung văn bản nào trong thư mục " + dir.getName(), null));
+            return;
+        }
+        final String combined = corpus.toString();
+        final int finalScanned = scanned;
+        String prompt = "Dựa trên nội dung các tệp sau (nêu rõ tên tệp chứa thông tin), hãy trả lời ngắn gọn bằng tiếng Việt: "
+                + question + "
+
+" + combined;
+        PluginHostBridge.askLocalLlm(context, prompt, new Consumer<String>() {
+            @Override
+            public void accept(String llmOut) {
+                try {
+                    String answer = (llmOut != null && !llmOut.trim().isEmpty())
+                            ? llmOut.trim() : FmQuickPeek.answerLocalFallback(combined, question);
+                    JSONObject data = new JSONObject()
+                            .put("folder", dir.getAbsolutePath())
+                            .put("scanned_files", finalScanned)
+                            .put("answer", answer);
+                    String msg = answer;
+                    if (!saveTo.isEmpty()) {
+                        File out = saveTextOutput(context, saveTo, dir.getName() + "_hoidap.txt",
+                                "Câu hỏi: " + question + "
+
+Trả lời:
+" + answer);
+                        if (out != null) {
+                            data.put("saved_path", out.getAbsolutePath());
+                            msg += " (Đã lưu vào " + out.getName() + ")";
+                        }
+                    }
+                    if (openEditor) {
+                        PluginHostBridge.openTextInEditor(context, "Hỏi đáp - " + dir.getName(),
+                                "Câu hỏi: " + question + "
+
+Trả lời:
+" + answer);
+                    }
+                    completion.accept(PluginToolProvider.result("success", msg, data));
+                } catch (Exception e) {
+                    completion.accept(PluginToolProvider.result("error", "Lỗi xử lý kết quả hỏi đáp thư mục.", null));
+                }
+            }
+        });
+    }
+
+    private static String runPinFile(Context context, JSONObject args) throws Exception {
+        String raw = args.optString("path", "").trim();
+        boolean pinned = args.optBoolean("pinned", true);
+        boolean asQr = args.optBoolean("as_qr", false);
+        String qrLabel = args.optString("qr_label", "").trim();
+        File f = resolveNaturalPath(context, raw);
+        if (f == null || !f.exists()) {
+            return PluginToolProvider.result("error", "Không tìm thấy tệp hoặc thư mục để ghim: " + raw, null);
+        }
+        if (asQr && f.isFile() && Fm.CAT_IMAGE.equals(Fm.category(f))) {
+            String savedName = FmQrScanner.pushQrImageToLauncher(context, f, qrLabel);
+            if (savedName == null) {
+                return PluginToolProvider.result("error", "Không gửi được ảnh mã QR lên màn hình chính.", null);
+            }
+            return PluginToolProvider.result("success",
+                    "Đã đẩy ảnh mã QR " + savedName + " lên khu vực QR của Màn hình chính Meridian.",
+                    new JSONObject().put("path", f.getAbsolutePath()).put("qr_name", savedName));
+        }
+        SharedPreferences prefs = context.getSharedPreferences(Fm.PREFS, Context.MODE_PRIVATE);
+        List<String> pins = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("pins", "[]"));
+            for (int i = 0; i < a.length(); i++) pins.add(a.getString(i));
+        } catch (Exception ignored) {
+        }
+        String abs = f.getAbsolutePath();
+        pins.remove(abs);
+        if (pinned) pins.add(abs);
+        String json = new JSONArray(pins).toString();
+        prefs.edit().putString("pins", json).apply();
+        try {
+            FmViewers.writeTextAtomic(new File(context.getFilesDir(), "fm_pinned_export.json"), json);
+        } catch (Exception ignored) {
+        }
+        return PluginToolProvider.result("success",
+                pinned ? ("Đã ghim " + f.getName() + " vào Truy cập nhanh.")
+                        : ("Đã bỏ ghim " + f.getName() + "."),
+                new JSONObject().put("path", abs).put("pinned", pinned));
+    }
+
+    private static String runOpenInEditor(Context context, JSONObject args) throws Exception {
+        String rawPath = args.optString("path", "").trim();
+        String title = args.optString("title", "").trim();
+        String text = args.optString("text", "");
+        if (!text.trim().isEmpty()) {
+            String t = title.isEmpty() ? "Tài liệu từ Trợ lý" : title;
+            boolean ok = PluginHostBridge.openTextInEditor(context, t, text);
+            return PluginToolProvider.result(ok ? "success" : "error",
+                    ok ? ("Đã mở "" + t + "" trong Trình soạn thảo Meridian.")
+                            : "Không mở được Trình soạn thảo Meridian.",
+                    new JSONObject().put("title", t));
+        }
+        File f = resolveNaturalPath(context, rawPath);
+        if (f == null || !f.isFile()) {
+            return PluginToolProvider.result("error", "Không tìm thấy tệp để mở trong Trình soạn thảo: " + rawPath, null);
+        }
+        boolean ok;
+        if (FmTableReader.isTableFile(f)) {
+            String content = FmTableReader.readTableText(f, 0, null, 2000);
+            ok = PluginHostBridge.openTextInEditor(context, f.getName(), content);
+        } else if (FmDocumentReader.isSupported(f)) {
+            String content = FmDocumentReader.isPdf(f)
+                    ? FmDocumentReader.extractFullPdfText(context, f, true, 40)
+                    : FmDocumentReader.extractFullEpubText(f, 100);
+            ok = PluginHostBridge.openTextInEditor(context, f.getName(), content);
+        } else {
+            ok = PluginHostBridge.openFileInEditor(context, f);
+        }
+        return PluginToolProvider.result(ok ? "success" : "error",
+                ok ? ("Đã mở " + f.getName() + " trong Trình soạn thảo Meridian.")
+                        : ("Không mở được " + f.getName() + " trong Trình soạn thảo."),
+                new JSONObject().put("path", f.getAbsolutePath()).put("name", f.getName()));
     }
 }

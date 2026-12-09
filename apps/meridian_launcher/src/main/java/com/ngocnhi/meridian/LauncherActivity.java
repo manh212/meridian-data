@@ -1870,7 +1870,7 @@ public class LauncherActivity extends ContextWrapper {
                             java.io.File f = new java.io.File(fp);
                             if (f.exists() && normalize(f.getName()).contains(q) && seen.add(f.getAbsolutePath())) {
                                 AppItem it = new AppItem();
-                                it.label = f.getName() + " (Thư mục đã ghim)";
+                                it.label = f.getName() + (f.isDirectory() ? " (Thư mục đã ghim)" : " (Tệp đã ghim)");
                                 it.origLabel = f.getName();
                                 it.filePath = f.getAbsolutePath();
                                 out.add(it);
@@ -2095,7 +2095,11 @@ public class LauncherActivity extends ContextWrapper {
                 i.setClassName(getPackageName(), "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
                 i.putExtra("meridian_plugin_id", "meridian_file_manager");
                 if (targetDir != null) i.putExtra("path", targetDir.getAbsolutePath());
-                if (!f.isDirectory()) i.putExtra("focus_name", f.getName());
+                if (!f.isDirectory()) {
+                    i.putExtra("focus_name", f.getName());
+                    i.putExtra("action", "open_file");
+                    i.putExtra("file_path", f.getAbsolutePath());
+                }
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 startActivity(i);
                 if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
