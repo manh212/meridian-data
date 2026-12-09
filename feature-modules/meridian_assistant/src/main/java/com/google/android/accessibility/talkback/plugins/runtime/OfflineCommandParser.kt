@@ -57,6 +57,15 @@ object OfflineCommandParser {
     private val scroll = Regex("(?:cuon|vuot)\\s+(len|xuong)(?:\\s+(\\d{1,2}|mot|hai|ba|bon|nam)\\s+lan)?")
     private val drag = Regex("(?:keo|vuot)(?:\\s+(?:vao|nut|muc))*\\s+(.+?)\\s+(len|xuong|(?:sang|qua)\\s+trai|(?:sang|qua)\\s+phai|trai|phai)")
 
+    fun isToolDomainCommand(goal: String): Boolean {
+      val raw = stripPoliteness(Normalizer.normalize(goal.trim(), Normalizer.Form.NFC))
+      if (raw.isEmpty()) return false
+      val folded = fold(raw).trimEnd('.', '!', '?').trim()
+      if (toolDomainGuard.matches(folded)) return true
+      val firstPart = connector.split(folded).firstOrNull()?.trim().orEmpty()
+      return firstPart.isNotEmpty() && toolDomainGuard.matches(firstPart)
+    }
+
     fun parse(goal: String): OfflineTaskCommand? {
       val raw = Normalizer.normalize(goal.trim(), Normalizer.Form.NFC)
       val folded = fold(raw)
