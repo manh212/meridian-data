@@ -1682,11 +1682,20 @@ public class LauncherActivity extends ContextWrapper {
             for (android.os.UserHandle profile : um.getUserProfiles()) {
                 boolean isPrimary = myUser.equals(profile);
                 long serial = isPrimary ? 0L : um.getSerialNumberForUser(profile);
-                for (android.content.pm.LauncherActivityInfo info : la.getActivityList(null, profile)) {
+                List<android.content.pm.LauncherActivityInfo> actList;
+                try {
+                    actList = la.getActivityList(null, profile);
+                } catch (Exception ignored) {
+                    continue;
+                }
+                if (actList == null) continue;
+                for (android.content.pm.LauncherActivityInfo info : actList) {
                     ComponentName cn = info.getComponentName();
                     String pkg = cn.getPackageName();
                     String cls = cn.getClassName();
                     if (isPrimary && pkg.equals(getPackageName()) && cls != null && cls.endsWith(".MeridianLauncherActivity")) continue;
+                    String key = isPrimary ? cn.flattenToString() : (cn.flattenToString() + "#u" + serial);
+                    if (appsByKey.containsKey(key)) continue;
                     AppItem a = new AppItem();
                     String baseLabel = info.getLabel() != null ? info.getLabel().toString() : pkg;
                     a.origLabel = isPrimary ? baseLabel : (baseLabel + " (Tài khoản phụ)");
@@ -1694,35 +1703,53 @@ public class LauncherActivity extends ContextWrapper {
                     a.className = cls;
                     a.userHandle = profile;
                     a.userSerial = serial;
-                    a.key = isPrimary ? cn.flattenToString() : (cn.flattenToString() + "#u" + serial);
-                    String custom = prefs.getString(KEY_NAME_PREFIX + (isPrimary ? pkg : a.key), null);
+                    a.key = key;
+                    String custom = prefs.getString(KEY_NAME_PREFIX + a.key, null);
+                    if ((custom == null || custom.isEmpty()) && isPrimary) {
+                        custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
+                    }
                     a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
-                    String favKey = isPrimary ? pkg : a.key;
-                    a.favorite = favs.contains(favKey);
+                    a.favorite = favs.contains(a.key) || (isPrimary && favs.contains(pkg));
                     appsByKey.put(a.key, a);
-                    if (!hidden.contains(favKey)) allApps.add(a);
+                    boolean isHidden = hidden.contains(a.key) || (isPrimary && hidden.contains(pkg));
+                    if (!isHidden) allApps.add(a);
                 }
             }
-        } else {
+        }
+        // Bổ sung qua PackageManager.MATCH_ALL để không bỏ sót ứng dụng nào trên các ROM đặc thù
+        try {
             Intent main = new Intent(Intent.ACTION_MAIN);
             main.addCategory(Intent.CATEGORY_LAUNCHER);
-            List<ResolveInfo> infos = pm.queryIntentActivities(main, 0);
-            for (ResolveInfo ri : infos) {
-                String pkg = ri.activityInfo.packageName;
-                if (pkg.equals(getPackageName())
-                        && ri.activityInfo.name != null
-                        && ri.activityInfo.name.endsWith(".MeridianLauncherActivity")) continue;
-                AppItem a = new AppItem();
-                a.origLabel = ri.loadLabel(pm).toString();
-                String custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
-                a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
-                a.packageName = pkg;
-                a.className = ri.activityInfo.name;
-                a.key = new ComponentName(pkg, a.className).flattenToString();
-                a.favorite = favs.contains(pkg);
-                appsByKey.put(a.key, a);
-                if (!hidden.contains(pkg)) allApps.add(a);
+            int flags = Build.VERSION.SDK_INT >= 23 ? PackageManager.MATCH_ALL : 0;
+            List<ResolveInfo> infos = pm.queryIntentActivities(main, flags);
+            if (infos != null) {
+                for (ResolveInfo ri : infos) {
+                    if (ri == null || ri.activityInfo == null) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    String cls = ri.activityInfo.name;
+                    if (pkg == null || cls == null) continue;
+                    if (pkg.equals(getPackageName()) && cls.endsWith(".MeridianLauncherActivity")) continue;
+                    String key = new ComponentName(pkg, cls).flattenToString();
+                    if (appsByKey.containsKey(key)) continue;
+                    AppItem a = new AppItem();
+                    CharSequence lbl = ri.loadLabel(pm);
+                    a.origLabel = lbl != null && lbl.length() > 0 ? lbl.toString() : pkg;
+                    String custom = prefs.getString(KEY_NAME_PREFIX + key, null);
+                    if (custom == null || custom.isEmpty()) {
+                        custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
+                    }
+                    a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
+                    a.packageName = pkg;
+                    a.className = cls;
+                    a.userHandle = myUser;
+                    a.userSerial = 0L;
+                    a.key = key;
+                    a.favorite = favs.contains(key) || favs.contains(pkg);
+                    appsByKey.put(a.key, a);
+                    if (!hidden.contains(key) && !hidden.contains(pkg)) allApps.add(a);
+                }
             }
+        } catch (Exception ignored) {
         }
         addInstalledPluginApp(FM_PLUGIN_ID, FM_PLUGIN_KEY, "Quản lý tệp", favs, hidden);
         addPinnedShortcutItems();
@@ -1838,7 +1865,7 @@ public class LauncherActivity extends ContextWrapper {
                     int n = in.read(b);
                     if (n > 0) {
                         org.json.JSONArray arr = new org.json.JSONArray(new String(b, 0, n, "UTF-8"));
-                        for (int i = 0; i < arr.length() && out.size() < 8; i++) {
+                        for (int i = 0; i < arr.length(); i++) {
                             String fp = arr.optString(i, "");
                             java.io.File f = new java.io.File(fp);
                             if (f.exists() && normalize(f.getName()).contains(q) && seen.add(f.getAbsolutePath())) {
@@ -1861,12 +1888,10 @@ public class LauncherActivity extends ContextWrapper {
             new java.io.File(extRoot, "Recordings/Meridian")
         };
         for (java.io.File d : dirs) {
-            if (out.size() >= 10) break;
             if (!d.isDirectory()) continue;
             java.io.File[] list = d.listFiles();
             if (list == null) continue;
             for (java.io.File f : list) {
-                if (out.size() >= 10) break;
                 if (f.getName().startsWith(".")) continue;
                 if (normalize(f.getName()).contains(q) && seen.add(f.getAbsolutePath())) {
                     AppItem it = new AppItem();
@@ -4459,7 +4484,7 @@ public class LauncherActivity extends ContextWrapper {
         });
     }
 
-    /** Giới hạn lối tắt trực tiếp tối đa 3 mục để vuốt lên/xuống gọn gàng. */
+    /** Hiển thị đầy đủ lối tắt trực tiếp của ứng dụng (không giới hạn số lượng). */
     private List<QuickAction> compactShortcuts(final AppItem a) {
         if (a == null || a.shortcutId != null || a.meridianCommand != null
                 || a.packageName == null || a.packageName.isEmpty()) {
@@ -4468,12 +4493,7 @@ public class LauncherActivity extends ContextWrapper {
         if (isLockedKey("app:" + a.packageName)) {
             return Collections.emptyList();
         }
-        List<QuickAction> all = appShortcuts(a);
-        if (all.size() <= 3) return new ArrayList<>(all);
-        List<QuickAction> compact = new ArrayList<>(all.subList(0, 3));
-        final List<QuickAction> rest = new ArrayList<>(all.subList(3, all.size()));
-        compact.add(new QuickAction("Lối tắt khác", () -> showActionDialog("Lối tắt của " + a.label, rest)));
-        return compact;
+        return new ArrayList<>(appShortcuts(a));
     }
 
     private List<QuickAction> quickActionsForApp(final AppItem a) {
@@ -5707,7 +5727,8 @@ public class LauncherActivity extends ContextWrapper {
         // Thông báo đang có của ứng dụng này (đã lọc bỏ ongoing và group summary thừa)
         List<android.service.notification.StatusBarNotification> notifs = activePackageChatNotifications(pkg);
 
-        Map<String, ShortcutEntry> byName = new java.util.LinkedHashMap<>();
+        Map<String, ShortcutEntry> byId = new java.util.LinkedHashMap<>();
+        int fallbackIdx = 0;
         for (ShortcutInfo s : infos) {
             if (!s.isEnabled()) continue;
             String label = shortcutLabel(s);
@@ -5738,35 +5759,23 @@ public class LauncherActivity extends ContextWrapper {
                 if (n.contentIntent != null && sbn.getPostTime() >= e.unreadTime) e.notifIntent = n.contentIntent;
                 e.unreadTime = Math.max(e.unreadTime, sbn.getPostTime());
             }
-            // Bỏ bản trùng: cùng tên (không phân biệt dấu, hoa thường) chỉ giữ bản tốt hơn
-            String k = (e.fixed ? "F:" : "C:") + normalize(label);
-            ShortcutEntry old = byName.get(k);
-            if (old != null) {
-                e.pinned = e.pinned || old.pinned;
-                e.isGroup = e.isGroup || old.isGroup;
-            }
-            // Ưu tiên bản MỞ ĐƯỢC (lối tắt động, đã ghim, có sẵn) hơn bản "chỉ lưu tạm".
-            // Bản lưu tạm thường là bản gắn với thông báo tin mới, nhưng Messenger không cho mở.
-            int es = openScore(s), os = old == null ? 0 : openScore(old.info);
-            if (old == null || es > os
-                    || (es == os && (e.unread > old.unread
-                    || (e.unread == old.unread && e.changed > old.changed)))) {
+            // Không lọc trùng theo tên: chỉ gộp nếu trùng đúng Shortcut ID
+            String sid = s.getId();
+            String k = (sid != null && !sid.isEmpty()) ? sid : ("#idx:" + (fallbackIdx++));
+            ShortcutEntry old = byId.get(k);
+            if (old == null || openScore(s) >= openScore(old.info)) {
                 if (old != null) {
+                    e.pinned = e.pinned || old.pinned;
+                    e.isGroup = e.isGroup || old.isGroup;
                     e.unread = Math.max(e.unread, old.unread);
                     e.unreadTime = Math.max(e.unreadTime, old.unreadTime);
                     if (e.notifIntent == null) e.notifIntent = old.notifIntent;
                 }
-                byName.put(k, e);
-            } else {
-                if (old.notifIntent == null) old.notifIntent = e.notifIntent;
-                old.pinned = old.pinned || e.pinned;
-                old.isGroup = old.isGroup || e.isGroup;
-                old.unread = Math.max(e.unread, old.unread);
-                old.unreadTime = Math.max(e.unreadTime, old.unreadTime);
+                byId.put(k, e);
             }
         }
 
-        List<ShortcutEntry> list = new ArrayList<>(byName.values());
+        List<ShortcutEntry> list = new ArrayList<>(byId.values());
         Collections.sort(list, new Comparator<ShortcutEntry>() {
             public int compare(ShortcutEntry x, ShortcutEntry y) {
                 if (x.fixed != y.fixed) return x.fixed ? 1 : -1;
@@ -6104,10 +6113,14 @@ public class LauncherActivity extends ContextWrapper {
             box.addView(v, lp);
         }
         if (!side) {
+            android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+            hsv.setHorizontalScrollBarEnabled(false);
+            hsv.addView(box, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             blp.bottomMargin = 12;
-            screenArea.addView(box, blp);
+            screenArea.addView(hsv, blp);
             return screenArea;
         }
         LinearLayout split = new LinearLayout(this);
@@ -6115,14 +6128,18 @@ public class LauncherActivity extends ContextWrapper {
         split.setBaselineAligned(false);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(box, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(size + 12, ViewGroup.LayoutParams.MATCH_PARENT);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         if ("left".equals(pos)) {
-            split.addView(box, qlp);
+            split.addView(sv, qlp);
             split.addView(content, clp);
         } else {
             split.addView(content, clp);
-            split.addView(box, qlp);
+            split.addView(sv, qlp);
         }
         screenArea.addView(split, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return content;
@@ -6199,12 +6216,10 @@ public class LauncherActivity extends ContextWrapper {
                 }
             }));
         }
-        if (same.size() < QR_MAX_PER_PAGE) {
-            acts.add(new QuickAction("Thêm mã QR khác vào trang này, đang có " + same.size() + " trên " + QR_MAX_PER_PAGE,
-                    new Runnable() {
-                        public void run() { pickQrImage(q.page, null); }
-                    }));
-        }
+        acts.add(new QuickAction("Thêm mã QR khác vào trang này, đang có " + same.size() + " mã",
+                new Runnable() {
+                    public void run() { pickQrImage(q.page, null); }
+                }));
         acts.add(new QuickAction("Chuyển mã QR này sang trang khác", new Runnable() {
             public void run() { chooseQrMovePage(id); }
         }));
@@ -6251,14 +6266,9 @@ public class LauncherActivity extends ContextWrapper {
             if (i == q.page) continue;
             final int target = i;
             final int have = qrsOnPage(i).size();
-            boolean full = have >= QR_MAX_PER_PAGE;
-            ps.add(new QuickAction(screens.title(i) + (full ? ", đã đủ 3 mã QR" : ", đang có " + have + " mã QR"),
+            ps.add(new QuickAction(screens.title(i) + ", đang có " + have + " mã QR",
                     new Runnable() {
                         public void run() {
-                            if (qrsOnPage(target).size() >= QR_MAX_PER_PAGE) {
-                                say(screens.title(target) + " đã đủ 3 mã QR");
-                                return;
-                            }
                             q.page = target;
                             qrUpdate(q);
                             screens.current = target;
@@ -6295,10 +6305,6 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Chọn ảnh: thêm mã mới (replaceId = null) hoặc đổi ảnh của một mã. */
     private void pickQrImage(int page, String replaceId) {
-        if (replaceId == null && qrsOnPage(page).size() >= QR_MAX_PER_PAGE) {
-            say(screens.title(page) + " đã đủ 3 mã QR");
-            return;
-        }
         qrPickPage = page;
         qrReplaceId = replaceId;
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
@@ -6470,12 +6476,11 @@ public class LauncherActivity extends ContextWrapper {
         say(name + ", độ sáng tối đa");
     }
 
-    /** Thao tác trên màn hình: thêm mã QR vào trang này (tối đa 3). */
+    /** Thao tác trên màn hình: thêm mã QR vào trang này (không giới hạn số lượng). */
     private void addQrActions(List<QuickAction> acts) {
         final int page = screens.current;
         int have = qrsOnPage(page).size();
-        if (have >= QR_MAX_PER_PAGE) return;
-        acts.add(new QuickAction("Thêm ảnh mã QR vào trang này, đang có " + have + " trên " + QR_MAX_PER_PAGE + " mã",
+        acts.add(new QuickAction("Thêm ảnh mã QR vào trang này, đang có " + have + " mã",
                 new Runnable() {
                     public void run() { pickQrImage(page, null); }
                 }));
@@ -7141,12 +7146,7 @@ public class LauncherActivity extends ContextWrapper {
                     }
                 }
             }
-            String json = arr.toString();
-            if (json.length() <= 128_000) runtime.syncLauncherMacros(json);
-            else {
-                runtime.syncLauncherMacros("[]");
-                Log.w("MeridianLauncher", "Launcher macros exceed the sync limit");
-            }
+            runtime.syncLauncherMacros(arr.toString());
         } catch (Exception | LinkageError ignored) {
         }
     }
