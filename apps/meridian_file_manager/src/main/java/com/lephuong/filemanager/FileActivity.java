@@ -31,6 +31,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
@@ -132,6 +133,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private final ArrayList<String> backStack = new ArrayList<>(), fwdStack = new ArrayList<>();
     private final Map<String, String> focusMem = new HashMap<>();
     private String pendingFocus = null, pendingPrefix = null;
+    private int focusGen = 0;
     private int prefixPos = -1;
     private String lastFocusName = null;
     private final Set<String> selected = new LinkedHashSet<>();
@@ -192,16 +194,22 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         cur = f;
         exportPinnedForLauncher();
         loadTabs();
-        if (hasAccess()) open(f, false, startFocus, explicitPath != null || explicitAction != null);
+        selectTab((explicitPath != null || explicitAction != null || startFocus != null) ? TAB_FILES : TAB_HOME, false);
+        if (hasAccess()) open(f, false, startFocus, explicitPath != null || explicitAction != null || startFocus != null);
         else {
             updateHeader();
             askAccess();
         }
-        selectTab((explicitPath != null || explicitAction != null || startFocus != null) ? TAB_FILES : TAB_HOME, false);
         final Intent startIntent = getIntent();
-        h.postDelayed(new Runnable() {
-            public void run() { handleAction(startIntent); }
-        }, 500);
+        if (startIntent != null && FmApk.ACTION_STATUS.equals(startIntent.getAction())) {
+            h.post(new Runnable() {
+                public void run() { installStatus(startIntent); }
+            });
+        } else {
+            h.postDelayed(new Runnable() {
+                public void run() { handleAction(startIntent); }
+            }, 500);
+        }
         return rootView;
     }
 
@@ -1370,7 +1378,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         boolean wasResults = resultsMode;
         cur = dir;
         resultsMode = false;
-        if (searchRow.getVisibility() == View.VISIBLE && !wasResults) {
+        if (focus != null) {
+            searchRow.setVisibility(View.GONE);
+            searchEd.setText("");
+        } else if (searchRow.getVisibility() == View.VISIBLE && !wasResults) {
             searchEd.setText("");
         }
         pendingFocus = focus != null ? focus : focusMem.get(dir.getAbsolutePath());
@@ -1395,12 +1406,20 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         boolean dot = prefs.getBoolean("show_dot", false), showHid = prefs.getBoolean("show_user_hidden", false);
         if (l != null) {
             for (File f : l) {
-                if (!dot && f.getName().startsWith(".")) continue;
-                if (!showHid && isUserHidden(f)) continue;
+                boolean isTarget = pendingFocus != null && f.getName().equalsIgnoreCase(pendingFocus);
+                if (!isTarget && !dot && f.getName().startsWith(".")) continue;
+                if (!isTarget && !showHid && isUserHidden(f)) continue;
                 all.add(f);
             }
         }
         applyFilter();
+        if (pendingFocus != null && !containsFileName(shown, pendingFocus) && containsFileName(all, pendingFocus)) {
+            if (!"all".equals(prefs.getString("filter_cat", "all"))) {
+                prefs.edit().putString("filter_cat", "all").apply();
+                rebuildFilterChips();
+                applyFilter();
+            }
+        }
         updateHeader();
         if (announce) focusAfterLoad(titleSpoken());
     }
@@ -1503,8 +1522,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         btnPaste.setText((clipMove ? "Di chuyển " : "Dán ") + clip.size() + " mục vào đây");
     }
 
+    private static boolean containsFileName(List<File> items, String name) {
+        if (name == null || items == null) return false;
+        for (File item : items) {
+            if (item != null && name.equalsIgnoreCase(item.getName())) return true;
+        }
+        return false;
+    }
+
     /** Đặt tiêu điểm vào mục đã nhớ (hoặc mục đầu), đọc kèm tên thư mục trong cùng một câu. */
     private void focusAfterLoad(final String prefix) {
+        final int gen = ++focusGen;
         if (shown.isEmpty()) {
             if (prefix != null) say(prefix + (resultsMode ? "Không có kết quả" : "Thư mục trống"));
             pendingFocus = null;
@@ -1518,33 +1546,76 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     break;
                 }
             }
+            if (pos == 0 && !shown.get(0).getName().equals(pendingFocus)) {
+                for (int i = 0; i < shown.size(); i++) {
+                    if (shown.get(i).getName().equalsIgnoreCase(pendingFocus)) {
+                        pos = i;
+                        break;
+                    }
+                }
+            }
         }
         pendingFocus = null;
         final int p = pos;
         pendingPrefix = prefix;
         prefixPos = prefix == null ? -1 : p;
         focusRestorePending = true;
-        list.setSelection(Math.max(0, p - 2));
         adapter.notifyDataSetChanged();
+        list.post(new Runnable() {
+            public void run() {
+                if (gen != focusGen) return;
+                list.setSelectionFromTop(p, dp(48));
+            }
+        });
+        scheduleAccessibilityFocus(gen, p, prefix, 0);
+    }
+
+    private void scheduleAccessibilityFocus(final int gen, final int p, final String prefix, final int attempt) {
+        long delay = attempt == 0 ? 220L : 320L;
         h.postDelayed(new Runnable() {
             public void run() {
+                if (gen != focusGen) return;
                 View v = rowView(p);
-                if (v != null) {
-                    v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
-                    if (p < shown.size()) {
-                        lastFocusName = shown.get(p).getName();
-                        if (!resultsMode && cur != null) focusMem.put(cur.getAbsolutePath(), lastFocusName);
+                if (v == null) {
+                    list.setSelectionFromTop(p, dp(48));
+                    if (attempt < 2) {
+                        scheduleAccessibilityFocus(gen, p, prefix, attempt + 1);
+                        return;
                     }
-                } else if (prefix != null) {
-                    say(prefix);
+                    if (prefix != null) say(prefix);
+                    focusRestorePending = false;
+                    return;
+                }
+                v.requestFocus();
+                v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                v.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED);
+                if (p < shown.size()) {
+                    lastFocusName = shown.get(p).getName();
+                    if (!resultsMode && cur != null) focusMem.put(cur.getAbsolutePath(), lastFocusName);
+                }
+                if (attempt == 0) {
+                    // Xác nhận lại tiêu điểm sau khi hộp thoại/tab trước đóng hẳn
+                    h.postDelayed(new Runnable() {
+                        public void run() {
+                            if (gen != focusGen) return;
+                            View curRow = rowView(p);
+                            if (curRow == null) {
+                                list.setSelectionFromTop(p, dp(48));
+                                scheduleAccessibilityFocus(gen, p, prefix, 1);
+                            } else if (!curRow.isAccessibilityFocused()) {
+                                curRow.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                            }
+                        }
+                    }, 300);
                 }
                 h.postDelayed(new Runnable() {
                     public void run() {
-                        focusRestorePending = false;
+                        if (gen == focusGen) focusRestorePending = false;
                     }
-                }, 250);
+                }, 450);
                 h.postDelayed(new Runnable() {
                     public void run() {
+                        if (gen != focusGen) return;
                         pendingPrefix = null;
                         int old = prefixPos;
                         prefixPos = -1;
@@ -1553,7 +1624,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     }
                 }, 2500);
             }
-        }, 300);
+        }, delay);
     }
 
     private void goUp() {
@@ -1763,13 +1834,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
     }
 
-    private void install(File f) {
+    private void install(final File f) {
         if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
             say("Hãy bật Cho phép cài ứng dụng từ nguồn này, rồi nhấn Quay lại và mở lại tệp");
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             } catch (Exception ignored) {
             }
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 21) {
+            installSplit(list(f));
             return;
         }
         openExternal(f, false);
@@ -1807,7 +1882,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         if (resultsMode && f.getParentFile() != null) {
             a.add(new Act("Mở thư mục chứa mục này", new Runnable() {
                 public void run() {
-                    toggleSearch(false);
+                    searchRow.setVisibility(View.GONE);
+                    searchEd.setText("");
+                    resultsMode = false;
                     open(f.getParentFile(), true, f.getName(), true);
                 }
             }));
