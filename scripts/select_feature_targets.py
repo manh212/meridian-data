@@ -11,7 +11,7 @@ FEATURES = (
     "live_document_label", "live_lottery", "live_people", "live_doors", "a11y_zalo",
     "a11y_messenger", "a11y_facebook", "a11y_tiktok", "a11y_shopee", "a11y_grab",
     "a11y_be", "a11y_xiaomi_recents", "a11y_samsung_contacts", "a11y_youtube",
-    "a11y_play_store", "a11y_chatgpt", "a11y_baomoi", "a11y_google_messages",
+    "a11y_play_store", "a11y_chatgpt", "a11y_baomoi", "a11y_google_messages", "a11y_manus",
     "meridian_assistant",
 )
 

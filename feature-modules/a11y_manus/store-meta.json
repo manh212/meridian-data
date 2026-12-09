@@ -1,0 +1,8 @@
+{
+  "type": "feature",
+  "entryClass": "com.google.android.accessibility.talkback.plugins.A11yManusPlugin",
+  "name": "Tối ưu Manus",
+  "summary": "Gộp trùng tiêu điểm ô nhập liệu, gắn nhãn nút đánh giá 1–5 sao, các nút thanh công cụ chính và thêm lệnh Sao chép nội dung cho Manus.",
+  "description": "Tối ưu Manus cải thiện khả năng tiếp cận khi sử dụng ứng dụng Manus (tech.butterfly.app) với trình đọc màn hình Meridian.\n\nGói tự động loại bỏ điểm dừng trùng lặp ở ô nhập liệu (chuyển gợi ý vào thẳng ô nhập), gắn nhãn thanh đánh giá 1–5 sao dưới mỗi câu trả lời, gắn nhãn các nút thanh công cụ dễ nhận diện (Menu, Tùy chọn khác, Sao chép, Đính kèm, Nhập bằng giọng nói, Gửi), bổ sung vai trò Nút cho bộ chọn mô hình và thẻ gợi ý, đồng thời thêm lệnh Sao chép nội dung trực tiếp trong menu Thao tác của từng tin nhắn.\n\nLưu ý sử dụng: Tự động hoạt động khi bạn mở ứng dụng Manus cùng Meridian.",
+  "highlights": "• Xóa điểm dừng trùng tiêu điểm ở ô nhập liệu và gắn nhãn gợi ý trực tiếp lên ô nhập.\n• Gắn nhãn hàng 5 nút đánh giá dưới câu trả lời thành 1 sao đến 5 sao.\n• Gắn nhãn các nút biểu tượng chính (Menu, Tùy chọn khác, Sao chép, Đính kèm, Nhập bằng giọng nói, Gửi).\n• Bổ sung lệnh Sao chép nội dung trực tiếp trong menu Thao tác cho mỗi tin nhắn."
+}
