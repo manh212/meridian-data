@@ -1234,7 +1234,7 @@ public final class AssistantTools implements PluginToolProvider {
                 items.put(new JSONObject()
                         .put("name", e.name)
                         .put("is_dir", e.isDir())
-                        .put("size_text", e.isDir() ? "Thư mục" : Fm.size(e.size)));
+                        .put("size_text", e.isDir() ? "Thư mục" : Fm.size(e.usize)));
             }
         } else if (FmArchive.kind(archive.getName()) != null) {
             List<FmArchive.ArchiveEntry> entries = FmArchive.listEntries(archive);
