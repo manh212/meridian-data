@@ -133,6 +133,18 @@ jobs:
             sleep 20
           done
 
+      - name: Test file manager navigation and share policy
+        if: contains(steps.select.outputs.targets, 'meridian_file_manager')
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/file-manager-navigation-tests"
+          mkdir -p "$out"
+          javac --release 17 -d "$out" \
+            apps/meridian_file_manager/src/main/java/com/lephuong/filemanager/FmPageHistory.java \
+            apps/meridian_file_manager/src/main/java/com/lephuong/filemanager/FmSharePolicy.java \
+            apps/meridian_file_manager/src/test/java/com/lephuong/filemanager/FmNavigationShareTest.java
+          java -cp "$out" com.lephuong.filemanager.FmNavigationShareTest
+
       - name: Test every Casio computation mode
         if: contains(steps.select.outputs.targets, 'casio_calculator')
         run: |

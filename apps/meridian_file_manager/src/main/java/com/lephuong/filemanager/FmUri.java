@@ -1,11 +1,16 @@
 package com.lephuong.filemanager;
 
+import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
 import java.io.File;
-import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 
 /**
  * Cấp địa chỉ content:// thông qua androidx.core.content.FileProvider có sẵn của Meridian
@@ -24,21 +29,48 @@ public final class FmUri {
     }
 
     public static Uri uriFor(Context c, File f) {
-        try {
-            Class<?> fp = Class.forName("androidx.core.content.FileProvider");
-            Method m = fp.getMethod("getUriForFile", Context.class, String.class, File.class);
-            return (Uri) m.invoke(null, c, authority(c), f);
-        } catch (Throwable e) {
-            FmLog.log(c, "FileProvider.getUriForFile", FmLog.stack(e), false);
-            return Uri.fromFile(f);
+        if (f == null || !f.isFile() || !f.canRead()) {
+            throw new IllegalArgumentException("File is missing or unreadable");
         }
+        Context app = c.getApplicationContext();
+        Uri uri = PluginHostBridge.getUriForFile(app != null ? app : c, f);
+        if (uri == null || !"content".equals(uri.getScheme()) || !authority(c).equals(uri.getAuthority())) {
+            throw new IllegalStateException("Host FileProvider did not return a shareable content URI");
+        }
+        return uri;
+    }
+
+    public static Intent shareChooser(Context c, List<File> files, String title) {
+        if (files == null || files.isEmpty()) throw new IllegalArgumentException("No files to share");
+        ArrayList<Uri> uris = new ArrayList<>();
+        List<String> mimeTypes = new ArrayList<>();
+        ClipData clip = null;
+        for (File file : files) {
+            Uri uri = uriFor(c, file);
+            uris.add(uri);
+            mimeTypes.add(Fm.mime(file.getName()));
+            if (clip == null) clip = ClipData.newRawUri(file.getName(), uri);
+            else clip.addItem(new ClipData.Item(uri));
+        }
+        Intent send = new Intent(uris.size() == 1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE);
+        send.setType(FmSharePolicy.commonMime(mimeTypes));
+        if (uris.size() == 1) send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+        else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        send.setClipData(clip);
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent chooser = Intent.createChooser(send, title);
+        chooser.setClipData(clip);
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (!(c instanceof Activity)) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return chooser;
     }
 
     /** Intent mở tệp bằng ứng dụng khác. */
     public static Intent viewIntent(Context c, File f, String mime) {
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(uriFor(c, f), mime != null ? mime : Fm.mime(f.getName()));
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return i;
     }
 

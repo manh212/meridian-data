@@ -3,7 +3,6 @@ package com.lephuong.filemanager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.net.Uri;
 import android.os.Environment;
 
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
@@ -1502,23 +1501,12 @@ public final class AssistantTools implements PluginToolProvider {
         if (files.isEmpty()) {
             return PluginToolProvider.result("error", "Không tìm thấy tệp để chia sẻ.", null);
         }
-        Intent share;
-        if (files.size() == 1) {
-            File f = files.get(0);
-            share = new Intent(Intent.ACTION_SEND);
-            share.setType(Fm.mime(f.getName()));
-            share.putExtra(Intent.EXTRA_STREAM, FmUri.uriFor(context, f));
-        } else {
-            ArrayList<Uri> uris = new ArrayList<>();
-            for (File f : files) uris.add(FmUri.uriFor(context, f));
-            share = new Intent(Intent.ACTION_SEND_MULTIPLE);
-            share.setType("*/*");
-            share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        try {
+            context.startActivity(FmUri.shareChooser(context, files, "Chia sẻ tệp"));
+        } catch (Exception e) {
+            FmLog.log(context, "assistant.share_file", FmLog.stack(e), false);
+            return PluginToolProvider.result("error", "Không chia sẻ được tệp.", null);
         }
-        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        Intent chooser = Intent.createChooser(share, "Chia sẻ tệp");
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(chooser);
         return PluginToolProvider.result("success",
                 files.size() == 1 ? "Đã mở hộp chia sẻ cho " + files.get(0).getName() + "."
                         : "Đã mở hộp chia sẻ cho " + files.size() + " tệp.", null);

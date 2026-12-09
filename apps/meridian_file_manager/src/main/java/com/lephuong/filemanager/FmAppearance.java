@@ -166,7 +166,11 @@ final class FmAppearance {
         }
 
         card.setContentDescription(subtitle == null || subtitle.isEmpty() ? title : title + ", " + subtitle);
-        card.setOnClickListener(onClick);
+        card.setTag(title);
+        card.setOnClickListener(v -> {
+            if (context instanceof FileActivity) ((FileActivity) context).rememberCard(v);
+            if (onClick != null) onClick.onClick(v);
+        });
         return card;
     }
 
