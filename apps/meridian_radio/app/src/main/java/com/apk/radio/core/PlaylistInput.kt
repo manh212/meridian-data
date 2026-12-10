@@ -14,6 +14,30 @@ object PlaylistInput {
     data class Document(val text: String, val url: String)
     class HttpFailure(val status: Int) : java.io.IOException("HTTP $status")
 
+    class Request {
+        @Volatile private var cancelled = false
+        private var connection: HttpURLConnection? = null
+
+        fun cancel() {
+            val active = synchronized(this) {
+                cancelled = true
+                connection
+            }
+            active?.let { runCatching { it.disconnect() } }
+        }
+
+        internal fun ensureActive() {
+            if (cancelled) throw java.io.IOException("Playlist request cancelled")
+        }
+
+        internal fun attach(value: HttpURLConnection) = synchronized(this) {
+            ensureActive()
+            connection = value
+        }
+
+        internal fun detach() = synchronized(this) { connection = null }
+    }
+
     fun normalizeSource(input: String): String? = runCatching {
         var value = input.trim().trim('\uFEFF', '"', '\'', '<', '>').trim().replace("&amp;", "&")
         if (!value.contains("://") && Regex("^[A-Za-z0-9][A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?::\\d+)?(?:/.*)?$").matches(value)) value = "https://$value"
@@ -59,12 +83,19 @@ object PlaylistInput {
     }
 
     fun fetch(source: String): String = document(source).text
-    fun document(source: String): Document {
+    fun document(source: String): Document = document(source) {}
+
+    fun document(source: String, onRequest: (Request) -> Unit): Document {
+        val request = Request()
+        onRequest(request)
+        request.ensureActive()
         var current = normalizeSource(source) ?: throw IllegalArgumentException("Link chưa hợp lệ")
         var redirects = 0
         while (true) {
+            request.ensureActive()
             val conn = URL(current).openConnection() as HttpURLConnection
             try {
+                request.attach(conn)
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 12_000
                 conn.readTimeout = 25_000
@@ -92,8 +123,11 @@ object PlaylistInput {
                     encoding.contains("deflate") -> InflaterInputStream(raw)
                     else -> raw
                 }
-                return Document(decode(read(stream)), current)
+                val document = Document(decode(read(stream)), current)
+                request.ensureActive()
+                return document
             } finally {
+                request.detach()
                 runCatching { conn.disconnect() }
             }
         }
