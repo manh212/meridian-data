@@ -34,6 +34,10 @@ android {
         }
     }
     testOptions { unitTests.returnDefaultValues = true }
+    sourceSets {
+        main.kotlin.directories.add(file('src/main/java').path)
+        test.kotlin.directories.add(file('src/test/java').path)
+    }
 }
 
 dependencies {
