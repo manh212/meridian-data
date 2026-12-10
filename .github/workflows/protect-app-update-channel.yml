@@ -1,0 +1,43 @@
+name: Protect application update channel
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/protect-app-update-channel.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meridian-app-update-channel
+  cancel-in-progress: false
+
+jobs:
+  classify-resource-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep poetry data out of the application release channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view poetry-v1 --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/poetry-before.json"
+          jq -e '.isDraft == false and (.assets | any(.name == "thovietnam_assistant_v1.zip"))' "$RUNNER_TEMP/poetry-before.json"
+          if ! jq -e '.isPrerelease' "$RUNNER_TEMP/poetry-before.json" >/dev/null; then
+            gh release edit poetry-v1 --prerelease --latest=false
+          fi
+          gh release view poetry-v1 --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/poetry-after.json"
+          jq -e '.isPrerelease == true and .isDraft == false' "$RUNNER_TEMP/poetry-after.json"
+          diff <(jq -S '.assets | sort_by(.name)' "$RUNNER_TEMP/poetry-before.json") <(jq -S '.assets | sort_by(.name)' "$RUNNER_TEMP/poetry-after.json")
+          gh api "repos/$GH_REPO/releases/tags/dev" | jq -e '.prerelease == true and (.body | test("(?m)^build: *[0-9]+$")) and (.assets | any(.name == "meridian.apk"))'
+          if gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json" 2> "$RUNNER_TEMP/latest-error.txt"; then
+            jq -e '(.body | test("(?m)^build: *[0-9]+$")) and (.assets | any(.name == "meridian.apk"))' "$RUNNER_TEMP/latest.json"
+          else
+            cat "$RUNNER_TEMP/latest-error.txt"
+            grep -q 'HTTP 404' "$RUNNER_TEMP/latest-error.txt"
+          fi
