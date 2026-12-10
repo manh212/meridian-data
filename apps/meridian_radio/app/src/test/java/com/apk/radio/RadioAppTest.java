@@ -3,6 +3,7 @@ package com.apk.radio;
 import static org.junit.Assert.*;
 
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.BroadcastVoice;
 
 import org.junit.Test;
 
@@ -15,6 +16,12 @@ import java.util.List;
 import java.util.Map;
 
 public class RadioAppTest {
+    @Test public void broadcastVoiceRecognisesVietnameseRadioAliases() {
+        assertEquals("vov1", BroadcastVoice.INSTANCE.normalizeSpokenChannel("Tiếng nói Việt Nam"));
+        assertEquals("vov1", BroadcastVoice.INSTANCE.normalizeSpokenChannel("Đài Tiếng nói Việt Nam"));
+        assertEquals("vtv3", BroadcastVoice.INSTANCE.normalizeSpokenChannel("vê tê vê ba"));
+    }
+
     @Test public void hlsIsRecognisedFromTheAddress() {
         assertEquals("application/x-mpegURL", RadioSession.mimeOf("https://a.b/live/vov1.m3u8"));
         assertEquals("application/x-mpegURL", RadioSession.mimeOf("https://a.b/api/live/play.m3u8?vid=2"));
