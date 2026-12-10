@@ -29,15 +29,15 @@ public class RadioAppTest {
     }
 
     @Test public void oldExpiredVtvSeedsAreRecognised() {
-        assertTrue(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/Xi2TxQCT05Nl74PU13SM_A/1786945276/hls/vtv/live/vtv1/free/master.m3u8"));
-        assertTrue(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/QtBkDrVj3NDv8n9F3KuIig/1787004610/hls/vtv/live/vtv2/free/master.m3u8"));
-        assertTrue(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/_MFlsgKgFHceMYBiH4Kzvg/1787005118/hls/vtv/live/vtv4/free/master.m3u8"));
-        assertFalse(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/abc/1799999999/hls/vtv/live/vtv1/free/master.m3u8"));
-        assertFalse(RadioActivityDelegate.isExpiredSeed("https://example.com/vtv1.m3u8"));
+        assertTrue(RadioPlaylistPolicy.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/Xi2TxQCT05Nl74PU13SM_A/1786945276/hls/vtv/live/vtv1/free/master.m3u8"));
+        assertTrue(RadioPlaylistPolicy.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/QtBkDrVj3NDv8n9F3KuIig/1787004610/hls/vtv/live/vtv2/free/master.m3u8"));
+        assertTrue(RadioPlaylistPolicy.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/_MFlsgKgFHceMYBiH4Kzvg/1787005118/hls/vtv/live/vtv4/free/master.m3u8"));
+        assertFalse(RadioPlaylistPolicy.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/abc/1799999999/hls/vtv/live/vtv1/free/master.m3u8"));
+        assertFalse(RadioPlaylistPolicy.isExpiredSeed("https://example.com/vtv1.m3u8"));
     }
 
     @Test public void aptvPlaylistParsingIsUnchanged() {
-        List<RadioActivityDelegate.Station> s = RadioActivityDelegate.parseM3uPlaylist("#EXTM3U\n#EXTINF:-1 tvg-id=\"x\",Kênh A\nhttp://a/1.m3u8\n\nhttp://a/2.m3u8\n");
+        List<RadioPlaylistPolicy.Station> s = RadioPlaylistPolicy.parseM3uPlaylist("#EXTM3U\n#EXTINF:-1 tvg-id=\"x\",Kênh A\nhttp://a/1.m3u8\n\nhttp://a/2.m3u8\n");
         assertEquals(2, s.size());
         assertEquals("Kênh A", s.get(0).name);
         assertEquals("APtv 2", s.get(1).name);

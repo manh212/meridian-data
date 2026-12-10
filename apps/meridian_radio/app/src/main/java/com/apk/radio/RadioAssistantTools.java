@@ -563,11 +563,11 @@ public final class RadioAssistantTools implements PluginToolProvider {
             String body = "";
             try { body = PublicHttp.INSTANCE.text(url, null, null); } catch (Throwable ignored) {}
             if (body == null || body.isEmpty()) return err("Không tải được đường dẫn APtv này.");
-            List<RadioActivityDelegate.Station> parsed = RadioActivityDelegate.parseM3uPlaylist(body);
+            List<RadioPlaylistPolicy.Station> parsed = RadioPlaylistPolicy.parseM3uPlaylist(body);
             if (parsed.isEmpty()) return err("Không tìm thấy kênh nào trong danh sách APtv này.");
             JSONArray arr = new JSONArray();
             try {
-                for (RadioActivityDelegate.Station s : parsed) {
+                for (RadioPlaylistPolicy.Station s : parsed) {
                     arr.put(new JSONObject().put("name", s.name).put("url", s.url));
                 }
             } catch (Throwable ignored) {}
