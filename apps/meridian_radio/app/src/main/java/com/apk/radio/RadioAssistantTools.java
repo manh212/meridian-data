@@ -3,6 +3,8 @@ package com.apk.radio;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import androidx.annotation.Keep;
 import com.apk.radio.core.BroadcastVoice;
@@ -36,15 +38,18 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.function.Consumer;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import kotlin.Pair;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Bộ 25 công cụ hoàn chỉnh cho Trợ lý giọng nói Meridian điều khiển 100% ứng dụng Radio & Tivi Meridian:
+ * Bộ 24 công cụ hoàn chỉnh cho Trợ lý giọng nói Meridian điều khiển 100% ứng dụng Radio & Tivi Meridian:
  * - Mở ứng dụng (tab Tivi hoặc Radio), mở bất kỳ kênh Tivi (VTV1, VTV3, HTV9, THVL1, ON Football...)
  *   hay Radio (VOV1, VOV Giao thông, đài tỉnh...), chuyển kênh tiếp/trước, tạm dừng/phát/tắt,
- *   đổi nguồn dự phòng, chỉnh âm lượng, tua nghe lại, yêu thích.
+ *   đổi nguồn dự phòng, tua nghe lại, yêu thích.
  * - Xem nhóm kênh, danh sách kênh, làm mới kho kênh, thêm/xóa/hiện lại kênh tự thêm & danh sách APtv.
  * - Ghi âm kênh đang phát (tự giữ ghi âm nền an toàn khi chuyển kênh), hẹn giờ/xem/hủy lịch ghi âm,
  *   xem/nghe lại/xóa bản ghi âm đã lưu.
@@ -70,7 +75,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         tools.put(PluginToolProvider.tool(
                 "radio_toggle_pause",
                 "Tạm dừng hoặc tiếp tục phát kênh Tivi / Radio đang nghe",
-                "{}",
+                "action?:string (pause|resume|toggle, mặc định toggle)",
                 false));
         tools.put(PluginToolProvider.tool(
                 "radio_stop",
@@ -93,11 +98,6 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 "index?:integer (số thứ tự nguồn từ 1; bỏ trống để chuyển sang nguồn kế tiếp)",
                 false));
         tools.put(PluginToolProvider.tool(
-                "radio_set_volume",
-                "Tăng, giảm hoặc đặt âm lượng riêng cho Tivi / Radio (10 đến 100 phần trăm)",
-                "percent?:integer (10..100); delta?:integer (ví dụ +10 hoặc -10)",
-                false));
-        tools.put(PluginToolProvider.tool(
                 "radio_seek",
                 "Tua tới hoặc tua lùi khi đang phát bản nghe lại chương trình, bản ghi âm hoặc Podcast",
                 "seconds:integer (số dương để tua tới, số âm để tua lùi, ví dụ 30 hoặc -30)",
@@ -105,7 +105,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         tools.put(PluginToolProvider.tool(
                 "radio_toggle_favorite",
                 "Thêm hoặc bỏ kênh Tivi / Radio đang nghe (hoặc kênh chỉ định) khỏi danh sách Yêu thích",
-                "query?:string (bỏ trống để áp dụng cho kênh đang nghe)",
+                "query?:string (bỏ trống để áp dụng cho kênh đang nghe); action?:string (add|remove|toggle, mặc định toggle)",
                 false));
         tools.put(PluginToolProvider.tool(
                 "radio_list_channels",
@@ -125,7 +125,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         tools.put(PluginToolProvider.tool(
                 "radio_toggle_record",
                 "Bật hoặc tắt ghi âm kênh Tivi / Radio đang phát",
-                "{}",
+                "action?:string (start|stop|toggle, mặc định toggle)",
                 false));
         tools.put(PluginToolProvider.tool(
                 "radio_manage_recording",
@@ -139,7 +139,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 false));
         tools.put(PluginToolProvider.tool(
                 "radio_now_playing",
-                "Cho biết kênh Tivi / Radio đang phát, chương trình đang chiếu, âm lượng, trạng thái ghi âm và hẹn giờ tắt còn lại",
+                "Cho biết kênh Tivi / Radio đang phát, chương trình đang chiếu, trạng thái ghi âm và hẹn giờ tắt còn lại",
                 "{}",
                 false));
         tools.put(PluginToolProvider.tool(
@@ -199,35 +199,40 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 return;
             }
             if ("radio_toggle_pause".equals(tool)) {
-                String msg = new RadioQuickCommands.PlayPause().execute(context, null, null);
-                completion.accept(ok(msg, null));
+                completion.accept(onMain(() -> handlePlaybackAction(context, args)));
                 return;
             }
             if ("radio_stop".equals(tool)) {
-                String msg = new RadioQuickCommands.StopRadio().execute(context, null, null);
-                completion.accept(ok(msg, null));
+                completion.accept(onMain(() -> {
+                    RadioEngine engine = RadioEngine.get(context);
+                    if (!engine.hasListening()) return ok("Hiện không có kênh Radio hay Truyền hình nào đang phát", null);
+                    engine.stopListening();
+                    return ok("Đã dừng phát", null);
+                }));
                 return;
             }
             if ("radio_next_channel".equals(tool)) {
                 String type = args.optString("type", "").trim().toLowerCase(Locale.ROOT);
-                new Thread(() -> completion.accept(stepChannel(context, +1, type)), "radio-next-voice").start();
+                new Thread(() -> {
+                    try { completion.accept(stepChannel(context, +1, type)); }
+                    catch (Throwable t) { completion.accept(err("Không chuyển được kênh: " + t.getMessage())); }
+                }, "radio-next-voice").start();
                 return;
             }
             if ("radio_previous_channel".equals(tool)) {
                 String type = args.optString("type", "").trim().toLowerCase(Locale.ROOT);
-                new Thread(() -> completion.accept(stepChannel(context, -1, type)), "radio-prev-voice").start();
+                new Thread(() -> {
+                    try { completion.accept(stepChannel(context, -1, type)); }
+                    catch (Throwable t) { completion.accept(err("Không chuyển được kênh: " + t.getMessage())); }
+                }, "radio-prev-voice").start();
                 return;
             }
             if ("radio_switch_source".equals(tool)) {
-                completion.accept(handleSwitchSource(context, args));
-                return;
-            }
-            if ("radio_set_volume".equals(tool)) {
-                completion.accept(handleSetVolume(context, args));
+                completion.accept(onMain(() -> handleSwitchSource(context, args)));
                 return;
             }
             if ("radio_seek".equals(tool)) {
-                completion.accept(handleSeek(context, args));
+                completion.accept(onMain(() -> handleSeek(context, args)));
                 return;
             }
             if ("radio_toggle_favorite".equals(tool)) {
@@ -247,8 +252,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 return;
             }
             if ("radio_toggle_record".equals(tool)) {
-                String msg = new RadioQuickCommands.ToggleRecord().execute(context, null, null);
-                completion.accept(ok(msg, null));
+                completion.accept(onMain(() -> handleRecordAction(context, args)));
                 return;
             }
             if ("radio_manage_recording".equals(tool) || "radio_list_recordings".equals(tool)) {
@@ -260,18 +264,22 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 return;
             }
             if ("radio_now_playing".equals(tool)) {
-                completion.accept(handleNowPlaying(context));
+                completion.accept(onMain(() -> handleNowPlaying(context)));
                 return;
             }
             if ("radio_sleep_timer".equals(tool)) {
                 int minutes = args.has("minutes") ? args.optInt("minutes", 30) : parseIntArg(arguments, "minutes", 30);
                 RadioEngine engine = RadioEngine.get(context);
                 if (minutes <= 0) {
-                    engine.cancelSleepTimer();
-                    completion.accept(ok("Đã hủy hẹn giờ tắt.", null));
+                    completion.accept(onMain(() -> {
+                        engine.cancelSleepTimer();
+                        return ok("Đã hủy hẹn giờ tắt.", null);
+                    }));
                 } else {
-                    engine.setSleepTimer(minutes * 60_000L);
-                    completion.accept(ok("Đã đặt hẹn giờ tự tắt sau " + minutes + " phút.", minutes));
+                    completion.accept(onMain(() -> {
+                        engine.setSleepTimer(minutes * 60_000L);
+                        return ok("Đã đặt hẹn giờ tự tắt sau " + minutes + " phút.", minutes);
+                    }));
                 }
                 return;
             }
@@ -343,6 +351,14 @@ public final class RadioAssistantTools implements PluginToolProvider {
 
     /** Chuyển kênh an toàn: nếu kênh cũ đang ghi âm thì tự tách ghi âm sang nền để không mất dữ liệu. */
     private static String playWithRecordingSafety(Context context, ChannelCatalog.Channel target) {
+        try {
+            return onMain(() -> playWithRecordingSafetyOnMain(context, target));
+        } catch (Exception e) {
+            throw new IllegalStateException("Không mở được kênh", e);
+        }
+    }
+
+    private static String playWithRecordingSafetyOnMain(Context context, ChannelCatalog.Channel target) {
         RadioEngine engine = RadioEngine.get(context);
         String bgNote = "";
         if (engine.hasListening() && engine.listening().recording()
@@ -353,6 +369,9 @@ public final class RadioAssistantTools implements PluginToolProvider {
             bgNote = " (đã giữ ghi âm " + recName + " chạy nền)";
         }
         engine.play(engine.ordered(target), 0);
+        if (!target.key.startsWith(RadioSession.REPLAY)) {
+            RecentChannels.record(context, target);
+        }
         return bgNote;
     }
 
@@ -415,24 +434,48 @@ public final class RadioAssistantTools implements PluginToolProvider {
         } else {
             targetIndex = (s.index + 1) % count;
         }
-        s.switchTo(targetIndex);
+        engine.switchListeningSource(targetIndex);
         return ok("Đã chuyển " + s.channel.name + " sang nguồn số " + (targetIndex + 1) + "/" + count + ".", targetIndex + 1);
     }
 
-    private static String handleSetVolume(Context context, JSONObject args) {
-        RadioEngine engine = RadioEngine.get(context);
-        int curPct = Math.round(engine.getTargetVolume() * 100f);
-        int nextPct;
-        if (args.has("percent")) {
-            nextPct = args.optInt("percent", curPct);
-        } else if (args.has("delta")) {
-            nextPct = curPct + args.optInt("delta", 0);
-        } else {
-            return ok("Âm lượng hiện tại là " + curPct + " phần trăm.", curPct);
+    private static String onMain(Callable<String> action) throws Exception {
+        if (Looper.myLooper() == Looper.getMainLooper()) return action.call();
+        FutureTask<String> task = new FutureTask<>(action);
+        if (!new Handler(Looper.getMainLooper()).post(task)) throw new IllegalStateException("Không thể thực hiện lệnh");
+        try {
+            return task.get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            task.cancel(false);
+            throw e;
         }
-        nextPct = Math.max(10, Math.min(100, nextPct));
-        engine.setTargetVolume(nextPct / 100f);
-        return ok("Đã chỉnh âm lượng thành " + nextPct + " phần trăm.", nextPct);
+    }
+
+    private static String handlePlaybackAction(Context context, JSONObject args) {
+        String action = args.optString("action", "toggle");
+        RadioEngine engine = RadioEngine.get(context);
+        if ("toggle".equals(action)) return ok(new RadioQuickCommands.PlayPause().execute(context, null, null), null);
+        if (!"pause".equals(action) && !"resume".equals(action)) return err("Lệnh phát không hợp lệ.");
+        if (!engine.hasListening()) return err("Hiện chưa có kênh nào đang phát.");
+        boolean paused = engine.listening().isPaused();
+        if ("pause".equals(action)) {
+            if (!paused) engine.pauseListening();
+            return ok("Đã tạm dừng phát.", null);
+        }
+        if (paused) engine.resumeListening();
+        return ok("Đang phát.", null);
+    }
+
+    private static String handleRecordAction(Context context, JSONObject args) {
+        String action = args.optString("action", "toggle");
+        RadioEngine engine = RadioEngine.get(context);
+        if (!engine.hasListening() || engine.listening().channel == null || engine.listening().isReplay()) {
+            return err("Chưa có kênh trực tiếp đang phát để ghi âm.");
+        }
+        boolean recording = engine.listening().recording();
+        if (!"toggle".equals(action) && !"start".equals(action) && !"stop".equals(action)) return err("Lệnh ghi âm không hợp lệ.");
+        boolean target = "toggle".equals(action) ? !recording : "start".equals(action);
+        if (target != recording) engine.toggleRecording();
+        return ok(target ? "Đang ghi âm kênh hiện tại." : "Đã dừng ghi âm.", null);
     }
 
     private static String handleSeek(Context context, JSONObject args) {
@@ -441,7 +484,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         RadioSession s = engine.listening();
         if (!s.isReplay()) return err("Chỉ tua được khi đang phát bản nghe lại, bản ghi âm hoặc Podcast.");
         int seconds = args.optInt("seconds", 30);
-        s.seekBy(seconds * 1000L);
+        engine.seekListeningBy(seconds * 1000L);
         return ok((seconds >= 0 ? "Đã tua tới " : "Đã tua lùi ") + Math.abs(seconds) + " giây.", seconds);
     }
 
@@ -455,7 +498,14 @@ public final class RadioAssistantTools implements PluginToolProvider {
             if (engine.hasListening()) target = engine.listening().channel;
         }
         if (target == null) return err("Chưa có kênh đang phát hoặc không tìm thấy kênh để đánh dấu yêu thích.");
-        boolean nowFav = Favorites.toggle(context, target);
+        String action = args.optString("action", "toggle");
+        if (!"toggle".equals(action) && !"add".equals(action) && !"remove".equals(action)) return err("Lệnh yêu thích không hợp lệ.");
+        boolean nowFav;
+        synchronized (Favorites.class) {
+            boolean current = Favorites.contains(context, target.key);
+            nowFav = "toggle".equals(action) ? !current : "add".equals(action);
+            if (nowFav != current) Favorites.toggle(context, target);
+        }
         return ok(nowFav ? "Đã thêm " + target.name + " vào danh sách Yêu thích." : "Đã bỏ " + target.name + " khỏi danh sách Yêu thích.", nowFav);
     }
 
@@ -733,8 +783,6 @@ public final class RadioAssistantTools implements PluginToolProvider {
         if (engine.hasListening() && engine.currentProgrammeLabel != null && !engine.currentProgrammeLabel.isEmpty()) {
             msg = msg + " — Chương trình: " + engine.currentProgrammeLabel + ".";
         }
-        int volPct = Math.round(engine.getTargetVolume() * 100f);
-        msg = msg + " Âm lượng: " + volPct + "%.";
         long rem = engine.sleepTimerRemainingMs();
         if (rem > 0) {
             long min = (rem + 59_999L) / 60_000L;

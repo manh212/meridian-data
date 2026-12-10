@@ -18,7 +18,7 @@ object BroadcastVoice {
             Regex("\\bhat\\s+te\\s+ve\\b") to "htv",
             Regex("\\bve\\s+te\\s+xe\\b") to "vtc",
             Regex("\\btruyen\\s+hinh\\s+vinh\\s+long\\b") to "thvl",
-            Regex("\\bdai\\s+tieng\\s+noi\\s+viet\\s+nam\\b") to "vov1",
+            Regex("\\b(?:dai\\s+)?tieng\\s+noi\\s+viet\\s+nam\\b") to "vov1",
             Regex("\\b(?:vov\\s+)?giao\\s+thong\\s+(?:tp\\s+)?(?:sai\\s+gon|ho\\s+chi\\s+minh|hcm)\\b") to "vov giao thong ho chi minh",
             Regex("\\b(?:vov\\s+)?giao\\s+thong\\s+ha\\s+noi\\b") to "vov giao thong ha noi",
             Regex("\\bvov\\s+me\\s+cong\\b") to "vov mekong",

@@ -119,7 +119,7 @@ final class RadioEngine implements RadioSession.Owner {
     void removeListener(Runnable r) { listeners.remove(r); }
 
     float getTargetVolume() {
-        return prefs.getFloat("app_volume", 1f);
+        return 1.0f;
     }
 
     void setTargetVolume(float vol) {
@@ -228,18 +228,44 @@ final class RadioEngine implements RadioSession.Owner {
 
     // ---------- listening ----------
 
+    private void runOnMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            r.run();
+        } else {
+            main.post(r);
+        }
+    }
+
     /** Starts a channel; the source that worked last time goes first, the others follow as backups. */
     void play(ChannelCatalog.Channel channel, int sourceIndex) {
-        cancelFadeIn();
-        ensureService();
-        ensureNetworkCallback();
-        requestAudioFocus();
-        pausedByFocusLoss = false;
-        duckedByFocus = false;
-        RadioSession s = listening();
-        s.setVolume(getTargetVolume());
-        s.play(channel, sourceIndex);
-        updateActiveFlag();
+        runOnMain(() -> {
+            cancelFadeIn();
+            ensureService();
+            ensureNetworkCallback();
+            requestAudioFocus();
+            pausedByFocusLoss = false;
+            duckedByFocus = false;
+            RadioSession s = listening();
+            s.setVolume(getTargetVolume());
+            s.play(channel, sourceIndex);
+            updateActiveFlag();
+        });
+    }
+
+    void switchListeningSource(int sourceIndex) {
+        runOnMain(() -> {
+            if (listening != null && !listening.stopped && listening.channel != null) {
+                listening.switchTo(sourceIndex);
+            }
+        });
+    }
+
+    void seekListeningBy(long deltaMs) {
+        runOnMain(() -> {
+            if (listening != null && !listening.stopped && listening.isReplay()) {
+                listening.seekBy(deltaMs);
+            }
+        });
     }
 
     /**
@@ -247,47 +273,53 @@ final class RadioEngine implements RadioSession.Owner {
      * sau đó mở kênh mới trên trình nghe chính.
      */
     void detachListeningRecordingToBackground() {
-        if (listening == null || !listening.recording()) return;
-        RadioSession old = listening;
-        listening = null;
-        old.convertToSilentBackgroundRecording();
-        bgRecordings.add(old);
-        RadioDiagnostics.log("BgRecord", "Detached " + (old.channel != null ? old.channel.name : "") + " to background");
-        changed(old);
+        runOnMain(() -> {
+            if (listening == null || !listening.recording()) return;
+            RadioSession old = listening;
+            listening = null;
+            old.convertToSilentBackgroundRecording();
+            bgRecordings.add(old);
+            RadioDiagnostics.log("BgRecord", "Detached " + (old.channel != null ? old.channel.name : "") + " to background");
+            changed(old);
+        });
     }
 
     void stopAllBackgroundRecordings() {
-        List<RadioSession> copy = new ArrayList<>(bgRecordings);
-        bgRecordings.clear();
-        for (RadioSession s : copy) {
-            s.stopRecording();
-            s.release();
-        }
-        changed(null);
+        runOnMain(() -> {
+            List<RadioSession> copy = new ArrayList<>(bgRecordings);
+            bgRecordings.clear();
+            for (RadioSession s : copy) {
+                s.stopRecording();
+                s.release();
+            }
+            changed(null);
+        });
     }
 
     /** Đánh thức bằng Radio: tăng âm lượng êm ái trong fadeInSeconds giây và tự hẹn tắt nếu có. */
     void wakeUpChannel(ChannelCatalog.Channel channel, int fadeInSeconds, int autoStopMinutes) {
         if (channel == null) return;
-        ensureService();
-        ensureNetworkCallback();
-        requestAudioFocus();
-        float target = getTargetVolume();
-        RadioSession s = listening();
-        if (fadeInSeconds > 0) {
-            s.setVolume(Math.min(0.08f, target));
-        } else {
-            s.setVolume(target);
-        }
-        s.play(ordered(channel), 0);
-        if (fadeInSeconds > 0) {
-            startFadeIn(target, fadeInSeconds);
-        }
-        if (autoStopMinutes > 0) {
-            setSleepTimer(autoStopMinutes * 60_000L);
-        }
-        RadioDiagnostics.log("WakeUp", "Started " + channel.name + " fade=" + fadeInSeconds + "s stop=" + autoStopMinutes + "m");
-        updateActiveFlag();
+        runOnMain(() -> {
+            ensureService();
+            ensureNetworkCallback();
+            requestAudioFocus();
+            float target = getTargetVolume();
+            RadioSession s = listening();
+            if (fadeInSeconds > 0) {
+                s.setVolume(Math.min(0.08f, target));
+            } else {
+                s.setVolume(target);
+            }
+            s.play(ordered(channel), 0);
+            if (fadeInSeconds > 0) {
+                startFadeIn(target, fadeInSeconds);
+            }
+            if (autoStopMinutes > 0) {
+                setSleepTimer(autoStopMinutes * 60_000L);
+            }
+            RadioDiagnostics.log("WakeUp", "Started " + channel.name + " fade=" + fadeInSeconds + "s stop=" + autoStopMinutes + "m");
+            updateActiveFlag();
+        });
     }
 
     private void startFadeIn(float targetVolume, int seconds) {
@@ -334,39 +366,47 @@ final class RadioEngine implements RadioSession.Owner {
     }
 
     void pauseListening() {
-        if (listening != null && !listening.stopped && !listening.isPaused()) {
-            pausedByFocusLoss = false;
-            listening.pause();
-            updateActiveFlag();
-        }
+        runOnMain(() -> {
+            if (listening != null && !listening.stopped && !listening.isPaused()) {
+                pausedByFocusLoss = false;
+                listening.pause();
+                updateActiveFlag();
+            }
+        });
     }
 
     void resumeListening() {
-        if (listening != null && !listening.stopped) {
-            ensureService();
-            ensureNetworkCallback();
-            requestAudioFocus();
-            pausedByFocusLoss = false;
-            listening.resume();
-            updateActiveFlag();
-        }
+        runOnMain(() -> {
+            if (listening != null && !listening.stopped) {
+                ensureService();
+                ensureNetworkCallback();
+                requestAudioFocus();
+                pausedByFocusLoss = false;
+                listening.resume();
+                updateActiveFlag();
+            }
+        });
     }
 
     void stopListening() {
-        cancelFadeIn();
-        cancelSleepTimer();
-        abandonAudioFocus();
-        if (listening != null) listening.stop();
-        currentProgrammeLabel = "";
-        updateActiveFlag();
-        changed(null);
+        runOnMain(() -> {
+            cancelFadeIn();
+            cancelSleepTimer();
+            abandonAudioFocus();
+            if (listening != null) listening.stop();
+            currentProgrammeLabel = "";
+            updateActiveFlag();
+            changed(null);
+        });
     }
 
     void toggleRecording() {
-        RadioSession s = listening;
-        if (s == null || s.channel == null || s.stopped) return;
-        if (s.recording()) s.stopRecording();
-        else { ensureService(); s.startRecording(null); }
+        runOnMain(() -> {
+            RadioSession s = listening;
+            if (s == null || s.channel == null || s.stopped) return;
+            if (s.recording()) s.stopRecording();
+            else { ensureService(); s.startRecording(null); }
+        });
     }
 
     // ---------- Persistent Sleep Timer ----------
@@ -437,9 +477,11 @@ final class RadioEngine implements RadioSession.Owner {
     boolean isRunning(String planId) { return planned.containsKey(planId); }
 
     void stopAll() {
-        for (String id : new ArrayList<>(planned.keySet())) finishPlan(id);
-        stopAllBackgroundRecordings();
-        stopListening();
+        runOnMain(() -> {
+            for (String id : new ArrayList<>(planned.keySet())) finishPlan(id);
+            stopAllBackgroundRecordings();
+            stopListening();
+        });
     }
 
     void cleanupForUninstall() {

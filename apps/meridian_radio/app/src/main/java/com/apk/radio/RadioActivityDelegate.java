@@ -31,7 +31,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.NumberPicker;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
@@ -141,7 +140,6 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private static final int REQ_EXPORT_DATA = 8001;
     private static final int REQ_IMPORT_DATA = 8002;
 
-    private float currentAppVolume = 1.0f;
     private final Handler timerHandler = new Handler(Looper.getMainLooper());
     private Runnable timerRunnable;
     private NumberPicker timerHourPicker, timerMinutePicker;
@@ -165,7 +163,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private static final String RECENT = "Gần đây";
     private static final int A11Y_DOCK_MODE = View.generateViewId();
     private String focusedChannelKey = "";
-    private int readingControlMode = 0; // 0=Chuyển kênh, 1=Âm lượng Radio, 2=Chuyển nhóm, 3=Tua nghe lại
+    private int readingControlMode = 0;
     private String lastAnnouncedState = "";
     private long lastAnnouncedAt = 0L;
     private final Set<String> favoriteKeys = new LinkedHashSet<>();
@@ -173,8 +171,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private boolean groupSpinnerUpdating = false;
 
     // Player UI
-    private TextView playerStatusTv, tvTimerStatus, tvRecordStatus;
-    private Button btnPlayPause, btnServer, btnRecord, btnPrevious, btnNextOne, btnFavorite;
+    private TextView playerStatusTv;
+    private Button btnPlayPause, btnRecord, btnPrevious, btnNextOne;
     private AlertDialog playerDlg;
     private final Handler tickHandler = new Handler(Looper.getMainLooper());
     private Runnable tickRunnable;
@@ -210,7 +208,6 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         host.setTitle("Radio Meridian");
         prefs = getSharedPreferences("RadioAppPrefs", MODE_PRIVATE);
         editor = prefs.edit();
-        currentAppVolume = prefs.getFloat("app_volume", 1.0f);
         engine = RadioEngine.get(this);
         loadStations("custom_stations", customStations);
         loadStations("custom_radio", customRadio);
@@ -721,14 +718,6 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         return s.isReplay() ? replayOrigin : s.channel;
     }
 
-    private void updateFavoriteButton() {
-        if (btnFavorite == null) return;
-        ChannelCatalog.Channel c = playerChannel();
-        boolean fav = c != null && favoriteKeys.contains(c.key);
-        btnFavorite.setText(fav ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích");
-        btnFavorite.setContentDescription(c == null ? "Thêm vào yêu thích" : (fav ? "Bỏ " + c.name + " khỏi yêu thích" : "Thêm " + c.name + " vào yêu thích"));
-    }
-
     private void reloadFavoriteKeys() {
         favoriteKeys.clear();
         for (ChannelCatalog.Channel c : Favorites.load(this)) favoriteKeys.add(c.key);
@@ -958,9 +947,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         final List<String> labels = new ArrayList<>();
         final List<Runnable> actions = new ArrayList<>();
         if (c.sources.size() > 1) { labels.add("Chọn server"); actions.add(() -> showServerDialog(c, position)); }
-        labels.add("Phát"); actions.add(() -> { currentStationIndex = position; showPlayerDialog(true); });
-        labels.add("Lịch phát sóng"); actions.add(() -> showEpg(c));
-        labels.add("Hẹn giờ ghi âm"); actions.add(() -> showManualPlanDialog(c));
+        if (!c.sources.isEmpty()) { labels.add("Phát"); actions.add(() -> { currentStationIndex = position; showPlayerDialog(true); }); }
+        if (supportsEpg(c)) { labels.add("Lịch phát sóng"); actions.add(() -> showEpg(c)); }
+        if (!c.sources.isEmpty()) { labels.add("Hẹn giờ ghi âm"); actions.add(() -> showManualPlanDialog(c)); }
         labels.add(favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"); actions.add(() -> toggleFavorite(c));
         boolean userOwned = "aptv".equals(c.origin) || "custom".equals(c.origin);
         if (userOwned) { labels.add("Sửa kênh"); actions.add(() -> showEditStationDialog(c)); }
@@ -1041,7 +1030,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 replayOrigin = c;
                 if (playerDlg == null || !playerDlg.isShowing()) showPlayerDialog(false);
                 RadioSession s = engine.listening();
-                s.setVolume(currentAppVolume);
+                s.setVolume(1.0f);
                 s.setVideo(false);
                 spokenKey = replay.key;
                 spokenFailure = false;
@@ -1452,17 +1441,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 "Bóng đá trực tiếp",
                 "Nghe lại & Podcast VOV/VOH",
                 "Hỏi AI lịch phát sóng",
-                "Báo thức bằng Radio",
-                "Nhắc lịch chương trình",
                 "Bản ghi âm",
                 "Lịch hẹn ghi âm",
-                "Thêm kênh",
-                "Thêm danh sách APtv",
-                "Làm mới danh sách kênh",
-                "Hiện lại kênh đã xóa",
-                "Xuất dữ liệu",
-                "Nhập dữ liệu",
-                "Xóa tất cả kênh trong nhóm này",
+                "Báo thức & Nhắc lịch",
+                "Quản lý kênh",
                 "Thoát"
         };
         appearance.showCardListDialog(host, "Tùy chọn khác", items, (dialog, which) -> {
@@ -1470,20 +1452,50 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 case 0: showFootballDialog(); break;
                 case 1: showFeaturedReplayDialog(); break;
                 case 2: showAiEpgQuestionDialog(); break;
-                case 3: showRadioAlarmsDialog(); break;
-                case 4: showProgrammeRemindersDialog(); break;
-                case 5: showRecordingsDialog(); break;
-                case 6: showPlansDialog(); break;
-                case 7: showAddDialog(null); break;
-                case 8: showAddAptvDialog(); break;
-                case 9: loadCatalog(true); Toast.makeText(this, "Đang làm mới danh sách kênh...", Toast.LENGTH_SHORT).show(); break;
-                case 10: confirmUnhide(); break;
-                case 11: startExportData(); break;
-                case 12: startImportData(); break;
-                case 13: confirmDeleteAllInCurrentGroup(); break;
+                case 3: showRecordingsDialog(); break;
+                case 4: showPlansDialog(); break;
+                case 5: showAlarmsAndRemindersDialog(); break;
+                case 6: showChannelManagementDialog(); break;
                 default: finish();
             }
         }, null, null, "Đóng");
+    }
+
+    private void showAlarmsAndRemindersDialog() {
+        final String[] items = {
+                "Báo thức bằng Radio",
+                "Nhắc lịch chương trình"
+        };
+        appearance.showCardListDialog(host, "Báo thức & Nhắc lịch", items, (dialog, which) -> {
+            if (which == 0) showRadioAlarmsDialog();
+            else showProgrammeRemindersDialog();
+        }, null, null, "Quay lại");
+    }
+
+    private void showChannelManagementDialog() {
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        labels.add("Thêm kênh mới");
+        actions.add(() -> showAddDialog(null));
+        labels.add("Thêm danh sách APtv");
+        actions.add(this::showAddAptvDialog);
+        labels.add("Làm mới danh sách kênh");
+        actions.add(() -> {
+            loadCatalog(true);
+            Toast.makeText(this, "Đang làm mới danh sách kênh...", Toast.LENGTH_SHORT).show();
+        });
+        if (!hiddenKeys.isEmpty() || !hiddenRadioUrls.isEmpty()) {
+            labels.add("Hiện lại kênh đã xóa");
+            actions.add(this::confirmUnhide);
+        }
+        labels.add("Xuất dữ liệu");
+        actions.add(this::startExportData);
+        labels.add("Nhập dữ liệu");
+        actions.add(this::startImportData);
+        labels.add("Xóa tất cả kênh trong nhóm này");
+        actions.add(this::confirmDeleteAllInCurrentGroup);
+        appearance.showCardListDialog(host, "Quản lý kênh", labels.toArray(new String[0]),
+                (dialog, which) -> actions.get(which).run(), null, null, "Quay lại");
     }
 
     private void confirmUnhide() {
@@ -1640,14 +1652,14 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     private void showPlayerDialog(boolean startNew) {
         if (playerDlg != null && playerDlg.isShowing()) playerDlg.dismiss();
-        AlertDialog.Builder builder = appearance.dialogBuilder(host, "Trình phát Radio");
+        AlertDialog.Builder builder = appearance.dialogBuilder(host, "Trình phát");
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(appearance.background);
         layout.setPadding(appearance.dp(18), appearance.dp(14), appearance.dp(18), appearance.dp(14));
 
         playerStatusTv = new TextView(this);
-        playerStatusTv.setText("Trạng thái: Đang tải...");
+        playerStatusTv.setText("Đang tải...");
         playerStatusTv.setTextSize(16);
         playerStatusTv.setTextColor(appearance.ink);
         playerStatusTv.setPadding(appearance.dp(12), appearance.dp(10), appearance.dp(12), appearance.dp(10));
@@ -1668,82 +1680,18 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         controls.addView(btnPlayPause, c2);
         controls.addView(btnNextOne, c3);
         LinearLayout.LayoutParams ctrlRowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ctrlRowLp.bottomMargin = appearance.dp(8);
+        ctrlRowLp.bottomMargin = appearance.dp(10);
         layout.addView(controls, ctrlRowLp);
 
-        // Một hàng ngang: Đổi server · Lịch phát sóng · Ghi âm
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setGravity(Gravity.CENTER);
-        btnServer = new Button(this); btnServer.setText("Đổi server"); appearance.button(btnServer, false);
-        Button btnEpg = new Button(this); btnEpg.setText("Lịch phát sóng"); appearance.button(btnEpg, false);
         btnRecord = new Button(this); btnRecord.setText("Ghi âm"); appearance.button(btnRecord, false);
+        Button btnMore = new Button(this); btnMore.setText("Tùy chọn khác"); appearance.button(btnMore, false);
         LinearLayout.LayoutParams a1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f); a1.rightMargin = appearance.dp(6);
-        LinearLayout.LayoutParams a2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f); a2.rightMargin = appearance.dp(6);
-        LinearLayout.LayoutParams a3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        actionRow.addView(btnServer, a1);
-        actionRow.addView(btnEpg, a2);
-        actionRow.addView(btnRecord, a3);
-        LinearLayout.LayoutParams actRowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actRowLp.bottomMargin = appearance.dp(8);
-        layout.addView(actionRow, actRowLp);
-
-        tvRecordStatus = new TextView(this);
-        tvRecordStatus.setGravity(Gravity.CENTER);
-        tvRecordStatus.setTextColor(appearance.danger);
-        tvRecordStatus.setTextSize(15);
-        tvRecordStatus.setPadding(0, appearance.dp(4), 0, appearance.dp(6));
-        tvRecordStatus.setVisibility(View.GONE);
-        layout.addView(tvRecordStatus);
-
-        // Chỉ phát âm thanh (không hiện hình): thay vào đó là nút Yêu thích
-        btnFavorite = new Button(this);
-        btnFavorite.setText("Thêm vào yêu thích");
-        appearance.button(btnFavorite, false);
-        LinearLayout.LayoutParams favLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        favLp.bottomMargin = appearance.dp(10);
-        layout.addView(btnFavorite, favLp);
-
-        LinearLayout volumeLayout = new LinearLayout(this);
-        volumeLayout.setGravity(Gravity.CENTER_VERTICAL);
-        volumeLayout.setBackground(appearance.shape(appearance.surface, appearance.line, 14));
-        volumeLayout.setPadding(appearance.dp(12), appearance.dp(10), appearance.dp(12), appearance.dp(10));
-        TextView volumeLabel = new TextView(this);
-        volumeLabel.setText("Âm lượng "); volumeLabel.setTextSize(15); volumeLabel.setTextColor(appearance.ink);
-        final TextView volumePercentTv = new TextView(this);
-        volumePercentTv.setText(((int) (currentAppVolume * 100)) + "%"); volumePercentTv.setTextSize(15); volumePercentTv.setTextColor(appearance.green);
-        final SeekBar volumeSeekBar = new SeekBar(this);
-        volumeSeekBar.setMax(100);
-        volumeSeekBar.setProgress((int) (currentAppVolume * 100));
-        volumeSeekBar.setContentDescription("Âm lượng trong ứng dụng");
-        volumeSeekBar.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        volumeLayout.addView(volumeLabel);
-        volumeLayout.addView(volumeSeekBar);
-        volumeLayout.addView(volumePercentTv);
-        LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        volLp.bottomMargin = appearance.dp(10);
-        layout.addView(volumeLayout, volLp);
-        volumeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                currentAppVolume = progress / 100f;
-                volumePercentTv.setText(progress + "%");
-                editor.putFloat("app_volume", currentAppVolume).apply();
-                engine.listening().setVolume(currentAppVolume);
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-
-        LinearLayout timerLayout = new LinearLayout(this);
-        timerLayout.setGravity(Gravity.CENTER_VERTICAL);
-        Button btnTimer = new Button(this); btnTimer.setText("Hẹn giờ dừng"); appearance.button(btnTimer, false);
-        tvTimerStatus = new TextView(this);
-        tvTimerStatus.setGravity(Gravity.CENTER);
-        tvTimerStatus.setTextSize(14);
-        tvTimerStatus.setTextColor(appearance.secondary);
-        btnTimer.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        tvTimerStatus.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        timerLayout.addView(btnTimer); timerLayout.addView(tvTimerStatus);
-        layout.addView(timerLayout);
+        LinearLayout.LayoutParams a2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        actionRow.addView(btnRecord, a1);
+        actionRow.addView(btnMore, a2);
+        layout.addView(actionRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);
@@ -1763,43 +1711,63 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             else if (currentStationIndex < stationList.size() - 1) playStation(currentStationIndex + 1);
         });
         btnPlayPause.setOnClickListener(v -> togglePlayPause());
-        btnTimer.setOnClickListener(v -> showTimerDialog());
-        btnServer.setOnClickListener(v -> {
-            RadioSession s = engine.listening();
-            if (s.channel == null || s.isReplay()) return;
-            if (s.channel.sources.size() < 2) { Toast.makeText(this, "Kênh này chỉ có một server", Toast.LENGTH_SHORT).show(); return; }
-            showServerDialog(s.channel, currentStationIndex);
-        });
-        btnEpg.setOnClickListener(v -> {
-            RadioSession s = engine.listening();
-            if (s.isReplay() && replayOrigin != null) showEpg(replayOrigin);
-            else if (s.channel != null) showEpg(s.channel);
-        });
         btnRecord.setOnClickListener(v -> {
             RadioSession s = engine.listening();
-            if (s.channel == null || s.stopped) { Toast.makeText(this, "Hãy phát một kênh trước", Toast.LENGTH_SHORT).show(); return; }
+            if (s.channel == null || s.stopped || s.isReplay()) return;
             boolean was = s.recording();
             if (!was) askNotificationPermission();
             engine.toggleRecording();
             speak(was ? "Đã dừng ghi âm, đang lưu tệp" : "Đã bật ghi âm");
+            refreshPlayerUi();
         });
-        btnFavorite.setOnClickListener(v -> {
-            ChannelCatalog.Channel c = playerChannel();
-            if (c == null) { Toast.makeText(this, "Hãy phát một kênh trước", Toast.LENGTH_SHORT).show(); return; }
-            toggleFavorite(c);
-            updateFavoriteButton();
-        });
+        btnMore.setOnClickListener(v -> showPlayerMoreDialog());
 
         playerDlg.show();
         appearance.styleDialog(playerDlg);
         if (playerDlg.getWindow() != null)
             playerDlg.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         RadioSession s = engine.listening();
+        s.setVolume(1.0f);
         s.setVideo(false);
         startTicker();
         if (engine.sleepTimerRemainingMs() > 0) startTimerCountdownUpdater();
         if (startNew) playStation(currentStationIndex);
         else refreshPlayerUi();
+    }
+
+    private void showPlayerMoreDialog() {
+        final RadioSession s = engine.hasListening() ? engine.listening() : null;
+        final ChannelCatalog.Channel ch = playerChannel();
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+
+        if (ch != null) {
+            boolean fav = favoriteKeys.contains(ch.key);
+            labels.add(fav ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích");
+            actions.add(() -> toggleFavorite(ch));
+        }
+        ChannelCatalog.Channel epgTarget = (s != null && s.isReplay() && replayOrigin != null) ? replayOrigin : (s != null ? s.channel : null);
+        if (epgTarget != null && supportsEpg(epgTarget)) {
+            labels.add("Lịch phát sóng");
+            actions.add(() -> showEpg(epgTarget));
+        }
+        if (s != null && !s.isReplay() && s.channel != null && s.channel.sources.size() >= 2) {
+            labels.add("Đổi server");
+            actions.add(() -> showServerDialog(s.channel, currentStationIndex));
+        }
+        long remMs = engine.sleepTimerRemainingMs();
+        labels.add(remMs > 0 ? String.format(Locale.getDefault(), "Hẹn giờ dừng (còn %d phút)", Math.max(1, (remMs + 59_999) / 60_000)) : "Hẹn giờ dừng");
+        actions.add(this::showTimerDialog);
+        if (engine.active()) {
+            labels.add("Dừng phát hẳn");
+            actions.add(() -> {
+                engine.stopListening();
+                announceStateChange("stop", "Đã dừng phát", true);
+                if (playerDlg != null && playerDlg.isShowing()) playerDlg.dismiss();
+            });
+        }
+        appearance.showCardListDialog(host, "Tùy chọn khác", labels.toArray(new String[0]),
+                (d, which) -> actions.get(which).run(), null, null, "Đóng");
     }
 
     private void playStation(int index) {
@@ -1833,7 +1801,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         spokenFailure = false;
         askNotificationPermission();
         RadioSession s = engine.listening();
-        s.setVolume(currentAppVolume);
+        s.setVolume(1.0f);
         s.setVideo(false);
         engine.play(c, 0);
     }
@@ -1856,9 +1824,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         stopTimerCountdownUpdater();
         RadioSession s = engine.hasListening() ? engine.listening() : null;
         if (s != null && (s.recording() || engine.sleepTimerRemainingMs() > 0 || engine.backgroundRecordingCount() > 0)) {
-            Toast.makeText(this, "Radio vẫn tiếp tục chạy nền. Bấm thanh Đang phát phía dưới để mở lại.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Trình phát vẫn tiếp tục chạy nền. Bấm thanh Đang phát phía dưới để mở lại.", Toast.LENGTH_LONG).show();
         } else if (s != null && !s.stopped) {
-            Toast.makeText(this, "Radio đang phát nền. Bấm thanh Đang phát phía dưới để mở lại hoặc dừng.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Đang phát nền. Bấm thanh Đang phát phía dưới để mở lại hoặc dừng.", Toast.LENGTH_SHORT).show();
         }
         playerStatusTv = null;
         refreshPlayerUi();
@@ -1878,7 +1846,6 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             }
         }
         if (playerStatusTv == null || playerDlg == null || !playerDlg.isShowing()) return;
-        updateFavoriteButton();
         RadioSession s = engine.listening();
         ChannelCatalog.Channel c = s.channel;
         if (c == null) return;
@@ -1896,17 +1863,20 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             engine.currentProgrammeLabel = p != null ? p.getTitle() : "";
             text = "Đang phát " + c.name + (p != null ? ": " + p.getTitle() : "") + (s.buffering ? " (đang đệm mạng…)" : "");
         } else text = s.status;
+        if (s.recording()) {
+            long sec = s.recordingMs() / 1000;
+            text += String.format(Locale.US, " · Đang ghi âm %d:%02d", sec / 60, sec % 60);
+        }
+        long remMs = engine.sleepTimerRemainingMs();
+        if (remMs > 0) {
+            text += String.format(Locale.getDefault(), " · Hẹn tắt còn %d phút %02d giây", remMs / 60000, (remMs / 1000) % 60);
+        }
         if (!text.equals(playerStatusTv.getText().toString())) playerStatusTv.setText(text);
         btnPlayPause.setText(s.stopped || s.failedAll || s.ended || s.isPaused() ? "Phát" : "Tạm dừng");
         btnPrevious.setText(replay ? "Lùi 30 giây" : "Trước");
         btnNextOne.setText(replay ? "Tới 30 giây" : "Tiếp");
-        btnServer.setEnabled(!replay);
-        btnRecord.setText(s.recording() ? "Dừng ghi" : "Ghi âm");
-        if (s.recording()) {
-            long sec = s.recordingMs() / 1000;
-            tvRecordStatus.setText(String.format(Locale.US, "Đang ghi âm %d:%02d", sec / 60, sec % 60));
-            tvRecordStatus.setVisibility(View.VISIBLE);
-        } else tvRecordStatus.setVisibility(View.GONE);
+        btnRecord.setVisibility(replay ? View.GONE : View.VISIBLE);
+        if (!replay) btnRecord.setText(s.recording() ? "Dừng ghi" : "Ghi âm");
         // Chỉ đọc khi không phát được (không đọc tên nguồn hay số server)
         if (c.key.equals(spokenKey)) {
             if (s.failedAll && !spokenFailure) {
@@ -1994,16 +1964,6 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         pickerRow.addView(timerMinutePicker);
         dialogLayout.addView(pickerRow);
 
-        Button btnLayGioHienTai = new Button(this);
-        btnLayGioHienTai.setText("Lấy thời gian hiện tại");
-        appearance.button(btnLayGioHienTai, false);
-        btnLayGioHienTai.setOnClickListener(v -> {
-            Calendar c = Calendar.getInstance();
-            timerHourPicker.setValue(c.get(Calendar.HOUR_OF_DAY));
-            timerMinutePicker.setValue(c.get(Calendar.MINUTE));
-        });
-        dialogLayout.addView(btnLayGioHienTai);
-
         AlertDialog.Builder b = appearance.dialogBuilder(host, "Hẹn giờ dừng phát")
                 .setView(dialogLayout)
                 .setPositiveButton("Đặt theo giờ chọn", (dialog, which) -> {
@@ -2038,7 +1998,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private void cancelTimer() {
         engine.cancelSleepTimer();
         stopTimerCountdownUpdater();
-        if (tvTimerStatus != null) tvTimerStatus.setText("");
+        refreshPlayerUi();
     }
 
     private void startTimerCountdownUpdater() {
@@ -2047,11 +2007,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         timerCountdownRunnable = new Runnable() {
             @Override public void run() {
                 long remainingMs = engine.sleepTimerRemainingMs();
-                if (remainingMs <= 0) {
-                    if (tvTimerStatus != null) tvTimerStatus.setText("");
-                } else if (tvTimerStatus != null) {
-                    tvTimerStatus.setText(String.format(Locale.getDefault(), "Hẹn tắt còn: %d phút %02d giây", remainingMs / 60000, (remainingMs / 1000) % 60));
-                }
+                refreshPlayerUi();
                 if (timerCountdownHandler != null && timerCountdownRunnable != null && remainingMs > 0)
                     timerCountdownHandler.postDelayed(timerCountdownRunnable, 1000);
             }
@@ -2085,15 +2041,14 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     private String readingControlLabel() {
         switch (readingControlMode) {
-            case 1: return "Âm lượng Radio";
-            case 2: return "Chuyển nhóm";
-            case 3: return "Tua nghe lại";
+            case 1: return "Chuyển nhóm";
+            case 2: return "Tua nghe lại";
             default: return "Chuyển kênh";
         }
     }
 
     private void cycleReadingControlMode() {
-        readingControlMode = (readingControlMode + 1) % 4;
+        readingControlMode = (readingControlMode + 1) % 3;
         announceStateChange("rc_mode_" + readingControlMode, "Chế độ điều khiển nhanh: " + readingControlLabel(), true);
     }
 
@@ -2105,10 +2060,6 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 announceStateChange("rc_ch_" + nextIdx, "Chuyển sang " + stationList.get(nextIdx).name, true);
             }
         } else if (readingControlMode == 1) {
-            currentAppVolume = Math.max(0.1f, Math.min(1.0f, currentAppVolume + delta * 0.1f));
-            engine.setTargetVolume(currentAppVolume);
-            announceStateChange("rc_vol_" + Math.round(currentAppVolume * 100), "Âm lượng Radio " + Math.round(currentAppVolume * 100) + " phần trăm", true);
-        } else if (readingControlMode == 2) {
             if (groupKeys.size() > 1) {
                 int cur = Math.max(0, spinGroup.getSelectedItemPosition());
                 int nextG = (cur + delta + groupKeys.size()) % groupKeys.size();
@@ -2117,7 +2068,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 reloadData(edtSearch.getText().toString(), false);
                 announceStateChange("rc_grp_" + nextG, "Nhóm " + groupNames.get(nextG), true);
             }
-        } else if (readingControlMode == 3) {
+        } else if (readingControlMode == 2) {
             if (engine.hasListening() && engine.listening().isReplay()) {
                 engine.listening().seekBy(delta * 30_000L);
                 announceStateChange("rc_seek_" + delta, delta > 0 ? "Tới 30 giây" : "Lùi 30 giây", true);
