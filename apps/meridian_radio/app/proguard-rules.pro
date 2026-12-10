@@ -23,3 +23,5 @@
 -dontwarn org.jsoup.**
 -dontwarn org.brotli.**
 -dontwarn kotlin.**
+
+-repackageclasses com.apk.radio.internal
