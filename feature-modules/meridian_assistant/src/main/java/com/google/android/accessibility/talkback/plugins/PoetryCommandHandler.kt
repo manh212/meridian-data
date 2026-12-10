@@ -11,7 +11,9 @@ object PoetryCommandHandler {
 
   private val RAW_POEM_WORD = Regex("(?i)(?:^|\\s)thơ(?:\\s|$|[.,?!])")
   private val NORM_POEM_PHRASES = Regex(
-    "\\b(bai tho|nha tho|thi si|cau tho|tap tho|kho tho|doc tho|tim tho|ngam tho|ke tho|bao nhieu bai tho|may bai tho|nhung bai tho|tho cua|tho hay|tho tinh|tho luc bat|tho duong)\\b|\\bcau\\s+.+?\\s+(?:la\\s+)?cua\\s+(?:bai\\s+nao|tac\\s+gia\\s+nao|ai)\\b"
+    "\\b(bai tho|nha tho|thi si|cau tho|tap tho|kho tho|doc tho|tim tho|ngam tho|ke tho|bao nhieu bai tho|may bai tho|nhung bai tho|tho cua|tho hay|tho tinh|tho luc bat|tho duong)\\b|" +
+      "\\bcau\\s+.+?\\s+(?:la\\s+)?cua\\s+(?:bai\\s+nao|tac\\s+gia\\s+nao|ai)\\b|" +
+      "\\bai\\s+(?:viet|sang\\s+tac)\\s+cau\\b"
   )
 
   private val ANALYSIS_HINTS = Regex(
@@ -81,8 +83,8 @@ object PoetryCommandHandler {
     }
 
     // 2. Thống kê tổng kho thơ
-    if (Regex("\\b(kho tho|trong kho|du lieu tho|co tat ca)\\b.*\\b(bao nhieu|may)\\b").containsMatchIn(normText) ||
-      Regex("\\b(bao nhieu|may)\\b.*\\b(bai tho|tac gia|nha tho)\\b.*\\b(trong kho|cua tro ly|tat ca)\\b").containsMatchIn(normText)
+    if (Regex("\\b(kho tho|trong kho|du lieu tho|tro ly)\\b.*\\b(bao nhieu|may)\\b").containsMatchIn(normText) ||
+      Regex("\\b(bao nhieu|may)\\b.*\\b(bai tho|tac gia|nha tho|tap tho)\\b.*\\b(trong kho|kho tho|cua tro ly|tat ca)\\b").containsMatchIn(normText)
     ) {
       val stats = repo.getStats()
       return HandleResult.Answer(
@@ -90,8 +92,35 @@ object PoetryCommandHandler {
       )
     }
 
-    // 3. Hỏi câu thơ thuộc bài nào / tác giả nào
-    if (Regex("\\b(cau tho|co cau|la cua bai|thuoc bai|cua bai tho nao|cua tac gia nao|tho cua ai)\\b").containsMatchIn(normText) &&
+    // 3. Đếm số lượng bài thơ của một tác giả (hỗ trợ đa dạng cách hỏi)
+    if (Regex("\\b(?:co|sang tac|viet)\\s+(?:tat ca\\s+|tong cong\\s+)?(?:bao nhieu|may)\\s+(?:bai\\s+tho|bai|tac\\s+pham|tho)\\b").containsMatchIn(normText) ||
+      Regex("\\b(?:bao nhieu|may|so luong|tong so)\\s+(?:bai\\s+tho|bai|tac\\s+pham)\\s+cua\\b").containsMatchIn(normText)
+    ) {
+      val authorQuery = extractAuthorFromCountQuery(rawText)
+      if (authorQuery.isNotBlank()) {
+        val author = repo.findAuthorInfo(authorQuery)
+        if (author != null) {
+          val samples = repo.findByAuthor(author.name, limit = 5, randomPick = false)
+          val sampleText = if (samples.isNotEmpty()) {
+            " Một số bài tiêu biểu: ${samples.joinToString(", ") { it.title }}."
+          } else ""
+          return HandleResult.Answer(
+            "Tác giả ${author.name} hiện có ${author.poemCount} bài thơ trong kho.$sampleText"
+          )
+        }
+        val fallbackCount = repo.countPoemsByAuthorFallback(authorQuery)
+        if (fallbackCount > 0) {
+          return HandleResult.Answer(
+            "Tìm thấy $fallbackCount bài thơ gắn với \"$authorQuery\" trong kho."
+          )
+        }
+        return HandleResult.Answer("Chưa tìm thấy tác giả \"$authorQuery\" trong kho thơ.")
+      }
+    }
+
+    // 4. Hỏi câu thơ thuộc bài nào / tác giả nào / ai viết
+    if ((Regex("\\b(cau tho|co cau|la cua bai|thuoc bai|trong bai|cua bai tho nao|cua bai nao|cua tac gia nao|cua nha tho nao|tho cua ai)\\b").containsMatchIn(normText) ||
+        Regex("\\bai\\s+(?:viet|sang\\s+tac)\\s+cau\\b").containsMatchIn(normText)) &&
       !Regex("^doc\\b").containsMatchIn(normText)
     ) {
       val verse = extractVerseQuery(rawText)
@@ -117,34 +146,13 @@ object PoetryCommandHandler {
       }
     }
 
-    // 4. Đếm số lượng bài thơ của một tác giả
-    if (Regex("\\b(co bao nhieu|co may)\\s+(?:bai\\s+)?tho\\b").containsMatchIn(normText)) {
-      val authorQuery = extractAuthorFromCountQuery(rawText)
-      if (authorQuery.isNotBlank()) {
-        val author = repo.findAuthorInfo(authorQuery)
-        if (author != null) {
-          val samples = repo.findByAuthor(author.name, limit = 5, randomPick = false)
-          val sampleText = if (samples.isNotEmpty()) {
-            " Một số bài tiêu biểu: ${samples.joinToString(", ") { it.title }}."
-          } else ""
-          return HandleResult.Answer(
-            "Tác giả ${author.name} hiện có ${author.poemCount} bài thơ trong kho.$sampleText"
-          )
-        }
-        val byAuthorPoems = repo.findByAuthor(authorQuery, limit = 500, randomPick = false)
-        if (byAuthorPoems.isNotEmpty()) {
-          return HandleResult.Answer(
-            "Tìm thấy ${byAuthorPoems.size} bài thơ gắn với \"$authorQuery\" trong kho."
-          )
-        }
-        return HandleResult.Answer("Chưa tìm thấy tác giả \"$authorQuery\" trong kho thơ.")
-      }
-    }
-
-    // 5. Giới thiệu / tiểu sử nhà thơ
-    if (Regex("\\b(gioi thieu|tieu su|thong tin)\\b.*\\b(nha tho|thi si|tac gia)\\b").containsMatchIn(normText)) {
+    // 5. Giới thiệu / tiểu sử / hỏi về nhà thơ
+    if (Regex("\\b(gioi thieu|tieu su|thong tin|ke ve)\\b.*\\b(nha tho|thi si|tac gia)\\b").containsMatchIn(normText) ||
+      Regex("\\b(nha tho|thi si|tac gia)\\s+.+?\\s+(?:la ai|sinh nam nao|que o dau)\\b").containsMatchIn(normText)
+    ) {
       val authorQuery = rawText
         .replace(Regex("(?i).*?\\b(nhà\\s+thơ|thi\\s+sĩ|tác\\s+giả)\\s*"), "")
+        .replace(Regex("(?i)\\s*(?:là\\s+ai|sinh\\s+năm\\s+nào|quê\\s+ở\\s+đâu).*"), "")
         .trim()
       if (authorQuery.isNotBlank()) {
         val author = repo.findAuthorInfo(authorQuery)
@@ -157,17 +165,20 @@ object PoetryCommandHandler {
     }
 
     // 6. Liệt kê bài thơ của tác giả
-    if (Regex("\\b(nhung bai tho|ke ten.*tho|danh sach.*tho)\\b").containsMatchIn(normText)) {
+    if (Regex("\\b(nhung bai tho|nhung bai nao|ke ten.*tho|liet ke.*tho|danh sach.*tho|tac pham cua|viet nhung bai)\\b").containsMatchIn(normText)) {
       val authorQuery = rawText
         .replace(Regex("(?i).*?\\b(?:của|nhà\\s+thơ|tác\\s+giả)\\s+"), "")
+        .replace(Regex("(?i)\\s+(?:có\\s+những|viết\\s+những|sáng\\s+tác).*"), "")
         .replace(Regex("(?i)\\b(?:là\\s+gì|nào|vậy|nhé)\\b.*"), "")
         .trim()
       if (authorQuery.isNotBlank()) {
-        val poems = repo.findByAuthor(authorQuery, limit = 10, randomPick = false)
+        val author = repo.findAuthorInfo(authorQuery)
+        val poems = repo.findByAuthor(author?.name ?: authorQuery, limit = 10, randomPick = false)
         if (poems.isNotEmpty()) {
-          val authorLabel = poems.first().authorName.ifBlank { authorQuery }
+          val authorLabel = author?.name ?: poems.first().authorName.ifBlank { authorQuery }
+          val countPrefix = if (author != null) " (${author.poemCount} bài)" else ""
           val titles = poems.joinToString(", ") { it.title }
-          return HandleResult.Answer("Một số bài thơ của $authorLabel: $titles.")
+          return HandleResult.Answer("Một số bài thơ của $authorLabel$countPrefix: $titles.")
         }
       }
     }
@@ -191,16 +202,25 @@ object PoetryCommandHandler {
       }
     }
 
-    // 8. Đọc một bài thơ bất kỳ / ngẫu nhiên / bài khác
-    if (Regex("^(?:hay\\s+)?(?:doc|ngam|ke|chon|tim)?\\s*(?:cho\\s+(?:toi|minh|anh|em)\\s+)?(?:nghe\\s+)?(?:mot\\s+)?(?:bai\\s+)?tho(?:\\s+(?:bat\\s+ky|ngau\\s+nhien|khac|hay|moi|nao\\s+do))?\\s*(?:di|nhe|nha)?$").containsMatchIn(normText) ||
-      normText in setOf("doc bai khac", "bai tho khac", "tho khac", "doc tho di")
+    // 8. Đọc một bài thơ bất kỳ / ngẫu nhiên / tiếp theo / bài khác
+    if (Regex("^(?:hay\\s+)?(?:doc|ngam|ke|chon|tim|nghe)?\\s*(?:cho\\s+(?:toi|minh|anh|em)\\s+)?(?:nghe\\s+)?(?:them\\s+)?(?:mot\\s+)?(?:bai\\s+)?tho(?:\\s+(?:bat\\s+ky|ngau\\s+nhien|khac|tiep\\s+theo|nua|hay|moi|nao\\s+do))?\\s*(?:di|nhe|nha)?$").containsMatchIn(normText) ||
+      normText in setOf("doc bai khac", "bai tho khac", "tho khac", "doc tho di", "doc bai tiep theo", "bai tho tiep theo", "doc them bai nua")
     ) {
       val poem = repo.randomPoem()
         ?: return HandleResult.Answer("Hiện chưa có bài thơ nào trong kho.")
       return HandleResult.Answer(poem.toSpokenText())
     }
 
-    // 9. Đọc thơ của tác giả cụ thể (ví dụ: "đọc thơ của Xuân Diệu", "đọc một bài thơ của Hàn Mặc Tử")
+    // 9. Đọc thơ theo chủ đề ("đọc bài thơ về mẹ", "tìm thơ về mùa xuân")
+    Regex("(?i)^(?:hãy\\s+)?(?:đọc|ngâm|tìm|chọn)\\s+(?:giúp\\s+|hộ\\s+|cho\\s+(?:tôi|mình)\\s+)?(?:một\\s+)?(?:bài\\s+)?thơ\\s+(?:về|chủ\\s+đề)\\s+(.+)$")
+      .find(rawText.trim())?.let { m ->
+        val topic = m.groupValues[1].trim()
+        val candidates = repo.findByTitle(topic, limit = 8).ifEmpty { repo.findByVerse(topic, limit = 8) }
+        val picked = candidates.randomOrNull()
+        if (picked != null) return HandleResult.Answer(picked.toSpokenText())
+      }
+
+    // 10. Đọc thơ của tác giả cụ thể
     Regex("(?i)^(?:hãy\\s+)?(?:đọc|ngâm|tìm)\\s+(?:giúp\\s+|hộ\\s+|cho\\s+(?:tôi|mình)\\s+)?(?:một\\s+)?(?:bài\\s+)?thơ\\s+(?:của|nhà\\s+thơ|tác\\s+giả)\\s+(.+)$")
       .find(rawText.trim())?.let { m ->
         val authorQuery = m.groupValues[1].trim()
@@ -208,17 +228,15 @@ object PoetryCommandHandler {
         if (poem != null) return HandleResult.Answer(poem.toSpokenText())
       }
 
-    // 10. Tìm / đọc bài thơ theo tên bài (và tác giả nếu có "của ...")
+    // 11. Tìm / đọc bài thơ theo tên bài (và tác giả nếu có "của ...")
     val (titleQuery, authorQuery) = extractTitleAndAuthor(rawText)
     if (titleQuery.isNotBlank()) {
       val byTitle = repo.findByTitle(titleQuery, authorQuery.ifBlank { null }, limit = 1).firstOrNull()
       if (byTitle != null) return HandleResult.Answer(byTitle.toSpokenText())
 
-      // Fallback: người dùng có thể đọc 1 câu thơ sau "tìm bài thơ ..."
       val byVerse = repo.findByVerse(titleQuery, limit = 1).firstOrNull()
       if (byVerse != null) return HandleResult.Answer(byVerse.toSpokenText())
 
-      // Hoặc người dùng gõ tên tác giả sau "đọc thơ ..."
       val byAuthor = repo.findByAuthor(titleQuery, limit = 1, randomPick = true).firstOrNull()
       if (byAuthor != null) return HandleResult.Answer(byAuthor.toSpokenText())
     }
@@ -230,24 +248,25 @@ object PoetryCommandHandler {
     val quoted = Regex("[\"'“”‘’]([^\"'“”‘’]{4,})[\"'“”‘’]").find(raw)
     if (quoted != null) return quoted.groupValues[1].trim()
     return raw
-      .replace(Regex("(?i)^(?:hãy\\s+)?(?:tìm|cho\\s+(?:tôi|mình)\\s+(?:hỏi|biết)|hỏi|xem)?\\s*(?:bài\\s+thơ\\s+(?:nào\\s+)?(?:có\\s+)?|câu\\s+thơ\\s+|câu\\s+)?"), "")
-      .replace(Regex("(?i)\\b(?:là\\s+của|thuộc|nằm\\s+trong|của)\\s+(?:bài\\s+thơ\\s+nào|bài\\s+nào|tác\\s+giả\\s+nào|ai|nhà\\s+thơ\\s+nào).*"), "")
+      .replace(Regex("(?i)^(?:hãy\\s+)?(?:tìm|cho\\s+(?:tôi|mình)\\s+(?:hỏi|biết)|hỏi|xem|ai\\s+(?:viết|sáng\\s+tác))\\s*(?:bài\\s+thơ\\s+(?:nào\\s+)?(?:có\\s+)?|câu\\s+thơ\\s+|câu\\s+)?"), "")
+      .replace(Regex("(?i)\\b(?:là\\s+của|thuộc|nằm\\s+trong|ở\\s+trong|của)\\s+(?:bài\\s+thơ\\s+nào|bài\\s+nào|tác\\s+giả\\s+nào|ai|nhà\\s+thơ\\s+nào).*"), "")
       .trim()
   }
 
   private fun extractAuthorFromCountQuery(raw: String): String {
+    val ofAuthor = Regex("(?i)\\b(?:bao\\s+nhiêu|mấy|số\\s+lượng|tổng\\s+số)\\s+(?:bài\\s+thơ|bài|tác\\s+phẩm)\\s+của\\s+(?:nhà\\s+thơ\\s+|thi\\s+sĩ\\s+|tác\\s+giả\\s+)?(.+?)(?:[?.!]|\\s+(?:vậy|nhỉ|ạ|thế))?$").find(raw.trim())
+    if (ofAuthor != null) return ofAuthor.groupValues[1].trim()
+
     return raw
       .replace(Regex("(?i)^(?:cho\\s+(?:tôi|mình)\\s+hỏi|hỏi|xem)?\\s*(?:nhà\\s+thơ|thi\\s+sĩ|tác\\s+giả)?\\s*"), "")
-      .replace(Regex("(?i)\\s*(?:hiện\\s+)?có\\s+(?:tất\\s+cả\\s+)?(?:bao\\s+nhiêu|mấy)\\s+(?:bài\\s+)?thơ.*"), "")
+      .replace(Regex("(?i)\\s*(?:hiện\\s+)?(?:có|sáng\\s+tác|viết)\\s+(?:tất\\s+cả\\s+|tổng\\s+cộng\\s+)?(?:bao\\s+nhiêu|mấy)\\s+(?:bài\\s+thơ|bài|tác\\s+phẩm|thơ).*"), "")
       .trim()
   }
 
-  private fun extractTitleCandidate(raw: String): String {
-    return extractTitleAndAuthor(raw).first
-  }
+  private fun extractTitleCandidate(raw: String): String = extractTitleAndAuthor(raw).first
 
   private fun extractTitleAndAuthor(raw: String): Pair<String, String> {
-    var cleaned = raw.trim()
+    val cleaned = raw.trim()
       .replace(Regex("(?i)^(?:hãy\\s+)?(?:đọc|ngâm|tìm|mở|xem|tra\\s+cứu|phân\\s+tích|nêu\\s+ý\\s+nghĩa|giải\\s+thích|cảm\\s+nhận)\\s+(?:giúp\\s+|hộ\\s+|cho\\s+(?:tôi|mình|nghe)\\s+)*"), "")
       .replace(Regex("(?i)^(?:một\\s+)?(?:bài\\s+thơ|bài|thơ)\\s+"), "")
       .replace(Regex("(?i)\\s+(?:đi|nhé|nha|với|giúp\\s+tôi|cho\\s+tôi)\\s*$"), "")

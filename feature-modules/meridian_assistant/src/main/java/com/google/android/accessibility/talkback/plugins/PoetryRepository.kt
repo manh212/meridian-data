@@ -16,11 +16,39 @@ data class Poem(
   val lineCount: Int,
 ) {
   fun toSpokenText(): String = buildString {
-    append("Bài thơ: ").append(title)
+    append("Bài thơ: ").append(title).append('.')
     if (authorName.isNotBlank()) {
-      append(".\nTác giả: ").append(authorName)
+      append("\nTác giả: ").append(authorName).append('.')
     }
-    append(".\n\n").append(content)
+    append("\n")
+    append(formatPoetryForSpeech(content))
+  }
+
+  companion object {
+    private val END_PUNCTUATION = setOf('.', '!', '?', ',', ';', ':', '…', '—', '–', '-', '"', '”', '’', ')')
+
+    fun formatPoetryForSpeech(rawContent: String): String {
+      val stanzas = rawContent.trim().split(Regex("\n{2,}"))
+      val outStanzas = ArrayList<String>(stanzas.size)
+      stanzas.forEachIndexed { sIdx, stanza ->
+        val lines = stanza.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isNotEmpty()) {
+          val isLastStanza = sIdx == stanzas.lastIndex
+          val formattedLines = lines.mapIndexed { lIdx, line ->
+            val lastChar = line.last()
+            if (lastChar in END_PUNCTUATION) {
+              line
+            } else if (lIdx == lines.lastIndex && isLastStanza) {
+              "$line."
+            } else {
+              "$line,"
+            }
+          }
+          outStanzas.add(formattedLines.joinToString("\n"))
+        }
+      }
+      return outStanzas.joinToString("\n")
+    }
   }
 }
 
@@ -56,6 +84,15 @@ class PoetryRepository(dbFile: File) : Closeable {
     db.rawQuery("SELECT COUNT(*) FROM poems", null).use { c ->
       if (c.moveToFirst()) c.getInt(0) else 0
     }
+  }
+
+  fun countPoemsByAuthorFallback(authorQuery: String): Int {
+    val norm = normalizeSearchKey(authorQuery)
+    if (norm.isEmpty()) return 0
+    return db.rawQuery(
+      "SELECT COUNT(*) FROM poems WHERE author_search = ? OR author_search LIKE ?",
+      arrayOf(norm, "%$norm%"),
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
   }
 
   fun getStats(): PoetryStats {
