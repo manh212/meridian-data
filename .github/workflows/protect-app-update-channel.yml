@@ -35,9 +35,16 @@ jobs:
           jq -e '.isPrerelease == true and .isDraft == false' "$RUNNER_TEMP/poetry-after.json"
           diff <(jq -S '.assets | sort_by(.name)' "$RUNNER_TEMP/poetry-before.json") <(jq -S '.assets | sort_by(.name)' "$RUNNER_TEMP/poetry-after.json")
           gh api "repos/$GH_REPO/releases/tags/dev" | jq -e '.prerelease == true and (.body | test("(?m)^build: *[0-9]+$")) and (.assets | any(.name == "meridian.apk"))'
-          if gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json" 2> "$RUNNER_TEMP/latest-error.txt"; then
-            jq -e '(.body | test("(?m)^build: *[0-9]+$")) and (.assets | any(.name == "meridian.apk"))' "$RUNNER_TEMP/latest.json"
-          else
-            cat "$RUNNER_TEMP/latest-error.txt"
-            grep -q 'HTTP 404' "$RUNNER_TEMP/latest-error.txt"
-          fi
+          for attempt in {1..12}; do
+            if gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json" 2> "$RUNNER_TEMP/latest-error.txt"; then
+              if jq -e '(.body | test("(?m)^build: *[0-9]+$")) and (.assets | any(.name == "meridian.apk"))' "$RUNNER_TEMP/latest.json"; then
+                exit 0
+              fi
+            elif grep -q 'HTTP 404' "$RUNNER_TEMP/latest-error.txt"; then
+              exit 0
+            else
+              cat "$RUNNER_TEMP/latest-error.txt"
+            fi
+            sleep 5
+          done
+          exit 1

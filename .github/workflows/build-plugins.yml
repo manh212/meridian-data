@@ -604,8 +604,6 @@ jobs:
               (
                 cd "$src_root"
                 if [ "$id" = "meridian_radio" ]; then
-                  export JAVA_HOME="${JAVA_HOME_17_X64:?Radio requires Java 17}"
-                  export PATH="$JAVA_HOME/bin:$PATH"
                   "$gradle_cmd" :app:testReleaseUnitTest :app:assembleRelease --console=plain
                 elif ! "$gradle_cmd" assembleRelease --console=plain; then
                   if ! "$gradle_cmd" bundleReleaseAar --console=plain; then
