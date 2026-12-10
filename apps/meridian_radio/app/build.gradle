@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+    namespace 'com.apk.radio'
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId 'com.apk.radio'
+        minSdk 26
+        targetSdk 35
+        versionCode 231
+        versionName '2.3.1'
+        multiDexEnabled false
+    }
+
+    kotlinOptions { jvmTarget = '1.8' }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildTypes {
+        release {
+            // Đóng gói .mpk chỉ lấy classes.dex; ký bằng debug key để CI build không cần keystore riêng
+            signingConfig signingConfigs.debug
+            minifyEnabled true
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    testOptions { unitTests.returnDefaultValues = true }
+}
+
+dependencies {
+    // Khung ABI của ứng dụng chính Meridian (build-plugins.yml tự sao chép vào sdk/meridian-host-stubs.jar)
+    compileOnly files('../sdk/meridian-host-stubs.jar')
+    compileOnly 'androidx.annotation:annotation:1.8.2'
+
+    // Chỉ giữ các thư viện lõi cần cho giải mã phát luồng (Media3), phân tích EPG/nghe lại (Jsoup) và nén Brotli
+    // Đã gỡ bỏ okhttp3, androidx.core và media3-ui để tránh xung đột thư viện với host và giữ gọn trong 1 classes.dex
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'org.jsoup:jsoup:1.23.1'
+    implementation 'org.brotli:dec:0.1.2'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

@@ -1,0 +1,80 @@
+package com.apk.radio;
+
+import static org.junit.Assert.*;
+
+import com.apk.radio.core.ChannelCatalog;
+
+import org.junit.Test;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class RadioAppTest {
+    @Test public void hlsIsRecognisedFromTheAddress() {
+        assertEquals("application/x-mpegURL", RadioSession.mimeOf("https://a.b/live/vov1.m3u8"));
+        assertEquals("application/x-mpegURL", RadioSession.mimeOf("https://a.b/api/live/play.m3u8?vid=2"));
+        assertEquals("application/dash+xml", RadioSession.mimeOf("https://a.b/x/manifest.mpd"));
+        assertNull(RadioSession.mimeOf("https://a.b/stream.mp3"));
+        assertNull(RadioSession.mimeOf("https://vmttv.dpdns.org/tv360/?id=vtv3"));
+    }
+
+    @Test public void fileNamesAreSafe() {
+        assertEquals("VOV1 Thời sự 18 00", RadioSession.safe("VOV1/Thời sự: 18:00"));
+        assertEquals("Ghi âm", RadioSession.safe("///"));
+    }
+
+    @Test public void oldExpiredVtvSeedsAreRecognised() {
+        assertTrue(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/Xi2TxQCT05Nl74PU13SM_A/1786945276/hls/vtv/live/vtv1/free/master.m3u8"));
+        assertTrue(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/QtBkDrVj3NDv8n9F3KuIig/1787004610/hls/vtv/live/vtv2/free/master.m3u8"));
+        assertTrue(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/_MFlsgKgFHceMYBiH4Kzvg/1787005118/hls/vtv/live/vtv4/free/master.m3u8"));
+        assertFalse(RadioActivityDelegate.isExpiredSeed("https://vtvgolive-vtv02.vtvdigital.vn/abc/1799999999/hls/vtv/live/vtv1/free/master.m3u8"));
+        assertFalse(RadioActivityDelegate.isExpiredSeed("https://example.com/vtv1.m3u8"));
+    }
+
+    @Test public void aptvPlaylistParsingIsUnchanged() {
+        List<RadioActivityDelegate.Station> s = RadioActivityDelegate.parseM3uPlaylist("#EXTM3U\n#EXTINF:-1 tvg-id=\"x\",Kênh A\nhttp://a/1.m3u8\n\nhttp://a/2.m3u8\n");
+        assertEquals(2, s.size());
+        assertEquals("Kênh A", s.get(0).name);
+        assertEquals("APtv 2", s.get(1).name);
+    }
+
+    @Test public void pcmIsConvertedTo16BitStereo() {
+        ByteBuffer f = ByteBuffer.allocate(3 * 4 * 2).order(ByteOrder.nativeOrder());
+        f.putFloat(1.5f).putFloat(-1f).putFloat(0.5f).putFloat(0f).putFloat(0f).putFloat(-0.25f);
+        ByteBuffer out = ByteBuffer.wrap(AacRecorder.pcm16(f.array(), 2, true, 2)).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(32767, out.getShort(0));
+        assertEquals(-32767, out.getShort(2));
+        assertEquals(16383, out.getShort(4));
+        assertEquals(-8191, out.getShort(10));
+        // 6 channels (5.1) keep only the first two
+        ByteBuffer six = ByteBuffer.allocate(6 * 2).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < 6; i++) six.putShort((short) (i + 1));
+        ByteBuffer o2 = ByteBuffer.wrap(AacRecorder.pcm16(six.array(), 6, false, 2)).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(4, o2.capacity());
+        assertEquals(1, o2.getShort(0));
+        assertEquals(2, o2.getShort(2));
+    }
+
+    @Test public void scheduledChannelSurvivesSaving() throws Exception {
+        Map<String, String> h = new HashMap<>();
+        h.put("Referer", "https://vov.vn/");
+        ChannelCatalog.Channel c = new ChannelCatalog.Channel("radio:vov1", "VOV1", true, "Radio VOV",
+                Arrays.asList(new ChannelCatalog.Source("https://a/1.m3u8", "Nguồn chính thức của đài", h, ""),
+                        new ChannelCatalog.Source("https://b/2.m3u8", "Nguồn chính", new HashMap<>(), "nghean")),
+                "vov1", Collections.singletonList("https://epg/x.xml"), "catalog");
+        ChannelCatalog.Channel back = RecordPlans.fromJson(RecordPlans.toJson(c));
+        assertEquals(c.key, back.key);
+        assertEquals(c.name, back.name);
+        assertTrue(back.radio);
+        assertEquals(2, back.sources.size());
+        assertEquals("https://b/2.m3u8", back.sources.get(1).url);
+        assertEquals("nghean", back.sources.get(1).resolveId);
+        assertEquals("https://vov.vn/", back.sources.get(0).headers.get("Referer"));
+        assertEquals("https://epg/x.xml", back.epgUrls.get(0));
+    }
+}

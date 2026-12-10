@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Gói plugin Meridian (.mpk) không khai báo quyền, Activity, Service, Receiver hay FileProvider riêng.
+        Toàn bộ vòng đời chạy qua khung proxy (PluginProxyActivity, PluginProxyService, PluginProxyReceiver)
+        và quyền/FileProvider đã có sẵn của ứng dụng chính Meridian.
+    -->
+    <application android:label="Radio Meridian" />
+</manifest>

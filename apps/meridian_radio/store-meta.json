@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "id": "meridian_radio",
+  "type": "app",
+  "name": "Radio Meridian",
+  "versionCode": 231,
+  "versionName": "2.3.1",
+  "minHostApi": 19,
+  "entryClass": "com.apk.radio.RadioPlugin",
+  "diagnosticsClass": "com.apk.radio.RadioDiagnostics",
+  "summary": "Nghe Radio, Truyền hình (âm thanh) và Bóng đá trực tiếp; lịch phát sóng tóm tắt bằng AI, nhắc lịch 5 phút, báo thức Radio tăng âm dần, nghe lại VOV/VOH và ghi âm nền.",
+  "description": "Radio Meridian tích hợp sâu với trình đọc màn hình và hệ sinh thái Meridian:\n– Ghim tiêu điểm thông minh khi làm mới EPG hoặc Yêu thích, chống nhiễu thông báo trạng thái, hỗ trợ Thanh điều khiển đọc nhanh (vuốt lên/xuống) và chạm 2 ngón (Magic Tap).\n– Tích hợp sẵn 22 lệnh trong Danh sách lệnh Meridian (gắn cử chỉ, phím tắt, lệnh giọng nói, Menu Meridian) và 25 công cụ Trợ lý giọng nói điều khiển đầy đủ cả Truyền hình (Tivi) lẫn Radio.\n– Tích hợp MediaSession màn hình khóa & phím cứng tai nghe/Bluetooth (1 lần: phát/tạm dừng, 2 lần: kênh yêu thích tiếp, 3 lần: kênh trước), tự tạm dừng khi có cuộc gọi hoặc Nhập liệu giọng nói, tự nối lại khi đổi mạng Wi-Fi ↔ 4G/5G.\n– Hẹn giờ tắt chạy nền ngay cả khi tắt màn hình, Báo thức bằng Radio tăng âm dần 30 giây, Nhắc lịch chương trình trước 5 phút, Lịch sử kênh Gần đây.\n– Lịch phát sóng ưu tiên nguồn chính thức, Tóm tắt & Hỏi đáp AI cục bộ, nối thẳng Trợ lý Meridian hỏi lịch phát sóng và bóng đá trực tiếp.\n– Bóng đá trực tiếp, Nghe lại & Podcast VOV1/VOV2/VOV3/VOV5/VOH, ghi âm an toàn khi chuyển kênh (giữ ghi âm nền), liên thông Quản lý tệp Meridian & Meridian Recorder, sao lưu đồng bộ và dọn dẹp sạch khi gỡ cài đặt.",
+  "highlights": "• 22 lệnh nhanh trong Danh sách lệnh Meridian + 25 công cụ Trợ lý điều khiển toàn diện cả Truyền hình (Tivi) và Radio.\n• Ghim tiêu điểm thông minh, MediaSession phím tai nghe 1/2/3 lần, tự tạm dừng khi gọi/nhập giọng nói, tự nối mạng Wi-Fi ↔ 4G/5G.\n• Bóng đá trực tiếp, Nghe lại & Podcast VOV/VOH, Lịch sử kênh Gần đây, Báo thức Radio tăng âm dần & Nhắc lịch trước 5 phút.\n• Tóm tắt & Hỏi đáp lịch phát sóng bằng AI cục bộ, hẹn giờ tắt chạy nền, ghi âm nền an toàn, liên thông Quản lý tệp & Meridian Recorder.",
+  "commands": [
+    {
+      "id": "open_radio",
+      "title": "Radio & Tivi Meridian: Mở tab Radio",
+      "actionClass": "com.apk.radio.RadioQuickCommands",
+      "voicePhrases": ["mở radio", "mở đài phát thanh", "mở tab radio"]
+    },
+    {
+      "id": "open_tv",
+      "title": "Radio & Tivi Meridian: Mở tab Truyền hình (Tivi)",
+      "actionClass": "com.apk.radio.RadioQuickCommands$OpenTv",
+      "voicePhrases": ["mở tivi", "mở truyền hình", "mở tab tivi", "mở tab truyền hình"]
+    },
+    {
+      "id": "play_pause",
+      "title": "Radio & Tivi Meridian: Phát hoặc tạm dừng",
+      "actionClass": "com.apk.radio.RadioQuickCommands$PlayPause",
+      "voicePhrases": ["phát radio", "tạm dừng radio", "phát hoặc tạm dừng đài", "tạm dừng tivi"]
+    },
+    {
+      "id": "stop_radio",
+      "title": "Radio & Tivi Meridian: Tắt / dừng phát",
+      "actionClass": "com.apk.radio.RadioQuickCommands$StopRadio",
+      "voicePhrases": ["tắt radio", "dừng radio", "tắt đài", "tắt tivi", "dừng phát đài"]
+    },
+    {
+      "id": "play_recent",
+      "title": "Radio & Tivi Meridian: Phát lại kênh nghe gần nhất",
+      "actionClass": "com.apk.radio.RadioQuickCommands$PlayRecent",
+      "voicePhrases": ["phát kênh gần nhất", "nghe lại kênh vừa nghe", "mở kênh vừa nghe"]
+    },
+    {
+      "id": "next_favorite",
+      "title": "Radio & Tivi Meridian: Chuyển kênh yêu thích tiếp theo",
+      "actionClass": "com.apk.radio.RadioQuickCommands$NextFavorite",
+      "voicePhrases": ["kênh yêu thích tiếp theo", "chuyển kênh tiếp theo", "đài tiếp theo"]
+    },
+    {
+      "id": "previous_favorite",
+      "title": "Radio & Tivi Meridian: Quay lại kênh yêu thích trước",
+      "actionClass": "com.apk.radio.RadioQuickCommands$PreviousFavorite",
+      "voicePhrases": ["kênh yêu thích trước", "quay lại kênh trước", "đài trước"]
+    },
+    {
+      "id": "switch_source",
+      "title": "Radio & Tivi Meridian: Đổi nguồn phát / máy chủ dự phòng",
+      "actionClass": "com.apk.radio.RadioQuickCommands$SwitchSource",
+      "voicePhrases": ["đổi nguồn phát", "chuyển máy chủ phát", "đổi luồng phát"]
+    },
+    {
+      "id": "volume_up",
+      "title": "Radio & Tivi Meridian: Tăng âm lượng ứng dụng (+10%)",
+      "actionClass": "com.apk.radio.RadioQuickCommands$VolumeUp",
+      "voicePhrases": ["tăng âm lượng radio", "tăng tiếng đài", "radio to lên"]
+    },
+    {
+      "id": "volume_down",
+      "title": "Radio & Tivi Meridian: Giảm âm lượng ứng dụng (-10%)",
+      "actionClass": "com.apk.radio.RadioQuickCommands$VolumeDown",
+      "voicePhrases": ["giảm âm lượng radio", "giảm tiếng đài", "radio nhỏ xuống"]
+    },
+    {
+      "id": "seek_backward",
+      "title": "Radio & Tivi Meridian: Tua lùi 30 giây (Nghe lại / Podcast)",
+      "actionClass": "com.apk.radio.RadioQuickCommands$SeekBackward",
+      "voicePhrases": ["tua lùi radio", "tua lại 30 giây", "lùi 30 giây"]
+    },
+    {
+      "id": "seek_forward",
+      "title": "Radio & Tivi Meridian: Tua tới 30 giây (Nghe lại / Podcast)",
+      "actionClass": "com.apk.radio.RadioQuickCommands$SeekForward",
+      "voicePhrases": ["tua tới radio", "tua tiến 30 giây", "tiến 30 giây"]
+    },
+    {
+      "id": "toggle_favorite",
+      "title": "Radio & Tivi Meridian: Thêm hoặc bỏ yêu thích kênh đang phát",
+      "actionClass": "com.apk.radio.RadioQuickCommands$ToggleFavorite",
+      "voicePhrases": ["yêu thích kênh này", "thêm kênh yêu thích", "bỏ yêu thích kênh này"]
+    },
+    {
+      "id": "announce_now_playing",
+      "title": "Radio & Tivi Meridian: Đọc kênh và trạng thái đang phát",
+      "actionClass": "com.apk.radio.RadioQuickCommands$AnnounceNowPlaying",
+      "voicePhrases": ["đang phát kênh gì", "đang nghe đài gì", "đọc kênh đang phát", "trạng thái radio"]
+    },
+    {
+      "id": "toggle_record",
+      "title": "Radio & Tivi Meridian: Bật hoặc tắt ghi âm kênh đang phát",
+      "actionClass": "com.apk.radio.RadioQuickCommands$ToggleRecord",
+      "voicePhrases": ["ghi âm radio", "bắt đầu ghi âm đài", "dừng ghi âm đài", "ghi âm kênh này"]
+    },
+    {
+      "id": "stop_all_recordings",
+      "title": "Radio & Tivi Meridian: Dừng và lưu tất cả ghi âm nền",
+      "actionClass": "com.apk.radio.RadioQuickCommands$StopAllRecordings",
+      "voicePhrases": ["dừng tất cả ghi âm radio", "lưu tất cả ghi âm đài"]
+    },
+    {
+      "id": "play_latest_recording",
+      "title": "Radio & Tivi Meridian: Nghe lại bản ghi âm gần nhất",
+      "actionClass": "com.apk.radio.RadioQuickCommands$PlayLatestRecording",
+      "voicePhrases": ["nghe bản ghi âm radio gần nhất", "phát bản ghi radio mới nhất"]
+    },
+    {
+      "id": "sleep_timer_30",
+      "title": "Radio & Tivi Meridian: Hẹn giờ tắt sau 30 phút",
+      "actionClass": "com.apk.radio.RadioQuickCommands$SleepTimer30",
+      "voicePhrases": ["hẹn giờ tắt radio 30 phút", "hẹn tắt đài 30 phút"]
+    },
+    {
+      "id": "sleep_timer_60",
+      "title": "Radio & Tivi Meridian: Hẹn giờ tắt sau 60 phút",
+      "actionClass": "com.apk.radio.RadioQuickCommands$SleepTimer60",
+      "voicePhrases": ["hẹn giờ tắt radio 60 phút", "hẹn tắt đài 1 tiếng"]
+    },
+    {
+      "id": "cancel_sleep_timer",
+      "title": "Radio & Tivi Meridian: Hủy hẹn giờ tắt",
+      "actionClass": "com.apk.radio.RadioQuickCommands$CancelSleepTimer",
+      "voicePhrases": ["hủy hẹn giờ tắt radio", "tắt hẹn giờ đài"]
+    },
+    {
+      "id": "announce_sleep_timer",
+      "title": "Radio & Tivi Meridian: Đọc thời gian hẹn giờ tắt còn lại",
+      "actionClass": "com.apk.radio.RadioQuickCommands$AnnounceSleepTimer",
+      "voicePhrases": ["hẹn giờ tắt còn bao nhiêu phút", "kiểm tra hẹn giờ tắt radio"]
+    },
+    {
+      "id": "play_focused_channel",
+      "title": "Radio & Tivi Meridian: Phát kênh theo nội dung đang trỏ",
+      "actionClass": "com.apk.radio.RadioQuickCommands$PlayFocusedChannel",
+      "voicePhrases": ["phát kênh đang chọn", "mở kênh đang trỏ"]
+    }
+  ]
+}
