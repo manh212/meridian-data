@@ -43,7 +43,7 @@ android {
 dependencies {
     // Khung ABI của ứng dụng chính Meridian (build-plugins.yml tự sao chép vào sdk/meridian-host-stubs.jar)
     compileOnly files('../sdk/meridian-host-stubs.jar')
-    compileOnly 'androidx.annotation:annotation:1.8.2'
+    compileOnly 'androidx.annotation:annotation:1.6.0'
 
     // Chỉ giữ các thư viện lõi cần cho giải mã phát luồng (Media3), phân tích EPG/nghe lại (Jsoup) và nén Brotli
     // Đã gỡ bỏ okhttp3, androidx.core và media3-ui để tránh xung đột thư viện với host và giữ gọn trong 1 classes.dex
@@ -53,6 +53,7 @@ dependencies {
     implementation 'org.jsoup:jsoup:1.23.1'
     implementation 'org.brotli:dec:0.1.2'
 
+    testImplementation files('../sdk/meridian-host-stubs.jar')
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
