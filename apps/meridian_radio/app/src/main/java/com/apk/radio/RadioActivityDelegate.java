@@ -88,13 +88,13 @@ import kotlin.Unit;
 @OptIn(markerClass = UnstableApi.class)
 @Keep
 public final class RadioActivityDelegate extends ContextWrapper implements PluginActivityDelegate {
-    private static final int A11Y_EPG = View.generateViewId();
-    private static final int A11Y_PLAN = View.generateViewId();
-    private static final int A11Y_FAVORITE = View.generateViewId();
-    private static final int A11Y_MENU = View.generateViewId();
-    private static final int A11Y_DOCK_PLAY_PAUSE = View.generateViewId();
-    private static final int A11Y_DOCK_RECORD = View.generateViewId();
-    private static final int A11Y_DOCK_STOP = View.generateViewId();
+    private static final int A11Y_EPG = 0x7e000101;
+    private static final int A11Y_PLAN = 0x7e000102;
+    private static final int A11Y_FAVORITE = 0x7e000103;
+    private static final int A11Y_MENU = 0x7e000104;
+    private static final int A11Y_DOCK_PLAY_PAUSE = 0x7e000105;
+    private static final int A11Y_DOCK_RECORD = 0x7e000106;
+    private static final int A11Y_DOCK_STOP = 0x7e000107;
 
     private Activity host;
     private RadioAppearance appearance;
@@ -161,7 +161,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private final List<String> groupKeys = new ArrayList<>();
     private static final String FAVORITES = "Yêu thích";
     private static final String RECENT = "Gần đây";
-    private static final int A11Y_DOCK_MODE = View.generateViewId();
+    private static final int A11Y_DOCK_MODE = 0x7e000108;
     private String focusedChannelKey = "";
     private int readingControlMode = 0;
     private String lastAnnouncedState = "";
