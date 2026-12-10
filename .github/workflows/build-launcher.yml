@@ -41,6 +41,15 @@ jobs:
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadStateTest
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherUnreadRefreshTest
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherLayoutPlacementTest
+      - name: Test Radio home placement lifecycle
+        run: |
+          set -euo pipefail
+          test_dir="$RUNNER_TEMP/launcher-radio-home-tests"
+          mkdir -p "$test_dir"
+          javac --release 17 -d "$test_dir" \
+            apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherPluginHomePlacement.java \
+            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherPluginHomePlacementTest.java
+          java -cp "$test_dir" com.ngocnhi.meridian.LauncherPluginHomePlacementTest
       - name: Test launcher settings navigation
         run: |
           set -euo pipefail

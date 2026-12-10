@@ -1235,6 +1235,7 @@ public class LauncherActivity extends ContextWrapper {
         addPinnedShortcutItems();
         addPinnedCommandItems();
         syncFileManagerDockShortcut();
+        syncRadioHomeShortcut();
         renderScreen();
         renderDock();
         if (getIntent() != null && ACTION_OPEN_APPS.equals(getIntent().getAction())) {
@@ -1266,7 +1267,9 @@ public class LauncherActivity extends ContextWrapper {
         runtimeHandler.post(refreshRuntime);
         scheduleMeridianCommandSearch();
         shortcutCache.clear();
-        if (syncFileManagerDockShortcut()) {
+        boolean pluginLayoutChanged = syncFileManagerDockShortcut();
+        pluginLayoutChanged |= syncRadioHomeShortcut();
+        if (pluginLayoutChanged) {
             renderScreen();
             renderDock();
         }
@@ -1797,6 +1800,7 @@ public class LauncherActivity extends ContextWrapper {
         } catch (Exception ignored) {
         }
         addInstalledPluginApp(FM_PLUGIN_ID, FM_PLUGIN_KEY, "Quản lý tệp", favs, hidden);
+        addInstalledPluginApp(RADIO_PLUGIN_ID, RADIO_PLUGIN_KEY, "Radio Meridian", favs, hidden);
         addPinnedShortcutItems();
         addPinnedCommandItems();
 
@@ -1952,6 +1956,8 @@ public class LauncherActivity extends ContextWrapper {
 
     private static final String FM_PLUGIN_ID = "meridian_file_manager";
     private static final String FM_PLUGIN_KEY = "plugin:" + FM_PLUGIN_ID;
+    private static final String RADIO_PLUGIN_ID = "meridian_radio";
+    private static final String RADIO_PLUGIN_KEY = "plugin:" + RADIO_PLUGIN_ID;
 
     private static String appPrefKey(AppItem a) {
         if (a == null) return null;
@@ -2113,6 +2119,41 @@ public class LauncherActivity extends ContextWrapper {
                         .apply();
                 loadApps();
                 changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private boolean syncRadioHomeShortcut() {
+        boolean installed = isPluginInstalledLocal(RADIO_PLUGIN_ID);
+        boolean cached = appsByKey.containsKey(RADIO_PLUGIN_KEY);
+        boolean changed = installed != cached;
+        if (changed) loadApps();
+
+        boolean placed = isKeyPlacedAnywhere(RADIO_PLUGIN_KEY);
+        java.io.File activeDir = installed
+                ? com.google.android.accessibility.talkback.appstore.PluginManager.activePluginDir(this, RADIO_PLUGIN_ID)
+                : null;
+        java.io.File marker = LauncherPluginHomePlacement.marker(activeDir);
+        boolean recorded = marker != null && marker.isFile();
+        boolean hidden = prefs.getStringSet(KEY_HIDDEN, java.util.Collections.emptySet()).contains(RADIO_PLUGIN_KEY);
+        LauncherPluginHomePlacement.Action action =
+                LauncherPluginHomePlacement.plan(installed, recorded, placed, hidden);
+        if (action == LauncherPluginHomePlacement.Action.REMOVE) {
+            removeEverywhere(RADIO_PLUGIN_KEY);
+            screens.save();
+            docks.save();
+            saveFolders();
+            changed = true;
+        } else if (action == LauncherPluginHomePlacement.Action.ADD && marker != null) {
+            placeOnHomeScreenAbove(RADIO_PLUGIN_KEY);
+            changed = true;
+        }
+        if (marker != null && (action == LauncherPluginHomePlacement.Action.ADD
+                || action == LauncherPluginHomePlacement.Action.RECORD)) {
+            try {
+                marker.createNewFile();
+            } catch (java.io.IOException ignored) {
             }
         }
         return changed;
