@@ -58,6 +58,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     host: AssistantHostCallbacks,
   ) {
     val ctx = fragment.requireContext()
+    PoetryDownloader.ensureStarted(ctx)
     val prefs = host.getPrefs(ctx)
 
     fun group(key: String, name: String) = PreferenceCategory(ctx).apply {
@@ -138,6 +139,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     initialQuery: String?,
     host: AssistantHostCallbacks,
   ): Boolean {
+    PoetryDownloader.ensureStarted(context)
     if (!initialQuery.isNullOrBlank()) {
       return handleVoiceCommand(context, initialQuery, host) ||
         host.runHostVoiceCommand(context, initialQuery.trim())
@@ -176,6 +178,26 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     pendingDataToken = 0L
     activeConnection?.disconnect()
     requestEvents.begin(token) { host.reportAssistantEvent(context.applicationContext, it) }
+    val appCtx = context.applicationContext
+    PoetryDownloader.ensureStarted(appCtx)
+    when (val poetryResult = PoetryCommandHandler.handle(appCtx, trimmed, norm)) {
+      is PoetryCommandHandler.HandleResult.Answer -> {
+        lastWeatherQuery = null
+        lastExchange = null
+        awaitingWeatherPlace = false
+        reply(appCtx, host, token, poetryResult.text)
+        return true
+      }
+      is PoetryCommandHandler.HandleResult.EnrichWithAi -> {
+        lastWeatherQuery = null
+        lastExchange = null
+        awaitingWeatherPlace = false
+        requestEvents.abandon(token)
+        host.runTaskPrompt(appCtx, poetryResult.prompt)
+        return true
+      }
+      PoetryCommandHandler.HandleResult.NotHandled -> Unit
+    }
     if (isScreenNavigationCommand(norm) && !trimmed.lowercase(Locale.ROOT).startsWith("mưa") &&
         !norm.startsWith("nhan dan te") || AssistantQueries.actionCommand(trimmed)) {
       lastWeatherQuery = null
@@ -185,7 +207,6 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       return false
     }
 
-    val appCtx = context.applicationContext
     val launcherPrefs = appCtx.getSharedPreferences(LAUNCHER_PREFS, Context.MODE_PRIVATE)
     if (AssistantQueries.incompleteQuestion(trimmed)) {
       reply(appCtx, host, token, "Bạn muốn hỏi ngày tháng hay thông tin nào khác?", "waiting")
@@ -524,6 +545,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   }
 
   fun close(context: Context) {
+    PoetryCommandHandler.closeRepo()
     stop(context)
     clearConversation()
     mainHandler.removeCallbacksAndMessages(null)
