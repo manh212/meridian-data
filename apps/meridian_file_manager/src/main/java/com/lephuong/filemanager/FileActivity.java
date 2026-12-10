@@ -2034,11 +2034,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         } else if (Fm.CAT_IMAGE.equals(cat) && !"svg".equals(e)) {
             FmViewers.showImage(host, f);
         } else if (Fm.CAT_AUDIO.equals(cat)) {
-            List<File> pl = new ArrayList<>();
-            for (File x : shown) if (Fm.CAT_AUDIO.equals(Fm.category(x))) pl.add(x);
-            int idx = Math.max(0, pl.indexOf(f));
-            if (pl.isEmpty()) pl.add(f);
-            FmViewers.showAudio(host, pl, idx);
+            List<File> pl = audioPlaylist(f);
+            FmViewers.showAudio(host, pl, pl.indexOf(f));
         } else if ("zip".equals(e)) {
             showActs(f.getName(), list(
                     new Act("Xem bên trong", new Runnable() {
@@ -2165,6 +2162,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
             more.add(new Act("Phân tích dung lượng thư mục này", new Runnable() { public void run() { showStorageAnalyzer(f); } }));
             more.add(new Act("Mở trong thẻ mới", new Runnable() { public void run() { newTab(f); } }));
+            if (hasZipTargetInCurrentDir(f)) {
+                a.add(new Act("Thêm vào tệp ZIP có sẵn", new Runnable() { public void run() { pickZipAndAdd(list(f)); } }));
+            } else {
+                more.add(new Act("Thêm vào tệp ZIP có sẵn", new Runnable() { public void run() { pickZipAndAdd(list(f)); } }));
+            }
             more.add(new Act("Nén thành ZIP", new Runnable() { public void run() { zip(list(f)); } }));
             more.add(new Act("Nén thành ZIP có mật khẩu", new Runnable() { public void run() { zip(list(f), true); } }));
             addCommonMoreActs(more, f, p, false, false);
@@ -2220,11 +2222,19 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             more.add(new Act("Đẩy ảnh mã QR này lên Màn hình chính Meridian", new Runnable() { public void run() { promptPushQrToLauncher(f, null); } }));
             more.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
         } else if (isMedia) {
+            if (isAudio) {
+                int markCount = FmAudioMarks.list(prefs, f).size();
+                if (markCount > 0) {
+                    a.add(new Act("Dấu trang âm thanh (" + markCount + ")", new Runnable() {
+                        public void run() { openAudioBookmarks(f); }
+                    }));
+                }
+            }
             if (isAudio && FmViewers.savedAudioPositionMs(this, f) > 5000) {
                 a.add(new Act("Phát lại từ đầu", new Runnable() {
                     public void run() {
-                        FmViewers.clearAudioPosition(FileActivity.this, f);
-                        openFile(f);
+                        List<File> pl = audioPlaylist(f);
+                        FmViewers.showAudioAt(host, pl, pl.indexOf(f), 0);
                     }
                 }));
             }
@@ -2232,6 +2242,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         } else if (isZip) {
             a.add(new Act("Xem bên trong ZIP", new Runnable() { public void run() { browseZip(f, "", null); } }));
             a.add(new Act("Giải nén vào thư mục mới tại đây", new Runnable() { public void run() { unzip(f); } }));
+            if (!clip.isEmpty()) {
+                a.add(new Act("Sao chép " + clip.size() + " mục trong khay vào ZIP này", new Runnable() {
+                    public void run() { confirmAddToZip(new ArrayList<>(clip), f, ""); }
+                }));
+            }
             more.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
         } else if (isArchive) {
             a.add(new Act("Xem bên trong và giải nén chọn lọc", new Runnable() { public void run() { browseArchive(f); } }));
@@ -2241,6 +2256,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         } else if (isApk) {
             a.add(new Act("Cài đặt ứng dụng", new Runnable() { public void run() { install(f); } }));
             a.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
+        }
+
+        if (hasZipTargetInCurrentDir(f)) {
+            a.add(new Act("Thêm vào tệp ZIP có sẵn", new Runnable() { public void run() { pickZipAndAdd(list(f)); } }));
+        } else {
+            more.add(new Act("Thêm vào tệp ZIP có sẵn", new Runnable() { public void run() { pickZipAndAdd(list(f)); } }));
         }
 
         // Thao tác cốt lõi cho mọi tệp
@@ -2495,6 +2516,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     say("Đã bỏ chọn tất cả");
                 }
             }));
+            a.add(new Act("Đổi tên hàng loạt (có xem trước)", new Runnable() {
+                public void run() { batchRename(selectedFiles()); }
+            }));
+            a.add(new Act("Thêm " + n + " mục vào tệp ZIP có sẵn", new Runnable() {
+                public void run() { pickZipAndAdd(selectedFiles()); }
+            }));
             more.add(new Act("Nén " + n + " mục thành ZIP", new Runnable() {
                 public void run() { zip(selectedFiles()); }
             }));
@@ -2508,9 +2535,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     public void run() { installSplit(selectedFiles()); }
                 }));
             }
-            more.add(new Act("Đổi tên hàng loạt", new Runnable() {
-                public void run() { batchRename(selectedFiles()); }
-            }));
             more.add(new Act("Thuộc tính " + n + " mục, tổng dung lượng", new Runnable() {
                 public void run() { selectionProperties(selectedFiles()); }
             }));
@@ -2685,7 +2709,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
         rememberUndo(j);
         if (j.shareAfter && j.ok) share(list(j.dest));
-        if (j.type == FileOps.TRASH || j.type == FileOps.DELETE) exitSelect(false);
+        if (j.type == FileOps.TRASH || j.type == FileOps.DELETE || j.type == FileOps.BATCH_RENAME || j.type == FileOps.UPDATE_ZIP) exitSelect(false);
         reload(true);
     }
 
@@ -2756,55 +2780,173 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         });
     }
 
+    private List<File> audioPlaylist(File f) {
+        List<File> pl = new ArrayList<>();
+        if (shown != null) for (File x : shown) {
+            if (Fm.CAT_AUDIO.equals(Fm.category(x))) pl.add(x);
+        }
+        if (!pl.contains(f)) pl.add(f);
+        return pl;
+    }
+
+    private void openAudioBookmarks(File f) {
+        List<File> pl = audioPlaylist(f);
+        FmViewers.showAudioBookmarksFromList(host, pl, pl.indexOf(f));
+    }
+
+    private boolean hasZipTargetInCurrentDir(File exclude) {
+        return !zipTargets(list(exclude)).isEmpty();
+    }
+
+    private List<File> zipTargets(List<File> sources) {
+        List<File> zips = new ArrayList<>();
+        if (shown == null || cur == null || resultsMode) return zips;
+        for (File x : shown) {
+            if (!x.isFile() || !cur.equals(x.getParentFile()) || !"zip".equals(Fm.ext(x.getName()))) continue;
+            boolean self = false;
+            for (File s : sources) {
+                if (Fm.inside(x, s)) { self = true; break; }
+            }
+            if (!self) zips.add(x);
+        }
+        return zips;
+    }
+
+    private void pickZipAndAdd(final List<File> sources) {
+        if (sources == null || sources.isEmpty()) return;
+        final List<File> zips = zipTargets(sources);
+        if (zips.isEmpty()) {
+            say("Thư mục hiện tại chưa có tệp ZIP nào. Hãy sao chép mục này rồi mở thư mục chứa tệp ZIP và chọn Thêm vào ZIP này");
+            return;
+        }
+        String[] labels = new String[zips.size()];
+        for (int i = 0; i < zips.size(); i++) {
+            labels[i] = zips.get(i).getName() + " (" + Fm.size(zips.get(i).length()) + ")";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Chọn tệp ZIP để thêm " + sources.size() + " mục")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        confirmAddToZip(sources, zips.get(which), "");
+                    }
+                })
+                .setNegativeButton("Huỷ", null)
+                .show();
+    }
+
+    private void confirmAddToZip(final List<File> sources, final File zipFile, final String zipFolder) {
+        if (sources == null || sources.isEmpty() || zipFile == null) return;
+        for (File source : sources) {
+            if (Fm.inside(zipFile, source)) {
+                say("Không thể thêm ZIP đích hoặc thư mục chứa nó");
+                return;
+            }
+        }
+        String destLabel = zipFolder == null || zipFolder.isEmpty()
+                ? zipFile.getName()
+                : (zipFile.getName() + "/" + zipFolder);
+        new AlertDialog.Builder(this)
+                .setTitle("Thêm vào tệp ZIP")
+                .setMessage("Thêm " + sources.size() + " mục vào " + destLabel + "?\nMục trùng tên trong ZIP sẽ tự động đổi tên. Tệp gốc được giữ nguyên; chỉ hỗ trợ ZIP không có mật khẩu.")
+                .setPositiveButton("Thêm vào ZIP", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        FileOps.Job j = new FileOps.Job();
+                        j.type = FileOps.UPDATE_ZIP;
+                        j.title = "Thêm " + sources.size() + " mục vào " + zipFile.getName();
+                        j.sources.addAll(sources);
+                        j.dest = zipFile;
+                        j.zipFolder = zipFolder == null ? "" : zipFolder;
+                        startJob(j);
+                    }
+                })
+                .setNegativeButton("Huỷ", null)
+                .show();
+    }
+
     private void batchRename(final List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        final EditText find = new EditText(this), rep = new EditText(this);
-        find.setHint("Tìm chữ này trong tên");
-        rep.setHint("Thay bằng chữ này (để trống là xoá chữ đó)");
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        final EditText find = new EditText(this);
+        final EditText rep = new EditText(this);
+        final EditText prefix = new EditText(this);
+        final EditText suffix = new EditText(this);
+        final android.widget.CheckBox number = new android.widget.CheckBox(this);
+        find.setHint("Tìm chữ trong tên (tùy chọn)");
+        rep.setHint("Thay bằng chữ này (để trống là xoá)");
+        prefix.setHint("Tiền tố thêm vào đầu tên (tùy chọn)");
+        suffix.setHint("Hậu tố thêm vào cuối tên (tùy chọn)");
+        number.setText("Đánh số thứ tự ở đầu tên (01, 02...)");
         find.setSingleLine(true);
         rep.setSingleLine(true);
+        prefix.setSingleLine(true);
+        suffix.setSingleLine(true);
         box.addView(find);
         box.addView(rep);
-        new AlertDialog.Builder(this).setTitle("Đổi tên hàng loạt " + files.size() + " mục").setView(box)
-                .setMessage("Phần đuôi tệp luôn được giữ nguyên.")
-                .setPositiveButton("Đổi tên", new DialogInterface.OnClickListener() {
+        box.addView(prefix);
+        box.addView(suffix);
+        box.addView(number);
+        sv.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Đổi tên hàng loạt " + files.size() + " mục")
+                .setMessage("Phần đuôi tệp luôn được giữ nguyên. Bấm Xem trước để kiểm tra danh sách tên mới.")
+                .setView(sv)
+                .setPositiveButton("Xem trước", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         String a = find.getText().toString();
                         String b = rep.getText().toString();
-                        if (a.length() == 0) {
-                            say("Chưa nhập chữ cần tìm");
+                        String pre = prefix.getText().toString();
+                        String suf = suffix.getText().toString();
+                        boolean num = number.isChecked();
+                        if (a.isEmpty() && pre.isEmpty() && suf.isEmpty() && !num) {
+                            say("Chưa nhập quy tắc đổi tên nào");
                             return;
                         }
-                        Undo u = new Undo();
-                        u.type = Undo.RENAME;
-                        int done = 0, fail = 0;
-                        for (File f : files) {
-                            String name = f.getName(), ext = "";
-                            int dot = name.lastIndexOf('.');
-                            if (!f.isDirectory() && dot > 0) {
-                                ext = name.substring(dot);
-                                name = name.substring(0, dot);
-                            }
-                            if (!name.contains(a)) continue;
-                            String nn = name.replace(a, b).trim() + ext;
-                            File to = new File(f.getParentFile(), nn);
-                            if (!Fm.validName(nn) || to.exists() || !f.renameTo(to)) {
-                                fail++;
-                                continue;
-                            }
-                            u.pairs.add(new String[]{f.getAbsolutePath(), to.getAbsolutePath()});
-                            done++;
-                        }
-                        u.label = "đổi tên hàng loạt " + done + " mục";
-                        if (done > 0) pushUndo(u);
-                        exitSelect(false);
-                        reload(false);
-                        say("Đã đổi tên " + done + " mục" + (fail > 0 ? ", " + fail + " mục không đổi được vì trùng tên hoặc tên không hợp lệ" : ""));
+                        List<FmReview.Rename> plan = FmReview.planRenames(files, a, b, pre, suf, num);
+                        previewRenames(plan);
                     }
                 })
-                .setNegativeButton("Huỷ", null).show();
+                .setNegativeButton("Huỷ", null)
+                .show();
+    }
+
+    private void previewRenames(final List<FmReview.Rename> plan) {
+        if (plan.isEmpty()) {
+            say("Không có mục nào thay đổi tên theo quy tắc vừa nhập");
+            return;
+        }
+        final List<FmReview.Rename> ready = new ArrayList<>();
+        int blocked = 0;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < plan.size(); i++) {
+            FmReview.Rename r = plan.get(i);
+            if (r.issue == null) ready.add(r);
+            else blocked++;
+            sb.append(i + 1).append(". ").append(r.from.getName())
+                    .append(" → ").append(r.to.getName());
+            if (r.issue != null) sb.append(" [Cảnh báo: ").append(r.issue).append("]");
+            sb.append("\n");
+        }
+        String header = ready.size() + " mục có thể đổi tên"
+                + (blocked > 0 ? (", " + blocked + " mục có cảnh báo sẽ bỏ qua") : "") + ".\n\n";
+        AlertDialog.Builder dlg = new AlertDialog.Builder(this)
+                .setTitle("Xem trước đổi tên hàng loạt")
+                .setMessage(header + sb.toString().trim())
+                .setNegativeButton("Huỷ", null);
+        if (!ready.isEmpty()) {
+            dlg.setPositiveButton("Đổi tên " + ready.size() + " mục", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    FileOps.Job j = new FileOps.Job();
+                    j.type = FileOps.BATCH_RENAME;
+                    j.title = "Đổi tên hàng loạt " + ready.size() + " mục";
+                    j.renames.addAll(ready);
+                    startJob(j);
+                }
+            });
+        }
+        dlg.show();
     }
 
     private void trash(List<File> files) {
@@ -3663,6 +3805,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 u.pairs.addAll(j.moved);
                 u.label = "di chuyển " + j.moved.size() + " mục về chỗ cũ";
                 break;
+            case FileOps.BATCH_RENAME:
+                if (j.moved.isEmpty()) return;
+                u.type = Undo.RENAME;
+                u.pairs.addAll(j.moved);
+                u.label = "đổi tên hàng loạt " + j.moved.size() + " mục về tên cũ";
+                break;
             case FileOps.TRASH:
                 if (j.trashed.isEmpty()) return;
                 u.type = Undo.TRASH;
@@ -3694,7 +3842,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 int ok = 0;
                 for (int i = u.pairs.size() - 1; i >= 0; i--) {
                     String[] p = u.pairs.get(i);
-                    if (new File(p[1]).renameTo(new File(p[0]))) ok++;
+                    if (FmReview.renameWithoutOverwrite(new File(p[1]), new File(p[0]))) ok++;
                 }
                 reload(false);
                 say("Đã hoàn tác: " + u.label + (ok < u.pairs.size() ? ", " + (u.pairs.size() - ok) + " mục không hoàn tác được" : ""));
@@ -4982,6 +5130,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 else unzip(zip);
             }
         }));
+        if (!clip.isEmpty() && !FmZip.isEncrypted(zip)) {
+            a.add(new Act("Sao chép " + clip.size() + " mục trong khay vào thư mục ZIP này", new Runnable() {
+                public void run() { confirmAddToZip(new ArrayList<>(clip), zip, prefix); }
+            }));
+        }
         for (final Map.Entry<String, Integer> d : dirCount.entrySet()) {
             a.add(new Act(d.getKey() + ", thư mục", new Runnable() {
                 public void run() { browseZip(zip, prefix + d.getKey() + "/", password); }

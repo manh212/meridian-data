@@ -22,11 +22,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -40,7 +45,7 @@ import java.util.zip.ZipOutputStream;
 public class FileOps {
 
     public static final int COPY = 1, MOVE = 2, DELETE = 3, TRASH = 4, ZIP = 5, UNZIP = 6, RESTORE = 7, EMPTY_TRASH = 8,
-            EXTRACT = 9, MERGE_APK = 10;
+            EXTRACT = 9, MERGE_APK = 10, UPDATE_ZIP = 11, BATCH_RENAME = 12;
     public static final int ASK = 0, REPLACE = 1, SKIP = 2, KEEP_BOTH = 3, CANCEL = 4;
 
     public interface Listener {
@@ -57,6 +62,9 @@ public class FileOps {
         public List<String> ids = new ArrayList<>(); // mã trong thùng rác (khôi phục)
         public boolean shareAfter;           // nén xong thì chia sẻ (chia sẻ thư mục)
         public String password;              // nén hoặc giải nén có mật khẩu
+        public String zipFolder = "";
+        public int renamed;
+        public final List<FmReview.Rename> renames = new ArrayList<>();
 
         public volatile boolean cancelled, paused, finished, ok;
         public volatile long totalBytes, doneBytes;
@@ -125,7 +133,11 @@ public class FileOps {
         }
     }
 
-    private static final Handler main = Looper.getMainLooper() != null ? new Handler(Looper.getMainLooper()) : null;
+    private static final Handler main = initMain();
+    private static Handler initMain() {
+        try { return Looper.getMainLooper() != null ? new Handler(Looper.getMainLooper()) : null; }
+        catch (RuntimeException ignored) { return null; }
+    }
     public static volatile Job current;
     private static Listener listener;
     private static Context app;
@@ -284,6 +296,20 @@ public class FileOps {
             case MERGE_APK:
                 FmApk.merge(app, j);
                 j.message = "Đã hợp nhất thành " + j.dest.getName() + ". Chạm đúp tệp đó để cài";
+                break;
+            case UPDATE_ZIP:
+                updateZip(j);
+                break;
+            case BATCH_RENAME:
+                j.totalItems = j.renames.size();
+                for (FmReview.Rename row : j.renames) {
+                    checkStop(j);
+                    j.current = row.from.getName();
+                    if (row.apply()) j.moved.add(new String[]{row.from.getAbsolutePath(), row.to.getAbsolutePath()});
+                    else j.skipped++;
+                    j.doneItems++;
+                }
+                j.message = "Đã đổi tên " + j.moved.size() + " mục";
                 break;
             case UNZIP:
                 if (j.password != null || FmZip.hasZip4j()) FmZip.extractAll(j);
@@ -498,10 +524,15 @@ public class FileOps {
 
     private static void zipRec(Job j, ZipOutputStream zo, File f, String name) throws Exception {
         checkStop(j);
+        if (j.type == UPDATE_ZIP) {
+            zipPath(name);
+            validateZipSource(f);
+        }
         if (f.isDirectory()) {
             zo.putNextEntry(new ZipEntry(name + "/"));
             zo.closeEntry();
             File[] list = f.listFiles();
+            if (list == null && j.type == UPDATE_ZIP) throw new IOException("Không đọc được thư mục " + f.getName());
             if (list != null) for (File c : list) zipRec(j, zo, c, name + "/" + c.getName());
             j.doneItems++;
             return;
@@ -523,6 +554,153 @@ public class FileOps {
             close(in);
         }
         zo.closeEntry();
+        j.doneItems++;
+    }
+
+
+    private static void updateZip(Job j) throws Exception {
+        if (j.dest == null || !j.dest.isFile() || Files.isSymbolicLink(j.dest.toPath()) || j.sources.isEmpty()) {
+            throw new IOException("Hãy chọn tệp ZIP và ít nhất một mục cần thêm");
+        }
+        long archiveSize = j.dest.length(), archiveModified = j.dest.lastModified();
+        for (File src : j.sources) {
+            if (Fm.inside(j.dest, src)) throw new IOException("Không thể thêm ZIP đích hoặc thư mục đang chứa nó");
+        }
+        checkStop(j);
+        for (FmZip.Entry entry : FmZip.list(j.dest)) {
+            if (entry.encrypted()) throw new IOException("Phiên bản này chỉ thêm mục vào ZIP không có mật khẩu");
+        }
+        for (File source : j.sources) countZipSource(j, source);
+        checkStop(j);
+        File tmp = File.createTempFile(".meridian-", ".dangnen", j.dest.getParentFile());
+        try {
+            try (ZipFile old = openZip(j.dest);
+                 FileOutputStream file = new FileOutputStream(tmp);
+                 ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(file, 262144))) {
+                if (old.getComment() != null) out.setComment(old.getComment());
+                Set<String> occupied = new HashSet<>(), explicit = new HashSet<>(), fileNames = new HashSet<>();
+                Enumeration<? extends ZipEntry> entries = old.entries();
+                while (entries.hasMoreElements()) {
+                    checkStop(j);
+                    ZipEntry entry = entries.nextElement();
+                    String path = zipPath(entry.getName());
+                    if (!explicit.add(path)) throw new IOException("Tên bị lặp trong ZIP: " + path);
+                    occupied.add(path);
+                    if (!entry.isDirectory()) fileNames.add(path);
+                    j.totalBytes += entry.getSize();
+                }
+                for (String path : explicit) {
+                    for (int slash = path.lastIndexOf('/'); slash >= 0; slash = path.lastIndexOf('/', slash - 1)) {
+                        String parent = path.substring(0, slash);
+                        if (fileNames.contains(parent)) throw new IOException("Tệp và thư mục trùng đường dẫn trong ZIP: " + parent);
+                        occupied.add(parent);
+                    }
+                }
+                if (!j.zipFolder.isEmpty()) {
+                    String folder = zipPath(j.zipFolder);
+                    if (!j.zipFolder.equals(folder + "/") || !occupied.contains(folder) || fileNames.contains(folder)) {
+                        throw new IOException("Thư mục đích trong ZIP không còn tồn tại");
+                    }
+                }
+                entries = old.entries();
+                byte[] buffer = new byte[262144];
+                j.totalItems += old.size();
+                while (entries.hasMoreElements()) {
+                    checkStop(j);
+                    copyZipEntry(j, old, out, entries.nextElement(), buffer);
+                }
+                for (File src : j.sources) {
+                    String name = zipPath(src.getName());
+                    String chosen = uniqueZipName(j.zipFolder, name, src.isDirectory(), occupied);
+                    if (!chosen.equals(j.zipFolder + name)) j.renamed++;
+                    zipRec(j, out, src, chosen);
+                }
+                out.finish();
+                out.flush();
+                file.getFD().sync();
+            }
+            checkStop(j);
+            if (tmp.length() >= 0xFFFFFFFFL) throw new IOException("ZIP sau khi thêm vượt quá giới hạn 4 GB");
+            FmZip.list(tmp);
+            checkStop(j);
+            if (!j.dest.isFile() || Files.isSymbolicLink(j.dest.toPath())
+                    || j.dest.length() != archiveSize || j.dest.lastModified() != archiveModified) {
+                throw new IOException("Tệp ZIP đã thay đổi trong lúc đọc. Hãy thử lại");
+            }
+            checkStop(j);
+            Files.move(tmp.toPath(), j.dest.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            j.message = "Đã thêm " + j.sources.size() + " mục vào " + j.dest.getName()
+                    + (j.renamed > 0 ? ", đổi tên " + j.renamed + " mục bị trùng" : "");
+        } finally {
+            tmp.delete();
+        }
+    }
+
+    private static void validateZipSource(File source) throws IOException {
+        if (Files.isSymbolicLink(source.toPath()) || (!source.isFile() && !source.isDirectory())) {
+            throw new IOException("Không thể thêm mục nguồn " + source.getName());
+        }
+    }
+
+    private static void countZipSource(Job j, File source) throws Exception {
+        checkStop(j);
+        validateZipSource(source);
+        j.totalItems++;
+        if (source.isDirectory()) {
+            File[] children = source.listFiles();
+            if (children == null) throw new IOException("Không đọc được thư mục " + source.getName());
+            for (File child : children) countZipSource(j, child);
+        } else {
+            j.totalBytes += source.length();
+        }
+    }
+
+    private static String zipPath(String name) throws IOException {
+        String path = name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
+        for (String part : path.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..") || part.indexOf('\\') >= 0
+                    || part.indexOf(':') >= 0 || part.indexOf(0) >= 0) {
+                throw new IOException("Đường dẫn không dùng được trong ZIP: " + name);
+            }
+        }
+        return path;
+    }
+
+    private static String uniqueZipName(String folder, String name, boolean directory, Set<String> occupied) {
+        String candidate = folder + name;
+        if (occupied.add(candidate)) return candidate;
+        int dot = directory ? -1 : name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        for (int i = 2; ; i++) {
+            candidate = folder + base + " (" + i + ")" + extension;
+            if (occupied.add(candidate)) return candidate;
+        }
+    }
+
+    private static void copyZipEntry(Job j, ZipFile old, ZipOutputStream out, ZipEntry entry, byte[] buffer)
+            throws Exception {
+        j.current = entry.getName();
+        ZipEntry copy = new ZipEntry(entry);
+        copy.setCompressedSize(-1);
+        if (entry.getMethod() == ZipEntry.STORED) copy.setCompressedSize(entry.getSize());
+        out.putNextEntry(copy);
+        CRC32 crc = new CRC32();
+        long bytes = 0;
+        try (InputStream in = old.getInputStream(entry)) {
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                checkStop(j);
+                out.write(buffer, 0, n);
+                crc.update(buffer, 0, n);
+                bytes += n;
+                j.doneBytes += n;
+            }
+        }
+        if (bytes != entry.getSize() || crc.getValue() != entry.getCrc()) {
+            throw new IOException("Dữ liệu cũ trong ZIP bị lỗi: " + entry.getName());
+        }
+        out.closeEntry();
         j.doneItems++;
     }
 
@@ -631,6 +809,7 @@ public class FileOps {
     private static void scan(Job j) {
         try {
             List<String> paths = new ArrayList<>(j.created);
+            if (j.ok && j.type == UPDATE_ZIP) paths.add(j.dest.getAbsolutePath());
             for (String[] m : j.moved) {
                 paths.add(m[0]);
                 paths.add(m[1]);
