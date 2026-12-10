@@ -469,7 +469,11 @@ public class FmViewers {
                 try {
                     final MediaPlayer p = new MediaPlayer();
                     player = p;
+                    try { p.setWakeMode(a.getApplicationContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); }
+                    catch (SecurityException ignored) {}
                     p.setDataSource(f.getAbsolutePath());
+                    updateMediaSessionMetadata(f, 0);
+                    updateMediaSessionState();
                     p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                         public void onPrepared(MediaPlayer mp) {
                             if (player != mp) {
@@ -477,6 +481,8 @@ public class FmViewers {
                                 return;
                             }
                             try {
+                                if (sleepEndElapsedMs > 0L && SystemClock.elapsedRealtime() >= sleepEndElapsedMs
+                                        && sleepExpireRunnable != null) sleepExpireRunnable.run();
                                 audioPrepared = true;
                                 int resumePos = 0;
                                 if (pendingSeekMs[0] >= 0) {
@@ -504,14 +510,17 @@ public class FmViewers {
                                 } catch (Exception ignored) {
                                 }
                                 if (sleepEndElapsedMs > 0L && SystemClock.elapsedRealtime() >= sleepEndElapsedMs
-                                        && sleepExpireRunnable != null) sleepExpireRunnable.run();
+                                        && sleepExpireRunnable != null) {
+                                    pauseWhenPrepared = true;
+                                    sleepExpireRunnable.run();
+                                }
                                 if (pauseWhenPrepared) {
                                     if (mp.isPlaying()) mp.pause();
                                     pauseWhenPrepared = false;
                                 } else {
                                     mp.start();
                                 }
-                                ensureMediaSession(a, playlist, idx, load, updateButtons, time);
+                                ensureMediaSession(a, playlist, idx, pendingSeekMs, load, updateButtons, time);
                                 updateMediaSessionMetadata(f, mp.getDuration());
                                 updateMediaSessionState();
                                 if (audioStateListener != null && main != null) main.post(audioStateListener);
@@ -552,6 +561,7 @@ public class FmViewers {
                             } else {
                                 updateMediaSessionState();
                                 updateButtons.run();
+                                if (audioStateListener != null && main != null) main.post(audioStateListener);
                             }
                         }
                     });
@@ -590,6 +600,7 @@ public class FmViewers {
         prev.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (idx[0] > 0) {
+                    pendingSeekMs[0] = -1;
                     idx[0]--;
                     load[0].run();
                 } else FileActivity.say(a, "Đây là bài đầu tiên");
@@ -598,6 +609,7 @@ public class FmViewers {
         next.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (idx[0] < playlist.size() - 1) {
+                    pendingSeekMs[0] = -1;
                     idx[0]++;
                     load[0].run();
                 } else FileActivity.say(a, "Đây là bài cuối cùng");
@@ -941,7 +953,7 @@ public class FmViewers {
     }
 
     private static void ensureMediaSession(final Activity a, final List<File> playlist,
-                                           final int[] idx, final Runnable[] load,
+                                           final int[] idx, final int[] pendingSeekMs, final Runnable[] load,
                                            final Runnable onChanged, final TextView timeView) {
         if (Build.VERSION.SDK_INT < 21) return;
         try {
@@ -949,51 +961,74 @@ public class FmViewers {
                 mediaSession = new MediaSession(a.getApplicationContext(), "MeridianFileAudio");
             }
             mediaSession.setCallback(new MediaSession.Callback() {
+                private boolean active() {
+                    return activeRefreshUi == onChanged && player != null;
+                }
+
+                private void refresh() {
+                    updateMediaSessionState();
+                    onChanged.run();
+                    if (audioStateListener != null) audioStateListener.run();
+                }
+
                 @Override public void onPlay() {
-                    MediaPlayer p = player;
-                    if (p != null && audioPrepared && !p.isPlaying()) {
-                        p.start();
-                        updateMediaSessionState();
-                        if (main != null) main.post(onChanged);
+                    if (!active()) return;
+                    if (!audioPrepared) {
+                        pauseWhenPrepared = false;
+                        return;
+                    }
+                    if (!player.isPlaying()) {
+                        player.start();
+                        refresh();
                     }
                 }
+
                 @Override public void onPause() {
-                    MediaPlayer p = player;
-                    if (p != null && audioPrepared && p.isPlaying()) {
-                        p.pause();
-                        updateMediaSessionState();
-                        if (main != null) main.post(onChanged);
+                    if (!active()) return;
+                    if (!audioPrepared) {
+                        pauseWhenPrepared = true;
+                        return;
+                    }
+                    if (player.isPlaying()) {
+                        player.pause();
+                        refresh();
                     }
                 }
+
                 @Override public void onStop() {
-                    if (main != null) main.post(new Runnable() { public void run() { stopAudio(); } });
+                    if (active()) stopAudio();
                 }
+
                 @Override public void onSkipToNext() {
-                    if (idx[0] < playlist.size() - 1) {
+                    if (active() && idx[0] < playlist.size() - 1) {
+                        pendingSeekMs[0] = -1;
                         idx[0]++;
-                        if (main != null) main.post(load[0]);
+                        load[0].run();
                     }
                 }
+
                 @Override public void onSkipToPrevious() {
-                    if (idx[0] > 0) {
+                    if (active() && idx[0] > 0) {
+                        pendingSeekMs[0] = -1;
                         idx[0]--;
-                        if (main != null) main.post(load[0]);
+                        load[0].run();
                     }
                 }
+
                 @Override public void onFastForward() {
-                    if (main != null) main.post(new Runnable() { public void run() { seekBy(10000, timeView); } });
+                    if (active()) seekBy(10000, timeView);
                 }
+
                 @Override public void onRewind() {
-                    if (main != null) main.post(new Runnable() { public void run() { seekBy(-10000, timeView); } });
+                    if (active()) seekBy(-10000, timeView);
                 }
+
                 @Override public void onSeekTo(final long pos) {
-                    MediaPlayer p = player;
-                    if (p != null && audioPrepared) {
-                        try {
-                            p.seekTo((int) Math.max(0L, Math.min(pos, p.getDuration())));
-                            updateMediaSessionState();
-                        } catch (Exception ignored) {}
-                    }
+                    if (!active() || !audioPrepared) return;
+                    try {
+                        player.seekTo((int) Math.max(0L, Math.min(pos, player.getDuration())));
+                        updateMediaSessionState();
+                    } catch (Exception ignored) {}
                 }
             }, main);
             mediaSession.setActive(true);
