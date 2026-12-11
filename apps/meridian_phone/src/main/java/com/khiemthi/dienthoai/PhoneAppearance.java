@@ -79,9 +79,11 @@ final class PhoneAppearance {
 
     /** Gọi trước super.onCreate() để đồng bộ AlertDialog, Switch, EditText theo Sáng/Tối hệ thống. */
     static void applyDayNightTheme(Activity activity) {
-        activity.setTheme(isDark(activity)
-                ? android.R.style.Theme_Material_NoActionBar
-                : android.R.style.Theme_Material_Light_NoActionBar);
+        try {
+            activity.setTheme(isDark(activity)
+                    ? android.R.style.Theme_Material_NoActionBar
+                    : android.R.style.Theme_Material_Light_NoActionBar);
+        } catch (Throwable ignored) {}
     }
 
     int dp(int value) {
@@ -90,26 +92,28 @@ final class PhoneAppearance {
 
     @SuppressWarnings("deprecation")
     void applyWindowBars(Activity activity, boolean forceDark) {
-        Window w = activity.getWindow();
-        if (w == null) return;
-        boolean useDark = forceDark || dark;
-        int bg = forceDark ? callBg : background;
-        w.setStatusBarColor(bg);
-        w.setNavigationBarColor(forceDark ? callBg : surface);
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(useDark ? 0 : light, light);
+        try {
+            Window w = activity.getWindow();
+            if (w == null) return;
+            boolean useDark = forceDark || dark;
+            int bg = forceDark ? callBg : background;
+            w.setStatusBarColor(bg);
+            w.setNavigationBarColor(forceDark ? callBg : surface);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ctrl = w.getInsetsController();
+                if (ctrl != null) {
+                    int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ctrl.setSystemBarsAppearance(useDark ? 0 : light, light);
+                }
+            } else if (Build.VERSION.SDK_INT >= 23) {
+                View decor = w.getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                if (useDark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                decor.setSystemUiVisibility(flags);
             }
-        } else if (Build.VERSION.SDK_INT >= 23) {
-            View decor = w.getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            if (useDark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            decor.setSystemUiVisibility(flags);
-        }
+        } catch (Throwable ignored) {}
     }
 
     GradientDrawable pillDrawable(int color, int radiusDp) {

@@ -67,10 +67,17 @@ public class Tn {
 
     // ----- Số điện thoại -----
 
-    /** Chuẩn hoá để so sánh: bỏ dấu cách, +84 thành 0. */
+    /** Bỏ ký tự định dạng ẩn (LTR/RTL/NBSP), dấu cách, gạch nối, ngoặc để lấy chuỗi số gửi SMS. */
+    public static String cleanDialable(String a) {
+        if (a == null) return "";
+        String s = a.replaceAll("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF\\u00A0]", "").trim();
+        return s.replaceAll("[\\s\\-().]", "");
+    }
+
+    /** Chuẩn hoá để so sánh: bỏ dấu cách, ký tự ẩn, +84 thành 0. */
     public static String norm(String a) {
         if (a == null) return "";
-        String s = a.trim();
+        String s = a.replaceAll("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF\\u00A0]", "").trim();
         boolean digits = s.replaceAll("[\\s\\-().+]", "").matches("\\d+");
         if (!digits) return s;
         s = s.replaceAll("[\\s\\-().]", "");
@@ -82,6 +89,12 @@ public class Tn {
     public static boolean isPhone(String a) {
         String n = norm(a);
         return n.matches("\\+?\\d{8,15}");
+    }
+
+    /** Chấp nhận cả số di động, số quốc tế (+...) lẫn đầu số tổng đài ngắn (3–15 chữ số) để gửi SMS trực tiếp. */
+    public static boolean isSmsRecipient(String a) {
+        String c = cleanDialable(a);
+        return c.matches("\\+?\\d{3,15}");
     }
 
     /** Cách đọc số: chia nhóm để trình đọc không đọc thành một con số lớn. 0912345678 thành 0912 345 678. */

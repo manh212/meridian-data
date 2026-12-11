@@ -75,7 +75,7 @@ final class SimCards {
                 out.add(new Sim(Math.max(0, slot), carrier, h));
             }
             out.sort((a, b) -> Integer.compare(a.slot, b.slot));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // some phones refuse the SIM list; calls still go through the phone's own SIM choice
         }
         return out;

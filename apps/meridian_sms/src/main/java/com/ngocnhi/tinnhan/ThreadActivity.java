@@ -181,16 +181,15 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         LinearLayout r1 = new LinearLayout(this);
         recipientEd = new EditText(this);
         ui.input(recipientEd);
-        recipientEd.setHint("Người nhận: số điện thoại hoặc tên");
+        recipientEd.setHint("Nhập số điện thoại người nhận");
         recipientEd.setSingleLine(true);
-        recipientEd.setInputType(InputType.TYPE_CLASS_TEXT);
+        recipientEd.setInputType(InputType.TYPE_CLASS_PHONE);
         recipientEd.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         recipientEd.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int id, android.view.KeyEvent e) {
                 String q = recipientEd.getText().toString().trim();
                 if (q.length() == 0) return false;
-                if (Tn.isPhone(q)) addTyped();
-                else pickContact();
+                addTyped();
                 return true;
             }
         });
@@ -1204,14 +1203,16 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
 
     private void addTyped() {
         String t = recipientEd.getText().toString().trim();
-        if (Tn.isPhone(t)) {
-            if (!recips.contains(t)) recips.add(t);
+        if (Tn.isSmsRecipient(t)) {
+            String clean = Tn.cleanDialable(t);
+            if (!recips.contains(clean)) recips.add(clean);
             recipientEd.setText("");
             updateRecipBtn();
-            say("Đã thêm " + Tn.display(this, t) + ", " + recips.size() + " người nhận");
+            say("Đã thêm " + Tn.display(this, clean) + ", " + recips.size() + " người nhận");
             goToMessage();
         } else {
-            pickContact(); // gõ tên thì tìm trong danh bạ
+            say("Hãy nhập số điện thoại hợp lệ hoặc chọn Danh bạ");
+            recipientEd.requestFocus();
         }
     }
 
@@ -1354,7 +1355,10 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         if (to == null) {
             List<String> targets = new ArrayList<>(recips);
             String typed = recipientEd.getText().toString().trim();
-            if (Tn.isPhone(typed) && !targets.contains(typed)) targets.add(typed);
+            if (Tn.isSmsRecipient(typed)) {
+                String clean = Tn.cleanDialable(typed);
+                if (!targets.contains(clean)) targets.add(clean);
+            }
             if (targets.isEmpty()) {
                 say("Hãy nhập số điện thoại rồi chọn Thêm, hoặc chọn Danh bạ");
                 recipientEd.requestFocus();
@@ -1464,7 +1468,10 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         } else {
             targets.addAll(recips);
             String typed = recipientEd.getText().toString().trim();
-            if (Tn.isPhone(typed) && !targets.contains(typed)) targets.add(typed);
+            if (Tn.isSmsRecipient(typed)) {
+                String clean = Tn.cleanDialable(typed);
+                if (!targets.contains(clean)) targets.add(clean);
+            }
         }
         if (body.length() == 0 || targets.isEmpty()) {
             say(body.length() == 0 ? "Hãy nhập nội dung trước" : "Hãy chọn người nhận trước");

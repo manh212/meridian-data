@@ -99,7 +99,8 @@ final class MissedCalls {
         List<Entry> fresh = list(c, true, 20);
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         shortcuts(c, fresh.size());
-        if (fresh.isEmpty()) { nm.cancel(ID); return; }
+        if (nm == null) return;
+        if (fresh.isEmpty()) { try { nm.cancel(ID); } catch (Throwable ignored) {} return; }
         channels(c);
         Entry last = fresh.get(0);
         String title = fresh.size() == 1 ? "Cuộc gọi nhỡ từ " + last.who() : fresh.size() + " cuộc gọi nhỡ";
@@ -126,7 +127,10 @@ final class MissedCalls {
 
     /** Marks every missed call as seen and removes the notification. */
     static void clear(Context c) {
-        ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(ID);
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(ID);
+        } catch (Throwable ignored) {}
         shortcuts(c, 0);
         new Thread(() -> {
             try {
@@ -166,7 +170,7 @@ final class MissedCalls {
             ShortcutInfo speed = new ShortcutInfo.Builder(c, "speed").setShortLabel("Quay số nhanh").setLongLabel("Quay số nhanh")
                     .setIcon(icon).setIntent(new Intent(c, MainActivity.class).setAction(ACTION_SPEED)).setRank(1).build();
             sm.addDynamicShortcuts(Arrays.asList(voice, speed));
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     /** Telecom asks the default phone app to show missed calls (after a call is missed, and after a restart). */

@@ -126,7 +126,6 @@ public class MainActivity extends Activity {
         PhoneAppearance.applyDayNightTheme(this);
         super.onCreate(savedInstanceState);
         ui = new PhoneAppearance(this);
-        ui.applyWindowBars(this, false);
         prefs = getSharedPreferences("phone", MODE_PRIVATE);
         FakeTalk.restoreBeeps(this);   // sounds silenced by a fake call that was cut off
         callFilter = prefs.getInt("call_filter", FILTER_ALL);
@@ -162,12 +161,15 @@ public class MainActivity extends Activity {
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(bottomTabs());
         setContentView(root);
+        ui.applyWindowBars(this, false);
         root.requestApplyInsets();
 
         selectTab(prefs.getInt("tab", TAB_KEYPAD), false);
         handleDialIntent(getIntent());
         refreshAll();
-        background.execute(() -> MissedCalls.update(getApplicationContext()));
+        background.execute(() -> {
+            try { MissedCalls.update(getApplicationContext()); } catch (Throwable ignored) {}
+        });
     }
 
     @Override
@@ -1010,15 +1012,19 @@ public class MainActivity extends Activity {
     private void refreshAll() {
         final boolean contactsOk = granted(Manifest.permission.READ_CONTACTS), callsOk = granted(Manifest.permission.READ_CALL_LOG);
         background.execute(() -> {
-            List<Contact> contacts = contactsOk ? readContacts() : new ArrayList<>();
-            List<CallEntry> calls = callsOk ? readCalls() : new ArrayList<>();
+            List<Contact> contacts;
+            List<CallEntry> calls;
+            try { contacts = contactsOk ? readContacts() : new ArrayList<>(); } catch (Throwable ignored) { contacts = new ArrayList<>(); }
+            try { calls = callsOk ? readCalls() : new ArrayList<>(); } catch (Throwable ignored) { calls = new ArrayList<>(); }
+            final List<Contact> finalContacts = contacts;
+            final List<CallEntry> finalCalls = calls;
             main.post(() -> {
                 if (isFinishing()) return;
-                allContacts = contacts;
-                allCalls = calls;
+                allContacts = finalContacts;
+                allCalls = finalCalls;
                 nameByNumber.clear();
                 contactByNumber.clear();
-                for (Contact c : contacts) for (String n : c.numbers) { nameByNumber.put(PhoneNumbers.key(n), c.name); contactByNumber.put(PhoneNumbers.key(n), c); }
+                for (Contact c : finalContacts) for (String n : c.numbers) { nameByNumber.put(PhoneNumbers.key(n), c.name); contactByNumber.put(PhoneNumbers.key(n), c); }
                 for (CallEntry c : allCalls) {
                     if (c.name.isEmpty()) { String n = nameByNumber.get(PhoneNumbers.key(c.number)); if (n != null) c.name = n; }
                     c.note = CallerNotes.get(this, c.number);
