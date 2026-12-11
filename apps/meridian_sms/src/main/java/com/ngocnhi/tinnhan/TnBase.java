@@ -108,7 +108,7 @@ public abstract class TnBase extends ContextWrapper implements MeridianSmsHost.D
     protected void requestPermissions(String[] perms, int req) { if (host != null && Build.VERSION.SDK_INT >= 23) host.requestPermissions(perms, req); }
     protected View getCurrentFocus() { return host != null ? host.getCurrentFocus() : null; }
     protected WindowManager getWindowManager() { return host != null ? host.getWindowManager() : null; }
-    protected boolean shouldShowRequestPermissionRationale(String p) { return host != null && Build.VERSION.SDK_INT >= 23 && host.shouldShowRequestPermissionRationale(p); }
+    @Override public boolean shouldShowRequestPermissionRationale(String p) { return host != null && Build.VERSION.SDK_INT >= 23 && host.shouldShowRequestPermissionRationale(p); }
     protected boolean moveTaskToBack(boolean nonRoot) { return host != null && host.moveTaskToBack(nonRoot); }
     @Override public void onWindowFocusChanged(boolean hasFocus) {}
 
