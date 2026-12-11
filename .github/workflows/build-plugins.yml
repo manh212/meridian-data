@@ -138,6 +138,10 @@ jobs:
             sleep 20
           done
 
+      - name: Guard SMS window initialization on Android 17
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_sms ')
+        run: python3 apps/meridian_sms/tests/test_window_insets_regression.py
+
       - name: Test file manager navigation and share policy
         if: contains(steps.select.outputs.targets, 'meridian_file_manager')
         run: |

@@ -66,11 +66,18 @@ final class SmsAppearance {
             w.setNavigationBarColor(background);
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            View decor = w.getDecorView();
+            if (decor != null) {
+                decor.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        WindowInsetsController ctrl = decor.getWindowInsetsController();
+                        if (ctrl == null) return;
+                        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
+                    }
+                });
             }
         } else if (Build.VERSION.SDK_INT >= 23 && w.getDecorView() != null) {
             int flags = w.getDecorView().getSystemUiVisibility();
