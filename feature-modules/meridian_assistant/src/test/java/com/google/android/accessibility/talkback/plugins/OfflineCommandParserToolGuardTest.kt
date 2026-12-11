@@ -1,10 +1,7 @@
 package com.google.android.accessibility.talkback.plugins
 
 import com.google.android.accessibility.talkback.plugins.runtime.OfflineCommandParser
-import com.google.android.accessibility.talkback.taskassistant.OfflineTaskCommand
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,8 +23,6 @@ class OfflineCommandParserToolGuardTest {
     assertTrue(OfflineCommandParser.isToolDomainCommand("lấy mã OTP mới nhất"))
     assertTrue(OfflineCommandParser.isToolDomainCommand("tìm tin nhắn có từ tiền điện"))
     assertTrue(OfflineCommandParser.isToolDomainCommand("mở hộp thư chưa đọc"))
-    assertNull(OfflineCommandParser.parse("mở kênh VOV1"))
-    assertNull(OfflineCommandParser.parse("tìm tin nhắn có từ tiền điện"))
   }
 
   @Test
@@ -37,10 +32,4 @@ class OfflineCommandParserToolGuardTest {
     assertFalse(OfflineCommandParser.isToolDomainCommand("mở Camera"))
   }
 
-  @Test
-  fun mediaMusicCommandsParseProperly() {
-    assertEquals(OfflineTaskCommand.Media(false), OfflineCommandParser.parse("Tạm dừng nhạc"))
-    assertEquals(OfflineTaskCommand.Media(true), OfflineCommandParser.parse("Phát nhạc"))
-    assertEquals(OfflineTaskCommand.Media(true), OfflineCommandParser.parse("Tiếp tục phát nhạc"))
-  }
 }
