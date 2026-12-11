@@ -29,4 +29,13 @@ final class PhoneIds {
     static final int ACTION_PLAY_RECORDING = 0x7f610014;
     static final int ACTION_CALLER_NOTE    = 0x7f610015;
     static final int ACTION_CUSTOM_ALERT   = 0x7f610016;
+    static final int ACTION_EDIT_BEFORE_CALL = 0x7f610017;
+    static final int ACTION_SHARE            = 0x7f610018;
+    static final int ACTION_DELETE_ALL_NUM   = 0x7f610019;
+    static final int ACTION_SPEED_DIAL       = 0x7f61001a;
+    static final int ACTION_MULTI_SELECT     = 0x7f61001b;
+    static final int ACTION_TOGGLE_SELECT    = 0x7f61001c;
+    static final int ACTION_SELECT_ALL       = 0x7f61001d;
+    static final int ACTION_CLEAR_SELECT     = 0x7f61001e;
+    static final int ACTION_BULK_ACTIONS     = 0x7f61001f;
 }

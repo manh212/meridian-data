@@ -29,6 +29,13 @@ final class Messengers {
         Link(String label, long dataId, String mimeType) { this.label = label; this.dataId = dataId; this.mimeType = mimeType; }
     }
 
+    /** Chỉ hiển thị Zalo / Telegram cho số điện thoại hợp lệ (từ 7 chữ số trở lên, bỏ tổng đài ngắn / số ẩn). */
+    static boolean isValidForMessenger(String number) {
+        if (number == null) return false;
+        String digits = PhoneNumbers.national(number).replaceAll("[^0-9]", "");
+        return digits.length() >= 7;
+    }
+
     /** What a messenger's contact row does, from its type: "Gọi qua Telegram", "Gọi video qua Zalo", "Nhắn tin qua Telegram". */
     static String label(String mimeType, String accountType) {
         String m = mimeType == null ? "" : mimeType.toLowerCase(), a = accountType == null ? "" : accountType.toLowerCase();
@@ -63,9 +70,15 @@ final class Messengers {
         return out;
     }
 
-    static void open(Context c, Link link) {
-        Uri uri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, link.dataId);
-        c.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, link.mimeType).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    static boolean open(Context c, Link link) {
+        if (c == null || link == null) return false;
+        try {
+            Uri uri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, link.dataId);
+            c.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, link.mimeType).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** 0912345678 → 84912345678. */
@@ -80,13 +93,32 @@ final class Messengers {
 
     static String telegramUrl(String number) { return "https://t.me/+" + international(number); }
 
-    static void findInZalo(Context c, String number) { openUrl(c, zaloUrl(number), ZALO); }
+    static boolean findInZalo(Context c, String number) {
+        if (!isValidForMessenger(number)) return false;
+        return openUrl(c, zaloUrl(number), ZALO);
+    }
 
-    static void findInTelegram(Context c, String number) { openUrl(c, telegramUrl(number), TELEGRAM); }
+    static boolean findInTelegram(Context c, String number) {
+        if (!isValidForMessenger(number)) return false;
+        return openUrl(c, telegramUrl(number), TELEGRAM);
+    }
 
-    private static void openUrl(Context c, String url, String pkg) {
-        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { c.startActivity(new Intent(i).setPackage(pkg)); }
-        catch (Exception notInstalled) { c.startActivity(i); }   // the browser opens it, and offers to install the app
+    private static boolean openUrl(Context c, String url, String pkg) {
+        if (c == null || url == null || url.isEmpty()) return false;
+        Intent base = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Ưu tiên mở trực tiếp bằng ứng dụng nếu ứng dụng đó nhận intent URL; nếu không, mở qua trình duyệt/bộ xử lý mặc định.
+        try {
+            Intent direct = new Intent(base).setPackage(pkg);
+            if (c.getPackageManager().resolveActivity(direct, 0) != null) {
+                c.startActivity(direct);
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            c.startActivity(base);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 }

@@ -103,6 +103,9 @@ public class MainActivity extends Activity {
     private RowAdapter callsAdapter, contactsAdapter;
     private int callFilter = FILTER_ALL;
     private boolean newestFirst = true;
+    private boolean callSelectMode, contactSelectMode;
+    private final Set<Long> selectedCallIds = new LinkedHashSet<>();
+    private final Set<Long> selectedContactIds = new LinkedHashSet<>();
     private ContentObserver observer;
 
     static final class CallEntry {
@@ -165,12 +168,29 @@ public class MainActivity extends Activity {
         ui.applyWindowBars(this, false);
         root.requestApplyInsets();
 
-        selectTab(prefs.getInt("tab", TAB_KEYPAD), false);
+        int initialTab = savedInstanceState != null ? savedInstanceState.getInt("tab", TAB_KEYPAD) : TAB_KEYPAD;
+        selectTab(initialTab, false);
         handleDialIntent(getIntent());
         refreshAll();
         background.execute(() -> {
             try { MissedCalls.update(getApplicationContext()); } catch (Throwable ignored) {}
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (isSelectModeForTab()) {
+            exitSelectMode(true);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("tab", tab);
     }
 
     @Override
@@ -324,8 +344,8 @@ public class MainActivity extends Activity {
 
     private void selectTab(int which, boolean announce) {
         if (which < 0 || which > 3) which = TAB_KEYPAD;
+        if (tab != which) exitSelectMode(false);
         tab = which;
-        prefs.edit().putInt("tab", tab).apply();
         keypadView.setVisibility(tab == TAB_KEYPAD ? View.VISIBLE : View.GONE);
         callsView.setVisibility(tab == TAB_CALLS ? View.VISIBLE : View.GONE);
         contactsView.setVisibility(tab == TAB_CONTACTS ? View.VISIBLE : View.GONE);
@@ -813,8 +833,16 @@ public class MainActivity extends Activity {
                             + (origin.isEmpty() ? "" : ". " + origin);
                 }
                 number = c.number;
-                textPart.setOnClickListener(v -> showCallActions(c));
-                textPart.setOnLongClickListener(v -> { showMessengerActions(c.number, null); return true; });
+                if (callSelectMode) {
+                    boolean sel = selectedCallIds.contains(c.id);
+                    top = (sel ? "☑ " : "☐ ") + top;
+                    spoken = (sel ? "Đã chọn. " : "Chưa chọn. ") + spoken;
+                    textPart.setOnClickListener(v -> toggleCallSelection(c));
+                    textPart.setOnLongClickListener(v -> { showBulkActions(); return true; });
+                } else {
+                    textPart.setOnClickListener(v -> showCallActions(c));
+                    textPart.setOnLongClickListener(v -> { showCallActions(c); return true; });
+                }
                 textPart.setAccessibilityDelegate(rowActions(c, null));
             } else {
                 Contact c = shownContacts.get(i);
@@ -825,15 +853,23 @@ public class MainActivity extends Activity {
                 bottom = String.join(", ", pretty);
                 spoken = !prefs.getBoolean("contacts_read_number", true) ? c.name : c.name + (c.numbers.size() > 1 ? ". " + c.numbers.size() + " số" : c.numbers.isEmpty() ? "" : ". Số " + PhoneNumbers.spoken(c.numbers.get(0)));
                 number = c.numbers.isEmpty() ? "" : c.numbers.get(0);
-                textPart.setOnClickListener(v -> showContactActions(c));
-                textPart.setOnLongClickListener(v -> { showContactActions(c); return true; });
+                if (contactSelectMode) {
+                    boolean sel = selectedContactIds.contains(c.id);
+                    top = (sel ? "☑ " : "☐ ") + top;
+                    spoken = (sel ? "Đã chọn. " : "Chưa chọn. ") + spoken;
+                    textPart.setOnClickListener(v -> toggleContactSelection(c));
+                    textPart.setOnLongClickListener(v -> { showBulkActions(); return true; });
+                } else {
+                    textPart.setOnClickListener(v -> showContactActions(c));
+                    textPart.setOnLongClickListener(v -> { showContactActions(c); return true; });
+                }
                 textPart.setAccessibilityDelegate(rowActions(null, c));
             }
             title.setText(top);
             detail.setText(bottom);
             textPart.setContentDescription(spoken);
             callNow.setContentDescription("Gọi " + who);
-            callNow.setVisibility(!calls ? View.GONE : number.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+            callNow.setVisibility((!calls || callSelectMode) ? View.GONE : number.isEmpty() ? View.INVISIBLE : View.VISIBLE);
             callNow.setOnClickListener(v -> {
                 if (!calls && shownContacts.size() > i && shownContacts.get(i).numbers.size() > 1) pickNumber(shownContacts.get(i), MainActivity.this::callChoosingSim);
                 else callChoosingSim(number);
@@ -842,12 +878,32 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** TalkBack actions on a row (swipe up then right, or the actions menu): call per SIM, message, copy… */
+    /** TalkBack actions on a row: 100% synced with tap & long-press menus, plus multi-select support. */
     private View.AccessibilityDelegate rowActions(CallEntry entry, Contact contact) {
         final String number = entry != null ? entry.number : contact.numbers.isEmpty() ? "" : contact.numbers.get(0);
         return new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
+                boolean inSelect = entry != null ? callSelectMode : contactSelectMode;
+                if (inSelect) {
+                    boolean sel = entry != null ? selectedCallIds.contains(entry.id) : selectedContactIds.contains(contact.id);
+                    int count = entry != null ? selectedCallIds.size() : selectedContactIds.size();
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                            PhoneIds.ACTION_TOGGLE_SELECT, sel ? "Bỏ chọn mục này" : "Chọn mục này"));
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                            PhoneIds.ACTION_SELECT_ALL, "Chọn tất cả"));
+                    if (count > 0) {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                                PhoneIds.ACTION_CLEAR_SELECT, "Bỏ chọn tất cả"));
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                                PhoneIds.ACTION_BULK_ACTIONS, "Thao tác với " + count + " mục đã chọn"));
+                    }
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                            PhoneIds.ACTION_MULTI_SELECT, "Thoát chọn nhiều"));
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Thao tác với các mục đã chọn"));
+                    return;
+                }
                 if (!number.isEmpty()) {
                     List<SimCards.Sim> sims = SimCards.list(MainActivity.this);
                     if (sims.size() >= 2) {
@@ -857,43 +913,83 @@ public class MainActivity extends Activity {
                         info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CALL, sims.isEmpty() ? "Gọi" : sims.get(0).label(false)));
                     }
                     info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_SMS, "Nhắn tin"));
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_COPY, "Sao chép số"));
+                    if (entry != null) {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_EDIT_BEFORE_CALL, "Sửa số trước khi gọi"));
+                    } else {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_HISTORY, "Xem lịch sử gọi với người này"));
+                    }
                     info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_PLAY_RECORDING, "Nghe lại bản ghi cuộc gọi"));
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CUSTOM_ALERT, "Nhạc chuông và rung riêng"));
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_BLOCK,
-                            BlockList.isBlocked(MainActivity.this, number) ? "Bỏ chặn số này" : "Chặn số này"));
-                }
-                if (entry != null) {
-                    if (!number.isEmpty() && !nameByNumber.containsKey(PhoneNumbers.key(number))) {
+                    if (entry != null && !nameByNumber.containsKey(PhoneNumbers.key(number))) {
                         info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CALLER_NOTE,
                                 CallerNotes.get(MainActivity.this, number).isEmpty() ? "Ghi chú cho số này" : "Sửa ghi chú số lạ"));
                         info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_ADD_CONTACT, "Thêm vào danh bạ"));
                     }
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_HISTORY, "Xem lịch sử gọi với số này"));
-                    if (granted(Manifest.permission.WRITE_CALL_LOG))
-                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE, "Xóa khỏi nhật ký"));
-                } else {
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CUSTOM_ALERT, "Nhạc chuông và rung riêng"));
+                    if (contact != null) {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_SPEED_DIAL, "Gán phím gọi nhanh"));
+                    }
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_COPY, "Sao chép số"));
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_SHARE,
+                            contact != null ? "Chia sẻ liên hệ" : "Chia sẻ số"));
+                    if (entry != null) {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_HISTORY, "Xem lịch sử gọi với số này"));
+                    }
+                    if (Messengers.isValidForMessenger(number)) {
+                        List<Messengers.Link> links = linksFor(entry, contact);
+                        for (int k = 0; k < Math.min(LINK_ACTIONS.length, links.size()); k++)
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(LINK_ACTIONS[k], links.get(k).label));
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_ZALO_FIND, "Tìm người này trong Zalo"));
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_TELEGRAM_FIND, "Tìm người này trong Telegram"));
+                    }
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_BLOCK,
+                            BlockList.isBlocked(MainActivity.this, number) ? (contact != null ? "Bỏ chặn liên hệ này" : "Bỏ chặn số này")
+                                    : (contact != null ? "Chặn liên hệ này" : "Chặn số này")));
+                }
+                if (contact != null) {
                     info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_EDIT_CONTACT, "Sửa liên hệ"));
+                }
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_MULTI_SELECT,
+                        entry != null ? "Chọn nhiều, bắt đầu từ mục này" : "Chọn nhiều, bắt đầu từ liên hệ này"));
+                if (entry != null) {
+                    if (granted(Manifest.permission.WRITE_CALL_LOG)) {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE, "Xóa khỏi nhật ký"));
+                        if (!number.isEmpty()) {
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE_ALL_NUM, "Xóa toàn bộ lịch sử của số này"));
+                        }
+                    }
+                } else {
                     info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE, "Xóa liên hệ"));
                 }
-                if (!number.isEmpty()) {
-                    List<Messengers.Link> links = linksFor(entry, contact);
-                    for (int k = 0; k < Math.min(LINK_ACTIONS.length, links.size()); k++)
-                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(LINK_ACTIONS[k], links.get(k).label));
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_ZALO_FIND, "Tìm người này trong Zalo"));
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_TELEGRAM_FIND, "Tìm người này trong Telegram"));
-                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
-                            android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Zalo và Telegram"));
-                }
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Mở danh sách thao tác"));
             }
 
             @Override public boolean performAccessibilityAction(View host, int action, Bundle args) {
+                boolean inSelect = entry != null ? callSelectMode : contactSelectMode;
+                if (inSelect) {
+                    if (action == PhoneIds.ACTION_TOGGLE_SELECT) {
+                        if (entry != null) toggleCallSelection(entry); else toggleContactSelection(contact);
+                        return true;
+                    }
+                    if (action == PhoneIds.ACTION_SELECT_ALL) { selectAllInCurrentTab(); return true; }
+                    if (action == PhoneIds.ACTION_CLEAR_SELECT) { clearSelectionInCurrentTab(); return true; }
+                    if (action == PhoneIds.ACTION_BULK_ACTIONS) { showBulkActions(); return true; }
+                    if (action == PhoneIds.ACTION_MULTI_SELECT) { exitSelectMode(true); return true; }
+                    return super.performAccessibilityAction(host, action, args);
+                }
                 List<SimCards.Sim> sims = SimCards.list(MainActivity.this);
                 if (action == PhoneIds.ACTION_CALL_SIM1 && sims.size() >= 2) { callWhich(contact, number, sims.get(0)); return true; }
                 if (action == PhoneIds.ACTION_CALL_SIM2 && sims.size() >= 2) { callWhich(contact, number, sims.get(1)); return true; }
                 if (action == PhoneIds.ACTION_CALL) { callWhich(contact, number, sims.isEmpty() ? null : sims.get(0)); return true; }
                 if (action == PhoneIds.ACTION_SMS) { if (contact != null) pickNumber(contact, MainActivity.this::sms); else sms(number); return true; }
+                if (action == PhoneIds.ACTION_EDIT_BEFORE_CALL && !number.isEmpty()) { editNumberBeforeCall(number); return true; }
                 if (action == PhoneIds.ACTION_COPY) { if (contact != null) pickNumber(contact, MainActivity.this::copy); else copy(number); return true; }
+                if (action == PhoneIds.ACTION_SHARE) {
+                    if (contact != null) shareContact(contact);
+                    else shareNumber(number, entry != null ? entry.name : "");
+                    return true;
+                }
+                if (action == PhoneIds.ACTION_SPEED_DIAL && contact != null) { assignSpeedDialForContact(contact); return true; }
                 if (action == PhoneIds.ACTION_PLAY_RECORDING) {
                     String nm = contact != null ? contact.name : (entry != null ? entry.name : "");
                     long dt = entry != null ? entry.date : 0L;
@@ -914,12 +1010,22 @@ public class MainActivity extends Activity {
                     else confirmBlock(nums, nm);
                     return true;
                 }
-                if (action == PhoneIds.ACTION_HISTORY) { search.setText(PhoneNumbers.national(number)); selectTab(TAB_CALLS, true); return true; }
+                if (action == PhoneIds.ACTION_HISTORY) {
+                    if (contact != null) pickNumber(contact, n -> { search.setText(PhoneNumbers.national(n)); selectTab(TAB_CALLS, true); });
+                    else { search.setText(PhoneNumbers.national(number)); selectTab(TAB_CALLS, true); }
+                    return true;
+                }
+                if (action == PhoneIds.ACTION_MULTI_SELECT) {
+                    if (entry != null) startCallSelectMode(entry);
+                    else startContactSelectMode(contact);
+                    return true;
+                }
                 if (action == PhoneIds.ACTION_DELETE && entry != null) { deleteCall(entry); return true; }
+                if (action == PhoneIds.ACTION_DELETE_ALL_NUM && entry != null && !number.isEmpty()) { deleteAllCallsForNumber(number); return true; }
                 if (action == PhoneIds.ACTION_EDIT_CONTACT && contact != null) { editContact(contact); return true; }
                 if (action == PhoneIds.ACTION_DELETE && contact != null) { deleteContact(contact); return true; }
-                if (action == PhoneIds.ACTION_ZALO_FIND) { withNumber(contact, number, n -> Messengers.findInZalo(MainActivity.this, n)); return true; }
-                if (action == PhoneIds.ACTION_TELEGRAM_FIND) { withNumber(contact, number, n -> Messengers.findInTelegram(MainActivity.this, n)); return true; }
+                if (action == PhoneIds.ACTION_ZALO_FIND) { withNumber(contact, number, MainActivity.this::openZalo); return true; }
+                if (action == PhoneIds.ACTION_TELEGRAM_FIND) { withNumber(contact, number, MainActivity.this::openTelegram); return true; }
                 List<Messengers.Link> links = linksFor(entry, contact);
                 for (int k = 0; k < Math.min(LINK_ACTIONS.length, links.size()); k++) {
                     if (action == LINK_ACTIONS[k]) { openLink(links.get(k)); return true; }
@@ -942,28 +1048,24 @@ public class MainActivity extends Activity {
     }
 
     private void openLink(Messengers.Link link) {
-        try { Messengers.open(this, link); }
-        catch (Exception e) { announce("Không mở được: " + link.label); }
+        if (!Messengers.open(this, link)) announce("Không mở được: " + link.label);
     }
 
-    /** Long press on a call or a contact: call or message through Zalo / Telegram when they are friends, or find the person there. */
-    private void showMessengerActions(String number, Contact contact) {
-        List<String> labels = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-        addMessengerChoices(number, contact, labels, actions);
-        String title = contact != null ? contact.name : display(number);
-        new AlertDialog.Builder(this).setTitle(title + ": Zalo và Telegram")
-                .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
-                .setNegativeButton("Đóng", null).show();
+    private void openZalo(String number) {
+        if (!Messengers.findInZalo(this, number)) announce("Không mở được Zalo cho số này");
+    }
+
+    private void openTelegram(String number) {
+        if (!Messengers.findInTelegram(this, number)) announce("Không mở được Telegram cho số này");
     }
 
     private void addMessengerChoices(String number, Contact contact, List<String> labels, List<Runnable> actions) {
         Contact c = contact != null ? contact : number == null ? null : contactByNumber.get(PhoneNumbers.key(number));
         String first = contact != null ? (contact.numbers.isEmpty() ? "" : contact.numbers.get(0)) : number;
+        if (!Messengers.isValidForMessenger(first)) return;
         if (c != null) for (Messengers.Link l : c.links) { labels.add(l.label); actions.add(() -> openLink(l)); }
-        if (first == null || first.isEmpty()) return;
-        labels.add("Tìm người này trong Zalo"); actions.add(() -> withNumber(contact, first, n -> Messengers.findInZalo(this, n)));
-        labels.add("Tìm người này trong Telegram"); actions.add(() -> withNumber(contact, first, n -> Messengers.findInTelegram(this, n)));
+        labels.add("Tìm người này trong Zalo"); actions.add(() -> withNumber(contact, first, this::openZalo));
+        labels.add("Tìm người này trong Telegram"); actions.add(() -> withNumber(contact, first, this::openTelegram));
     }
 
     private void callWhich(Contact contact, String number, SimCards.Sim sim) {
@@ -1266,9 +1368,10 @@ public class MainActivity extends Activity {
     private void showCallActions(CallEntry c) {
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
-        addCallChoices(c.number, labels, actions);
-        labels.add("Nhắn tin"); actions.add(() -> sms(c.number));
         if (!c.number.isEmpty()) {
+            addCallChoices(c.number, labels, actions);
+            labels.add("Nhắn tin"); actions.add(() -> sms(c.number));
+            labels.add("Sửa số trước khi gọi"); actions.add(() -> editNumberBeforeCall(c.number));
             labels.add("Nghe lại bản ghi cuộc gọi"); actions.add(() -> openCallRecordings(c.number, !c.name.isEmpty() ? c.name : c.note, c.date));
         }
         if (!c.number.isEmpty() && !nameByNumber.containsKey(PhoneNumbers.key(c.number))) {
@@ -1278,14 +1381,21 @@ public class MainActivity extends Activity {
             labels.add("Thêm vào danh bạ"); actions.add(() -> addContact(c.number));
         }
         if (!c.number.isEmpty()) {
-            labels.add("Nhạc chuông & rung riêng");
+            labels.add("Nhạc chuông và rung riêng");
             actions.add(() -> showCustomAlertDialog(c.number, !c.name.isEmpty() ? c.name : (!c.note.isEmpty() ? c.note : PhoneNumbers.pretty(c.number))));
+            labels.add("Sao chép số"); actions.add(() -> copy(c.number));
+            labels.add("Chia sẻ số"); actions.add(() -> shareNumber(c.number, c.name));
+            labels.add("Xem lịch sử gọi với số này"); actions.add(() -> { search.setText(PhoneNumbers.national(c.number)); selectTab(TAB_CALLS, true); });
+            addMessengerChoices(c.number, null, labels, actions);
+            addBlockChoice(c.number, c.name, labels, actions);
         }
-        labels.add("Sao chép số"); actions.add(() -> copy(c.number));
-        labels.add("Xem lịch sử gọi với số này"); actions.add(() -> { search.setText(PhoneNumbers.national(c.number)); selectTab(TAB_CALLS, true); });
-        addMessengerChoices(c.number, null, labels, actions);
-        if (!c.number.isEmpty()) addBlockChoice(c.number, c.name, labels, actions);
-        if (granted(Manifest.permission.WRITE_CALL_LOG)) { labels.add("Xóa khỏi nhật ký"); actions.add(() -> deleteCall(c)); }
+        labels.add("Chọn nhiều, bắt đầu từ mục này"); actions.add(() -> startCallSelectMode(c));
+        if (granted(Manifest.permission.WRITE_CALL_LOG)) {
+            labels.add("Xóa khỏi nhật ký"); actions.add(() -> deleteCall(c));
+            if (!c.number.isEmpty()) {
+                labels.add("Xóa toàn bộ lịch sử của số này"); actions.add(() -> deleteAllCallsForNumber(c.number));
+            }
+        }
         String origin = PhoneNumbers.origin(c.number);
         String displayName = !c.name.isEmpty() ? c.name : (!c.note.isEmpty() ? c.note : PhoneNumbers.pretty(c.number));
         String title = displayName + (origin.isEmpty() ? "" : " (" + origin + ")");
@@ -1303,9 +1413,12 @@ public class MainActivity extends Activity {
         }
         if (!c.numbers.isEmpty()) {
             labels.add("Nhắn tin"); actions.add(() -> pickNumber(c, this::sms));
+            labels.add("Xem lịch sử gọi với người này"); actions.add(() -> pickNumber(c, n -> { search.setText(PhoneNumbers.national(n)); selectTab(TAB_CALLS, true); }));
             labels.add("Nghe lại bản ghi cuộc gọi"); actions.add(() -> openCallRecordings(c.numbers.get(0), c.name, 0L));
-            labels.add("Nhạc chuông & rung riêng"); actions.add(() -> pickNumber(c, n -> showCustomAlertDialog(n, c.name)));
+            labels.add("Nhạc chuông và rung riêng"); actions.add(() -> pickNumber(c, n -> showCustomAlertDialog(n, c.name)));
+            labels.add("Gán phím gọi nhanh"); actions.add(() -> assignSpeedDialForContact(c));
             labels.add("Sao chép số"); actions.add(() -> pickNumber(c, this::copy));
+            labels.add("Chia sẻ liên hệ"); actions.add(() -> shareContact(c));
         }
         addMessengerChoices(null, c, labels, actions);
         labels.add("Sửa liên hệ"); actions.add(() -> editContact(c));
@@ -1315,6 +1428,7 @@ public class MainActivity extends Activity {
             if (allBlocked) { labels.add("Bỏ chặn liên hệ này"); actions.add(() -> { for (String n : c.numbers) BlockList.remove(this, n); announce("Đã bỏ chặn " + c.name); }); }
             else { labels.add("Chặn liên hệ này"); actions.add(() -> confirmBlock(c.numbers, c.name)); }
         }
+        labels.add("Chọn nhiều, bắt đầu từ liên hệ này"); actions.add(() -> startContactSelectMode(c));
         labels.add("Xóa liên hệ"); actions.add(() -> deleteContact(c));
         String title = c.name + (c.numbers.size() == 1 && !c.name.equals(PhoneNumbers.pretty(c.numbers.get(0))) ? ", " + PhoneNumbers.pretty(c.numbers.get(0)) : "");
         new AlertDialog.Builder(this).setTitle(title)
@@ -1740,6 +1854,10 @@ public class MainActivity extends Activity {
     }
 
     private void showMoreOptions() {
+        if (isSelectModeForTab()) {
+            showBulkActions();
+            return;
+        }
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (tab == TAB_KEYPAD) {
@@ -1748,12 +1866,21 @@ public class MainActivity extends Activity {
             labels.add("Thêm số này vào danh bạ"); actions.add(() -> addContact(numberField.getText().toString()));
             labels.add("Nhắn tin tới số này"); actions.add(() -> { String n = numberField.getText().toString(); if (n.isEmpty()) announce("Chưa có số"); else sms(n); });
         } else if (tab == TAB_CALLS) {
+            labels.add("Chọn nhiều"); actions.add(() -> startCallSelectMode(null));
             labels.add((newestFirst ? "✓ " : "") + "Sắp xếp từ mới tới cũ"); actions.add(() -> setOrder(true));
             labels.add((!newestFirst ? "✓ " : "") + "Sắp xếp từ cũ tới mới"); actions.add(() -> setOrder(false));
+            labels.add("Đánh dấu đã xem tất cả cuộc gọi nhỡ"); actions.add(this::markAllMissedSeen);
+            if (granted(Manifest.permission.WRITE_CALL_LOG)) {
+                String clearLabel = callFilter == FILTER_ALL
+                        ? "Xóa toàn bộ nhật ký cuộc gọi"
+                        : "Xóa tất cả " + FILTER_NAMES[callFilter].toLowerCase(Locale.ROOT);
+                labels.add(clearLabel); actions.add(this::confirmClearFilteredCalls);
+            }
             labels.add("Sao lưu tất cả cuộc gọi"); actions.add(this::backupCalls);
             labels.add("Khôi phục cuộc gọi từ tệp sao lưu"); actions.add(() -> chooseRestore(false));
             labels.add("Làm mới"); actions.add(this::refreshAll);
-        } else {
+        } else if (tab == TAB_CONTACTS) {
+            labels.add("Chọn nhiều"); actions.add(() -> startContactSelectMode(null));
             labels.add("Thêm liên hệ mới"); actions.add(() -> addContact(""));
             boolean readNumber = prefs.getBoolean("contacts_read_number", true);
             labels.add("Đọc số sau tên: " + (readNumber ? "Đang bật, bấm để tắt" : "Đang tắt, bấm để bật"));
@@ -1768,10 +1895,364 @@ public class MainActivity extends Activity {
             labels.add("Sao lưu tất cả danh bạ"); actions.add(this::backupContacts);
             labels.add("Khôi phục danh bạ từ tệp sao lưu"); actions.add(() -> chooseRestore(true));
             labels.add("Đồng bộ danh bạ"); actions.add(this::syncContacts);
+        } else {
+            return;
         }
         new AlertDialog.Builder(this).setTitle("Tùy chọn khác")
                 .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
                 .setNegativeButton("Đóng", null).show();
+    }
+
+    // ===================== CHỌN NHIỀU & THAO TÁC MỞ RỘNG =====================
+
+    private boolean isSelectModeForTab() {
+        return (tab == TAB_CALLS && callSelectMode) || (tab == TAB_CONTACTS && contactSelectMode);
+    }
+
+    private void exitSelectMode(boolean speak) {
+        boolean had = callSelectMode || contactSelectMode;
+        callSelectMode = false;
+        contactSelectMode = false;
+        selectedCallIds.clear();
+        selectedContactIds.clear();
+        if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+        if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();
+        if (speak && had) announce("Đã thoát chế độ chọn nhiều");
+    }
+
+    private void startCallSelectMode(CallEntry first) {
+        callSelectMode = true;
+        selectedCallIds.clear();
+        if (first != null) selectedCallIds.add(first.id);
+        if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+        announce(first != null ? "Chọn nhiều, đã chọn 1 mục. Chạm vào cuộc gọi để chọn thêm, hoặc mở Tùy chọn khác." : "Chọn nhiều, đã chọn 0 mục");
+    }
+
+    private void startContactSelectMode(Contact first) {
+        contactSelectMode = true;
+        selectedContactIds.clear();
+        if (first != null) selectedContactIds.add(first.id);
+        if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();
+        announce(first != null ? "Chọn nhiều, đã chọn 1 liên hệ. Chạm vào liên hệ để chọn thêm, hoặc mở Tùy chọn khác." : "Chọn nhiều, đã chọn 0 liên hệ");
+    }
+
+    private void toggleCallSelection(CallEntry c) {
+        if (c == null) return;
+        boolean added = selectedCallIds.add(c.id);
+        if (!added) selectedCallIds.remove(c.id);
+        if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+        String who = !c.name.isEmpty() ? c.name : PhoneNumbers.pretty(c.number);
+        announce((added ? "Đã chọn " : "Đã bỏ chọn ") + who + ", tổng " + selectedCallIds.size() + " mục");
+    }
+
+    private void toggleContactSelection(Contact c) {
+        if (c == null) return;
+        boolean added = selectedContactIds.add(c.id);
+        if (!added) selectedContactIds.remove(c.id);
+        if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();
+        announce((added ? "Đã chọn " : "Đã bỏ chọn ") + c.name + ", tổng " + selectedContactIds.size() + " liên hệ");
+    }
+
+    private void selectAllInCurrentTab() {
+        if (tab == TAB_CALLS) {
+            selectedCallIds.clear();
+            for (CallEntry c : shownCalls) selectedCallIds.add(c.id);
+            if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+            announce("Đã chọn tất cả " + selectedCallIds.size() + " mục");
+        } else if (tab == TAB_CONTACTS) {
+            selectedContactIds.clear();
+            for (Contact c : shownContacts) selectedContactIds.add(c.id);
+            if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();
+            announce("Đã chọn tất cả " + selectedContactIds.size() + " liên hệ");
+        }
+    }
+
+    private void clearSelectionInCurrentTab() {
+        if (tab == TAB_CALLS) {
+            selectedCallIds.clear();
+            if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+            announce("Đã bỏ chọn tất cả");
+        } else if (tab == TAB_CONTACTS) {
+            selectedContactIds.clear();
+            if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();
+            announce("Đã bỏ chọn tất cả");
+        }
+    }
+
+    private void showBulkActions() {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (tab == TAB_CALLS && callSelectMode) {
+            int count = selectedCallIds.size();
+            labels.add("Chọn tất cả (" + shownCalls.size() + ")"); actions.add(this::selectAllInCurrentTab);
+            if (count > 0) {
+                labels.add("Bỏ chọn tất cả"); actions.add(this::clearSelectionInCurrentTab);
+                if (granted(Manifest.permission.WRITE_CALL_LOG)) {
+                    labels.add("Xóa " + count + " mục đã chọn"); actions.add(this::confirmDeleteSelectedCalls);
+                }
+                labels.add("Chặn các số đã chọn"); actions.add(this::confirmBlockSelectedCalls);
+                labels.add("Sao chép các số đã chọn"); actions.add(this::copySelectedCallNumbers);
+            }
+            labels.add("Thoát chọn nhiều"); actions.add(() -> exitSelectMode(true));
+            new AlertDialog.Builder(this).setTitle("Chọn nhiều: đã chọn " + count + " mục")
+                    .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
+                    .setNegativeButton("Đóng", null).show();
+        } else if (tab == TAB_CONTACTS && contactSelectMode) {
+            int count = selectedContactIds.size();
+            labels.add("Chọn tất cả (" + shownContacts.size() + ")"); actions.add(this::selectAllInCurrentTab);
+            if (count > 0) {
+                labels.add("Bỏ chọn tất cả"); actions.add(this::clearSelectionInCurrentTab);
+                if (granted(Manifest.permission.WRITE_CONTACTS)) {
+                    labels.add("Xóa " + count + " liên hệ đã chọn"); actions.add(this::confirmDeleteSelectedContacts);
+                }
+                labels.add("Chặn các liên hệ đã chọn"); actions.add(this::confirmBlockSelectedContacts);
+                labels.add("Chia sẻ các liên hệ đã chọn"); actions.add(this::shareSelectedContacts);
+            }
+            labels.add("Thoát chọn nhiều"); actions.add(() -> exitSelectMode(true));
+            new AlertDialog.Builder(this).setTitle("Chọn nhiều: đã chọn " + count + " liên hệ")
+                    .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
+                    .setNegativeButton("Đóng", null).show();
+        }
+    }
+
+    private void confirmDeleteSelectedCalls() {
+        List<CallEntry> picked = new ArrayList<>();
+        for (CallEntry c : shownCalls) if (selectedCallIds.contains(c.id)) picked.add(c);
+        if (picked.isEmpty()) { announce("Chưa chọn cuộc gọi nào"); return; }
+        new AlertDialog.Builder(this).setTitle("Xóa " + picked.size() + " mục cuộc gọi đã chọn?")
+                .setPositiveButton("Xóa", (d, w) -> background.execute(() -> {
+                    int deleted = 0;
+                    for (CallEntry c : picked) {
+                        List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
+                        for (Long id : ids) {
+                            try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
+                        }
+                    }
+                    final int total = deleted;
+                    main.post(() -> {
+                        exitSelectMode(false);
+                        announce(total > 0 ? "Đã xóa " + total + " cuộc gọi" : "Không xóa được cuộc gọi nào");
+                        refreshAll();
+                    });
+                }))
+                .setNegativeButton("Hủy", null).show();
+    }
+
+    private void confirmBlockSelectedCalls() {
+        Map<String, String> toBlock = new java.util.LinkedHashMap<>();
+        for (CallEntry c : shownCalls) {
+            if (!selectedCallIds.contains(c.id) || c.number.isEmpty() || BlockList.isEmergency(c.number)) continue;
+            toBlock.put(PhoneNumbers.key(c.number), c.number + "|" + c.name);
+        }
+        if (toBlock.isEmpty()) { announce("Không có số hợp lệ để chặn"); return; }
+        new AlertDialog.Builder(this).setTitle("Chặn " + toBlock.size() + " số đã chọn?")
+                .setPositiveButton("Chặn", (d, w) -> {
+                    for (String val : toBlock.values()) {
+                        int sep = val.indexOf('|');
+                        String num = sep >= 0 ? val.substring(0, sep) : val;
+                        String nm = sep >= 0 ? val.substring(sep + 1) : "";
+                        BlockList.add(this, num, nm);
+                    }
+                    int count = toBlock.size();
+                    exitSelectMode(false);
+                    announce("Đã chặn " + count + " số");
+                    applyFilters();
+                })
+                .setNegativeButton("Hủy", null).show();
+    }
+
+    private void copySelectedCallNumbers() {
+        Set<String> seen = new LinkedHashSet<>();
+        for (CallEntry c : shownCalls) {
+            if (selectedCallIds.contains(c.id) && !c.number.isEmpty()) seen.add(PhoneNumbers.pretty(c.number));
+        }
+        if (seen.isEmpty()) { announce("Không có số nào để sao chép"); return; }
+        PhoneHost.setClipboard(this, "Số điện thoại", String.join("\n", seen));
+        announce("Đã sao chép " + seen.size() + " số điện thoại");
+        exitSelectMode(false);
+    }
+
+    private void confirmDeleteSelectedContacts() {
+        List<Contact> picked = new ArrayList<>();
+        for (Contact c : shownContacts) if (selectedContactIds.contains(c.id)) picked.add(c);
+        if (picked.isEmpty()) { announce("Chưa chọn liên hệ nào"); return; }
+        new AlertDialog.Builder(this).setTitle("Xóa " + picked.size() + " liên hệ đã chọn?")
+                .setMessage("Toàn bộ bản lưu của các liên hệ này trên máy sẽ bị xóa.")
+                .setPositiveButton("Xóa", (d, w) -> background.execute(() -> {
+                    int deleted = 0;
+                    for (Contact c : picked) {
+                        List<Long> ids = c.ids.isEmpty() ? Collections.singletonList(c.id) : c.ids;
+                        List<ContactStore.Copy> copies = ContactStore.copies(this, ids);
+                        boolean any = false;
+                        for (ContactStore.Copy copy : copies) {
+                            if (ContactStore.delete(this, copy, c.name, c.numbers)) any = true;
+                        }
+                        if (any) deleted++;
+                    }
+                    final int total = deleted;
+                    main.post(() -> {
+                        exitSelectMode(false);
+                        announce(total > 0 ? "Đã xóa " + total + " liên hệ" : "Không xóa được liên hệ nào");
+                        refreshAll();
+                    });
+                }))
+                .setNegativeButton("Hủy", null).show();
+    }
+
+    private void confirmBlockSelectedContacts() {
+        List<Contact> picked = new ArrayList<>();
+        for (Contact c : shownContacts) if (selectedContactIds.contains(c.id) && !c.numbers.isEmpty()) picked.add(c);
+        if (picked.isEmpty()) { announce("Chưa chọn liên hệ nào có số điện thoại"); return; }
+        new AlertDialog.Builder(this).setTitle("Chặn " + picked.size() + " liên hệ đã chọn?")
+                .setPositiveButton("Chặn", (d, w) -> {
+                    int blocked = 0;
+                    for (Contact c : picked) {
+                        for (String n : c.numbers) if (!BlockList.isEmergency(n)) { BlockList.add(this, n, c.name); blocked++; }
+                    }
+                    exitSelectMode(false);
+                    announce("Đã chặn " + blocked + " số từ các liên hệ đã chọn");
+                    applyFilters();
+                })
+                .setNegativeButton("Hủy", null).show();
+    }
+
+    private void shareSelectedContacts() {
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (Contact c : shownContacts) {
+            if (!selectedContactIds.contains(c.id)) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(c.name);
+            if (!c.numbers.isEmpty()) {
+                sb.append(": ");
+                for (int i = 0; i < c.numbers.size(); i++) {
+                    if (i > 0) sb.append(", ");
+                    sb.append(PhoneNumbers.pretty(c.numbers.get(i)));
+                }
+            }
+            count++;
+        }
+        if (count == 0) { announce("Chưa chọn liên hệ nào"); return; }
+        sharePlainText("Chia sẻ liên hệ", sb.toString());
+        exitSelectMode(false);
+    }
+
+    private void editNumberBeforeCall(String number) {
+        String clean = PhoneNumbers.clean(number);
+        selectTab(TAB_KEYPAD, false);
+        numberField.setText(clean);
+        numberField.setSelection(clean.length());
+        announce("Đã đưa số " + PhoneNumbers.spoken(clean) + " ra bàn phím để chỉnh sửa");
+    }
+
+    private void shareNumber(String number, String name) {
+        if (number == null || number.isEmpty()) { announce("Không có số để chia sẻ"); return; }
+        String text = (name != null && !name.isEmpty() ? name + ": " : "") + PhoneNumbers.pretty(number);
+        sharePlainText("Chia sẻ số điện thoại", text);
+    }
+
+    private void shareContact(Contact c) {
+        if (c == null) return;
+        StringBuilder sb = new StringBuilder(c.name);
+        if (!c.numbers.isEmpty()) {
+            sb.append(": ");
+            for (int i = 0; i < c.numbers.size(); i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(PhoneNumbers.pretty(c.numbers.get(i)));
+            }
+        }
+        sharePlainText("Chia sẻ liên hệ", sb.toString());
+    }
+
+    private void sharePlainText(String chooserTitle, String text) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+        try { startActivity(Intent.createChooser(send, chooserTitle)); }
+        catch (Exception e) { announce("Không có ứng dụng nào để chia sẻ"); }
+    }
+
+    private void assignSpeedDialForContact(Contact c) {
+        if (c == null || c.numbers.isEmpty()) { announce("Liên hệ chưa có số điện thoại"); return; }
+        pickNumber(c, num -> {
+            String[] keys = new String[9];
+            for (int i = 1; i <= 9; i++) {
+                SpeedDial.Entry cur = SpeedDial.get(this, String.valueOf(i));
+                keys[i - 1] = "Phím " + i + (cur == null ? " (trống)" : " (đang gán: " + cur.label() + ")");
+            }
+            new AlertDialog.Builder(this).setTitle("Gán phím gọi nhanh cho " + c.name)
+                    .setItems(keys, (d, w) -> {
+                        int key = w + 1;
+                        SpeedDial.put(this, key, num, c.name);
+                        announce("Đã gán phím " + key + " cho " + c.name);
+                    })
+                    .setNegativeButton("Hủy", null).show();
+        });
+    }
+
+    private void deleteAllCallsForNumber(String number) {
+        if (!granted(Manifest.permission.WRITE_CALL_LOG)) { announce("Chưa có quyền sửa nhật ký cuộc gọi"); return; }
+        final String targetKey = PhoneNumbers.key(number);
+        String who = display(number);
+        new AlertDialog.Builder(this).setTitle("Xóa toàn bộ lịch sử gọi với " + who + "?")
+                .setPositiveButton("Xóa tất cả", (d, w) -> background.execute(() -> {
+                    int deleted = 0;
+                    for (CallEntry c : new ArrayList<>(allCalls)) {
+                        if (!PhoneNumbers.key(c.number).equals(targetKey)) continue;
+                        List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
+                        for (Long id : ids) {
+                            try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
+                        }
+                    }
+                    final int total = deleted;
+                    main.post(() -> {
+                        announce(total > 0 ? "Đã xóa " + total + " cuộc gọi của " + who : "Không tìm thấy cuộc gọi để xóa");
+                        refreshAll();
+                    });
+                }))
+                .setNegativeButton("Hủy", null).show();
+    }
+
+    private void markAllMissedSeen() {
+        MissedCalls.clear(getApplicationContext());
+        if (granted(Manifest.permission.WRITE_CALL_LOG)) {
+            background.execute(() -> {
+                try {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(CallLog.Calls.NEW, 0);
+                    cv.put(CallLog.Calls.IS_READ, 1);
+                    getContentResolver().update(CallLog.Calls.CONTENT_URI, cv,
+                            CallLog.Calls.TYPE + "=" + CallLog.Calls.MISSED_TYPE + " AND (" + CallLog.Calls.NEW + "=1 OR " + CallLog.Calls.IS_READ + "=0)", null);
+                } catch (Exception ignored) {}
+                main.post(() -> announce("Đã đánh dấu đã xem tất cả cuộc gọi nhỡ"));
+            });
+        } else {
+            announce("Đã xóa thông báo cuộc gọi nhỡ");
+        }
+    }
+
+    private void confirmClearFilteredCalls() {
+        if (!granted(Manifest.permission.WRITE_CALL_LOG)) { announce("Chưa có quyền sửa nhật ký cuộc gọi"); return; }
+        List<CallEntry> targets = new ArrayList<>(shownCalls);
+        if (targets.isEmpty()) { announce("Không có cuộc gọi nào để xóa"); return; }
+        String title = callFilter == FILTER_ALL
+                ? "Xóa toàn bộ nhật ký cuộc gọi?"
+                : "Xóa tất cả " + FILTER_NAMES[callFilter].toLowerCase(Locale.ROOT) + "?";
+        new AlertDialog.Builder(this).setTitle(title)
+                .setMessage("Hành động này không thể hoàn tác.")
+                .setPositiveButton("Xóa", (d, w) -> background.execute(() -> {
+                    int deleted = 0;
+                    for (CallEntry c : targets) {
+                        List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
+                        for (Long id : ids) {
+                            try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
+                        }
+                    }
+                    final int total = deleted;
+                    main.post(() -> {
+                        announce(total > 0 ? "Đã xóa " + total + " cuộc gọi" : "Không xóa được cuộc gọi nào");
+                        refreshAll();
+                    });
+                }))
+                .setNegativeButton("Hủy", null).show();
     }
 
     // ===================== SAO LƯU VÀ KHÔI PHỤC =====================
