@@ -63,6 +63,8 @@ final class FakeTalk {
     private int job;
     private volatile int sodaSession;
     private boolean sodaFailed;
+    private int sodaEmptyCount;
+    private boolean speechDetectedInRecognizer;
     private boolean reminderConfirmed, reminderSnoozed;
 
     boolean isReminderConfirmed() { return reminderConfirmed; }
@@ -74,15 +76,13 @@ final class FakeTalk {
         this.host = host;
         restoreBeeps(this.ctx);
         tidyVoiceCache(this.ctx);
-        if (call.talk != FakeScript.ONLY_LINES) {
-            prewarm(this.ctx, this.call);
-            if (!PhoneHost.isAssistantVoiceAvailable(this.ctx)) startTts();
-        }
+        prewarm(this.ctx, this.call);
+        if (!PhoneHost.isAssistantVoiceAvailable(this.ctx)) startTts();
     }
 
     /** Dựng trước toàn bộ WAV giọng Trợ lý Kokoro cho kịch bản trên luồng nền để khi gọi phát tức thì. */
     static void prewarm(Context ctx, FakeCalls.Call call) {
-        if (ctx == null || call == null || call.talk == FakeScript.ONLY_LINES) return;
+        if (ctx == null || call == null) return;
         final Context app = ctx.getApplicationContext();
         if (!PhoneHost.isAssistantVoiceAvailable(app)) return;
         final List<String> texts = new ArrayList<>();
@@ -115,7 +115,7 @@ final class FakeTalk {
     /** The caller's voice goes through the phone line (not "Tự nhiên"). */
     private boolean throughLine() { return call.sound != PhoneLineDsp.NATURAL; }
 
-    boolean talks() { return call.talk != FakeScript.ONLY_LINES; }
+    boolean talks() { return true; }
 
     /** You answered. */
     void start() {
@@ -418,7 +418,7 @@ final class FakeTalk {
                 long startMs = System.currentTimeMillis();
                 long speechStartMs = 0;
                 long lastVoiceMs = startMs;
-                final double voiceRmsThreshold = 420.0;
+                final double voiceRmsThreshold = 260.0;
                 final long trailingSilenceMs = 1150L;
                 final long maxSpeechMs = 8000L;
 
@@ -468,11 +468,19 @@ final class FakeTalk {
                     if (stopped || session != sodaSession) return;
                     if (recognized != null && !recognized.trim().isEmpty()) {
                         errors = 0;
+                        sodaEmptyCount = 0;
                         heardYou(Collections.singletonList(recognized.trim()));
-                    } else if (System.currentTimeMillis() - listenStart >= silenceBudgetMs) {
-                        silent();
                     } else {
-                        main.postDelayed(FakeTalk.this::listen, 150);
+                        // Người dùng đã có tiếng nói nhưng SODA trả về rỗng: chuyển sang SpeechRecognizer thay vì im lặng mãi.
+                        sodaEmptyCount++;
+                        if (sodaEmptyCount >= 2) {
+                            sodaFailed = true;
+                            say(FakeScript.naturalFallback(call.notUnderstood, missCount++), FakeTalk.this::listenWithSpeechRecognizer);
+                        } else if (System.currentTimeMillis() - listenStart >= silenceBudgetMs) {
+                            silent();
+                        } else {
+                            say(FakeScript.naturalFallback(call.notUnderstood, missCount++), FakeTalk.this::listen);
+                        }
                     }
                 });
             } catch (Throwable t) {
@@ -503,13 +511,16 @@ final class FakeTalk {
         }
         if (listenStart == 0) listenStart = System.currentTimeMillis();
         muteBeeps();
+        speechDetectedInRecognizer = false;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName())
                 .putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1200L);
+        if (onDevice) {
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        }
         try { recognizer.startListening(i); } catch (Exception e) { retry(); }
     }
 
@@ -530,12 +541,14 @@ final class FakeTalk {
     }
 
     private void noRecognizer() {
-        if (call.length <= 0) main.postDelayed(host::remoteHangUp, 1500);
+        if (stopped) return;
+        say("Sóng bên này hơi yếu nên mình không nghe rõ lắm, để mình nhắn tin cho bạn sau nhé.",
+                () -> { if (call.length <= 0) main.postDelayed(host::remoteHangUp, 1200); });
     }
 
     private final RecognitionListener listener = new RecognitionListener() {
         @Override public void onReadyForSpeech(Bundle params) {}
-        @Override public void onBeginningOfSpeech() {}
+        @Override public void onBeginningOfSpeech() { speechDetectedInRecognizer = true; }
         @Override public void onRmsChanged(float rmsdB) {}
         @Override public void onBufferReceived(byte[] buffer) {}
         @Override public void onEndOfSpeech() {}
@@ -546,11 +559,18 @@ final class FakeTalk {
             if (stopped || speaking) return;
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                 errors = 0;
+                boolean hadSpeech = speechDetectedInRecognizer;
+                speechDetectedInRecognizer = false;
+                if (hadSpeech && error == SpeechRecognizer.ERROR_NO_MATCH) {
+                    listenStart = 0;
+                    say(FakeScript.naturalFallback(call.notUnderstood, missCount++), FakeTalk.this::listen);
+                    return;
+                }
                 if (System.currentTimeMillis() - listenStart >= call.silence * 1000L) silent();
                 else main.postDelayed(FakeTalk.this::listen, 150);
                 return;
             }
-            if (onDevice && (error == 12 || error == 13)) {
+            if (onDevice) {
                 onDeviceFailed = true;
             }
             retry();
@@ -598,8 +618,24 @@ final class FakeTalk {
             say(common.reply, () -> { if (common.hangUp) main.postDelayed(host::remoteHangUp, 800); else listen(); });
             return;
         }
-        String fallback = FakeScript.naturalFallback(call.notUnderstood, missCount++);
-        say(fallback, this::listen);
+        // Không khớp từ khóa cố định: thử nhờ AI Meridian trả lời tự nhiên (tối đa 4.5 giây), nếu ngoại tuyến/lỗi thì nói ngay câu tiếp mạch.
+        final String primaryUtterance = (heard != null && !heard.isEmpty()) ? heard.get(0) : "";
+        final int mine = ++job;
+        speaking = true;
+        new Thread(() -> {
+            String aiReply = FakeAi.replyInCall(ctx, call.name, call.opening, primaryUtterance);
+            main.post(() -> {
+                if (stopped || mine != job) return;
+                speaking = false;
+                if (aiReply != null && !aiReply.trim().isEmpty()) {
+                    missCount = 0;
+                    say(aiReply.trim(), this::listen);
+                } else {
+                    String fallback = FakeScript.naturalFallback(call.notUnderstood, missCount++);
+                    say(fallback, this::listen);
+                }
+            });
+        }, "fake-talk-ai-fallback").start();
     }
 
     /** Chế độ nhắc việc tương tác có xác nhận: nhận diện đã xong / chưa xong để đánh dấu hoàn thành hoặc hẹn gọi lại. */

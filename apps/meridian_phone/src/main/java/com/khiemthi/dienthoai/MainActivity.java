@@ -125,6 +125,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         PhoneAppearance.applyDayNightTheme(this);
         super.onCreate(savedInstanceState);
+        try { setTaskDescription(new android.app.ActivityManager.TaskDescription("Điện thoại Meridian")); } catch (Throwable ignored) {}
         ui = new PhoneAppearance(this);
         prefs = getSharedPreferences("phone", MODE_PRIVATE);
         FakeTalk.restoreBeeps(this);   // sounds silenced by a fake call that was cut off
@@ -371,7 +372,7 @@ public class MainActivity extends Activity {
         numberField.setHintTextColor(ui.secondary);
         numberField.setGravity(Gravity.CENTER);
         numberField.setSingleLine(true);
-        numberField.setHint("Nhập hoặc dán số điện thoại");
+        numberField.setHint("Nhập số điện thoại");
         numberField.setInputType(InputType.TYPE_CLASS_PHONE);
         // bàn phím T9 bên dưới thay cho bàn phím hệ thống; nhấn giữ ô này để đọc số bằng giọng nói
         numberField.setShowSoftInputOnFocus(false);
@@ -1744,10 +1745,8 @@ public class MainActivity extends Activity {
         if (tab == TAB_KEYPAD) {
             labels.add("Gọi bằng giọng nói"); actions.add(() -> startActivity(new Intent(this, VoiceDialActivity.class)));
             labels.add("Danh sách tổng đài"); actions.add(this::showEmergency);
-            labels.add("Dán số điện thoại"); actions.add(this::pasteNumber);
             labels.add("Thêm số này vào danh bạ"); actions.add(() -> addContact(numberField.getText().toString()));
             labels.add("Nhắn tin tới số này"); actions.add(() -> { String n = numberField.getText().toString(); if (n.isEmpty()) announce("Chưa có số"); else sms(n); });
-            labels.add("Xóa hết số"); actions.add(() -> { numberField.setText(""); announce("Đã xóa hết số"); });
         } else if (tab == TAB_CALLS) {
             labels.add((newestFirst ? "✓ " : "") + "Sắp xếp từ mới tới cũ"); actions.add(() -> setOrder(true));
             labels.add((!newestFirst ? "✓ " : "") + "Sắp xếp từ cũ tới mới"); actions.add(() -> setOrder(false));
@@ -1850,15 +1849,6 @@ public class MainActivity extends Activity {
         announce(newest ? "Mới nhất trước" : "Cũ nhất trước");
     }
 
-    private void pasteNumber() {
-        String text = PhoneHost.getClipboard(this);
-        String number = text == null ? "" : PhoneNumbers.extract(text);
-        if (number.isEmpty()) { announce("Bộ nhớ tạm không có số điện thoại"); return; }
-        numberField.setText(number);
-        numberField.setSelection(number.length());
-        announce("Đã dán " + PhoneNumbers.spoken(number));
-    }
-
     private void jumpToLetter() {
         Set<String> letters = new LinkedHashSet<>();
         for (Contact c : shownContacts) if (!c.name.isEmpty()) letters.add(fold(c.name.substring(0, 1)).toUpperCase(Locale.ROOT));
@@ -1880,7 +1870,7 @@ public class MainActivity extends Activity {
     private void showHelp() {
         String text = "Hàng trên cùng: Trình đơn bên trái, ô Tìm kiếm ở giữa, Tùy chọn khác bên phải.\n\n"
                 + "Ba thẻ dưới cùng: Bàn phím, Cuộc gọi, Danh bạ.\n\n"
-                + "Bàn phím: bấm số trên bàn phím lớn. Ô số ở trên cùng; nhấn giữ ô số để dán, hoặc dùng Tùy chọn khác, Dán số điện thoại. "
+                + "Bàn phím: bấm số trên bàn phím lớn. Ô số ở trên cùng; nhấn giữ ô số để nhập số bằng giọng nói. "
                 + "Nút Xóa nằm dưới phím thăng, nhấn giữ để xóa hết. Nút gọi ghi rõ SIM và nhà mạng. Nhấn giữ phím 0 để nhập dấu cộng.\n\n"
                 + "Cuộc gọi: cuộc gọi mới nhất ở trên cùng. Tùy chọn khác để lọc cuộc gọi đi, đến, nhỡ, bị từ chối và đổi thứ tự.\n\n"
                 + "Danh bạ: xếp theo chữ cái A đến Z. Tùy chọn khác có Chuyển tới chữ cái.\n\n"

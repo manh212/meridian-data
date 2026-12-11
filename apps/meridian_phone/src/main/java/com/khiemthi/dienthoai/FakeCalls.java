@@ -74,7 +74,7 @@ final class FakeCalls {
         boolean log = true, missedNotice = true; String contact = ""; boolean contactSaved;
         final List<Long> logIds = new ArrayList<>();
         // đàm thoại
-        int talk = FakeScript.ONLY_LINES;
+        int talk = FakeScript.SCRIPT;
         String opening = "";
         final List<FakeScript.Pair> pairs = new ArrayList<>();
         String notUnderstood = "", silencePrompt = "Alo, bạn vẫn đang nghe máy chứ?";
@@ -143,8 +143,7 @@ final class FakeCalls {
             c.contact = o.optString("contact"); c.contactSaved = o.optBoolean("contactSaved");
             JSONArray l = o.optJSONArray("lines");
             if (l != null) for (int i = 0; i < l.length(); i++) { JSONObject r = l.optJSONObject(i); if (r != null) c.lines.add(new Ref(r.optInt("line"), r.optInt("gap"))); }
-            c.talk = o.optInt("talk");
-            if (c.talk != FakeScript.ONLY_LINES && c.talk != FakeScript.SCRIPT) c.talk = FakeScript.SCRIPT;
+            c.talk = FakeScript.SCRIPT;
             c.opening = o.optString("opening", "");
             c.notUnderstood = o.optString("notUnderstood", c.notUnderstood);
             if ("Hả? Em nói gì cơ?".equals(c.notUnderstood)) c.notUnderstood = "";

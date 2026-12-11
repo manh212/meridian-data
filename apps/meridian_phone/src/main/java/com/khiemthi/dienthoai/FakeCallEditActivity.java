@@ -71,6 +71,7 @@ public class FakeCallEditActivity extends Activity {
             draft = saved.copy(); draft.id = 0; draft.logIds.clear(); draft.contactSaved = false; draft.attempts = 0;
             draft.name = draft.name + " (bản sao)"; isNew = true; dirty = true;
         } else draft = saved.copy();
+        draft.talk = FakeScript.SCRIPT;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -213,37 +214,21 @@ public class FakeCallEditActivity extends Activity {
             note(d.on && next > 0 ? "Lần gọi tới: " + FakeSchedule.when(next) : d.on ? "Không còn lần gọi nào theo thời gian này." : "Lịch gọi đang tắt.");
         }
 
-        if (d.talk == FakeScript.SCRIPT) {
-            section("Kịch bản đàm thoại (giọng Trợ lý Meridian)");
-            link("Câu mở đầu khi nghe máy: " + (d.opening.isEmpty() ? "chưa có (bấm để nhập)" : "“" + d.opening + "”"), () ->
-                    ask("Câu mở đầu khi bạn bấm nghe máy", d.opening, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
-                            "Ví dụ: Alo, em đang ở đâu đấy? Anh có việc gấp cần trao đổi.",
-                            v -> { d.opening = v; changed("Câu mở đầu"); FakeTalk.prewarm(this, d); }));
-            if (d.pairs.isEmpty()) note("Chưa có cặp câu nào. Bạn có thể chọn kịch bản mẫu, nhờ AI viết kịch bản hoặc tự thêm cặp câu.");
-            for (int i = 0; i < d.pairs.size(); i++) {
-                final int at = i;
-                FakeScript.Pair p = d.pairs.get(i);
-                FakeCalls.Line audio = p.line == 0 ? null : FakeCalls.line(this, p.line);
-                String reply = audio != null ? audio.label() + " (" + audio.detail() + ")" : "“" + p.reply + "”";
-                Button b = link("Cặp " + (i + 1) + ". Tôi nói: " + p.heard + ". " + whoSays() + ": " + reply + (p.hangUp ? ". Rồi cúp máy" : ""), () -> pairActions(at));
-                b.setTag("cặp " + (i + 1));
-            }
-            action("＋ Thêm cặp câu", "#2E7D32", () -> editPair(-1));
-        } else {
-            section("Câu nói ghi âm / soạn sẵn");
-            if (d.lines.isEmpty()) note("Chưa có câu nói nào. Thêm câu mới hoặc chọn câu đã tạo.");
-            for (int i = 0; i < d.lines.size(); i++) {
-                final int at = i;
-                FakeCalls.Ref r = d.lines.get(i);
-                FakeCalls.Line l = FakeCalls.line(this, r.line);
-                String label = (i + 1) + ". " + (l == null ? "Câu đã bị xóa" : l.label() + " (" + l.detail() + ")")
-                        + (i < d.lines.size() - 1 || d.loop ? ", lặng " + seconds(r.gap) + " sau câu" : "");
-                Button b = link(label, () -> lineActions(at));
-                b.setTag("câu " + (i + 1));
-            }
-            action("＋ Thêm câu mới", "#2E7D32", this::addLine);
-            link("Chọn câu đã tạo", this::chooseFromStore);
+        section("Kịch bản đàm thoại (giọng Trợ lý Meridian)");
+        link("Câu mở đầu khi nghe máy: " + (d.opening.isEmpty() ? "chưa có (bấm để nhập)" : "“" + d.opening + "”"), () ->
+                ask("Câu mở đầu khi bạn bấm nghe máy", d.opening, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                        "Ví dụ: Alo, em đang ở đâu đấy? Anh có việc gấp cần trao đổi.",
+                        v -> { d.opening = v; changed("Câu mở đầu"); FakeTalk.prewarm(this, d); }));
+        if (d.pairs.isEmpty()) note("Chưa có cặp câu nào. Bạn có thể chọn kịch bản mẫu, nhờ AI viết kịch bản hoặc tự thêm cặp câu.");
+        for (int i = 0; i < d.pairs.size(); i++) {
+            final int at = i;
+            FakeScript.Pair p = d.pairs.get(i);
+            FakeCalls.Line audio = p.line == 0 ? null : FakeCalls.line(this, p.line);
+            String reply = audio != null ? audio.label() + " (" + audio.detail() + ")" : "“" + p.reply + "”";
+            Button b = link("Cặp " + (i + 1) + ". Tôi nói: " + p.heard + ". " + whoSays() + ": " + reply + (p.hangUp ? ". Rồi cúp máy" : ""), () -> pairActions(at));
+            b.setTag("cặp " + (i + 1));
         }
+        action("＋ Thêm cặp câu", "#2E7D32", () -> editPair(-1));
 
         section("Chế độ nhắc việc có xác nhận");
         toggle("Hỏi xác nhận và tự gọi lại nếu chưa xong", d.reminderMode, v -> {
@@ -314,25 +299,21 @@ public class FakeCallEditActivity extends Activity {
 
         section("Nhịp nói và câu ghi âm mở đầu");
         link("Chờ trước câu đầu tiên: " + seconds(d.wait), () -> chooseSeconds("Chờ trước câu đầu tiên", FakeCalls.WAITS, d.wait, v -> { d.wait = v; changed("Chờ trước câu đầu tiên"); }));
-        if (d.talk == FakeScript.SCRIPT) {
-            for (int i = 0; i < d.lines.size(); i++) {
-                final int at = i;
-                FakeCalls.Ref r = d.lines.get(i);
-                FakeCalls.Line l = FakeCalls.line(this, r.line);
-                String label = "Câu ghi âm " + (i + 1) + ". " + (l == null ? "Câu đã bị xóa" : l.label() + " (" + l.detail() + ")");
-                link(label, () -> lineActions(at));
-            }
-            link("Thêm câu ghi âm mở đầu", this::addLine);
-            link("Chọn câu ghi âm đã tạo", this::chooseFromStore);
-        } else {
-            toggle("Khi hết câu, nói lại từ câu đầu", d.loop, v -> d.loop = v);
+        for (int i = 0; i < d.lines.size(); i++) {
+            final int at = i;
+            FakeCalls.Ref r = d.lines.get(i);
+            FakeCalls.Line l = FakeCalls.line(this, r.line);
+            String label = "Câu ghi âm " + (i + 1) + ". " + (l == null ? "Câu đã bị xóa" : l.label() + " (" + l.detail() + ")");
+            link(label, () -> lineActions(at));
         }
+        link("Thêm câu ghi âm mở đầu", this::addLine);
+        link("Chọn câu ghi âm đã tạo", this::chooseFromStore);
 
         section("Thời lượng và gọi lại");
         String[] lengthNames = new String[FakeCalls.LENGTHS.length];
         int lsel = 0;
         for (int i = 0; i < lengthNames.length; i++) {
-            lengthNames[i] = FakeCalls.LENGTHS[i] == 0 ? (d.talk == FakeScript.ONLY_LINES ? "Ngay khi hết câu cuối" : "Khi hết chuyện (tối đa 10 phút)") : "Sau " + seconds(FakeCalls.LENGTHS[i]);
+            lengthNames[i] = FakeCalls.LENGTHS[i] == 0 ? "Khi hết chuyện (tối đa 10 phút)" : "Sau " + seconds(FakeCalls.LENGTHS[i]);
             if (FakeCalls.LENGTHS[i] == d.length) lsel = i;
         }
         final int lengthSel = lsel;
@@ -558,8 +539,7 @@ public class FakeCallEditActivity extends Activity {
 
     private String problem() {
         if (draft.name.isEmpty() && draft.number.isEmpty()) return "Chưa đặt tên hoặc số người gọi";
-        if (draft.talk == FakeScript.ONLY_LINES && draft.lines.isEmpty()) return "Chưa có câu nói nào";
-        if (draft.talk == FakeScript.SCRIPT && draft.lines.isEmpty() && draft.pairs.isEmpty()) return "Chưa có cặp câu nào trong kịch bản";
+        if (draft.opening.trim().isEmpty() && draft.pairs.isEmpty() && draft.lines.isEmpty()) return "Chưa có lời thoại nào trong kịch bản";
         if (draft.type == FakeSchedule.ONCE && FakeSchedule.next(draft.type, draft.hour, draft.minute, draft.date, 0, 0, System.currentTimeMillis()) == 0 && draft.on)
             return "Thời gian đã chọn đã qua";
         return null;
@@ -659,12 +639,10 @@ public class FakeCallEditActivity extends Activity {
 
     private void talkSection() {
         FakeCalls.Call d = draft;
-        section("Chế độ đàm thoại và âm thanh");
-        link("Chế độ đàm thoại: " + FakeScript.MODE_NAMES[d.talk], this::chooseMode);
+        section("Âm thanh và phản hồi đối thoại");
         link("Âm thanh đường truyền: " + PhoneLineDsp.NAMES[d.sound], this::chooseSound);
         note(PhoneLineDsp.DESCRIPTIONS[d.sound]);
         link("Nghe thử âm thanh đường truyền", this::hearSample);
-        if (d.talk == FakeScript.ONLY_LINES) return;
         link("Khi nghe chưa rõ, " + whoSays().toLowerCase() + ": " + (d.notUnderstood.isEmpty() ? "tự động xoay vòng câu tiếp mạch tự nhiên" : "“" + d.notUnderstood + "”"), () ->
                 ask("Câu tiếp mạch khi nghe chưa rõ", d.notUnderstood, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
                         "Để trống để tự động xoay vòng câu tiếp mạch tự nhiên",
@@ -682,19 +660,6 @@ public class FakeCallEditActivity extends Activity {
         note(PhoneHost.isAssistantVoiceAvailable(this)
                 ? "Giọng nói trong cuộc gọi giả sử dụng trực tiếp giọng riêng Kokoro của Trợ lý Meridian."
                 : "Giọng nói dùng giọng Trợ lý Meridian (tự dự phòng giọng mặc định khi chưa tải gói giọng).");
-    }
-
-    private void chooseMode() {
-        String[] names = {
-                "Chỉ nói: bên kia phát các câu đã soạn sẵn",
-                "Kịch bản thông minh: đối thoại phản hồi tức thì, chạy ngoại tuyến bằng giọng Trợ lý"
-        };
-        int cur = draft.talk == FakeScript.ONLY_LINES ? 0 : 1;
-        pick("Chế độ đàm thoại", names, cur, w -> {
-            draft.talk = w == 0 ? FakeScript.ONLY_LINES : FakeScript.SCRIPT;
-            if (draft.talk == FakeScript.SCRIPT && draft.pairs.isEmpty()) say("Hãy chọn một trong 10 kịch bản mẫu hoặc nhờ AI thiết kế kịch bản");
-            changed("Chế độ đàm thoại");
-        });
     }
 
     private void editPair(int at) {
@@ -786,7 +751,8 @@ public class FakeCallEditActivity extends Activity {
         pick("10 kịch bản mẫu đời thường", FakeScript.TEMPLATE_NAMES, -1, k -> {
             Runnable apply = () -> {
                 FakeScript.Template t = FakeScript.templateFull(k);
-                if (draft.name.isEmpty()) draft.name = t.callerName;
+                draft.talk = FakeScript.SCRIPT;
+                if (draft.name.isEmpty() || isNew) draft.name = t.callerName;
                 draft.opening = t.opening;
                 draft.silencePrompt = t.silencePrompt;
                 draft.notUnderstood = t.fallbackPrompt;
@@ -824,7 +790,8 @@ public class FakeCallEditActivity extends Activity {
                                 say("Không tạo được kịch bản lúc này. Hãy kiểm tra mạng hoặc chọn từ 10 kịch bản mẫu.");
                                 return;
                             }
-                            if (draft.name.isEmpty() && !gen.callerName.isEmpty()) draft.name = gen.callerName;
+                            draft.talk = FakeScript.SCRIPT;
+                            if ((draft.name.isEmpty() || isNew) && !gen.callerName.isEmpty()) draft.name = gen.callerName;
                             if (!gen.opening.isEmpty()) draft.opening = gen.opening;
                             if (!gen.silencePrompt.isEmpty()) draft.silencePrompt = gen.silencePrompt;
                             if (!gen.fallbackPrompt.isEmpty()) draft.notUnderstood = gen.fallbackPrompt;
@@ -881,7 +848,7 @@ public class FakeCallEditActivity extends Activity {
 
     /** The caller's first sentence, as it will sound in the call. */
     private void hearSample() {
-        if (draft.talk == FakeScript.ONLY_LINES || !draft.lines.isEmpty()) {
+        if (!draft.lines.isEmpty()) {
             for (FakeCalls.Ref r : draft.lines) {
                 FakeCalls.Line l = FakeCalls.line(this, r.line);
                 if (l != null && !l.file.isEmpty() && new File(l.file).exists()) { hearFile(l.file, l.volume); return; }

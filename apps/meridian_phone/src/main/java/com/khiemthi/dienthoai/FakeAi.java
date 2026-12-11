@@ -83,6 +83,29 @@ final class FakeAi {
         }
     }
 
+    /**
+     * Trả lời dự phòng ngắn gọn bằng AI khi người dùng hỏi/nói câu nằm ngoài kịch bản mẫu.
+     * Chạy trên luồng nền với thời gian chờ ngắn; trả về null nếu mất mạng hoặc quá thời gian.
+     */
+    static String replyInCall(Context c, String callerName, String opening, String userSaid) {
+        if (c == null || userSaid == null || userSaid.trim().isEmpty()) return null;
+        String who = (callerName == null || callerName.trim().isEmpty()) ? "người gọi" : callerName.trim();
+        String ctxLine = (opening == null || opening.trim().isEmpty()) ? "" : ("Ngữ cảnh cuộc gọi: " + opening.trim() + "\n");
+        String prompt = "Bạn đang đóng vai \"" + who + "\" trong một cuộc gọi điện thoại tiếng Việt đời thường.\n"
+                + ctxLine
+                + "Đầu dây bên kia vừa nói: \"" + userSaid.trim() + "\"\n"
+                + "Hãy trả lời thật tự nhiên bằng đúng 1 câu văn nói ngắn gọn (tối đa 22 từ), không dùng ký tự đặc biệt, không giải thích, không đóng mở ngoặc.";
+        String raw = PhoneHost.askAiTextSync(c, prompt, 4_500L);
+        String cleaned = cleanSpoken(raw);
+        if (cleaned.isEmpty()) return null;
+        if (cleaned.length() > 160) {
+            int dot = cleaned.indexOf('.');
+            if (dot > 15 && dot < 150) cleaned = cleaned.substring(0, dot + 1);
+            else cleaned = cleaned.substring(0, 155).trim();
+        }
+        return cleaned;
+    }
+
     private static String cleanSpoken(String s) {
         if (s == null) return "";
         return s.replaceAll("[*_#`>]+", " ").replaceAll("\\s+", " ").trim();
