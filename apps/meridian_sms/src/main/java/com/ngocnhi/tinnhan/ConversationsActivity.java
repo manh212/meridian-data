@@ -1932,12 +1932,58 @@ public class ConversationsActivity extends TnBase implements Tn.Listener {
             }
             String[] p = codes.get(0).split("\\|", 2);
             if (p.length == 2) ussd(p[0], p[1]);
+        } else if ("inbox".equals(d)) {
+            closeModes();
+            unreadOnly = false;
+            box = TnSmart.CAT_ALL;
+            showTab(TAB_MSG);
+            applyFilter();
         } else if ("unread".equals(d)) {
+            closeModes();
             unreadOnly = true;
             box = TnSmart.CAT_ALL;
             showTab(TAB_MSG);
             applyFilter();
             say("Hộp thư chưa đọc, " + shown.size() + " cuộc trò chuyện");
+        } else if ("manage".equals(d)) {
+            showTab(TAB_MANAGE);
+            say("Quản lý và dọn dẹp");
+        } else if ("settings".equals(d)) {
+            showTab(TAB_SETTINGS);
+            say("Cài đặt Tin nhắn Meridian");
+        } else if ("trash".equals(d)) {
+            openTrash(true);
+        } else if ("blocked".equals(d)) {
+            openBlocked(true);
+        } else if ("important".equals(d)) {
+            openImportant(true);
+        } else if ("templates".equals(d)) {
+            showTab(TAB_MANAGE);
+            manageTemplates();
+        } else if ("scheduled".equals(d)) {
+            showTab(TAB_MANAGE);
+            scheduledList();
+        } else if ("aliases".equals(d)) {
+            showTab(TAB_MANAGE);
+            manageAliases();
+        } else if ("backup".equals(d)) {
+            showTab(TAB_SETTINGS);
+            backup();
+        } else if ("restore".equals(d)) {
+            showTab(TAB_SETTINGS);
+            restore();
+        } else if ("box_personal".equals(d) || "box_otp".equals(d) || "box_bank".equals(d)
+                || "box_carrier".equals(d) || "box_promo".equals(d)) {
+            closeModes();
+            unreadOnly = false;
+            box = "box_personal".equals(d) ? TnSmart.CAT_PERSONAL
+                    : "box_otp".equals(d) ? TnSmart.CAT_OTP
+                    : "box_bank".equals(d) ? TnSmart.CAT_BANK
+                    : "box_carrier".equals(d) ? TnSmart.CAT_CARRIER
+                    : TnSmart.CAT_PROMO;
+            showTab(TAB_MSG);
+            applyFilter();
+            say(TnSmart.CAT_NAMES[box] + ", " + shown.size() + " cuộc trò chuyện");
         }
     }
 

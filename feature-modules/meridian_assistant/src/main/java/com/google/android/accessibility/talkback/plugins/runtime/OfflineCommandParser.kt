@@ -52,9 +52,12 @@ object OfflineCommandParser {
         "(?:xem|doc|kiem\\s+tra)\\s+lich\\s+phat\\s+song\\b.*|" +
         "(?:(?:kenh|dai)\\s+.+?\\s+dang\\s+phat\\s+.*)|" +
         "(?:doc|xem|tim(?:\\s+kiem)?|soan|gui|tra\\s+loi|tom\\s+tat|xoa|danh\\s+dau)\\s+(?:tat\\s+ca\\s+|cac\\s+|nhung\\s+|\\d+\\s+)?tin(?:\\s+nhan)?\\b.*|" +
-        "(?:mo|vao|xem)\\s+(?:hop\\s+thu\\s+chua\\s+doc|tin\\s+nhan\\s+chua\\s+doc|hop\\s+thu\\s+den)\\b.*|" +
+        "(?:mo|vao|xem)\\s+(?:hop\\s+thu\\s+(?:chua\\s+doc|den|ca\\s+nhan|ma\\s+otp|otp|ngan\\s+hang|nha\\s+mang|khuyen\\s+mai)|tin(?:\\s+nhan)?\\s+(?:chua\\s+doc|quan\\s+trong|mau|hen\\s+gio|bi\\s+chan)|thung\\s+rac\\s+tin(?:\\s+nhan)?|cai\\s+dat\\s+tin(?:\\s+nhan)?|quan\\s+ly\\s+tin(?:\\s+nhan)?|biet\\s+danh\\s+tin(?:\\s+nhan)?)\\b.*|" +
         "(?:lay|doc|xem|sao\\s+chep|chep)\\s+(?:ma\\s+)?(?:otp|xac\\s+thuc)\\b.*|" +
-        "(?:doc|xem)\\s+bien\\s+dong\\s+so\\s+du\\b.*" +
+        "(?:doc|xem)\\s+bien\\s+dong\\s+so\\s+du\\b.*|" +
+        "(?:bat|tat)\\s+(?:tu\\s+(?:dong\\s+)?(?:sao\\s+chep|chep)\\s+(?:ma\\s+)?otp|doc\\s+lai\\s+tin(?:\\s+nhan)?|am\\s+(?:bao|khi\\s+vuot)\\s+tin(?:\\s+nhan)?|tu\\s+xoa\\s+(?:ma\\s+otp|tin\\s+khuyen\\s+mai))\\b.*|" +
+        "(?:chan|bo\\s+chan)\\s+(?:so|nguoi\\s+gui|tu\\s+khoa)\\b.*|" +
+        "(?:ghim|bo\\s+ghim)\\s+(?:cuoc\\s+tro\\s+chuyen|tin(?:\\s+nhan)?)\\b.*" +
       ")$"
     )
     private val connector = Regex("\\s*[,;]\\s*|\\s+(?:xong\\s+roi|sau\\s+do|tiep\\s+theo|roi|va)\\s+")

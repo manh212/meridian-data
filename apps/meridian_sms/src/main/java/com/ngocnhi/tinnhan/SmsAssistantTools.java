@@ -74,8 +74,8 @@ public final class SmsAssistantTools implements PluginToolProvider {
                 "Đánh dấu đã đọc cuộc trò chuyện của một người gửi cụ thể",
                 "sender: tên, biệt danh hoặc số điện thoại người gửi", false));
         arr.put(PluginToolProvider.tool("open_sms",
-                "Mở ứng dụng Tin nhắn Meridian, hộp thư chưa đọc, màn hình soạn tin hoặc cuộc trò chuyện cụ thể",
-                "mode?: inbox (hộp thư) | unread (chưa đọc) | compose (soạn tin mới); sender?: tên hoặc số để mở thẳng cuộc trò chuyện", false));
+                "Mở ứng dụng Tin nhắn Meridian hoặc bất kỳ mục, hộp thư, tab quản lý, cài đặt hay cuộc trò chuyện nào",
+                "mode?: inbox | unread | compose | manage | settings | trash | blocked | important | templates | scheduled | aliases | backup | restore | box_personal | box_otp | box_bank | box_carrier | box_promo; sender?: tên, biệt danh hoặc số để mở thẳng cuộc trò chuyện", false));
         arr.put(PluginToolProvider.tool("check_ussd",
                 "Kiểm tra nhanh tài khoản nhà mạng qua mã USSD đã cấu hình",
                 "{}", false));
@@ -91,6 +91,30 @@ public final class SmsAssistantTools implements PluginToolProvider {
         arr.put(PluginToolProvider.tool("open_overlay_reply",
                 "Mở cửa sổ nổi trả lời nhanh bằng tin mẫu cho tin nhắn đến gần nhất",
                 "{}", false));
+        arr.put(PluginToolProvider.tool("read_category",
+                "Đọc tin nhắn SMS theo phân loại thông minh (cá nhân, mã OTP, ngân hàng, nhà mạng, khuyến mãi)",
+                "category: personal | otp | bank | carrier | promo; limit?: số tin tối đa 1..20 (mặc định 5)", false));
+        arr.put(PluginToolProvider.tool("important_messages",
+                "Đọc danh sách các tin nhắn đã đánh dấu quan trọng",
+                "limit?: số tin tối đa 1..20 (mặc định 10)", false));
+        arr.put(PluginToolProvider.tool("manage_block",
+                "Quản lý chặn số/người gửi, từ khóa chặn và đọc danh sách tin bị chặn",
+                "action: list_senders | block_sender | unblock_sender | list_keywords | add_keyword | remove_keyword | list_blocked_messages; target?: số, tên người gửi hoặc từ khóa", false));
+        arr.put(PluginToolProvider.tool("manage_trash",
+                "Xem số lượng, đọc danh sách, khôi phục tất cả hoặc dọn sạch thùng rác tin nhắn",
+                "action: count | list | restore_all | empty; limit?: số tin đọc khi action=list (mặc định 10)", false));
+        arr.put(PluginToolProvider.tool("manage_templates",
+                "Đọc, thêm mới hoặc xóa tin nhắn mẫu trả lời nhanh",
+                "action: list | add | remove; text?: nội dung tin nhắn mẫu", false));
+        arr.put(PluginToolProvider.tool("list_scheduled",
+                "Đọc danh sách tin nhắn hẹn giờ đang chờ gửi hoặc hủy tất cả tin hẹn giờ",
+                "action?: list | cancel_all (mặc định list)", false));
+        arr.put(PluginToolProvider.tool("manage_settings",
+                "Đọc hoặc bật/tắt các cài đặt trong Tin nhắn Meridian (tự sao chép OTP, đọc lại trước khi gửi, âm báo, thời gian hủy gửi, tự xóa OTP/khuyến mãi)",
+                "setting?: all | auto_copy_otp | read_back | focus_sounds | sounds | undo_seconds | clean_otp_days | clean_promo_days; enabled?: boolean; value?: integer", false));
+        arr.put(PluginToolProvider.tool("pin_thread",
+                "Ghim lên đầu hoặc bỏ ghim cuộc trò chuyện với một người gửi",
+                "sender: tên, biệt danh hoặc số điện thoại; pin?: true để ghim, false để bỏ ghim (mặc định true)", false));
         return arr.toString();
     }
 
@@ -181,6 +205,22 @@ public final class SmsAssistantTools implements PluginToolProvider {
                 return handleOpenOverlayOtp(c);
             case "open_overlay_reply":
                 return handleOpenOverlayReply(c);
+            case "read_category":
+                return handleReadCategory(c, args);
+            case "important_messages":
+                return handleImportantMessages(c, args);
+            case "manage_block":
+                return handleManageBlock(c, args);
+            case "manage_trash":
+                return handleManageTrash(c, args);
+            case "manage_templates":
+                return handleManageTemplates(c, args);
+            case "list_scheduled":
+                return handleListScheduled(c, args);
+            case "manage_settings":
+                return handleManageSettings(c, args);
+            case "pin_thread":
+                return handlePinThread(c, args);
             default:
                 return PluginToolProvider.result("error", "Không có công cụ tin nhắn: " + tool, null);
         }
@@ -486,13 +526,78 @@ public final class SmsAssistantTools implements PluginToolProvider {
         }
         Intent i = TnComponents.conversationsIntent(c)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        if ("unread".equals(mode)) {
-            i.putExtra("do", "unread");
-            c.startActivity(i);
-            return PluginToolProvider.result("success", "Đang mở Hộp thư chưa đọc.", null);
+        String label = "Tin nhắn Meridian";
+        switch (mode) {
+            case "unread":
+                i.putExtra("do", "unread");
+                label = "Hộp thư chưa đọc";
+                break;
+            case "manage":
+                i.putExtra("do", "manage");
+                label = "mục Quản lý và dọn dẹp tin nhắn";
+                break;
+            case "settings":
+                i.putExtra("do", "settings");
+                label = "Cài đặt Tin nhắn Meridian";
+                break;
+            case "trash":
+                i.putExtra("do", "trash");
+                label = "Thùng rác tin nhắn";
+                break;
+            case "blocked":
+                i.putExtra("do", "blocked");
+                label = "danh sách Tin bị chặn";
+                break;
+            case "important":
+                i.putExtra("do", "important");
+                label = "danh sách Tin quan trọng";
+                break;
+            case "templates":
+                i.putExtra("do", "templates");
+                label = "danh sách Tin nhắn mẫu";
+                break;
+            case "scheduled":
+                i.putExtra("do", "scheduled");
+                label = "danh sách Tin nhắn hẹn giờ";
+                break;
+            case "aliases":
+                i.putExtra("do", "aliases");
+                label = "danh sách Biệt danh đọc riêng";
+                break;
+            case "backup":
+                i.putExtra("do", "backup");
+                label = "mục Sao lưu tin nhắn";
+                break;
+            case "restore":
+                i.putExtra("do", "restore");
+                label = "mục Khôi phục tin nhắn";
+                break;
+            case "box_personal":
+                i.putExtra("do", "box_personal");
+                label = "Hộp thư Cá nhân";
+                break;
+            case "box_otp":
+                i.putExtra("do", "box_otp");
+                label = "Hộp thư Mã OTP";
+                break;
+            case "box_bank":
+                i.putExtra("do", "box_bank");
+                label = "Hộp thư Ngân hàng";
+                break;
+            case "box_carrier":
+                i.putExtra("do", "box_carrier");
+                label = "Hộp thư Nhà mạng";
+                break;
+            case "box_promo":
+                i.putExtra("do", "box_promo");
+                label = "Hộp thư Khuyến mãi";
+                break;
+            default:
+                i.putExtra("do", "inbox");
+                break;
         }
         c.startActivity(i);
-        return PluginToolProvider.result("success", "Đang mở Tin nhắn Meridian.", null);
+        return PluginToolProvider.result("success", "Đang mở " + label + ".", new JSONObject().put("mode", mode));
     }
 
     private String handleCheckUssd(Context c) {
@@ -582,6 +687,418 @@ public final class SmsAssistantTools implements PluginToolProvider {
         }
         return PluginToolProvider.result("success",
                 "Đã mở cửa sổ nổi trả lời nhanh cho " + displayName + ".", null);
+    }
+
+    private String handleReadCategory(Context c, JSONObject args) throws Exception {
+        String catRaw = args.optString("category", "").trim().toLowerCase();
+        int limit = Math.max(1, Math.min(20, args.optInt("limit", 5)));
+        int targetCat;
+        String catLabel;
+        switch (catRaw) {
+            case "personal":
+                targetCat = TnSmart.CAT_PERSONAL;
+                catLabel = "Cá nhân";
+                break;
+            case "otp":
+                targetCat = TnSmart.CAT_OTP;
+                catLabel = "Mã OTP";
+                break;
+            case "bank":
+                targetCat = TnSmart.CAT_BANK;
+                catLabel = "Ngân hàng";
+                break;
+            case "carrier":
+                targetCat = TnSmart.CAT_CARRIER;
+                catLabel = "Nhà mạng";
+                break;
+            case "promo":
+                targetCat = TnSmart.CAT_PROMO;
+                catLabel = "Khuyến mãi";
+                break;
+            default:
+                return PluginToolProvider.result("error", "Phân loại không hợp lệ. Hãy chọn cá nhân, mã OTP, ngân hàng, nhà mạng hoặc khuyến mãi.", null);
+        }
+        JSONArray items = new JSONArray();
+        StringBuilder speech = new StringBuilder();
+        for (TnSms.Msg m : TnSms.recent(c, 250)) {
+            if (!m.incoming()) continue;
+            if (TnSmart.category(m.address, m.body) != targetCat) continue;
+            JSONObject item = msgJson(c, m);
+            items.put(item);
+            appendSpokenItem(speech, items.length(), item);
+            if (items.length() >= limit) break;
+        }
+        if (items.length() == 0) {
+            return PluginToolProvider.result("success", "Không có tin nhắn nào thuộc nhóm " + catLabel + ".",
+                    new JSONObject().put("category", catRaw).put("count", 0).put("messages", items));
+        }
+        return PluginToolProvider.result("success",
+                "Có " + items.length() + " tin nhắn nhóm " + catLabel + " gần đây: " + speech,
+                new JSONObject().put("category", catRaw).put("count", items.length()).put("messages", items));
+    }
+
+    private String handleImportantMessages(Context c, JSONObject args) throws Exception {
+        int limit = Math.max(1, Math.min(20, args.optInt("limit", 10)));
+        List<TnSms.Msg> all = TnTrash.importantMessages(c);
+        if (all.isEmpty()) {
+            return PluginToolProvider.result("success", "Chưa có tin nhắn nào được đánh dấu quan trọng.",
+                    new JSONObject().put("count", 0).put("messages", new JSONArray()));
+        }
+        JSONArray items = new JSONArray();
+        StringBuilder speech = new StringBuilder();
+        for (int i = 0; i < Math.min(limit, all.size()); i++) {
+            JSONObject item = msgJson(c, all.get(i));
+            items.put(item);
+            appendSpokenItem(speech, items.length(), item);
+        }
+        return PluginToolProvider.result("success",
+                "Có " + all.size() + " tin nhắn quan trọng: " + speech,
+                new JSONObject().put("count", all.size()).put("messages", items));
+    }
+
+    private String handleManageBlock(Context c, JSONObject args) throws Exception {
+        String action = args.optString("action", "list_senders").trim().toLowerCase();
+        String target = args.optString("target", "").trim();
+        switch (action) {
+            case "block_sender": {
+                if (target.isEmpty()) return PluginToolProvider.result("error", "Cần nêu số điện thoại hoặc tên người gửi muốn chặn.", null);
+                TnBlock.setBlocked(c, target, true);
+                String name = Tn.display(c, target);
+                return PluginToolProvider.result("success", "Đã chặn người gửi " + name + ".",
+                        new JSONObject().put("target", target).put("blocked", true));
+            }
+            case "unblock_sender": {
+                if (target.isEmpty()) return PluginToolProvider.result("error", "Cần nêu số điện thoại hoặc tên người gửi muốn bỏ chặn.", null);
+                TnBlock.setBlocked(c, target, false);
+                String name = Tn.display(c, target);
+                return PluginToolProvider.result("success", "Đã bỏ chặn người gửi " + name + ".",
+                        new JSONObject().put("target", target).put("blocked", false));
+            }
+            case "list_senders": {
+                List<String> who = TnBlock.senderList(c);
+                if (who.isEmpty()) {
+                    return PluginToolProvider.result("success", "Chưa có số hay người gửi nào bị chặn.",
+                            new JSONObject().put("count", 0).put("senders", new JSONArray()));
+                }
+                JSONArray arr = new JSONArray();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < who.size(); i++) {
+                    String name = Tn.display(c, who.get(i));
+                    arr.put(name);
+                    if (i > 0) sb.append(", ");
+                    sb.append(name);
+                }
+                return PluginToolProvider.result("success",
+                        "Đang chặn " + who.size() + " người gửi: " + sb + ".",
+                        new JSONObject().put("count", who.size()).put("senders", arr));
+            }
+            case "list_keywords": {
+                List<String> kw = TnBlock.keywords(c);
+                if (kw.isEmpty()) {
+                    return PluginToolProvider.result("success", "Chưa có từ khóa chặn nào.",
+                            new JSONObject().put("count", 0).put("keywords", new JSONArray()));
+                }
+                JSONArray arr = new JSONArray();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < kw.size(); i++) {
+                    arr.put(kw.get(i));
+                    if (i > 0) sb.append(", ");
+                    sb.append(kw.get(i));
+                }
+                return PluginToolProvider.result("success",
+                        "Đang chặn " + kw.size() + " từ khóa: " + sb + ".",
+                        new JSONObject().put("count", kw.size()).put("keywords", arr));
+            }
+            case "add_keyword": {
+                if (target.isEmpty()) return PluginToolProvider.result("error", "Cần nêu từ khóa muốn chặn.", null);
+                List<String> kw = new ArrayList<>(TnBlock.keywords(c));
+                String ft = Tn.fold(target);
+                for (String existing : kw) {
+                    if (Tn.fold(existing).equals(ft)) {
+                        return PluginToolProvider.result("success", "Từ khóa " + target + " đã có sẵn trong danh sách chặn.", null);
+                    }
+                }
+                kw.add(target);
+                TnBlock.saveKeywords(c, kw);
+                return PluginToolProvider.result("success", "Đã thêm từ khóa chặn " + target + ".",
+                        new JSONObject().put("keyword", target));
+            }
+            case "remove_keyword": {
+                if (target.isEmpty()) return PluginToolProvider.result("error", "Cần nêu từ khóa muốn bỏ chặn.", null);
+                List<String> kw = new ArrayList<>(TnBlock.keywords(c));
+                String ft = Tn.fold(target);
+                boolean removed = false;
+                for (int i = kw.size() - 1; i >= 0; i--) {
+                    if (Tn.fold(kw.get(i)).equals(ft)) {
+                        kw.remove(i);
+                        removed = true;
+                    }
+                }
+                if (!removed) return PluginToolProvider.result("error", "Không tìm thấy từ khóa chặn " + target + ".", null);
+                TnBlock.saveKeywords(c, kw);
+                return PluginToolProvider.result("success", "Đã bỏ chặn từ khóa " + target + ".",
+                        new JSONObject().put("keyword", target));
+            }
+            case "list_blocked_messages": {
+                List<TnTrash.Entry> blocked = TnBlock.list(c);
+                if (blocked.isEmpty()) {
+                    return PluginToolProvider.result("success", "Chưa có tin nhắn bị chặn nào.",
+                            new JSONObject().put("count", 0).put("messages", new JSONArray()));
+                }
+                int limit = Math.max(1, Math.min(15, args.optInt("limit", 5)));
+                JSONArray arr = new JSONArray();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < Math.min(limit, blocked.size()); i++) {
+                    TnTrash.Entry e = blocked.get(i);
+                    String sender = Tn.display(c, e.address);
+                    String body = e.body == null ? "" : e.body.trim();
+                    arr.put(new JSONObject().put("sender", sender).put("body", body));
+                    if (sb.length() > 0) sb.append(" ");
+                    sb.append(i + 1).append(". ").append(sender).append(": ").append(body).append(".");
+                }
+                return PluginToolProvider.result("success",
+                        "Có " + blocked.size() + " tin bị chặn: " + sb,
+                        new JSONObject().put("count", blocked.size()).put("messages", arr));
+            }
+            default:
+                return PluginToolProvider.result("error", "Thao tác chặn không hợp lệ: " + action, null);
+        }
+    }
+
+    private String handleManageTrash(Context c, JSONObject args) throws Exception {
+        String action = args.optString("action", "count").trim().toLowerCase();
+        switch (action) {
+            case "count": {
+                int n = TnTrash.count(c);
+                return PluginToolProvider.result("success",
+                        n == 0 ? "Thùng rác tin nhắn đang trống." : "Thùng rác tin nhắn đang có " + n + " tin nhắn.",
+                        new JSONObject().put("count", n));
+            }
+            case "list": {
+                List<TnTrash.Entry> list = TnTrash.list(c);
+                if (list.isEmpty()) {
+                    return PluginToolProvider.result("success", "Thùng rác tin nhắn đang trống.",
+                            new JSONObject().put("count", 0).put("messages", new JSONArray()));
+                }
+                int limit = Math.max(1, Math.min(15, args.optInt("limit", 5)));
+                JSONArray arr = new JSONArray();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < Math.min(limit, list.size()); i++) {
+                    TnTrash.Entry e = list.get(i);
+                    String sender = Tn.display(c, e.address);
+                    String body = e.body == null ? "" : e.body.trim();
+                    arr.put(new JSONObject().put("sender", sender).put("body", body));
+                    if (sb.length() > 0) sb.append(" ");
+                    sb.append(i + 1).append(". ").append(sender).append(": ").append(body).append(".");
+                }
+                return PluginToolProvider.result("success",
+                        "Thùng rác có " + list.size() + " tin: " + sb,
+                        new JSONObject().put("count", list.size()).put("messages", arr));
+            }
+            case "restore_all": {
+                int n = TnTrash.restore(c, new TnTrash.Pick() {
+                    public boolean ok(TnTrash.Entry e) { return true; }
+                });
+                return PluginToolProvider.result("success",
+                        n == 0 ? "Thùng rác đang trống, không có tin để khôi phục." : "Đã khôi phục " + n + " tin nhắn từ thùng rác.",
+                        new JSONObject().put("restored", n));
+            }
+            case "empty": {
+                int n = TnTrash.forget(c, new TnTrash.Pick() {
+                    public boolean ok(TnTrash.Entry e) { return true; }
+                });
+                return PluginToolProvider.result("success",
+                        n == 0 ? "Thùng rác tin nhắn vốn đã trống." : "Đã dọn sạch " + n + " tin nhắn trong thùng rác.",
+                        new JSONObject().put("deleted", n));
+            }
+            default:
+                return PluginToolProvider.result("error", "Thao tác thùng rác không hợp lệ: " + action, null);
+        }
+    }
+
+    private String handleManageTemplates(Context c, JSONObject args) throws Exception {
+        String action = args.optString("action", "list").trim().toLowerCase();
+        String text = args.optString("text", "").trim();
+        List<String> list = new ArrayList<>(Tn.list(c, "templates", ConversationsActivity.TEMPLATES));
+        switch (action) {
+            case "list": {
+                if (list.isEmpty()) {
+                    return PluginToolProvider.result("success", "Chưa có tin nhắn mẫu nào.",
+                            new JSONObject().put("count", 0).put("templates", new JSONArray()));
+                }
+                JSONArray arr = new JSONArray();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < list.size(); i++) {
+                    arr.put(list.get(i));
+                    if (sb.length() > 0) sb.append(" ");
+                    sb.append(i + 1).append(". ").append(list.get(i));
+                }
+                return PluginToolProvider.result("success",
+                        "Có " + list.size() + " tin nhắn mẫu: " + sb,
+                        new JSONObject().put("count", list.size()).put("templates", arr));
+            }
+            case "add": {
+                if (text.isEmpty()) return PluginToolProvider.result("error", "Cần nêu nội dung tin nhắn mẫu muốn thêm.", null);
+                list.add(text);
+                Tn.saveList(c, "templates", list);
+                return PluginToolProvider.result("success", "Đã thêm tin nhắn mẫu: " + text,
+                        new JSONObject().put("text", text).put("count", list.size()));
+            }
+            case "remove": {
+                if (text.isEmpty()) return PluginToolProvider.result("error", "Cần nêu nội dung tin nhắn mẫu muốn xóa.", null);
+                String ft = Tn.fold(text);
+                boolean removed = false;
+                for (int i = list.size() - 1; i >= 0; i--) {
+                    if (Tn.fold(list.get(i)).contains(ft)) {
+                        list.remove(i);
+                        removed = true;
+                        break;
+                    }
+                }
+                if (!removed) return PluginToolProvider.result("error", "Không tìm thấy tin nhắn mẫu khớp với " + text + ".", null);
+                Tn.saveList(c, "templates", list);
+                return PluginToolProvider.result("success", "Đã xóa tin nhắn mẫu.",
+                        new JSONObject().put("count", list.size()));
+            }
+            default:
+                return PluginToolProvider.result("error", "Thao tác tin nhắn mẫu không hợp lệ: " + action, null);
+        }
+    }
+
+    private String handleListScheduled(Context c, JSONObject args) throws Exception {
+        String action = args.optString("action", "list").trim().toLowerCase();
+        JSONArray s = Tn.jsonArray(c, "scheduled");
+        if ("cancel_all".equals(action)) {
+            int count = s.length();
+            for (int i = 0; i < count; i++) {
+                JSONObject o = s.optJSONObject(i);
+                if (o != null) TnSms.cancelScheduled(c, o.optLong("id"));
+            }
+            return PluginToolProvider.result("success",
+                    count == 0 ? "Không có tin nhắn hẹn giờ nào để hủy." : "Đã hủy " + count + " tin nhắn hẹn giờ.",
+                    new JSONObject().put("cancelled", count));
+        }
+        if (s.length() == 0) {
+            return PluginToolProvider.result("success", "Không có tin nhắn hẹn giờ nào đang chờ gửi.",
+                    new JSONObject().put("count", 0).put("items", new JSONArray()));
+        }
+        JSONArray arr = new JSONArray();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            JSONObject o = s.optJSONObject(i);
+            if (o == null) continue;
+            String who = Tn.display(c, o.optString("address"));
+            String when = Tn.whenSpoken(o.optLong("at"));
+            String body = o.optString("body", "");
+            arr.put(new JSONObject().put("recipient", who).put("when", when).put("body", body));
+            if (sb.length() > 0) sb.append(" ");
+            sb.append(arr.length()).append(". Gửi ").append(who).append(" lúc ").append(when).append(": ").append(body).append(".");
+        }
+        return PluginToolProvider.result("success",
+                "Có " + arr.length() + " tin nhắn hẹn giờ: " + sb,
+                new JSONObject().put("count", arr.length()).put("items", arr));
+    }
+
+    private String handleManageSettings(Context c, JSONObject args) throws Exception {
+        android.content.SharedPreferences p = Tn.prefs(c);
+        String setting = args.optString("setting", "all").trim().toLowerCase();
+        if ("all".equals(setting) || setting.isEmpty()) {
+            boolean autoOtp = p.getBoolean("auto_copy_otp", false);
+            boolean readBack = p.getBoolean("read_back", false);
+            boolean focusSounds = p.getBoolean("focus_sounds", true);
+            boolean sounds = p.getBoolean("sounds", true);
+            int undo = p.getInt("undo_seconds", 0);
+            int cleanOtp = p.getInt("clean_otp_days", 0);
+            int cleanPromo = p.getInt("clean_promo_days", 0);
+            String summary = "Cài đặt Tin nhắn Meridian: "
+                    + "Tự sao chép mã OTP " + (autoOtp ? "đang bật" : "đang tắt")
+                    + "; Đọc lại tin trước khi gửi " + (readBack ? "đang bật" : "đang tắt")
+                    + "; Âm khi vuốt " + (focusSounds ? "đang bật" : "đang tắt")
+                    + "; Âm báo tin mới " + (sounds ? "đang bật" : "đang tắt")
+                    + "; Thời gian hủy gửi " + (undo == 0 ? "gửi ngay" : undo + " giây")
+                    + "; Tự xóa mã OTP " + (cleanOtp == 0 ? "đang tắt" : "sau " + cleanOtp + " ngày")
+                    + "; Tự xóa khuyến mãi " + (cleanPromo == 0 ? "đang tắt" : "sau " + cleanPromo + " ngày") + ".";
+            return PluginToolProvider.result("success", summary, new JSONObject()
+                    .put("auto_copy_otp", autoOtp)
+                    .put("read_back", readBack)
+                    .put("focus_sounds", focusSounds)
+                    .put("sounds", sounds)
+                    .put("undo_seconds", undo)
+                    .put("clean_otp_days", cleanOtp)
+                    .put("clean_promo_days", cleanPromo));
+        }
+        switch (setting) {
+            case "auto_copy_otp":
+            case "read_back":
+            case "focus_sounds":
+            case "sounds": {
+                boolean def = "focus_sounds".equals(setting) || "sounds".equals(setting);
+                boolean next = args.has("enabled") ? args.optBoolean("enabled") : !p.getBoolean(setting, def);
+                p.edit().putBoolean(setting, next).apply();
+                String label = "auto_copy_otp".equals(setting) ? "Tự sao chép mã OTP"
+                        : "read_back".equals(setting) ? "Đọc lại tin trước khi gửi"
+                        : "focus_sounds".equals(setting) ? "Âm khi vuốt qua tin nhắn"
+                        : "Âm báo tin nhắn";
+                return PluginToolProvider.result("success",
+                        "Đã " + (next ? "bật" : "tắt") + " " + label + ".",
+                        new JSONObject().put("setting", setting).put("enabled", next));
+            }
+            case "undo_seconds": {
+                int v = Math.max(0, Math.min(15, args.optInt("value", 0)));
+                p.edit().putInt("undo_seconds", v).apply();
+                return PluginToolProvider.result("success",
+                        v == 0 ? "Đã đặt gửi tin ngay, không chờ hủy." : "Đã đặt thời gian hủy gửi là " + v + " giây.",
+                        new JSONObject().put("setting", setting).put("value", v));
+            }
+            case "clean_otp_days": {
+                int v = Math.max(0, Math.min(30, args.optInt("value", 0)));
+                p.edit().putInt("clean_otp_days", v).apply();
+                return PluginToolProvider.result("success",
+                        v == 0 ? "Đã tắt tự xóa mã OTP." : "Đã đặt tự xóa mã OTP sau " + v + " ngày.",
+                        new JSONObject().put("setting", setting).put("value", v));
+            }
+            case "clean_promo_days": {
+                int v = Math.max(0, Math.min(365, args.optInt("value", 0)));
+                p.edit().putInt("clean_promo_days", v).apply();
+                return PluginToolProvider.result("success",
+                        v == 0 ? "Đã tắt tự xóa tin khuyến mãi." : "Đã đặt tự xóa tin khuyến mãi sau " + v + " ngày.",
+                        new JSONObject().put("setting", setting).put("value", v));
+            }
+            default:
+                return PluginToolProvider.result("error", "Không có cài đặt tin nhắn tên " + setting + ".", null);
+        }
+    }
+
+    private String handlePinThread(Context c, JSONObject args) throws Exception {
+        String senderRaw = args.optString("sender", "").trim();
+        boolean pin = args.optBoolean("pin", true);
+        if (senderRaw.isEmpty()) {
+            return PluginToolProvider.result("error", "Cần nêu tên, biệt danh hoặc số điện thoại cần " + (pin ? "ghim" : "bỏ ghim") + ".", null);
+        }
+        String f = Tn.fold(senderRaw);
+        String matchedAddress = null;
+        String matchedName = null;
+        for (TnSms.Conv v : TnSms.conversations(c)) {
+            if (Tn.fold(v.name).contains(f)
+                    || Tn.fold(Tn.display(c, v.address)).contains(f)
+                    || Tn.fold(v.address).contains(f)) {
+                matchedAddress = v.address;
+                matchedName = Tn.display(c, v.address);
+                break;
+            }
+        }
+        if (matchedAddress == null) {
+            if (Tn.isPhone(senderRaw)) {
+                matchedAddress = senderRaw;
+                matchedName = Tn.display(c, senderRaw);
+            } else {
+                return PluginToolProvider.result("error", "Không tìm thấy cuộc trò chuyện nào của " + senderRaw + ".", null);
+            }
+        }
+        Tn.prefs(c).edit().putBoolean("pin_" + Tn.norm(matchedAddress), pin).apply();
+        return PluginToolProvider.result("success",
+                "Đã " + (pin ? "ghim" : "bỏ ghim") + " cuộc trò chuyện với " + matchedName + ".",
+                new JSONObject().put("sender", matchedName).put("address", matchedAddress).put("pinned", pin));
     }
 
     private void appendSpokenItem(StringBuilder speech, int index, JSONObject item) {
