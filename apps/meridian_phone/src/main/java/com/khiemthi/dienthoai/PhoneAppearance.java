@@ -100,11 +100,22 @@ final class PhoneAppearance {
             w.setStatusBarColor(bg);
             w.setNavigationBarColor(forceDark ? callBg : surface);
             if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController ctrl = w.getInsetsController();
-                if (ctrl != null) {
-                    int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                final View decor = w.getDecorView();
+                if (decor != null) {
+                    final int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                    ctrl.setSystemBarsAppearance(useDark ? 0 : light, light);
+                    final int appearance = useDark ? 0 : light;
+                    decor.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                WindowInsetsController ctrl = decor.getWindowInsetsController();
+                                if (ctrl != null) {
+                                    ctrl.setSystemBarsAppearance(appearance, light);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
                 }
             } else if (Build.VERSION.SDK_INT >= 23) {
                 View decor = w.getDecorView();
