@@ -198,8 +198,7 @@ final class PhoneHost {
     static boolean saveToEditorDocument(Context context, String title, String content) {
         if (context == null || content == null || content.trim().isEmpty()) return false;
         try {
-            String docId = PluginHostBridge.saveToEditorDocument(context, title, content);
-            return docId != null && !docId.trim().isEmpty();
+            return PluginHostBridge.saveToEditorDocument(context, title, content);
         } catch (Throwable ignored) {
             return false;
         }
