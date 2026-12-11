@@ -7,7 +7,8 @@ public final class LauncherPluginHomePlacementTest {
     public static void main(String[] args) throws Exception {
         usingPolicy();
         markerSurvivesUpdateAndResetsOnUninstall();
-        System.out.println("Radio home placement regression checks passed");
+        smsMarkerIsIndependentFromRadio();
+        System.out.println("Plugin home placement regression checks passed");
     }
 
     private static void usingPolicy() {
@@ -39,6 +40,27 @@ public final class LauncherPluginHomePlacementTest {
             check(v2.mkdirs());
             check(!LauncherPluginHomePlacement.marker(v2).exists());
             check(LauncherPluginHomePlacement.plan(true, false, false, false) == LauncherPluginHomePlacement.Action.ADD);
+        } finally {
+            delete(root);
+        }
+    }
+
+    private static void smsMarkerIsIndependentFromRadio() throws Exception {
+        File root = Files.createTempDirectory("sms-home-placement").toFile();
+        File sms = new File(root, "meridian_sms");
+        File version = new File(sms, "v8");
+        try {
+            check(version.mkdirs());
+            File marker = LauncherPluginHomePlacement.marker(version, ".launcher-sms-home-v1");
+            check(marker != null && !marker.equals(LauncherPluginHomePlacement.marker(version)));
+            check(LauncherPluginHomePlacement.plan(true, false, false, false)
+                    == LauncherPluginHomePlacement.Action.ADD);
+            check(marker.createNewFile());
+            check(LauncherPluginHomePlacement.plan(true, marker.isFile(), true, false)
+                    == LauncherPluginHomePlacement.Action.NONE);
+            check(LauncherPluginHomePlacement.plan(false, false, true, false)
+                    == LauncherPluginHomePlacement.Action.REMOVE);
+            check(marker.delete());
         } finally {
             delete(root);
         }

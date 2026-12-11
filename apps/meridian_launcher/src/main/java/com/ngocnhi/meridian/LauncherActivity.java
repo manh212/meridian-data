@@ -1236,6 +1236,7 @@ public class LauncherActivity extends ContextWrapper {
         addPinnedCommandItems();
         syncFileManagerDockShortcut();
         syncRadioHomeShortcut();
+        syncSmsHomeShortcut();
         renderScreen();
         renderDock();
         if (getIntent() != null && ACTION_OPEN_APPS.equals(getIntent().getAction())) {
@@ -1269,6 +1270,7 @@ public class LauncherActivity extends ContextWrapper {
         shortcutCache.clear();
         boolean pluginLayoutChanged = syncFileManagerDockShortcut();
         pluginLayoutChanged |= syncRadioHomeShortcut();
+        pluginLayoutChanged |= syncSmsHomeShortcut();
         if (pluginLayoutChanged) {
             renderScreen();
             renderDock();
@@ -1741,7 +1743,8 @@ public class LauncherActivity extends ContextWrapper {
                     ComponentName cn = info.getComponentName();
                     String pkg = cn.getPackageName();
                     String cls = cn.getClassName();
-                    if (isPrimary && pkg.equals(getPackageName()) && cls != null && cls.endsWith(".MeridianLauncherActivity")) continue;
+                    if (isPrimary && pkg.equals(getPackageName()) && cls != null
+                            && (cls.endsWith(".MeridianLauncherActivity") || cls.endsWith(".MeridianSmsActivity"))) continue;
                     String key = isPrimary ? cn.flattenToString() : (cn.flattenToString() + "#u" + serial);
                     if (appsByKey.containsKey(key)) continue;
                     AppItem a = new AppItem();
@@ -1776,7 +1779,8 @@ public class LauncherActivity extends ContextWrapper {
                     String pkg = ri.activityInfo.packageName;
                     String cls = ri.activityInfo.name;
                     if (pkg == null || cls == null) continue;
-                    if (pkg.equals(getPackageName()) && cls.endsWith(".MeridianLauncherActivity")) continue;
+                    if (pkg.equals(getPackageName())
+                            && (cls.endsWith(".MeridianLauncherActivity") || cls.endsWith(".MeridianSmsActivity"))) continue;
                     String key = new ComponentName(pkg, cls).flattenToString();
                     if (appsByKey.containsKey(key)) continue;
                     AppItem a = new AppItem();
@@ -1801,6 +1805,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         addInstalledPluginApp(FM_PLUGIN_ID, FM_PLUGIN_KEY, "Quản lý tệp", favs, hidden);
         addInstalledPluginApp(RADIO_PLUGIN_ID, RADIO_PLUGIN_KEY, "Radio Meridian", favs, hidden);
+        addInstalledPluginApp(SMS_PLUGIN_ID, SMS_PLUGIN_KEY, "Tin nhắn Meridian", favs, hidden);
         addPinnedShortcutItems();
         addPinnedCommandItems();
 
@@ -1958,6 +1963,8 @@ public class LauncherActivity extends ContextWrapper {
     private static final String FM_PLUGIN_KEY = "plugin:" + FM_PLUGIN_ID;
     private static final String RADIO_PLUGIN_ID = "meridian_radio";
     private static final String RADIO_PLUGIN_KEY = "plugin:" + RADIO_PLUGIN_ID;
+    private static final String SMS_PLUGIN_ID = "meridian_sms";
+    private static final String SMS_PLUGIN_KEY = "plugin:" + SMS_PLUGIN_ID;
 
     private static String appPrefKey(AppItem a) {
         if (a == null) return null;
@@ -2159,11 +2166,49 @@ public class LauncherActivity extends ContextWrapper {
         return changed;
     }
 
+    private boolean syncSmsHomeShortcut() {
+        boolean installed = isPluginInstalledLocal(SMS_PLUGIN_ID);
+        boolean cached = appsByKey.containsKey(SMS_PLUGIN_KEY);
+        boolean changed = installed != cached;
+        if (changed) loadApps();
+
+        boolean placed = isKeyPlacedAnywhere(SMS_PLUGIN_KEY);
+        java.io.File activeDir = installed
+                ? com.google.android.accessibility.talkback.appstore.PluginManager.activePluginDir(this, SMS_PLUGIN_ID)
+                : null;
+        java.io.File marker = LauncherPluginHomePlacement.marker(activeDir, ".launcher-sms-home-v1");
+        boolean recorded = marker != null && marker.isFile();
+        boolean hidden = prefs.getStringSet(KEY_HIDDEN, java.util.Collections.emptySet()).contains(SMS_PLUGIN_KEY);
+        LauncherPluginHomePlacement.Action action =
+                LauncherPluginHomePlacement.plan(installed, recorded, placed, hidden);
+        if (action == LauncherPluginHomePlacement.Action.REMOVE) {
+            removeEverywhere(SMS_PLUGIN_KEY);
+            screens.save();
+            docks.save();
+            saveFolders();
+            changed = true;
+        } else if (action == LauncherPluginHomePlacement.Action.ADD && marker != null) {
+            placeOnHomeScreenAbove(SMS_PLUGIN_KEY);
+            changed = true;
+        }
+        if (marker != null && (action == LauncherPluginHomePlacement.Action.ADD
+                || action == LauncherPluginHomePlacement.Action.RECORD)) {
+            try {
+                marker.createNewFile();
+            } catch (java.io.IOException ignored) {
+            }
+        }
+        return changed;
+    }
+
     private void launchUnlockedApp(final AppItem a) {
         if (a.pluginId != null) {
             try {
                 Intent i = new Intent();
-                i.setClassName(getPackageName(), "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
+                i.setClassName(getPackageName(),
+                        SMS_PLUGIN_ID.equals(a.pluginId)
+                                ? "com.google.android.accessibility.talkback.appstore.MeridianSmsActivity"
+                                : "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
                 i.putExtra("meridian_plugin_id", a.pluginId);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 startActivity(i);

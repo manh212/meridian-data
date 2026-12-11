@@ -12,7 +12,11 @@ final class LauncherPluginHomePlacement {
     }
 
     static File marker(File activeVersion) {
+        return marker(activeVersion, ".launcher-radio-home-v1");
+    }
+
+    static File marker(File activeVersion, String markerName) {
         if (activeVersion == null || activeVersion.getParentFile() == null) return null;
-        return new File(activeVersion.getParentFile(), ".launcher-radio-home-v1");
+        return new File(activeVersion.getParentFile(), markerName);
     }
 }
