@@ -1,0 +1,212 @@
+{
+  "schema": 1,
+  "id": "meridian_phone",
+  "type": "app",
+  "name": "Điện thoại Meridian",
+  "minHostApi": 19,
+  "entryClass": "com.khiemthi.dienthoai.MainActivity",
+  "menuProviderClass": "com.khiemthi.dienthoai.PhoneMenuHost",
+  "summary": "Ứng dụng gọi điện, danh bạ, chặn cuộc gọi, gọi bằng giọng nói, gọi khẩn cấp SOS và trợ lý cuộc gọi tối ưu hoàn toàn cho trình đọc màn hình Meridian.",
+  "description": "Điện thoại Meridian được thiết kế dành riêng cho người dùng trình đọc màn hình: bố cục rõ ràng, bàn phím phản hồi nhanh, hỗ trợ gọi bằng giọng nói, chặn số quấy rối, trợ lý cuộc gọi theo kịch bản và gọi khẩn cấp SOS.\n\nĐiểm nổi bật:\n– Gọi điện & danh bạ tối ưu trợ năng: Đọc tên người gọi, gom nhóm cuộc gọi liên tiếp, ghi chú nhanh cho số lạ, nhạc chuông & kiểu rung riêng từng liên hệ, hỗ trợ 2 SIM và quay số nhanh.\n– Tích hợp sâu hệ sinh thái Meridian: Lệnh đọc & gọi lại cuộc gọi nhỡ, quay số nhanh phím 1–9 từ mọi màn hình, Menu ngữ cảnh nhanh khi đang gọi, công cụ Trợ lý AI Meridian, nghe lại bản ghi âm từ Meridian Recorder và từ chối kèm nhắn tin nhanh qua Meridian SMS.\n– Xử lý cuộc gọi chờ rõ ràng: 3 nút tách biệt (Giữ máy này & nghe, Cúp máy này & nghe, Từ chối người mới).\n– Gọi khẩn cấp SOS: Gọi tuần tự danh sách người thân và gửi tin nhắn kèm vị trí; kích hoạt nhanh trực tiếp bằng lệnh Meridian.\n\nLưu ý: Mọi quyền hệ thống được quản lý tập trung tại ứng dụng Meridian chính; chỉ cần cấp một lần khi sử dụng.",
+  "highlights": "• Đọc & gọi lại cuộc gọi nhỡ, gọi số gần nhất và quay số nhanh phím 1–9 từ mọi màn hình.\n• Menu ngữ cảnh Meridian khi đang gọi & công cụ Trợ lý AI Meridian tích hợp sẵn.\n• Nghe lại bản ghi cuộc gọi từ Meridian Recorder, từ chối kèm SMS nhanh và xử lý cuộc gọi chờ 3 nút.\n• Gom nhóm cuộc gọi liên tiếp, ghi chú nhanh cho số lạ và nhạc chuông/kiểu rung riêng theo liên hệ.",
+  "commands": [
+    {
+      "id": "phone_open",
+      "title": "Điện thoại: Mở ứng dụng Điện thoại",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$OpenPhone",
+      "voicePhrases": [
+        "mở điện thoại",
+        "mở ứng dụng điện thoại"
+      ]
+    },
+    {
+      "id": "phone_voice_dial",
+      "title": "Điện thoại: Gọi bằng giọng nói",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$VoiceDial",
+      "voicePhrases": [
+        "gọi bằng giọng nói"
+      ]
+    },
+    {
+      "id": "phone_toggle_call_recording",
+      "title": "Điện thoại: Bắt đầu hoặc dừng ghi âm cuộc gọi ngay",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$ToggleCallRecording",
+      "voicePhrases": [
+        "ghi âm cuộc gọi",
+        "dừng ghi âm cuộc gọi"
+      ]
+    },
+    {
+      "id": "phone_sos",
+      "title": "Điện thoại: Bật hoặc dừng gọi khẩn cấp SOS",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$StartSos",
+      "voicePhrases": [
+        "gọi khẩn cấp",
+        "bật sos",
+        "dừng sos"
+      ]
+    },
+    {
+      "id": "phone_read_missed",
+      "title": "Điện thoại: Đọc nhanh cuộc gọi nhỡ gần nhất",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$ReadMissedCalls",
+      "voicePhrases": [
+        "đọc cuộc gọi nhỡ",
+        "có ai gọi nhỡ không",
+        "kiểm tra cuộc gọi nhỡ"
+      ]
+    },
+    {
+      "id": "phone_call_back_missed",
+      "title": "Điện thoại: Gọi lại người gọi nhỡ gần nhất",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$CallBackLastMissed",
+      "voicePhrases": [
+        "gọi lại người gọi nhỡ gần nhất",
+        "gọi lại cuộc gọi nhỡ"
+      ]
+    },
+    {
+      "id": "phone_redial_last",
+      "title": "Điện thoại: Gọi lại số gần nhất vừa gọi",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$RedialLast",
+      "voicePhrases": [
+        "gọi lại số gần nhất",
+        "gọi số gần nhất vừa gọi"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_1",
+      "title": "Điện thoại: Gọi phím tắt 1",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial1",
+      "voicePhrases": [
+        "gọi phím tắt 1",
+        "gọi số tắt 1"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_2",
+      "title": "Điện thoại: Gọi phím tắt 2",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial2",
+      "voicePhrases": [
+        "gọi phím tắt 2",
+        "gọi số tắt 2"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_3",
+      "title": "Điện thoại: Gọi phím tắt 3",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial3",
+      "voicePhrases": [
+        "gọi phím tắt 3",
+        "gọi số tắt 3"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_4",
+      "title": "Điện thoại: Gọi phím tắt 4",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial4",
+      "voicePhrases": [
+        "gọi phím tắt 4",
+        "gọi số tắt 4"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_5",
+      "title": "Điện thoại: Gọi phím tắt 5",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial5",
+      "voicePhrases": [
+        "gọi phím tắt 5",
+        "gọi số tắt 5"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_6",
+      "title": "Điện thoại: Gọi phím tắt 6",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial6",
+      "voicePhrases": [
+        "gọi phím tắt 6",
+        "gọi số tắt 6"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_7",
+      "title": "Điện thoại: Gọi phím tắt 7",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial7",
+      "voicePhrases": [
+        "gọi phím tắt 7",
+        "gọi số tắt 7"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_8",
+      "title": "Điện thoại: Gọi phím tắt 8",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial8",
+      "voicePhrases": [
+        "gọi phím tắt 8",
+        "gọi số tắt 8"
+      ]
+    },
+    {
+      "id": "phone_speed_dial_9",
+      "title": "Điện thoại: Gọi phím tắt 9",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$SpeedDial9",
+      "voicePhrases": [
+        "gọi phím tắt 9",
+        "gọi số tắt 9"
+      ]
+    },
+    {
+      "id": "phone_toggle_speaker",
+      "title": "Điện thoại: Bật hoặc tắt loa ngoài",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$ToggleSpeaker",
+      "voicePhrases": [
+        "bật loa ngoài",
+        "tắt loa ngoài"
+      ]
+    },
+    {
+      "id": "phone_toggle_mute",
+      "title": "Điện thoại: Bật hoặc tắt micrô",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$ToggleMute",
+      "voicePhrases": [
+        "tắt micrô",
+        "bật micrô"
+      ]
+    },
+    {
+      "id": "phone_read_call_status",
+      "title": "Điện thoại: Đọc tên người gọi và thời lượng",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$ReadCallStatus",
+      "voicePhrases": [
+        "đọc thời lượng cuộc gọi",
+        "đang gọi ai"
+      ]
+    },
+    {
+      "id": "phone_add_call_note",
+      "title": "Điện thoại: Thêm ghi chú cuộc gọi bằng giọng nói",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$AddCallVoiceNote",
+      "voicePhrases": [
+        "thêm ghi chú cuộc gọi"
+      ]
+    },
+    {
+      "id": "phone_cycle_audio_output",
+      "title": "Điện thoại: Chuyển đầu ra âm thanh",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$CycleAudioOutput",
+      "voicePhrases": [
+        "chuyển đầu ra âm thanh"
+      ]
+    },
+    {
+      "id": "phone_quick_escape_call",
+      "title": "Điện thoại: Gọi giả thoát thân (sau 5 giây)",
+      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$QuickEscapeFakeCall",
+      "voicePhrases": [
+        "gọi giả thoát thân",
+        "gọi giả ngay",
+        "cứu nguy cuộc gọi giả"
+      ]
+    }
+  ]
+}

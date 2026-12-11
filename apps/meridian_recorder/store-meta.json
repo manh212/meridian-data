@@ -15,6 +15,11 @@
       "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$ToggleAudio"
     },
     {
+      "id": "toggle_call_recording",
+      "title": "Meridian Recorder: Bắt đầu hoặc dừng ghi âm cuộc gọi ngay",
+      "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$ToggleCallRecording"
+    },
+    {
       "id": "stop_recording",
       "title": "Meridian Recorder: Dừng ghi và lưu",
       "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$StopRecording"

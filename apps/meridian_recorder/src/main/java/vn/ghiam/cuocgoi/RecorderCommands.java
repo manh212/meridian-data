@@ -22,6 +22,9 @@ public final class RecorderCommands {
     @Keep public static final class ToggleAudio implements PluginCommandHost {
         @Override public String execute(Context c, String f, String clip) { return executeAndDescribe(c, "toggle_audio"); }
     }
+    @Keep public static final class ToggleCallRecording implements PluginCommandHost {
+        @Override public String execute(Context c, String f, String clip) { return executeAndDescribe(c, "toggle_call_recording"); }
+    }
     @Keep public static final class StopRecording implements PluginCommandHost {
         @Override public String execute(Context c, String f, String clip) { return executeAndDescribe(c, "stop_recording"); }
     }
@@ -116,6 +119,23 @@ public final class RecorderCommands {
         }
         RecorderInit.ensureInitialized(context);
         switch (commandId) {
+            case "toggle_call_recording":
+                if (RecordService.recording || RecordService.starting) {
+                    boolean wasCountdown = RecordService.starting;
+                    startServiceAction(context, RecordService.STOP);
+                    return wasCountdown ? "Đã hủy đếm ngược ghi âm" : "Đang dừng ghi âm cuộc gọi và lưu";
+                }
+                if (!ensureMicrophonePermission(context)) {
+                    return "Chưa có quyền micro, đang mở màn hình cấp quyền";
+                }
+                startServiceIntent(
+                        context,
+                        new Intent(context, RecordService.class)
+                                .setAction(RecordService.START)
+                                .putExtra("automatic", false)
+                                .putExtra("kind", "call")
+                                .putExtra("label", "Ghi âm cuộc gọi"));
+                return "Bắt đầu ghi âm cuộc gọi";
             case "toggle_audio":
                 if (RecordService.recording || RecordService.starting) {
                     boolean wasCountdown = RecordService.starting;
