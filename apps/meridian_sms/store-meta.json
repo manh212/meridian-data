@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "id": "meridian_sms",
+  "type": "app",
+  "name": "Tin nhắn Meridian",
+  "versionCode": 8,
+  "versionName": "1.0.7",
+  "minHostApi": 20,
+  "entryClass": "com.ngocnhi.tinnhan.MeridianSmsPlugin",
+  "diagnosticsClass": "com.ngocnhi.tinnhan.SmsDiagnostics",
+  "summary": "Ứng dụng nhắn tin SMS mặc định tối ưu cho trình đọc màn hình: tự phân loại OTP/Ngân hàng/Nhà mạng, đọc gọn số dư, cảnh báo lừa đảo, hẹn giờ gửi, chặn từ khóa và thùng rác khôi phục.",
+  "highlights": "• Làm ứng dụng SMS mặc định ngay trong Meridian với giao diện Meridian Emerald tự động Sáng/Tối.\n• Tích hợp 16 công cụ Trợ lý giọng nói Meridian thuần Việt, 9 lệnh nhanh gắn cử chỉ và cửa sổ nổi chọn mã OTP / trả lời nhanh.\n• Tự tách và đọc từng chữ số mã OTP, đọc gọn biến động số dư ngân hàng, cảnh báo lừa đảo và biệt danh đọc riêng cho số/tổng đài.\n• Nhập giọng nói 1 chạm, gọi trực tiếp, chọn SIM 1/2, tin mẫu, hẹn giờ gửi, chặn từ khóa, thùng rác 30 ngày và sao lưu JSON.",
+  "commands": [
+    {
+      "id": "sms_open",
+      "title": "Tin nhắn Meridian: Mở ứng dụng Tin nhắn",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands",
+      "voicePhrases": [
+        "mở tin nhắn",
+        "mở ứng dụng tin nhắn",
+        "mở tin nhắn meridian"
+      ]
+    },
+    {
+      "id": "sms_copy_latest_otp",
+      "title": "Tin nhắn Meridian: Đọc và sao chép mã OTP gần nhất",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$CopyLatestOtp",
+      "voicePhrases": [
+        "lấy mã otp",
+        "đọc mã otp",
+        "sao chép mã otp",
+        "mã otp mới nhất"
+      ]
+    },
+    {
+      "id": "sms_read_latest_unread",
+      "title": "Tin nhắn Meridian: Đọc tin nhắn chưa đọc mới nhất",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$ReadLatestUnread",
+      "voicePhrases": [
+        "đọc tin nhắn mới nhất",
+        "đọc tin nhắn chưa đọc",
+        "tin nhắn mới nhất"
+      ]
+    },
+    {
+      "id": "sms_compose",
+      "title": "Tin nhắn Meridian: Mở nhanh Soạn tin nhắn",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$OpenCompose",
+      "voicePhrases": [
+        "soạn tin nhắn",
+        "viết tin nhắn mới",
+        "gửi tin nhắn mới"
+      ]
+    },
+    {
+      "id": "sms_latest_bank",
+      "title": "Tin nhắn Meridian: Đọc biến động số dư gần nhất",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$ReadLatestBank",
+      "voicePhrases": [
+        "đọc số dư ngân hàng",
+        "biến động số dư gần nhất",
+        "tin nhắn ngân hàng mới nhất"
+      ]
+    },
+    {
+      "id": "sms_open_unread",
+      "title": "Tin nhắn Meridian: Mở Hộp thư chưa đọc",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$OpenUnread",
+      "voicePhrases": [
+        "mở hộp thư chưa đọc",
+        "xem tin chưa đọc"
+      ]
+    },
+    {
+      "id": "sms_check_ussd",
+      "title": "Tin nhắn Meridian: Kiểm tra nhanh tài khoản nhà mạng (USSD)",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$CheckUssd",
+      "voicePhrases": [
+        "kiểm tra tài khoản nhà mạng",
+        "kiểm tra tiền điện thoại",
+        "gọi mã ussd"
+      ]
+    },
+    {
+      "id": "sms_overlay_otp",
+      "title": "Tin nhắn Meridian: Cửa sổ nổi chọn mã OTP",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$OverlayOtpPicker",
+      "voicePhrases": [
+        "chọn mã otp",
+        "cửa sổ chọn mã otp",
+        "hiện danh sách mã otp"
+      ]
+    },
+    {
+      "id": "sms_overlay_quick_reply",
+      "title": "Tin nhắn Meridian: Cửa sổ nổi trả lời nhanh tin mới nhất",
+      "actionClass": "com.ngocnhi.tinnhan.SmsQuickCommands$OverlayQuickReply",
+      "voicePhrases": [
+        "trả lời nhanh tin nhắn",
+        "cửa sổ trả lời nhanh",
+        "gửi tin mẫu nhanh"
+      ]
+    }
+  ]
+}

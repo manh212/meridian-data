@@ -126,10 +126,15 @@ jobs:
                 unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fxq 'com/google/android/accessibility/talkback/appstore/PluginToolProvider.class' &&
                 { [[ " $TARGETS " != *" meridian_recorder "* ]] ||
                   { javap -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.RecorderHostBridge |
-                    grep -Fq 'public static void setPlaybackActive(boolean);'; }; }; then
+                    grep -Fq 'public static void setPlaybackActive(boolean);'; }; } &&
+                { [[ " $TARGETS " != *" meridian_sms "* ]] ||
+                  { javap -constants -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginManager |
+                    grep -Eq 'HOST_API_VERSION = (2[0-9]|[3-9][0-9]|[1-9][0-9]{2,});' &&
+                    unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fx 'com/google/android/accessibility/talkback/appstore/MeridianSmsHost.class' > /dev/null &&
+                    unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fx 'com/google/android/accessibility/talkback/appstore/MeridianSmsHost$Delegate.class' > /dev/null; }; }; then
               break
             fi
-            if [[ "$attempt" == 60 ]]; then echo "Required published host ABI, including Recorder playback, is unavailable" >&2; exit 1; fi
+            if [[ "$attempt" == 60 ]]; then echo "Required published host ABI is unavailable" >&2; exit 1; fi
             sleep 20
           done
 

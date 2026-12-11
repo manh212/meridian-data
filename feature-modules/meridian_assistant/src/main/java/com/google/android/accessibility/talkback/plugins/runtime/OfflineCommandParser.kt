@@ -45,8 +45,16 @@ object OfflineCommandParser {
         "(?:mo|vao)\\s+(?:bo\\s+nho\\s+trong|the\\s+nho|tai\\s+xuong|download|downloads|anh\\s+chup\\s+man\\s+hinh|screenshots|thung\\s+rac(?:\\s+quan\\s+ly\\s+tep)?)\\b.*|" +
         "(?:mo|vao)\\s+cai\\s+dat\\s+(?:man\\s+hinh\\s+chinh|launcher|ban\\s+phim(?:\\s+tieng\\s+viet)?)|" +
         "(?:tim(?:\\s+kiem)?\\s+(?:cac\\s+)?(?:tep\\s+tin|tep|file|thu\\s+muc)\\b.*)|" +
-        "(?:bat|mo|tat|dung)\\s+(?:che\\s+do\\s+)?(?:chep|chia\\s+se|truyen)\\s+(?:tep\\s+|file\\s+)?qua\\s+wi\\s*fi|" +
-        "(?:kiem\\s+tra|xem|doc)\\s+(?:dung\\s+luong|bo\\s+nho)\\b.*" +
+        "(?:bat|mo|tat|dung)\\s+(?:che\\s+do\\s+)?(?:chep|chia\\s+se|truyen)\\s+(?:tep\\s+|file\\s+)?qua\\s+wi[\\s-]*fi|" +
+        "(?:kiem\\s+tra|xem|doc)\\s+(?:dung\\s+luong|bo\\s+nho)\\b.*|" +
+        "(?:mo|bat|phat|chuyen(?:\\s+sang)?|nghe|xem)\\s+(?:kenh|dai(?:\\s+phat\\s+thanh)?|radio|tivi|tv)\\b.*|" +
+        "(?:tat|dung)\\s+(?:radio|dai|tivi|tv)\\b.*|" +
+        "(?:xem|doc|kiem\\s+tra)\\s+lich\\s+phat\\s+song\\b.*|" +
+        "(?:(?:kenh|dai)\\s+.+?\\s+dang\\s+phat\\s+.*)|" +
+        "(?:doc|xem|tim(?:\\s+kiem)?|soan|gui|tra\\s+loi|tom\\s+tat|xoa|danh\\s+dau)\\s+(?:tat\\s+ca\\s+|cac\\s+|nhung\\s+|\\d+\\s+)?tin(?:\\s+nhan)?\\b.*|" +
+        "(?:mo|vao|xem)\\s+(?:hop\\s+thu\\s+chua\\s+doc|tin\\s+nhan\\s+chua\\s+doc|hop\\s+thu\\s+den)\\b.*|" +
+        "(?:lay|doc|xem|sao\\s+chep|chep)\\s+(?:ma\\s+)?(?:otp|xac\\s+thuc)\\b.*|" +
+        "(?:doc|xem)\\s+bien\\s+dong\\s+so\\s+du\\b.*" +
       ")$"
     )
     private val connector = Regex("\\s*[,;]\\s*|\\s+(?:xong\\s+roi|sau\\s+do|tiep\\s+theo|roi|va)\\s+")
@@ -271,8 +279,8 @@ object OfflineCommandParser {
         val forward = it.groupValues[1].startsWith("sau") || it.groupValues[1].startsWith("tiep") || command.endsWith("trai")
         return Scroll(forward, 1)
       }
-      if (Regex("^tam dung(?: phat)?(?: video|nhac)?$").matches(command)) return Media(false)
-      if (Regex("^(?:phat|tiep tuc phat)(?: tiep| lai)?(?: video|nhac)?$").matches(command)) return Media(true)
+      if (Regex("^tam dung(?: phat)?(?: (?:video|nhac))?$").matches(command)) return Media(false)
+      if (Regex("^(?:phat|tiep tuc phat)(?: tiep| lai)?(?: (?:video|nhac))?$").matches(command)) return Media(true)
       if (homeCmd.matches(command)) return Home
       if (recentsCmd.matches(command)) return Recents
       waitCmd.matchEntire(command)?.let {
