@@ -137,5 +137,5 @@
       "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$TrimRemoveAB"
     }
   ],
-  "changelog": "Cho phép nghe bản ghi âm thông thường khi tắt màn hình hoặc chuyển ứng dụng, với thông báo phát/tạm dừng, chuyển bản ghi và điều khiển tai nghe. Bản ghi có PIN và ứng dụng có mã khóa vẫn ngừng phát khi rời màn hình để giữ an toàn. Khắc phục việc bản ghi bị tạm dừng ngoài ý muốn khi khóa điện thoại. Bổ sung lệnh bật hoặc dừng ghi âm cuộc gọi trực tiếp trong Điện thoại Meridian."
+  "changelog": "Khi ghi cuộc gọi ở chế độ Tự động và dùng micro, Ghi âm chuyển sang micro thường khi loa ngoài bật, kể cả khi bật giữa cuộc gọi. Ưu tiên 48 kHz nếu máy hỗ trợ. Khi tắt loa ngoài, ứng dụng tự chọn lại nguồn thu. Chất lượng giọng người bên kia còn phụ thuộc vào thiết bị."
 }

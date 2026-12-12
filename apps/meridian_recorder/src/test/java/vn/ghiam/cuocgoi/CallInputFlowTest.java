@@ -4,10 +4,11 @@ import vn.ghiam.recorder.shell.ShellSessionArgs;
 
 public final class CallInputFlowTest {
     private static int passed;
-    public static void main(String[] args){
-        require(java.util.Arrays.equals(CallInputOptions.candidates(true, true), new int[]{4, 3, 6, 1, 7}));
-        require(java.util.Arrays.equals(CallInputOptions.candidates(true, false), new int[]{6, 1, 7}));
-        require(java.util.Arrays.equals(CallInputOptions.candidates(false, true), new int[]{6, 1, 7}));
+    public static void main(String[] args) throws java.io.IOException {
+        automaticMicrophones();
+        require(java.util.Arrays.equals(CallInputOptions.directSources(true, true), new int[]{4, 3}));
+        require(java.util.Arrays.equals(CallInputOptions.directSources(true, false), new int[0]));
+        require(java.util.Arrays.equals(CallInputOptions.directSources(false, true), new int[0]));
         passed++;
         require(CallInputOptions.speakerPolicy(0, true, true, false) == CallInputOptions.ASK);
         require(CallInputOptions.speakerPolicy(1, true, true, false) == CallInputOptions.ALLOW);
@@ -52,6 +53,77 @@ public final class CallInputFlowTest {
         automaticCallRetries();
         System.out.println("Call input flow: "+passed+" tests passed");
     }
+    private static final class FakeStream implements CallInputOptions.Stream {
+        boolean closed, stopped;
+        final int source;
+        FakeStream(int source) { this.source = source; }
+        public void stop() { stopped = true; }
+        public void close() { require(!closed); closed = true; }
+    }
+
+    private static void automaticMicrophones() throws java.io.IOException {
+        java.util.List<Integer> attempts = new java.util.ArrayList<>();
+        CallInputOptions.AutoMic<FakeStream> mic = new CallInputOptions.AutoMic<>((id, hz, loud) -> {
+            require(loud && id == 1);
+            attempts.add(hz);
+            if (hz == 48000) throw new java.io.IOException();
+            return new FakeStream(id);
+        }, true);
+        require(attempts.equals(java.util.Arrays.asList(48000, 44100)));
+        require(mic.speaker() && mic.rate() == 44100 && !mic.route(true));
+        mic.close();
+        passed++;
+
+        java.util.List<FakeStream> opened = new java.util.ArrayList<>();
+        mic = new CallInputOptions.AutoMic<>((id, hz, loud) -> {
+            require(hz == 48000 && id == (loud ? 1 : 6));
+            if (!opened.isEmpty()) require(opened.get(opened.size() - 1).closed);
+            FakeStream next = new FakeStream(id);
+            opened.add(next);
+            return next;
+        }, false);
+        require(!mic.route(false) && mic.route(true) && mic.speaker());
+        require(!mic.route(true) && mic.input().source == 1 && mic.rate() == 48000);
+        require(mic.route(false) && !mic.speaker() && mic.input().source == 6);
+        mic.stop();
+        require(mic.input().stopped && !mic.route(true) && opened.size() == 3);
+        mic.close();
+        passed++;
+
+        attempts.clear();
+        mic = new CallInputOptions.AutoMic<>((id, hz, loud) -> {
+            attempts.add(id);
+            if (loud) throw new java.io.IOException();
+            return new FakeStream(id);
+        }, false);
+        require(mic.route(true) && !mic.speaker() && !mic.route(true));
+        require(attempts.equals(java.util.Arrays.asList(6, 1, 6)));
+        require(!mic.route(false) && mic.input().source == 6);
+        mic.close();
+        passed++;
+
+        java.util.concurrent.atomic.AtomicReference<CallInputOptions.AutoMic<FakeStream>> ref =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        FakeStream pending = new FakeStream(1);
+        mic = new CallInputOptions.AutoMic<>((id, hz, loud) -> {
+            if (!loud) return new FakeStream(id);
+            ref.get().stop();
+            return pending;
+        }, false);
+        ref.set(mic);
+        require(!mic.route(true) && pending.closed && mic.input() == null);
+        mic.close();
+        passed++;
+
+        mic = new CallInputOptions.AutoMic<>((id, hz, loud) -> {
+            if (hz != 16000 || id != 7) throw new java.io.IOException();
+            return new FakeStream(id);
+        }, false);
+        require(mic.rate() == 16000 && mic.input().source == 7);
+        mic.close();
+        passed++;
+    }
+
     private static void automaticCallRetries(){
         AutomaticCallGate attempts=new AutomaticCallGate(false);
         require(!attempts.start(false,false,true,0));require(!attempts.attempted());

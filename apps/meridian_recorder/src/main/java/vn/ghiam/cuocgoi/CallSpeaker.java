@@ -70,10 +70,14 @@ final class CallSpeaker {
         return true;
     }
 
-    private boolean speaker() {
+    private boolean speaker() { return Boolean.TRUE.equals(speakerRoute(audio)); }
+
+    // Null is a transient or unknown route, not a reason to switch inputs.
+    static Boolean speakerRoute(AudioManager audio) {
+        if (audio == null) return null;
         if (Build.VERSION.SDK_INT < 31) return audio.isSpeakerphoneOn();
         AudioDeviceInfo route = audio.getCommunicationDevice();
-        return route != null && route.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+        return route == null ? null : route.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
     }
 
     void begin() {

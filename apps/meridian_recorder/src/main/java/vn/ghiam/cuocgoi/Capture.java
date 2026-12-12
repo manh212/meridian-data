@@ -12,7 +12,9 @@ final class Capture implements Runnable {
     final List<String> saved=new ArrayList<>();
     private final Context context;private final RecordingStore store;private final AudioInputs.Input input;private final Listener listener;
     private final Thread worker;private final int rate,bitrate;private final double gain;private final String extension;
-    private final SpeechDsp speech;private final long maximum,splitBytes;private long segmentBytes,bytes;private int peak,partIndex;private String id;private File part;private PcmOutput output;private JSONObject metadata;
+    private final SpeechDsp speech;
+    private boolean usedSpeakerMic;
+    private final long maximum,splitBytes;private long segmentBytes,bytes;private int peak,partIndex;private String id;private File part;private PcmOutput output;private JSONObject metadata;
     volatile boolean running=true,paused;
     Capture(Context c,boolean auto,String name,String mode,Listener callback)throws Exception{this(c,auto,name,mode,"call",null,callback);}
     Capture(Context c,boolean auto,String name,String mode,String type,AudioInputs.Input supplied,Listener callback)throws Exception{
@@ -37,12 +39,20 @@ final class Capture implements Runnable {
         store.save(metadata);output=PcmOutput.create(part,rate,extension,bitrate);
     }
     private void closePart(String error)throws Exception{
+        if (usedSpeakerMic && metadata != null) metadata.put("speaker_mic", true);
         if(output!=null){output.close();output=null;}
         if(segmentBytes>0&&part.renameTo(store.file(id,extension))){store.save(metadata.put("duration",segmentBytes*1000/(rate*2L)).put("peak",peak).put("quiet",peak<32).put("error",error));saved.add(id);}else{part.delete();store.meta(id).delete();}
     }
     public void run(){String error="";try{openPart();byte[] buffer=new byte[4096];long lastStorage=SystemClock.elapsedRealtime();int empty=0;
         while(running){int n=input.read(buffer);if(n<0){if(running)throw new IOException("Nguồn âm thanh ngừng trả dữ liệu");break;}n&=~1;if(n==0){if(++empty>100)throw new IOException("Nguồn không trả âm thanh");Thread.sleep(10);continue;}empty=0;
-            if(!paused){if(speech!=null)speech.process(buffer,n);else if(gain!=1)WavEdits.gain(buffer,n,gain);int offset=0;while(offset<n&&running){long remaining=splitBytes>0?splitBytes-segmentBytes:n-offset;if(maximum>0)remaining=Math.min(remaining,maximum*rate*2/1000-bytes);int count=(int)Math.min(n-offset,remaining)&~1;if(count<=0){if(maximum>0&&duration()>=maximum){running=false;error="Đã dừng theo thời gian đã chọn";break;}closePart("");openPart();continue;}
+            if(!paused){
+                // Avoid gating quiet far-end speech or pumping the gain on loudspeaker.
+                if (input.speakerMic()) {
+                    usedSpeakerMic = true;
+                    if (gain != 1) WavEdits.gain(buffer, n, gain);
+                } else if (speech != null) speech.process(buffer, n);
+                else if (gain != 1) WavEdits.gain(buffer, n, gain);
+                int offset=0;while(offset<n&&running){long remaining=splitBytes>0?splitBytes-segmentBytes:n-offset;if(maximum>0)remaining=Math.min(remaining,maximum*rate*2/1000-bytes);int count=(int)Math.min(n-offset,remaining)&~1;if(count<=0){if(maximum>0&&duration()>=maximum){running=false;error="Đã dừng theo thời gian đã chọn";break;}closePart("");openPart();continue;}
                 byte[] data=offset==0&&count==n?buffer:Arrays.copyOfRange(buffer,offset,offset+count);for(int i=0;i<count;i+=2)peak=Math.max(peak,Math.abs((short)((data[i]&255)|(data[i+1]<<8))));output.write(data,count);bytes+=count;segmentBytes+=count;offset+=count;
                 if(firstFrame!=null){firstFrame.run();firstFrame=null;}
                 if(maximum>0&&duration()>=maximum){running=false;error="Đã dừng theo thời gian đã chọn";break;}

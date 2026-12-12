@@ -11,7 +11,7 @@ import java.io.IOException;
 
 public final class AudioInputs {
     public static final int RATE=16000;
-    public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} default boolean directCall(){return false;} }
+    public interface Input extends AutoCloseable, CallInputOptions.Stream { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} default boolean directCall(){return false;} default boolean speakerMic(){return false;} }
     public static Input open(Context context,String mode) throws Exception {
         if ("AUTO".equals(mode)) return automatic(context);
         if(CallInputOptions.remote(mode)){android.media.AudioManager audio=(android.media.AudioManager)context.getSystemService(Context.AUDIO_SERVICE);int source=CallInputOptions.remoteSource(mode,audio==null?0:audio.getMode());return AudioDiagnostics.observe(remote(source),"shell_"+source,null);}
@@ -34,7 +34,7 @@ public final class AudioInputs {
         boolean privileged = context.checkSelfPermission("android.permission.CAPTURE_AUDIO_OUTPUT")
                 == android.content.pm.PackageManager.PERMISSION_GRANTED;
         DebugJournal.event("call.auto", "cellular=" + cellular + "; direct_permission=" + privileged);
-        for (int source : CallInputOptions.candidates(cellular, privileged)) {
+        for (int source : CallInputOptions.directSources(cellular, privileged)) {
             Input input = null;
             try {
                 input = platform(source, RATE, false, false, null, 0, true);
@@ -48,11 +48,72 @@ public final class AudioInputs {
                 DebugJournal.failure("auto_input_" + source, error);
             }
         }
-        try {
-            return AudioDiagnostics.observe(nativeInput(context, 6), "native_6", null);
-        } catch (Exception | LinkageError error) {
-            throw new IOException("Không có đầu vào cuộc gọi khả dụng", error);
+        return new RoutedMicrophone(context, audio);
+    }
+
+    private static final class RoutedMicrophone implements Input {
+        private final android.media.AudioManager audio;
+        private final CallInputOptions.AutoMic<Input> mic;
+        private long checkAfter;
+        private volatile String description;
+
+        RoutedMicrophone(Context context, android.media.AudioManager audio) throws IOException {
+            this.audio = audio;
+            boolean speaker = Boolean.TRUE.equals(route());
+            mic = new CallInputOptions.AutoMic<>((source, hz, loud) -> {
+                try {
+                    if (source == CallInputOptions.NATIVE_MIC)
+                        return AudioDiagnostics.observe(nativeInput(context, 6), "native_6", null);
+                    int device = loud ? builtInMic() : 0;
+                    return platform(source, hz, false, false, context, device, true);
+                } catch (Exception | LinkageError error) {
+                    DebugJournal.failure("auto_input_" + source + "_" + hz, error);
+                    throw new IOException("Không mở được nguồn micro", error);
+                }
+            }, speaker);
+            describe(speaker);
         }
+
+        private int builtInMic() {
+            try {
+                if (audio != null) {
+                    for (android.media.AudioDeviceInfo device :
+                            audio.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)) {
+                        if (device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC)
+                            return device.getId();
+                    }
+                }
+            } catch (RuntimeException error) { DebugJournal.failure("auto_builtin_mic", error); }
+            return 0;
+        }
+
+        private Boolean route() {
+            try { return CallSpeaker.speakerRoute(audio); }
+            catch (RuntimeException error) { DebugJournal.failure("auto_route", error); return null; }
+        }
+
+        private void describe(boolean loud) {
+            description = mic.input().label() + (mic.speaker() ? ", micro loa ngoài" : "");
+            DebugJournal.event("call.mic", "speaker=" + loud + "; speaker_mic=" + mic.speaker()
+                    + "; rate=" + mic.rate() + "; restored=" + (mic.speaker() != loud));
+        }
+
+        public int read(byte[] bytes) throws Exception {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= checkAfter) {
+                checkAfter = now + 200;
+                Boolean loud = route();
+                if (loud != null && mic.route(loud)) describe(loud);
+            }
+            Input active = mic.input();
+            return active == null ? -1 : active.read(bytes);
+        }
+
+        public int sampleRate() { return mic.rate(); }
+        public boolean speakerMic() { return mic.speaker(); }
+        public void stop() { mic.stop(); }
+        public void close() { mic.close(); }
+        public String label() { return description; }
     }
 
     private static int probe(AudioRecord record, byte[] prefix) throws IOException {

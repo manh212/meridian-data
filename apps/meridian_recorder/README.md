@@ -41,6 +41,19 @@ the native microphone. Platform probes keep the first buffer and reject failed,
 unresponsive or framework-silenced sources. Quiet PCM alone never changes routing.
 Projection and shell sources still require explicit setup and selection.
 
+When AUTO falls back to a microphone it requests 48 kHz mono PCM16, then
+44.1 kHz and 16 kHz if needed. The first working rate stays fixed for the WAV.
+The capture worker checks the actual communication route at startup and during
+capture, including manual speaker changes. On speakerphone it opens only MIC,
+prefers the built-in microphone and skips call speech processing except for
+manual gain. Switching away restores automatic microphone selection. A switch
+can briefly interrupt capture. If the new source fails at the session rate,
+the worker tries to restore the previous source once, without a retry loop.
+The call.mic diagnostic records the route, profile, sample rate and rollback.
+Android may still process or silence the microphone. The requested rate does
+not guarantee the bandwidth of the far-end voice. Direct call sources and
+explicit source choices keep their existing audio paths.
+
 After the first microphone frame, an active call on the earpiece can offer
 speakerphone once. Recorder saves either answer in its call settings. An overlay
 or a session-bound notification asks for consent. Headsets, explicit recording
