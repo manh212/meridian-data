@@ -871,7 +871,9 @@ public class MainActivity extends Activity {
             callNow.setContentDescription("Gọi " + who);
             callNow.setVisibility((!calls || callSelectMode) ? View.GONE : number.isEmpty() ? View.INVISIBLE : View.VISIBLE);
             callNow.setOnClickListener(v -> {
-                if (!calls && shownContacts.size() > i && shownContacts.get(i).numbers.size() > 1) pickNumber(shownContacts.get(i), MainActivity.this::callChoosingSim);
+                Contact targetContact = (!calls && shownContacts.size() > i) ? shownContacts.get(i) : null;
+                clearSearchIfActive();
+                if (targetContact != null && targetContact.numbers.size() > 1) pickNumber(targetContact, MainActivity.this::callChoosingSim);
                 else callChoosingSim(number);
             });
             return row;
@@ -978,32 +980,36 @@ public class MainActivity extends Activity {
                     return super.performAccessibilityAction(host, action, args);
                 }
                 List<SimCards.Sim> sims = SimCards.list(MainActivity.this);
-                if (action == PhoneIds.ACTION_CALL_SIM1 && sims.size() >= 2) { callWhich(contact, number, sims.get(0)); return true; }
-                if (action == PhoneIds.ACTION_CALL_SIM2 && sims.size() >= 2) { callWhich(contact, number, sims.get(1)); return true; }
-                if (action == PhoneIds.ACTION_CALL) { callWhich(contact, number, sims.isEmpty() ? null : sims.get(0)); return true; }
-                if (action == PhoneIds.ACTION_SMS) { if (contact != null) pickNumber(contact, MainActivity.this::sms); else sms(number); return true; }
-                if (action == PhoneIds.ACTION_EDIT_BEFORE_CALL && !number.isEmpty()) { editNumberBeforeCall(number); return true; }
-                if (action == PhoneIds.ACTION_COPY) { if (contact != null) pickNumber(contact, MainActivity.this::copy); else copy(number); return true; }
+                if (action == PhoneIds.ACTION_CALL_SIM1 && sims.size() >= 2) { clearSearchIfActive(); callWhich(contact, number, sims.get(0)); return true; }
+                if (action == PhoneIds.ACTION_CALL_SIM2 && sims.size() >= 2) { clearSearchIfActive(); callWhich(contact, number, sims.get(1)); return true; }
+                if (action == PhoneIds.ACTION_CALL) { clearSearchIfActive(); callWhich(contact, number, sims.isEmpty() ? null : sims.get(0)); return true; }
+                if (action == PhoneIds.ACTION_SMS) { clearSearchIfActive(); if (contact != null) pickNumber(contact, MainActivity.this::sms); else sms(number); return true; }
+                if (action == PhoneIds.ACTION_EDIT_BEFORE_CALL && !number.isEmpty()) { clearSearchIfActive(); editNumberBeforeCall(number); return true; }
+                if (action == PhoneIds.ACTION_COPY) { clearSearchIfActive(); if (contact != null) pickNumber(contact, MainActivity.this::copy); else copy(number); return true; }
                 if (action == PhoneIds.ACTION_SHARE) {
+                    clearSearchIfActive();
                     if (contact != null) shareContact(contact);
                     else shareNumber(number, entry != null ? entry.name : "");
                     return true;
                 }
-                if (action == PhoneIds.ACTION_SPEED_DIAL && contact != null) { assignSpeedDialForContact(contact); return true; }
+                if (action == PhoneIds.ACTION_SPEED_DIAL && contact != null) { clearSearchIfActive(); assignSpeedDialForContact(contact); return true; }
                 if (action == PhoneIds.ACTION_PLAY_RECORDING) {
+                    clearSearchIfActive();
                     String nm = contact != null ? contact.name : (entry != null ? entry.name : "");
                     long dt = entry != null ? entry.date : 0L;
                     openCallRecordings(number, nm, dt);
                     return true;
                 }
-                if (action == PhoneIds.ACTION_CALLER_NOTE) { editCallerNote(number); return true; }
+                if (action == PhoneIds.ACTION_CALLER_NOTE) { clearSearchIfActive(); editCallerNote(number); return true; }
                 if (action == PhoneIds.ACTION_CUSTOM_ALERT) {
+                    clearSearchIfActive();
                     String lbl = contact != null ? contact.name : (entry != null && !entry.name.isEmpty() ? entry.name : PhoneNumbers.pretty(number));
                     showCustomAlertDialog(number, lbl);
                     return true;
                 }
-                if (action == PhoneIds.ACTION_ADD_CONTACT) { addContact(number); return true; }
+                if (action == PhoneIds.ACTION_ADD_CONTACT) { clearSearchIfActive(); addContact(number); return true; }
                 if (action == PhoneIds.ACTION_BLOCK) {
+                    clearSearchIfActive();
                     List<String> nums = contact != null ? contact.numbers : Collections.singletonList(number);
                     String nm = contact != null ? contact.name : entry != null ? entry.name : "";
                     if (BlockList.isBlocked(MainActivity.this, number)) { for (String n : nums) BlockList.remove(MainActivity.this, n); announce("Đã bỏ chặn"); }
@@ -1020,15 +1026,15 @@ public class MainActivity extends Activity {
                     else startContactSelectMode(contact);
                     return true;
                 }
-                if (action == PhoneIds.ACTION_DELETE && entry != null) { deleteCall(entry); return true; }
-                if (action == PhoneIds.ACTION_DELETE_ALL_NUM && entry != null && !number.isEmpty()) { deleteAllCallsForNumber(number); return true; }
-                if (action == PhoneIds.ACTION_EDIT_CONTACT && contact != null) { editContact(contact); return true; }
-                if (action == PhoneIds.ACTION_DELETE && contact != null) { deleteContact(contact); return true; }
-                if (action == PhoneIds.ACTION_ZALO_FIND) { withNumber(contact, number, MainActivity.this::openZalo); return true; }
-                if (action == PhoneIds.ACTION_TELEGRAM_FIND) { withNumber(contact, number, MainActivity.this::openTelegram); return true; }
+                if (action == PhoneIds.ACTION_DELETE && entry != null) { clearSearchIfActive(); deleteCall(entry); return true; }
+                if (action == PhoneIds.ACTION_DELETE_ALL_NUM && entry != null && !number.isEmpty()) { clearSearchIfActive(); deleteAllCallsForNumber(number); return true; }
+                if (action == PhoneIds.ACTION_EDIT_CONTACT && contact != null) { clearSearchIfActive(); editContact(contact); return true; }
+                if (action == PhoneIds.ACTION_DELETE && contact != null) { clearSearchIfActive(); deleteContact(contact); return true; }
+                if (action == PhoneIds.ACTION_ZALO_FIND) { clearSearchIfActive(); withNumber(contact, number, MainActivity.this::openZalo); return true; }
+                if (action == PhoneIds.ACTION_TELEGRAM_FIND) { clearSearchIfActive(); withNumber(contact, number, MainActivity.this::openTelegram); return true; }
                 List<Messengers.Link> links = linksFor(entry, contact);
                 for (int k = 0; k < Math.min(LINK_ACTIONS.length, links.size()); k++) {
-                    if (action == LINK_ACTIONS[k]) { openLink(links.get(k)); return true; }
+                    if (action == LINK_ACTIONS[k]) { clearSearchIfActive(); openLink(links.get(k)); return true; }
                 }
                 return super.performAccessibilityAction(host, action, args);
             }
@@ -1365,7 +1371,15 @@ public class MainActivity extends Activity {
 
     // ===================== THAO TÁC TRÊN MỤC =====================
 
+    private void clearSearchIfActive() {
+        if (search != null && search.length() > 0) {
+            search.setText("");
+            search.clearFocus();
+        }
+    }
+
     private void showCallActions(CallEntry c) {
+        clearSearchIfActive();
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (!c.number.isEmpty()) {
@@ -1405,6 +1419,7 @@ public class MainActivity extends Activity {
     }
 
     private void showContactActions(Contact c) {
+        clearSearchIfActive();
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         for (String n : c.numbers) {
