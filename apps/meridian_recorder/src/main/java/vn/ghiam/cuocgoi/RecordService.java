@@ -116,6 +116,10 @@ public final class RecordService extends Service {
             MeridianCallMonitor.suppressCurrent();activeKind="";publish(this,"Đã bỏ ghi cuộc gọi này vì chưa có quyền chia sẻ màn hình");settle();return sticky();
         }
         if(EXIT.equals(action)){getSharedPreferences("recorder",0).edit().putBoolean("controls_hidden",true).apply();controls=false;settle();return sticky();}
+        if (STOP.equals(action) && intent.getBooleanExtra("only_call", false) && !"call".equals(activeKind)) {
+            if (!recording && !starting) settle();
+            return sticky();
+        }
         if(STOP.equals(action)){if("call".equals(activeKind))MeridianCallMonitor.suppressCurrent();getSharedPreferences("recorder",0).edit().remove("adb_token").remove("adb_until").apply();stopCapture();settle();return sticky();}
         if(STOP_CALL.equals(action)){if(automatic())stopCapture();return sticky();}
         if(PAUSE.equals(action)){if(stopping)return sticky();if(capture!=null){capture.paused=!capture.paused;paused=capture.paused;}else if(video!=null){Boolean next=video.togglePause();if(next==null)return sticky();paused=next;}features.pause(paused);publish(this,paused?"Đã tạm dừng":"Đang ghi tiếp");foreground();return sticky();}

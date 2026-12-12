@@ -97,6 +97,12 @@ public final class RecorderCommands {
 
     @Keep
     public static boolean dispatch(Context context, String commandId) {
+        if ("call_session_api".equals(commandId)) return true;
+        if ("stop_phone_call_recording".equals(commandId)) {
+            startServiceIntent(context, new Intent(context, RecordService.class)
+                    .setAction(RecordService.STOP).putExtra("only_call", true));
+            return true;
+        }
         if ("call_recording_ready".equals(commandId)) {
             return RecordService.callReady && RecordService.recording && !RecordService.paused
                     && "call".equals(RecordService.activeKind);

@@ -23,6 +23,7 @@ final class MeridianRecorderBridge {
     private static final long START_GRACE_MS = 2000L;
     private static volatile boolean startedByDialer = false;
     private static volatile long startedAtMs = 0L;
+    private static Context recorderContext;
 
     private MeridianRecorderBridge() {}
 
@@ -43,8 +44,10 @@ final class MeridianRecorderBridge {
 
     private static boolean query(String command) {
         try {
-            return RecorderHostBridge.isRecordingOrStarting() && CallManager.service != null
-                    && RecorderHostBridge.dispatchCommand(CallManager.service.getApplicationContext(), command);
+            Context app = CallManager.service != null
+                    ? CallManager.service.getApplicationContext() : recorderContext;
+            return app != null && RecorderHostBridge.isRecordingOrStarting()
+                    && RecorderHostBridge.dispatchCommand(app, command);
         } catch (RuntimeException | LinkageError error) {
             return false;
         }
@@ -55,8 +58,17 @@ final class MeridianRecorderBridge {
     }
 
     static boolean hasSession() {
-        if (query("call_recording_session")) return true;
-        if (startedByDialer && android.os.SystemClock.elapsedRealtime() - startedAtMs < START_GRACE_MS) return true;
+        if (query("call_recording_session")) {
+            startedAtMs = 0L;
+            return true;
+        }
+        if (startedByDialer) {
+            if (RecorderHostBridge.isRecordingOrStarting()) {
+                if (!query("call_session_api")) return true;
+            } else if (startedAtMs > 0 && android.os.SystemClock.elapsedRealtime() - startedAtMs < START_GRACE_MS) {
+                return true;
+            }
+        }
         startedByDialer = false;
         return false;
     }
@@ -99,6 +111,7 @@ final class MeridianRecorderBridge {
         } catch (Throwable ignored) {}
 
         if (dispatched) {
+            recorderContext = c.getApplicationContext();
             startedByDialer = true;
             startedAtMs = android.os.SystemClock.elapsedRealtime();
             CallManager.notifyChanged();
@@ -114,7 +127,8 @@ final class MeridianRecorderBridge {
         startedAtMs = 0L;
         boolean dispatched = false;
         try {
-            dispatched = RecorderHostBridge.dispatchCommand(c, CMD_STOP);
+            boolean scoped = RecorderHostBridge.dispatchCommand(c, "call_session_api");
+            dispatched = RecorderHostBridge.dispatchCommand(c, scoped ? "stop_phone_call_recording" : CMD_STOP);
         } catch (Throwable ignored) {}
         CallManager.notifyChanged();
         return dispatched ? "Đã yêu cầu dừng ghi âm cuộc gọi" : "Không dừng được ghi âm lúc này";
