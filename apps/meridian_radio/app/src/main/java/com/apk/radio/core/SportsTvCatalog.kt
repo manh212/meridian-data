@@ -18,9 +18,9 @@ object SportsTvCatalog {
         Channel("onsportsnews", "VTVCab 18 - ON Sports News", setOf("vtvcab18", "onsportsnews", "vtvcab18onsportsnews")),
         Channel("vtvcab23hd-vtv-cab", "VTVCab 23 - Golf Channel", setOf("vtvcab23", "vtvcab23golfchannel", "golfchannel", "ongolf")),
         Channel("htv-the-thao", "HTV Thể Thao", setOf("htvthethao", "htvsports", "htvthethaohd")),
-        Channel("sctv15", "SCTV15", setOf("sctv15", "sctv15hd")),
-        Channel("sctv17", "SCTV17", setOf("sctv17", "sctv17hd")),
-        Channel("sctv22", "SCTV22", setOf("sctv22", "sctv22hd")),
+        Channel("sctv15", "SCTV15", setOf("sctv15", "sctv15hd", "ssport2", "sctv15ssport2")),
+        Channel("sctv17", "SCTV17", setOf("sctv17", "sctv17hd", "ssport", "sctv17ssport")),
+        Channel("sctv22", "SCTV22", setOf("sctv22", "sctv22hd", "ssport1", "sctv22ssport1")),
         Channel("spotv-1", "SPOTV 1 - Tiếng Anh", setOf("spotv1", "spotv1tienganh")),
         Channel("spotv-2", "SPOTV 2 - Tiếng Anh", setOf("spotv2", "spotv2tienganh"))
     )
@@ -31,6 +31,17 @@ object SportsTvCatalog {
             mapOf("3" to "onsports","6" to "onsportsplus","16" to "onfootball","18" to "onsportsnews","23" to "vtvcab23hd-vtv-cab")[number]?.let { return it }
         }
         return channels.firstOrNull { channel -> channel.aliases.any { it.removeSuffix("hd") == n.removeSuffix("hd") } }?.id
+    }
+    @JvmStatic fun officialWatchPage(channel: ChannelCatalog.Channel): String? {
+        if (channel.radio || channel.origin != "catalog" || channel.sources.isNotEmpty()) return null
+        return when (channel.key) {
+            "tv:sports:sctv15" -> "https://tv.onsports.vn/channel?id=342775b9-7c03-4332-a7c5-54a4e7bf23c3"
+            "tv:sports:sctv17" -> "https://tv.onsports.vn/channel?id=a7f11eb9-aef0-4c33-b277-6cb5b83c038f"
+            "tv:sports:sctv22" -> "https://sctvonline.vn/"
+            "tv:sports:onfootball" -> "https://tv.onsports.vn/channel?id=1a8ca8c8-1754-4c02-ae49-146374f3a567"
+            "tv:sports:onsportsnews" -> "https://tv.onsports.vn/channel?id=812a139b-1a74-498e-bc92-06a3117d3114"
+            else -> null
+        }
     }
     data class Source(val url: String, val headers: Map<String,String> = emptyMap(), val clearKeys: Map<String,String> = emptyMap()) {
         // Do not let a crash report or debug print expose a media token/key.

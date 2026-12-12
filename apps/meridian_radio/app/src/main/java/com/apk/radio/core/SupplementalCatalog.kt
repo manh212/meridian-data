@@ -84,14 +84,14 @@ sctv11	SCTV11	sctv11hd.VN	SCTV
 sctv12	SCTV12	sctv12hd.VN	SCTV		
 sctv13	SCTV13	sctv13hd.VN	SCTV		
 sctv14	SCTV14	sctv14hd.VN	SCTV		
-sctv15	SCTV15	sctv15hd.VN	Thể thao		
+sctv15	SCTV15	sctv15hd.VN	Thể thao	SSport2;SCTV15 - SSport2	
 sctv16	SCTV16	sctv16hd.VN	SCTV		
-sctv17	SCTV17	sctv17hd.VN	Thể thao		
+sctv17	SCTV17	sctv17hd.VN	Thể thao	SSport;SCTV17 - SSport	
 sctv18	SCTV18	sctv18hd.VN	SCTV		
 sctv19	SCTV19	sctv19hd.VN	SCTV		
 sctv20	SCTV20	sctv20hd.VN	SCTV		
 sctv21	SCTV21	sctv21hd.VN	SCTV	SCTV21 - Việt Nam Ký Ức	
-sctv22	SCTV22	sctv22hd.VN	Thể thao		
+sctv22	SCTV22	sctv22hd.VN	Thể thao	SSport1;SCTV22 - SSport1	
 sctvphimtonghop	SCTV Phim Tổng Hợp	sctvhdpth.VN	SCTV		
 sctv4k	SCTV 4K	sctv4k	SCTV		
 antv-hd	ANTV	antvhd.VN	Thiết yếu	An Ninh TV;An ninh	

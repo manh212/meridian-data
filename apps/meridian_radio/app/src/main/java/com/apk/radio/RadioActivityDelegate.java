@@ -95,6 +95,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private static final int A11Y_DOCK_PLAY_PAUSE = 0x7e000105;
     private static final int A11Y_DOCK_RECORD = 0x7e000106;
     private static final int A11Y_DOCK_STOP = 0x7e000107;
+    private static final int A11Y_OFFICIAL_WATCH = 0x7e000109;
 
     private Activity host;
     private RadioAppearance appearance;
@@ -694,6 +695,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_FAVORITE,
                         favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"));
             }
+            if (SportsTvCatalog.officialWatchPage(c) != null) {
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_OFFICIAL_WATCH, "Mở trang xem chính thức"));
+            }
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_MENU, "Tùy chọn kênh"));
         }
         @Override public boolean performAccessibilityAction(View hostView, int action, Bundle args) {
@@ -703,6 +707,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 if (action == A11Y_EPG && supportsEpg(c)) { showEpg(c); return true; }
                 if (action == A11Y_PLAN && !c.sources.isEmpty()) { showManualPlanDialog(c); return true; }
                 if (action == A11Y_FAVORITE) { toggleFavorite(c); return true; }
+                if (action == A11Y_OFFICIAL_WATCH && SportsTvCatalog.officialWatchPage(c) != null) { openOfficialWatchPage(c); return true; }
                 if (action == A11Y_MENU) { showChannelMenu(c, pos); return true; }
             }
             return super.performAccessibilityAction(hostView, action, args);
@@ -953,6 +958,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         final List<Runnable> actions = new ArrayList<>();
         if (c.sources.size() > 1) { labels.add("Chọn server"); actions.add(() -> showServerDialog(c, position)); }
         if (!c.sources.isEmpty()) { labels.add("Phát"); actions.add(() -> { currentStationIndex = position; showPlayerDialog(true); }); }
+        if (SportsTvCatalog.officialWatchPage(c) != null) { labels.add("Mở trang xem chính thức"); actions.add(() -> openOfficialWatchPage(c)); }
         if (supportsEpg(c)) { labels.add("Lịch phát sóng"); actions.add(() -> showEpg(c)); }
         if (!c.sources.isEmpty()) { labels.add("Hẹn giờ ghi âm"); actions.add(() -> showManualPlanDialog(c)); }
         if (!c.sources.isEmpty() || favoriteKeys.contains(c.key)) {
@@ -1785,8 +1791,22 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 (d, which) -> actions.get(which).run(), null, null, "Đóng");
     }
 
+    private void openOfficialWatchPage(ChannelCatalog.Channel channel) {
+        String url = SportsTvCatalog.officialWatchPage(channel);
+        if (url == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            String msg = "Không mở được trang xem chính thức.";
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            speak(msg);
+        }
+    }
+
     private void reportUnavailable(ChannelCatalog.Channel channel) {
-        String msg = channel.name + " chưa có nguồn phát. Bạn có thể thêm nguồn trong tùy chọn kênh.";
+        String msg = SportsTvCatalog.officialWatchPage(channel) != null
+                ? channel.name + " chưa có nguồn phát trong Meridian. Bạn có thể mở trang xem chính thức trong tùy chọn kênh."
+                : channel.name + " chưa có nguồn phát. Bạn có thể thêm nguồn trong tùy chọn kênh.";
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         speak(msg);
     }
