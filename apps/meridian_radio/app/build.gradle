@@ -33,7 +33,16 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    testOptions { unitTests.returnDefaultValues = true }
+    testOptions {
+        unitTests.returnDefaultValues = true
+        unitTests.all {
+            testLogging {
+                events 'failed', 'skipped'
+                exceptionFormat 'full'
+                showStandardStreams = true
+            }
+        }
+    }
     sourceSets {
         main.kotlin.directories.add(file('src/main/java').path)
         test.kotlin.directories.add(file('src/test/java').path)

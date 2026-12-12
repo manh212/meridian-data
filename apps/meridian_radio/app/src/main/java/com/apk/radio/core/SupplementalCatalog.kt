@@ -322,6 +322,8 @@ ca-mau-fm94-6mhz	Cà Mau Radio FM 94.6 MHz	camau.FM94_6.VN	Radio địa phương
 
     private val keys by lazy { uniqueIndex(rows.map { it.key to it }) }
 
+    fun byKey(key: String): Row? = keys[key]
+
     private val legacyKeys by lazy {
         uniqueIndex(rows.flatMap { row ->
             (listOf(row.name) + row.aliases).flatMap { alias ->

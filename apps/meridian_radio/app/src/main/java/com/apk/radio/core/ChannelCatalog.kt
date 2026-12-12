@@ -252,6 +252,7 @@ object ChannelCatalog {
             if (raw.requiresDrm) return@mapNotNull null
             val decision = ChannelListPolicy.classify(raw.name, raw.group, raw.url, raw.radio) ?: return@mapNotNull null
             val row = SupplementalCatalog.match(raw.name, raw.epgId, decision.radio)
+                ?: SupplementalCatalog.byKey(legacyKey(displayName(raw.name), decision.radio))
             val sources = sourcesOf(raw, decision.radio).filter { source ->
                 row == null || SupplementalCatalog.acceptsSource(row, source.url)
             }
@@ -287,7 +288,14 @@ object ChannelCatalog {
         }
         val collator = Collator.getInstance(Locale("vi", "VN"))
         return drafts.values
-            .map { Channel(it.key, it.name, it.radio, it.group, it.sources.toList(), it.epgId, it.epgUrls.toList()) }
+            .map { draft ->
+                val row = SupplementalCatalog.byKey(draft.key)
+                val sources = if (row == null) draft.sources.toList() else draft.sources.filter {
+                    SupplementalCatalog.acceptsSource(row, it.url)
+                }
+                Channel(draft.key, row?.name ?: draft.name, draft.radio, row?.group ?: draft.group, sources,
+                    draft.epgId.ifBlank { row?.epgId.orEmpty() }, draft.epgUrls.toList())
+            }
             .sortedWith(compareBy<Channel>({ groupRank(it.group, it.radio) }, { it.group.lowercase(Locale.ROOT) })
                 .thenComparator { a, b -> natural(a.name, b.name, collator) })
     }
@@ -347,7 +355,6 @@ object ChannelCatalog {
             else -> "Radio địa phương"
         }
         when (g) {
-            "the thao" -> return "Thể thao"
             "vtv" -> return "VTV"
             "htv" -> return "HTV"
             "vtvcab" -> return "VTVcab"

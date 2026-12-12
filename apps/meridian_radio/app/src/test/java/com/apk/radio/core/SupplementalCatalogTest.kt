@@ -40,7 +40,7 @@ class SupplementalCatalogTest {
             val matching = byKey[row.key].orEmpty()
             assertEquals("Channel ${row.id}", 1, matching.size)
             assertEquals(row.radio, matching.single().radio)
-            assertEquals(row.group, matching.single().group)
+            assertEquals("Group of ${row.id}", row.group, matching.single().group)
         }
         assertTrue(combined.flatMap { it.sources }.all { it.url.isNotBlank() })
         assertTrue(combined.any { it.sources.isEmpty() })
