@@ -22,9 +22,14 @@ import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.audio.TeeAudioProcessor;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback;
 
 import com.apk.radio.core.ChannelCatalog;
 import com.apk.radio.core.LocalRadioCatalog;
+import com.apk.radio.core.LicensedSportsCatalog;
+import com.apk.radio.core.SportsTvCatalog;
 import com.apk.radio.core.RadioBroadcastSchedule;
 import com.apk.radio.core.SearchText;
 
@@ -218,7 +223,17 @@ final class RadioSession {
         status = "Đang kết nối " + channel.name;
         player.stop();
         owner.changed(this);
-        if (!s.resolveId.isEmpty()) {
+        if (LicensedSportsCatalog.isReference(s.resolveId)) {
+            final String channelKey = channel.key;
+            RESOLVER.execute(() -> {
+                final SportsTvCatalog.Source resolved = LicensedSportsCatalog.resolve(context, s.resolveId, channelKey);
+                main.post(() -> {
+                    if (gen != generation || stopped) return;
+                    if (resolved == null) { next(); return; }
+                    prepare(s, resolved.getUrl(), gen, false, resolved);
+                });
+            });
+        } else if (!s.resolveId.isEmpty()) {
             RESOLVER.execute(() -> {
                 String resolved = null;
                 try { resolved = LocalRadioCatalog.INSTANCE.resolve(s.resolveId); } catch (Throwable ignored) {}
@@ -233,12 +248,16 @@ final class RadioSession {
     private boolean preparedAsHls;
 
     private void prepare(ChannelCatalog.Source s, String url, int gen, boolean forceHls) {
+        prepare(s, url, gen, forceHls, null);
+    }
+
+    private void prepare(ChannelCatalog.Source s, String url, int gen, boolean forceHls, SportsTvCatalog.Source licensed) {
         preparedSource = s; preparedUrl = url; preparedAsHls = forceHls;
-        Map<String, String> headers = new HashMap<>(s.headers);
+        Map<String, String> headers = new HashMap<>(licensed == null ? s.headers : licensed.getHeaders());
         String ua = headers.remove("User-Agent");
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent(ua == null || ua.isEmpty() ? UA : ua)
-                .setAllowCrossProtocolRedirects(true)
+                .setAllowCrossProtocolRedirects(licensed == null)
                 .setConnectTimeoutMs(10_000)
                 .setReadTimeoutMs(15_000)
                 .setDefaultRequestProperties(headers);
@@ -246,7 +265,15 @@ final class RadioSession {
         String mime = forceHls ? MimeTypes.APPLICATION_M3U8 : mimeOf(url);
         if (mime != null) item.setMimeType(mime);
         try {
-            player.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item.build()));
+            DefaultMediaSourceFactory factory = new DefaultMediaSourceFactory(http);
+            if (licensed != null && !licensed.getClearKeys().isEmpty()) {
+                LocalMediaDrmCallback callback = new LocalMediaDrmCallback(LicensedSportsCatalog.licenseResponse(licensed.getClearKeys()));
+                factory.setDrmSessionManagerProvider(mediaItem -> new DefaultDrmSessionManager.Builder()
+                        .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                        .setMultiSession(false)
+                        .build(callback));
+            }
+            player.setMediaSource(factory.createMediaSource(item.build()));
             player.prepare();
             player.setPlayWhenReady(true);
         } catch (Throwable t) {

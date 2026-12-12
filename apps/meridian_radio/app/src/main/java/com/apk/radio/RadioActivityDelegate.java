@@ -47,6 +47,7 @@ import com.apk.radio.core.EpgDialog;
 import com.apk.radio.core.EpgLoadPolicy;
 import com.apk.radio.core.FootballCatalog;
 import com.apk.radio.core.SportsTvCatalog;
+import com.apk.radio.core.LicensedSportsCatalog;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import com.apk.radio.core.EpgGuide;
 import com.apk.radio.core.EpgRepository;
@@ -534,7 +535,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         String browser = cachedOrFetch("radiobrowser", null, cacheOnly, force, stale);
         if (!browser.isEmpty()) lists.add(ChannelCatalog.radioBrowser(browser, new HashSet<>(hiddenRadioUrls)));
         lists.add(ChannelCatalog.supplemental());
-        List<ChannelCatalog.Channel> all = ChannelCatalog.build(lists);
+        List<ChannelCatalog.Channel> all = LicensedSportsCatalog.attach(this, ChannelCatalog.build(lists));
         final List<ChannelCatalog.Channel> radio = new ArrayList<>();
         final List<ChannelCatalog.Channel> tv = new ArrayList<>();
         for (ChannelCatalog.Channel c : all) (c.radio ? radio : tv).add(c);
@@ -1585,10 +1586,19 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                     ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                     byte[] chunk = new byte[4096];
                     int len;
-                    while ((len = in.read(chunk)) != -1) buffer.write(chunk, 0, len);
+                    while ((len = in.read(chunk)) != -1) {
+                        if (buffer.size() + len > 20 * 1024 * 1024) throw new IllegalArgumentException();
+                        buffer.write(chunk, 0, len);
+                    }
                     content = buffer.toString("UTF-8");
                 }
                 final JSONObject root = new JSONObject(content);
+                if (root.has("channels")) {
+                    if (!LicensedSportsCatalog.importCatalog(this, content)) throw new IllegalArgumentException();
+                    buildCatalog(true, false);
+                    runOnUiThread(() -> Toast.makeText(this, "Đã nhập dữ liệu thành công", Toast.LENGTH_SHORT).show());
+                    return;
+                }
                 runOnUiThread(() -> {
                     try {
                         importList(root, "custom_stations", customStations);

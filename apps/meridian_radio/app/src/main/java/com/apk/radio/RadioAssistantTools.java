@@ -9,6 +9,7 @@ import android.text.TextUtils;
 import androidx.annotation.Keep;
 import com.apk.radio.core.BroadcastVoice;
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.LicensedSportsCatalog;
 import com.apk.radio.core.EpgGuide;
 import com.apk.radio.core.EpgLoadPolicy;
 import com.apk.radio.core.EpgRepository;
@@ -1261,7 +1262,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 lists.add(ChannelCatalog.radioBrowser(browser, Collections.emptyList()));
             }
             lists.add(ChannelCatalog.supplemental());
-            for (ChannelCatalog.Channel c : ChannelCatalog.build(lists)) {
+            for (ChannelCatalog.Channel c : LicensedSportsCatalog.attach(context, ChannelCatalog.build(lists))) {
                 ChannelCatalog.Channel saved = merged.get(c.key);
                 if (saved == null) {
                     merged.put(c.key, c);

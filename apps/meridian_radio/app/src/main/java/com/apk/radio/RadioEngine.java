@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.widget.Toast;
 
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.LicensedSportsCatalog;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -490,6 +491,7 @@ final class RadioEngine implements RadioSession.Owner {
         RecordPlans.disarmAll(app);
         RadioAlarms.disarmAll(app);
         ProgrammeReminders.disarmAll(app);
+        LicensedSportsCatalog.clear(app);
         releaseNetworkCallback();
     }
 
