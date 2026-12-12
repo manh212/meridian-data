@@ -15,7 +15,8 @@ object RadioStreams {
         val value = normalizedName(name)
         if(value.contains("vov") && value.contains("english")) return "vovenglish247"
         if(value.contains("vov") && value.contains("duyen hai")) return "vovgtduyenhai"
-        Regex("\\bvov\\s*([1235])\\b").find(value)?.let { return "vov${it.groupValues[1]}" }
+        Regex("\\bvov\\s*([123])\\b").find(value)?.let { return "vov${it.groupValues[1]}" }
+        if (value.matches(Regex("^vov\\s*5(?:\\s+world)?(?:\\s*-)?$"))) return "vov5"
         if (value.contains("vov") && value.contains("giao thong")) {
             if (value.contains("ha noi") || value.contains("gthn")) return "vovgthn"
             if (value.contains("ho chi minh") || value.contains("hcm")) return "vovgthcm"

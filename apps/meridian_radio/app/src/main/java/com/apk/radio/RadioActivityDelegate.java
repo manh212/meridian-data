@@ -533,6 +533,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         }
         String browser = cachedOrFetch("radiobrowser", null, cacheOnly, force, stale);
         if (!browser.isEmpty()) lists.add(ChannelCatalog.radioBrowser(browser, new HashSet<>(hiddenRadioUrls)));
+        lists.add(ChannelCatalog.supplemental());
         List<ChannelCatalog.Channel> all = ChannelCatalog.build(lists);
         final List<ChannelCatalog.Channel> radio = new ArrayList<>();
         final List<ChannelCatalog.Channel> tv = new ArrayList<>();
@@ -689,8 +690,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             if (!c.sources.isEmpty()) {
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_PLAN, "Hẹn giờ ghi âm"));
             }
-            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_FAVORITE,
-                    favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"));
+            if (!c.sources.isEmpty() || favoriteKeys.contains(c.key)) {
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_FAVORITE,
+                        favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"));
+            }
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A11Y_MENU, "Tùy chọn kênh"));
         }
         @Override public boolean performAccessibilityAction(View hostView, int action, Bundle args) {
@@ -724,6 +727,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     }
 
     private void toggleFavorite(ChannelCatalog.Channel c) {
+        if (c.sources.isEmpty() && !favoriteKeys.contains(c.key)) { reportUnavailable(c); return; }
         int savedPos = lvStations != null ? lvStations.getFirstVisiblePosition() : 0;
         View firstChild = lvStations != null ? lvStations.getChildAt(0) : null;
         int savedTop = firstChild != null ? firstChild.getTop() : 0;
@@ -785,14 +789,14 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         List<ChannelCatalog.Channel> filtered = new ArrayList<>();
         if (RECENT.equals(group)) {
             for (ChannelCatalog.Channel c : recentsOfMode) {
-                if (!query.trim().isEmpty() && !SearchText.INSTANCE.matches(c.name + " " + c.group, query)) continue;
+                if (!query.trim().isEmpty() && !ChannelCatalog.matchesQuery(c, query)) continue;
                 filtered.add(c);
             }
         } else {
             for (ChannelCatalog.Channel c : all) {
                 if (FAVORITES.equals(group)) { if (!favoriteKeys.contains(c.key)) continue; }
                 else if (!group.isEmpty() && !c.group.equals(group)) continue;
-                if (!query.trim().isEmpty() && !SearchText.INSTANCE.matches(c.name + " " + c.group, query)) continue;
+                if (!query.trim().isEmpty() && !ChannelCatalog.matchesQuery(c, query)) continue;
                 filtered.add(c);
             }
         }
@@ -827,6 +831,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     /** "VOV1. Thời sự sáng. 06:00 – 06:28" when the schedule is known, otherwise just the name. */
     private String listLabel(ChannelCatalog.Channel c, long now) {
+        if (c.sources.isEmpty()) return c.name + ", chưa có nguồn phát";
         EpgGuide.Programme p = currentProgramme(c, now);
         if (p == null) return c.name;
         SimpleDateFormat h = new SimpleDateFormat("HH:mm", Locale.US);
@@ -950,7 +955,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         if (!c.sources.isEmpty()) { labels.add("Phát"); actions.add(() -> { currentStationIndex = position; showPlayerDialog(true); }); }
         if (supportsEpg(c)) { labels.add("Lịch phát sóng"); actions.add(() -> showEpg(c)); }
         if (!c.sources.isEmpty()) { labels.add("Hẹn giờ ghi âm"); actions.add(() -> showManualPlanDialog(c)); }
-        labels.add(favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"); actions.add(() -> toggleFavorite(c));
+        if (!c.sources.isEmpty() || favoriteKeys.contains(c.key)) {
+            labels.add(favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"); actions.add(() -> toggleFavorite(c));
+        }
         boolean userOwned = "aptv".equals(c.origin) || "custom".equals(c.origin);
         if (userOwned) { labels.add("Sửa kênh"); actions.add(() -> showEditStationDialog(c)); }
         if (!"aptv".equals(c.origin)) { labels.add("Thêm nguồn cho kênh này"); actions.add(() -> showAddDialog(c.name)); }
@@ -1001,6 +1008,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             playReplay(c, p);
             return Unit.INSTANCE;
         }, (p, autoTune) -> {
+            if (autoTune && c.sources.isEmpty()) { reportUnavailable(c); return Unit.INSTANCE; }
             ProgrammeReminders.Reminder r = ProgrammeReminders.add(this, c, p, autoTune);
             String msg = "Đã đặt nhắc trước 5 phút: " + r.label();
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
@@ -1043,6 +1051,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private static final long BEFORE = 60_000, AFTER = 120_000;
 
     private void confirmProgrammePlan(final ChannelCatalog.Channel c, final EpgGuide.Programme p) {
+        if (c.sources.isEmpty()) { reportUnavailable(c); return; }
         long now = System.currentTimeMillis();
         final long start = Math.max(p.getStart() - BEFORE, now);
         final long stop = p.getStop() + AFTER;
@@ -1106,6 +1115,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     }
 
     private void addPlan(ChannelCatalog.Channel c, String title, long start, long stop) {
+        if (c.sources.isEmpty()) { reportUnavailable(c); return; }
         RecordPlans.Plan clash = RecordPlans.overlapping(this, c, start, stop);
         if (clash != null) {
             Toast.makeText(this, "Đã có lịch ghi trùng giờ: " + clash.label(), Toast.LENGTH_LONG).show();
@@ -1407,7 +1417,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             JSONArray arr = new JSONArray(prefs.getString("hidden_radio_urls", "[]"));
             for (int i = 0; i < arr.length(); i++) hiddenRadioUrls.add(arr.getString(i));
             JSONArray keys = new JSONArray(prefs.getString("hidden_channel_keys", "[]"));
-            for (int i = 0; i < keys.length(); i++) hiddenKeys.add(keys.getString(i));
+            for (int i = 0; i < keys.length(); i++) hiddenKeys.add(ChannelCatalog.migrateKey(keys.getString(i)));
         } catch (Exception ignored) {}
     }
 
@@ -1589,7 +1599,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                         if (h != null) for (int i = 0; i < h.length(); i++) hiddenRadioUrls.add(h.getString(i));
                         hiddenKeys.clear();
                         JSONArray k = root.optJSONArray("hidden_channel_keys");
-                        if (k != null) for (int i = 0; i < k.length(); i++) hiddenKeys.add(k.getString(i));
+                        if (k != null) for (int i = 0; i < k.length(); i++) hiddenKeys.add(ChannelCatalog.migrateKey(k.getString(i)));
                         saveHidden();
                         migrateAfterImport();
                         Toast.makeText(this, "Đã nhập dữ liệu thành công", Toast.LENGTH_SHORT).show();
@@ -1651,6 +1661,11 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     // ===================== TRÌNH PHÁT =====================
 
     private void showPlayerDialog(boolean startNew) {
+        if (startNew && currentStationIndex >= 0 && currentStationIndex < stationList.size()
+                && stationList.get(currentStationIndex).sources.isEmpty()) {
+            reportUnavailable(stationList.get(currentStationIndex));
+            return;
+        }
         if (playerDlg != null && playerDlg.isShowing()) playerDlg.dismiss();
         AlertDialog.Builder builder = appearance.dialogBuilder(host, "Trình phát");
         LinearLayout layout = new LinearLayout(this);
@@ -1703,12 +1718,12 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         btnPrevious.setOnClickListener(v -> {
             RadioSession s = engine.listening();
             if (s.isReplay()) s.seekBy(-30_000);
-            else if (currentStationIndex > 0) playStation(currentStationIndex - 1);
+            else { int index = nextPlayableIndex(-1, false); if (index >= 0) playStation(index); }
         });
         btnNextOne.setOnClickListener(v -> {
             RadioSession s = engine.listening();
             if (s.isReplay()) s.seekBy(30_000);
-            else if (currentStationIndex < stationList.size() - 1) playStation(currentStationIndex + 1);
+            else { int index = nextPlayableIndex(1, false); if (index >= 0) playStation(index); }
         });
         btnPlayPause.setOnClickListener(v -> togglePlayPause());
         btnRecord.setOnClickListener(v -> {
@@ -1770,9 +1785,27 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 (d, which) -> actions.get(which).run(), null, null, "Đóng");
     }
 
+    private void reportUnavailable(ChannelCatalog.Channel channel) {
+        String msg = channel.name + " chưa có nguồn phát. Bạn có thể thêm nguồn trong tùy chọn kênh.";
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        speak(msg);
+    }
+
+    private int nextPlayableIndex(int delta, boolean wrap) {
+        int size = stationList.size();
+        for (int offset = 1; offset <= size; offset++) {
+            int index = currentStationIndex + delta * offset;
+            if (!wrap && (index < 0 || index >= size)) return -1;
+            index = Math.floorMod(index, size);
+            if (!stationList.get(index).sources.isEmpty()) return index;
+        }
+        return -1;
+    }
+
     private void playStation(int index) {
         if (index < 0 || index >= stationList.size()) return;
         final ChannelCatalog.Channel target = engine.ordered(stationList.get(index));
+        if (target.sources.isEmpty()) { reportUnavailable(target); return; }
         if (engine.hasListening() && engine.listening().recording()
                 && engine.listening().channel != null
                 && !engine.listening().channel.key.equals(target.key)) {
@@ -2055,9 +2088,11 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private void performReadingControlStep(int delta) {
         if (readingControlMode == 0) {
             if (!stationList.isEmpty()) {
-                int nextIdx = (currentStationIndex + delta + stationList.size()) % stationList.size();
-                playStation(nextIdx);
-                announceStateChange("rc_ch_" + nextIdx, "Chuyển sang " + stationList.get(nextIdx).name, true);
+                int nextIdx = nextPlayableIndex(delta, true);
+                if (nextIdx >= 0) {
+                    playStation(nextIdx);
+                    announceStateChange("rc_ch_" + nextIdx, "Chuyển sang " + stationList.get(nextIdx).name, true);
+                } else speak("Chưa có kênh có nguồn phát trong danh sách này");
             }
         } else if (readingControlMode == 1) {
             if (groupKeys.size() > 1) {

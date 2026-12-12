@@ -28,7 +28,7 @@ final class Favorites {
             JSONArray arr = new JSONArray(prefs(c).getString(KEY, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 ChannelCatalog.Channel ch = RecordPlans.fromJson(arr.getJSONObject(i));
-                if (!ch.sources.isEmpty()) out.add(ch);
+                if (!ch.sources.isEmpty() && out.stream().noneMatch(existing -> existing.key.equals(ch.key))) out.add(ch);
             }
         } catch (Exception ignored) {}
         return out;
@@ -73,7 +73,7 @@ final class Favorites {
         boolean changed = false;
         for (int i = 0; i < list.size(); i++) {
             for (ChannelCatalog.Channel now : current) {
-                if (!now.key.equals(list.get(i).key)) continue;
+                if (!now.key.equals(list.get(i).key) || now.sources.isEmpty()) continue;
                 try {
                     if (!RecordPlans.toJson(now).toString().equals(RecordPlans.toJson(list.get(i)).toString())) {
                         list.set(i, now);

@@ -44,7 +44,7 @@ final class RecentChannels {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 ChannelCatalog.Channel ch = fromJson(o);
-                if (ch != null) out.add(ch);
+                if (ch != null && out.stream().noneMatch(existing -> existing.key.equals(ch.key))) out.add(ch);
             }
         } catch (Throwable ignored) {}
         return out;

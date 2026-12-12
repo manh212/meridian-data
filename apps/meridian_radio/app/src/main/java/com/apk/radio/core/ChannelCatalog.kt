@@ -204,8 +204,35 @@ object ChannelCatalog {
     // ---------- Identity ----------
 
     /** Same key = same channel. Radio uses the THGT station id (VOV1, VOH 99.9…); TV the THGT channel identity. */
-    @JvmStatic fun key(name: String, radio: Boolean): String =
+    private fun legacyKey(name: String, radio: Boolean): String =
         if (radio) "radio:" + RadioStreams.stationId(name) else "tv:" + ChannelListPolicy.identity(name)
+
+    @JvmStatic fun key(name: String, radio: Boolean): String =
+        SupplementalCatalog.match(name, "", radio)?.key ?: legacyKey(name, radio)
+
+    @JvmStatic fun restoreIdentity(channel: Channel): Channel {
+        if (channel.origin != "catalog") return channel
+        val row = SupplementalCatalog.match(channel.name, channel.epgId, channel.radio) ?: return channel
+        return Channel(row.key, row.name, row.radio, row.group, channel.sources,
+            channel.epgId.ifBlank { row.epgId }, channel.epgUrls, channel.origin)
+    }
+
+    @JvmStatic fun matchesQuery(channel: Channel, query: String): Boolean {
+        if (SearchText.matches(channel.name + " " + channel.group, query)) return true
+        if (channel.origin != "catalog") return false
+        val row = SupplementalCatalog.match(channel.name, channel.epgId, channel.radio) ?: return false
+        return row.aliases.any { SearchText.matches(it, query) } ||
+            SearchText.matches(row.id, query) ||
+            key(query, channel.radio) == channel.key
+    }
+
+    @JvmStatic fun supplemental(): List<Entry> = SupplementalCatalog.entries()
+
+    @JvmStatic fun migrateKey(oldKey: String): String = SupplementalCatalog.migrateKey(oldKey)
+
+    private fun sourceIdentity(source: Source, radio: Boolean): String =
+        if (source.resolveId.isNotBlank()) "resolver:" + source.resolveId
+        else if (radio) RadioStreams.feedId(source.url) else source.url
 
     // ---------- Merge ----------
 
@@ -214,31 +241,52 @@ object ChannelCatalog {
      * every other copy becomes a backup source in the same order.
      */
     @JvmStatic fun build(lists: List<List<Entry>>): List<Channel> {
-        class Draft(val key: String, var name: String, val radio: Boolean, var group: String, var epgId: String, val epgUrls: LinkedHashSet<String>) {
+        class Draft(val key: String, val name: String, val radio: Boolean, val group: String,
+            var epgId: String, val epgUrls: LinkedHashSet<String>) {
             val sources = mutableListOf<Source>()
-            fun add(s: Source) { if (sources.none { it.url == s.url }) sources += s }
+            fun add(s: Source) { if (sources.none { sourceIdentity(it, radio) == sourceIdentity(s, radio) }) sources += s }
         }
+        data class Candidate(val raw: Entry, val decision: ChannelListPolicy.Decision,
+            val row: SupplementalCatalog.Row?, val sources: List<Source>)
+        val candidates = lists.flatten().mapNotNull { raw ->
+            if (raw.requiresDrm) return@mapNotNull null
+            val decision = ChannelListPolicy.classify(raw.name, raw.group, raw.url, raw.radio) ?: return@mapNotNull null
+            val row = SupplementalCatalog.match(raw.name, raw.epgId, decision.radio)
+            val sources = sourcesOf(raw, decision.radio).filter { source ->
+                row == null || SupplementalCatalog.acceptsSource(row, source.url)
+            }
+            if (sources.isEmpty() && (raw.server != SupplementalCatalog.SERVER || row == null)) return@mapNotNull null
+            Candidate(raw, decision, row, sources)
+        }
+        val knownFeeds = candidates.filter { it.decision.radio && it.row != null }.flatMap { candidate ->
+            candidate.sources.filter { it.resolveId.isBlank() && it.url.isNotBlank() }
+                .map { RadioStreams.feedId(it.url) to candidate.row!! }
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, rows) -> rows.distinctBy { it.id } }
+            .filterValues { it.size == 1 }.mapValues { it.value.single() }
         val drafts = linkedMapOf<String, Draft>()
         val feeds = hashMapOf<String, String>()
-        for (list in lists) for (raw in list) {
-            if (raw.requiresDrm) continue
-            val decision = ChannelListPolicy.classify(raw.name, raw.group, raw.url, raw.radio) ?: continue
-            val radio = decision.radio
-            val label = displayName(raw.name)
-            val sources = sourcesOf(raw, radio)
-            if (sources.isEmpty()) continue
-            var id = key(label, radio)
-            if (radio) feeds[RadioStreams.feedId(sources[0].url)]?.let { id = it }
-            val draft = drafts.getOrPut(id) {
-                Draft(id, label, radio, displayGroup(label, decision.group, radio), raw.epgId, linkedSetOf())
+        for (candidate in candidates) {
+            val raw = candidate.raw
+            val radio = candidate.decision.radio
+            val sources = candidate.sources
+            val feed = sources.firstOrNull { it.resolveId.isBlank() && it.url.isNotBlank() }?.let {
+                if (radio) RadioStreams.feedId(it.url) else null
             }
-            if (draft.epgId.isBlank()) draft.epgId = raw.epgId
+            val row = candidate.row ?: feed?.let { knownFeeds[it] }
+            val label = row?.name ?: displayName(raw.name)
+            val id = row?.key ?: (feed?.let { feeds[it] } ?: legacyKey(label, radio))
+            val draft = drafts.getOrPut(id) {
+                Draft(id, label, radio, row?.group ?: displayGroup(label, candidate.decision.group, radio),
+                    raw.epgId.ifBlank { row?.epgId.orEmpty() }, linkedSetOf())
+            }
+            if (draft.epgId.isBlank()) draft.epgId = raw.epgId.ifBlank { row?.epgId.orEmpty() }
             draft.epgUrls.addAll(raw.epgUrls)
             sources.forEach(draft::add)
-            if (radio) sources.forEach { feeds.putIfAbsent(RadioStreams.feedId(it.url), id) }
+            if (radio) sources.filter { it.resolveId.isBlank() && it.url.isNotBlank() }
+                .forEach { feeds.putIfAbsent(RadioStreams.feedId(it.url), id) }
         }
         val collator = Collator.getInstance(Locale("vi", "VN"))
-        return drafts.values.filter { it.sources.isNotEmpty() }
+        return drafts.values
             .map { Channel(it.key, it.name, it.radio, it.group, it.sources.toList(), it.epgId, it.epgUrls.toList()) }
             .sortedWith(compareBy<Channel>({ groupRank(it.group, it.radio) }, { it.group.lowercase(Locale.ROOT) })
                 .thenComparator { a, b -> natural(a.name, b.name, collator) })
@@ -248,6 +296,7 @@ object ChannelCatalog {
         val urls = (listOf(e.url) + e.backups).distinct()
         val out = mutableListOf<Source>()
         urls.forEachIndexed { i, original ->
+            if (original.isBlank()) return@forEachIndexed
             val url = if (radio) RadioStreams.replacement(original) else original
             val referer = if (radio) officialReferer(url) else null
             val headers = if (referer != null) e.headers + mapOf("Referer" to referer, "User-Agent" to BROWSER_UA) else e.headers
@@ -255,7 +304,7 @@ object ChannelCatalog {
             out += Source(url, server, headers, if (i == 0) e.resolveId else "")
             if (radio) RadioSourceRefresh.alternatives(url).forEach { out += Source(it, e.server + " (dự phòng)", headers) }
         }
-        return out.distinctBy { it.url }
+        return out.distinctBy { sourceIdentity(it, radio) }
     }
 
     private fun officialReferer(url: String): String? = when {
@@ -298,6 +347,7 @@ object ChannelCatalog {
             else -> "Radio địa phương"
         }
         when (g) {
+            "the thao" -> return "Thể thao"
             "vtv" -> return "VTV"
             "htv" -> return "HTV"
             "vtvcab" -> return "VTVcab"

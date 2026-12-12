@@ -359,6 +359,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
     }
 
     private static String playWithRecordingSafetyOnMain(Context context, ChannelCatalog.Channel target) {
+        if (target.sources.isEmpty()) throw new IllegalArgumentException("Kênh " + target.name + " chưa có nguồn phát.");
         RadioEngine engine = RadioEngine.get(context);
         String bgNote = "";
         if (engine.hasListening() && engine.listening().recording()
@@ -395,7 +396,10 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 listName = "danh sách kênh";
             }
         }
-        if (pool.isEmpty()) return err("Chưa có danh sách kênh để chuyển.");
+        List<ChannelCatalog.Channel> playable = new ArrayList<>();
+        for (ChannelCatalog.Channel c : pool) if (!c.sources.isEmpty()) playable.add(c);
+        pool = playable;
+        if (pool.isEmpty()) return err("Chưa có kênh có nguồn phát để chuyển.");
         RadioEngine engine = RadioEngine.get(context);
         int idx = delta > 0 ? 0 : pool.size() - 1;
         if (engine.hasListening() && engine.listening().channel != null) {
@@ -499,6 +503,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         }
         if (target == null) return err("Chưa có kênh đang phát hoặc không tìm thấy kênh để đánh dấu yêu thích.");
         String action = args.optString("action", "toggle");
+        if (target.sources.isEmpty() && !Favorites.contains(context, target.key)) return err(target.name + " chưa có nguồn phát.");
         if (!"toggle".equals(action) && !"add".equals(action) && !"remove".equals(action)) return err("Lệnh yêu thích không hợp lệ.");
         boolean nowFav;
         synchronized (Favorites.class) {
@@ -547,8 +552,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 List<ChannelCatalog.Channel> matched = new ArrayList<>();
                 for (ChannelCatalog.Channel c : pool) {
                     if (BroadcastVoice.INSTANCE.channelMatches(c.name, c.epgId == null ? "" : c.epgId, query)
-                            || SearchText.INSTANCE.normalize(c.name).contains(norm)
-                            || SearchText.INSTANCE.normalize(c.group).contains(norm)) {
+                            || ChannelCatalog.matchesQuery(c, query)) {
                         matched.add(c);
                     }
                 }
@@ -568,7 +572,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         List<String> preview = new ArrayList<>();
         for (int i = 0; i < pool.size(); i++) {
             ChannelCatalog.Channel c = pool.get(i);
-            arr.put(c.name + " (" + c.group + ")");
+            arr.put(c.name + " (" + c.group + ")" + (c.sources.isEmpty() ? ", chưa có nguồn phát" : ""));
             if (i < 12) preview.add(c.name);
         }
         String msg = "Có " + pool.size() + " " + label + ": " + TextUtils.join(", ", preview)
@@ -756,6 +760,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 ? (engine.hasListening() ? engine.listening().channel : null)
                 : findChannelAnywhere(context, chQuery, null);
         if (ch == null) return err("Không tìm thấy kênh \"" + chQuery + "\" để hẹn giờ ghi âm.");
+        if (ch.sources.isEmpty()) return err(ch.name + " chưa có nguồn phát.");
         int hour = Math.max(0, Math.min(23, args.optInt("hour", -1)));
         int minute = Math.max(0, Math.min(59, args.optInt("minute", 0)));
         if (!args.has("hour")) return err("Cần cung cấp giờ bắt đầu (hour) để hẹn ghi âm.");
@@ -838,6 +843,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
         if (ch == null) {
             return err("Chưa tìm thấy kênh " + chQuery + " để đặt báo thức.");
         }
+        if (ch.sources.isEmpty()) return err(ch.name + " chưa có nguồn phát.");
         RadioAlarms.Alarm alarm = RadioAlarms.add(context, hour, minute, repeat, 30, autoStop, "Báo thức", ch);
         return ok("Đã đặt " + alarm.summary() + ".", alarm.id);
     }
@@ -882,6 +888,10 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 completion.accept(err("Không tìm thấy kênh \"" + chQuery + "\" để đặt nhắc lịch."));
                 return;
             }
+            if (autoTune && ch.sources.isEmpty()) {
+                completion.accept(err(ch.name + " chưa có nguồn phát."));
+                return;
+            }
             List<EpgGuide.Programme> dayList = loadScheduleForDay(context, ch.name, 0);
             long now = System.currentTimeMillis();
             String normProg = SearchText.INSTANCE.normalize(progQuery);
@@ -921,6 +931,10 @@ public final class RadioAssistantTools implements PluginToolProvider {
             if (chosen == null) {
                 RadioHost.openMainScreen(context, Boolean.FALSE.equals(wantRadio) ? 1 : (Boolean.TRUE.equals(wantRadio) ? 0 : -1));
                 completion.accept(err("Không tìm thấy kênh \"" + rawQuery + "\". Đã mở Radio & Tivi Meridian để bạn chọn."));
+                return;
+            }
+            if (chosen.sources.isEmpty()) {
+                completion.accept(err(chosen.name + " chưa có nguồn phát."));
                 return;
             }
             String bgNote = playWithRecordingSafety(context, chosen);
@@ -1246,8 +1260,26 @@ public final class RadioAssistantTools implements PluginToolProvider {
             if (!browser.isEmpty()) {
                 lists.add(ChannelCatalog.radioBrowser(browser, Collections.emptyList()));
             }
+            lists.add(ChannelCatalog.supplemental());
             for (ChannelCatalog.Channel c : ChannelCatalog.build(lists)) {
-                merged.putIfAbsent(c.key, c);
+                ChannelCatalog.Channel saved = merged.get(c.key);
+                if (saved == null) {
+                    merged.put(c.key, c);
+                } else if (!c.sources.isEmpty()) {
+                    List<ChannelCatalog.Source> sources = new ArrayList<>(c.sources);
+                    for (ChannelCatalog.Source source : saved.sources) {
+                        if ("custom".equals(saved.origin) || ChannelCatalog.USER.equals(source.server)) {
+                            boolean exists = false;
+                            for (ChannelCatalog.Source current : sources) {
+                                if (current.url.equals(source.url) && current.resolveId.equals(source.resolveId)) {
+                                    exists = true; break;
+                                }
+                            }
+                            if (!exists) sources.add(source);
+                        }
+                    }
+                    merged.put(c.key, c.withSources(sources));
+                }
             }
         } catch (Throwable ignored) {}
         return new ArrayList<>(merged.values());
@@ -1306,8 +1338,9 @@ public final class RadioAssistantTools implements PluginToolProvider {
 
     private static ChannelCatalog.Channel findChannelAnywhere(Context context, String query, Boolean wantRadio) {
         ChannelCatalog.Channel found = matchInPool(loadFullCatalog(context, false), query, wantRadio);
-        if (found != null) return found;
-        return matchInPool(loadFullCatalog(context, true), query, wantRadio);
+        if (found != null && !found.sources.isEmpty()) return found;
+        ChannelCatalog.Channel refreshed = matchInPool(loadFullCatalog(context, true), query, wantRadio);
+        return refreshed == null ? found : refreshed;
     }
 
     /** Chuẩn hóa từ đồng nghĩa tiếng Việt cho tham số action/scope/type khi người dùng hoặc trợ lý nói tự nhiên. */
@@ -1347,6 +1380,10 @@ public final class RadioAssistantTools implements PluginToolProvider {
         if (filtered.isEmpty()) filtered = pool;
         if (query == null || query.trim().isEmpty()) return filtered.get(0);
         String spoken = BroadcastVoice.INSTANCE.normalizeSpokenChannel(query);
+        for (ChannelCatalog.Channel ch : filtered) {
+            if (ch.key.equals(ChannelCatalog.key(query, ch.radio))
+                    || ch.key.equals(ChannelCatalog.key(spoken, ch.radio))) return ch;
+        }
         for (ChannelCatalog.Channel ch : filtered) {
             if (BroadcastVoice.INSTANCE.channelMatches(ch.name, ch.epgId == null ? "" : ch.epgId, spoken)) {
                 return ch;

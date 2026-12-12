@@ -136,6 +136,7 @@ final class RadioSession {
     // ---------- playback ----------
 
     void play(ChannelCatalog.Channel c, int startIndex) {
+        if (c == null || c.sources.isEmpty()) return;
         // Không tự động ngắt và ghi âm ngầm sang kênh mới; việc giữ ghi âm nền hay dừng ghi âm đã được người dùng xác nhận trước.
         if (recorder != null && (channel == null || !c.key.equals(channel.key))) {
             stopRecording();

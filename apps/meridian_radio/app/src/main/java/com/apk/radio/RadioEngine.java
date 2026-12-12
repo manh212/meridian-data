@@ -238,6 +238,7 @@ final class RadioEngine implements RadioSession.Owner {
 
     /** Starts a channel; the source that worked last time goes first, the others follow as backups. */
     void play(ChannelCatalog.Channel channel, int sourceIndex) {
+        if (channel == null || channel.sources.isEmpty()) return;
         runOnMain(() -> {
             cancelFadeIn();
             ensureService();

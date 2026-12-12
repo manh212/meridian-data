@@ -73,8 +73,8 @@ final class RecordPlans {
         List<String> epg = new ArrayList<>();
         JSONArray e = o.optJSONArray("epgUrls");
         if (e != null) for (int i = 0; i < e.length(); i++) epg.add(e.optString(i));
-        return new ChannelCatalog.Channel(o.optString("key"), o.optString("name"), o.optBoolean("radio"), o.optString("group"),
-                sources, o.optString("epgId"), epg, o.optString("origin", "catalog"));
+        return ChannelCatalog.restoreIdentity(new ChannelCatalog.Channel(o.optString("key"), o.optString("name"), o.optBoolean("radio"), o.optString("group"),
+                sources, o.optString("epgId"), epg, o.optString("origin", "catalog")));
     }
 
     // ---------- storage ----------
@@ -118,7 +118,7 @@ final class RecordPlans {
 
     /** Adds and arms a plan. Returns false when the time is already over. */
     static Plan add(Context c, ChannelCatalog.Channel channel, String title, long start, long stop) {
-        if (stop <= System.currentTimeMillis() || stop <= start) return null;
+        if (channel == null || channel.sources.isEmpty() || stop <= System.currentTimeMillis() || stop <= start) return null;
         Plan p = new Plan();
         p.id = UUID.randomUUID().toString();
         p.title = title == null ? "" : title.trim();
