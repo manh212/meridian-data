@@ -84,30 +84,24 @@ class SupplementalCatalogTest {
             assertEquals("Thể thao", channel.group)
             assertTrue(channel.sources.any { it.url == "https://example.org/sports/$i.m3u8" })
             assertTrue(ChannelCatalog.matchesQuery(channel, alias))
-            assertNull(SportsTvCatalog.officialWatchPage(channel))
         }
         assertEquals(5, names.values.map { ChannelCatalog.key(it, false) }.distinct().size)
     }
 
-    @Test fun protectedSportsChannelsRetainOfficialWatchOptionsWithoutFakePlayableSources() {
+    @Test fun protectedSportsChannelsRemainDistinctWithoutUnusableSources() {
         val names = listOf("SCTV15", "SCTV17", "SCTV22", "ON Football", "ON Sports News")
         val entries = names.mapIndexed { i, name ->
             ChannelCatalog.Entry(name, "https://example.org/protected/$i.mpd", false, "Thể thao",
                 ChannelCatalog.MAIN, requiresDrm = true)
         }
         val catalog = ChannelCatalog.build(listOf(entries, ChannelCatalog.supplemental()))
-        val pages = names.map { name ->
+        val channels = names.map { name ->
             val channel = catalog.single { it.key == ChannelCatalog.key(name, false) }
             assertTrue(channel.sources.isEmpty())
-            val page = SportsTvCatalog.officialWatchPage(channel)
-            assertNotNull(page)
-            assertTrue(page!!.startsWith("https://tv.onsports.vn/channel?") || page == "https://sctvonline.vn/")
-            assertNull(SportsTvCatalog.officialWatchPage(ChannelCatalog.Channel(channel.key, channel.name, false,
-                channel.group, emptyList(), origin = "custom")))
-            page
+            assertEquals("Thể thao", channel.group)
+            channel
         }
-        assertEquals(5, pages.distinct().size)
-        assertNull(SportsTvCatalog.officialWatchPage(catalog.single { it.key == ChannelCatalog.key("VTV1", false) }))
+        assertEquals(5, channels.map { it.key }.distinct().size)
     }
 
     @Test fun unavailableChannelsDoNotShareEmptySourcesAndWrongFeedsAreExcluded() {

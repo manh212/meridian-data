@@ -32,17 +32,6 @@ object SportsTvCatalog {
         }
         return channels.firstOrNull { channel -> channel.aliases.any { it.removeSuffix("hd") == n.removeSuffix("hd") } }?.id
     }
-    @JvmStatic fun officialWatchPage(channel: ChannelCatalog.Channel): String? {
-        if (channel.radio || channel.origin != "catalog" || channel.sources.isNotEmpty()) return null
-        return when (channel.key) {
-            "tv:sports:sctv15" -> "https://tv.onsports.vn/channel?id=342775b9-7c03-4332-a7c5-54a4e7bf23c3"
-            "tv:sports:sctv17" -> "https://tv.onsports.vn/channel?id=a7f11eb9-aef0-4c33-b277-6cb5b83c038f"
-            "tv:sports:sctv22" -> "https://sctvonline.vn/"
-            "tv:sports:onfootball" -> "https://tv.onsports.vn/channel?id=1a8ca8c8-1754-4c02-ae49-146374f3a567"
-            "tv:sports:onsportsnews" -> "https://tv.onsports.vn/channel?id=812a139b-1a74-498e-bc92-06a3117d3114"
-            else -> null
-        }
-    }
     data class Source(val url: String, val headers: Map<String,String> = emptyMap(), val clearKeys: Map<String,String> = emptyMap()) {
         // Do not let a crash report or debug print expose a media token/key.
         override fun toString() = "SportsSource(host=${runCatching { URI(url).host }.getOrNull()}, drm=${clearKeys.isNotEmpty()})"
