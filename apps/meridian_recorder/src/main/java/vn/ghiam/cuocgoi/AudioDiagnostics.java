@@ -61,6 +61,7 @@ final class AudioDiagnostics {
             public void stop() { input.stop(); }
             public void close() { input.close(); }
             public int sampleRate() { return input.sampleRate(); }
+            public boolean directCall() { return input.directCall(); }
             public String label() { return input.label(); }
         };
     }

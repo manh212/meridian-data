@@ -5,6 +5,18 @@ import vn.ghiam.recorder.shell.ShellSessionArgs;
 public final class CallInputFlowTest {
     private static int passed;
     public static void main(String[] args){
+        require(java.util.Arrays.equals(CallInputOptions.candidates(true, true), new int[]{4, 3, 6, 1, 7}));
+        require(java.util.Arrays.equals(CallInputOptions.candidates(true, false), new int[]{6, 1, 7}));
+        require(java.util.Arrays.equals(CallInputOptions.candidates(false, true), new int[]{6, 1, 7}));
+        passed++;
+        require(CallInputOptions.speakerPolicy(0, true, true, false) == CallInputOptions.ASK);
+        require(CallInputOptions.speakerPolicy(1, true, true, false) == CallInputOptions.ALLOW);
+        require(CallInputOptions.speakerPolicy(2, true, true, false) == CallInputOptions.NEVER);
+        require(CallInputOptions.speakerPolicy(1, false, true, false) == CallInputOptions.NEVER);
+        require(CallInputOptions.speakerPolicy(1, true, false, false) == CallInputOptions.NEVER);
+        require(CallInputOptions.speakerPolicy(0, true, true, true) == CallInputOptions.NEVER);
+        require(CallInputOptions.speakerPolicy(1, true, true, true) == CallInputOptions.NEVER);
+        passed++;
         CallConsentSession consent=new CallConsentSession();
         int first=consent.begin(true);require(consent.pending());require(consent.accept(first,true,true));require(!consent.accept(first,true,true));passed++;
         int canceled=consent.begin(true);consent.cancel();require(!consent.accept(canceled,true,true));passed++;

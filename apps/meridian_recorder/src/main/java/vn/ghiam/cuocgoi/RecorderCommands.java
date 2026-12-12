@@ -97,6 +97,18 @@ public final class RecorderCommands {
 
     @Keep
     public static boolean dispatch(Context context, String commandId) {
+        if ("call_recording_ready".equals(commandId)) {
+            return RecordService.callReady && RecordService.recording && !RecordService.paused
+                    && "call".equals(RecordService.activeKind);
+        }
+        if ("call_recording_session".equals(commandId)) {
+            return (RecordService.starting || RecordService.recording) && "call".equals(RecordService.activeKind);
+        }
+        if ("toggle_call_recording".equals(commandId) && !RecordService.starting && !RecordService.recording
+                && !ensureMicrophonePermission(context)) {
+            RecorderHostBridge.speak("Chưa có quyền micro, đang mở màn hình cấp quyền", true);
+            return false;
+        }
         String message = executeAndDescribe(context, commandId);
         if (message != null && !message.isEmpty()) {
             RecorderHostBridge.speak(message, true);
@@ -135,7 +147,7 @@ public final class RecorderCommands {
                                 .putExtra("automatic", false)
                                 .putExtra("kind", "call")
                                 .putExtra("label", "Ghi âm cuộc gọi"));
-                return "Bắt đầu ghi âm cuộc gọi";
+                return "Đang chuẩn bị ghi âm cuộc gọi";
             case "toggle_audio":
                 if (RecordService.recording || RecordService.starting) {
                     boolean wasCountdown = RecordService.starting;

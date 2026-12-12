@@ -43,6 +43,26 @@ final class CallManager {
     private static final List<Listener> listeners = new ArrayList<>();
     private static final PhoneHost.Repeater announcer = new PhoneHost.Repeater();
     private static ShakeDetector shake;
+    private static Call speakerOwner;
+    private static final android.content.SharedPreferences.OnSharedPreferenceChangeListener recorderRoute =
+            (prefs, key) -> {
+                if (!"recording_speaker_request".equals(key) || service == null) return;
+                String token = prefs.getString(key, "");
+                Call call = active();
+                if (token.isEmpty()) {
+                    if (speakerOwner != null && speakerOwner == call && speakerOn()) setSpeaker(false);
+                    speakerOwner = null;
+                    return;
+                }
+                prefs.edit().putString("recording_speaker_handled", token).apply();
+                CallAudioState audio = service.getCallAudioState();
+                if (call == null || isFake(call) || calls.size() != 1 || audio == null
+                        || audio.getRoute() != CallAudioState.ROUTE_EARPIECE
+                        || (audio.getSupportedRouteMask() & CallAudioState.ROUTE_SPEAKER) == 0
+                        || prefs.getInt("auto_call_speaker", 0) != 1) return;
+                setSpeaker(true);
+                speakerOwner = call;
+            };
     static boolean screenResumed;
     static long screenPausedAt;
 
@@ -60,6 +80,8 @@ final class CallManager {
         if (!fake && refuse(call)) return;
         if (!fake && !Forwarding.isCode(number(call))) FakeCallService.yieldToRealCall();
         boolean alreadyInCall = currentInCall() != null;
+        if (calls.isEmpty()) app.getSharedPreferences("recorder", 0)
+                .registerOnSharedPreferenceChangeListener(recorderRoute);
         calls.add(call);
         call.registerCallback(callback);
         if (state(call) == Call.STATE_RINGING || (Build.VERSION.SDK_INT >= 29 && call.getDetails().getCallDirection() == Call.Details.DIRECTION_INCOMING)) incoming.add(call);
@@ -134,7 +156,11 @@ final class CallManager {
         calls.remove(call);
         names.remove(call);
         incoming.remove(call);
-        if (calls.isEmpty()) speakerDone.clear();
+        if (speakerOwner == call) speakerOwner = null;
+        if (calls.isEmpty()) {
+            speakerDone.clear();
+            app.getSharedPreferences("recorder", 0).unregisterOnSharedPreferenceChangeListener(recorderRoute);
+        }
         if (calls.isEmpty()) MeridianRecorderBridge.stopIfStarted(app);
         if (wasConnected && app != null && Prefs.bool(app, Prefs.VIBRATE_END)) vibrate(new long[]{0, 120, 120, 120});
         if (ringing() == null) stopAnnounce();
@@ -339,6 +365,7 @@ final class CallManager {
 
     @SuppressWarnings("deprecation")
     static void setSpeaker(boolean on) {
+        speakerOwner = null;
         if (service != null) service.setAudioRoute(on ? CallAudioState.ROUTE_SPEAKER : CallAudioState.ROUTE_WIRED_OR_EARPIECE);
     }
 

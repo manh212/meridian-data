@@ -19,7 +19,7 @@ public final class PhoneMenuHost implements PluginMenuHost {
         List<MenuItemSpec> items = new ArrayList<>();
         items.add(new MenuItemSpec(
                 "phone_toggle_call_recording",
-                MeridianRecorderBridge.isRecording() ? "Điện thoại: Dừng ghi âm cuộc gọi" : "Điện thoại: Ghi âm cuộc gọi ngay",
+                MeridianRecorderBridge.hasSession() ? "Điện thoại: Dừng ghi âm cuộc gọi" : "Điện thoại: Ghi âm cuộc gọi ngay",
                 1));
         items.add(new MenuItemSpec(
                 "phone_toggle_speaker",

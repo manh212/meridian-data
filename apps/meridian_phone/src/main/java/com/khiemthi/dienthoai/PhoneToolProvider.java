@@ -451,7 +451,7 @@ public final class PhoneToolProvider implements PluginToolProvider {
         return runOnMainSync(() -> {
             Call active = CallManager.primary();
             if ("stop".equals(action)) {
-                if (!MeridianRecorderBridge.isRecording()) {
+                if (!MeridianRecorderBridge.hasSession()) {
                     return PluginToolProvider.result("success", "Hiện không có phiên ghi âm cuộc gọi nào đang chạy.",
                             new JSONObject().put("recording", false));
                 }
@@ -464,8 +464,10 @@ public final class PhoneToolProvider implements PluginToolProvider {
                             new JSONObject().put("recording", true));
                 }
                 String msg = MeridianRecorderBridge.startCallRecording(c, active);
-                boolean ok = MeridianRecorderBridge.isRecording();
-                return PluginToolProvider.result(ok ? "success" : "error", msg, new JSONObject().put("recording", ok));
+                boolean ready = MeridianRecorderBridge.isRecording();
+                boolean session = MeridianRecorderBridge.hasSession();
+                return PluginToolProvider.result(session ? "success" : "error", msg,
+                        new JSONObject().put("recording", ready).put("pending", session && !ready));
             }
             String msg = MeridianRecorderBridge.toggleCallRecording(c, active);
             boolean rec = MeridianRecorderBridge.isRecording();

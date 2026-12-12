@@ -25,6 +25,10 @@ final class Capture implements Runnable {
         DebugJournal.event("capture.open","kind="+kind+"; automatic="+automatic+"; supplied="+(supplied!=null)+"; rate="+rate+"; "+AudioDiagnostics.settings(c));
         worker=new Thread(this,"GhiAm-Audio");
     }
+    boolean directCall(){return input.directCall();}
+    String sourceLabel(){return input.label();}
+    private Runnable firstFrame;
+    void onFirstFrame(Runnable callback){firstFrame = callback;}
     void start(){worker.start();}void stop(){running=false;input.stop();}void cancel(){running=false;try{input.close();}catch(Throwable ignored){}}long duration(){return bytes*1000/(rate*2L);}
     List<String> savedIds(){return new ArrayList<>(saved);}
     private void openPart()throws Exception{
@@ -40,6 +44,7 @@ final class Capture implements Runnable {
         while(running){int n=input.read(buffer);if(n<0){if(running)throw new IOException("Nguồn âm thanh ngừng trả dữ liệu");break;}n&=~1;if(n==0){if(++empty>100)throw new IOException("Nguồn không trả âm thanh");Thread.sleep(10);continue;}empty=0;
             if(!paused){if(speech!=null)speech.process(buffer,n);else if(gain!=1)WavEdits.gain(buffer,n,gain);int offset=0;while(offset<n&&running){long remaining=splitBytes>0?splitBytes-segmentBytes:n-offset;if(maximum>0)remaining=Math.min(remaining,maximum*rate*2/1000-bytes);int count=(int)Math.min(n-offset,remaining)&~1;if(count<=0){if(maximum>0&&duration()>=maximum){running=false;error="Đã dừng theo thời gian đã chọn";break;}closePart("");openPart();continue;}
                 byte[] data=offset==0&&count==n?buffer:Arrays.copyOfRange(buffer,offset,offset+count);for(int i=0;i<count;i+=2)peak=Math.max(peak,Math.abs((short)((data[i]&255)|(data[i+1]<<8))));output.write(data,count);bytes+=count;segmentBytes+=count;offset+=count;
+                if(firstFrame!=null){firstFrame.run();firstFrame=null;}
                 if(maximum>0&&duration()>=maximum){running=false;error="Đã dừng theo thời gian đã chọn";break;}
             }}
             long now=SystemClock.elapsedRealtime();if(now-lastStorage>3000){lastStorage=now;if(store.dir.getUsableSpace()<10*1024*1024){error="Đã dừng vì gần hết bộ nhớ";break;}}

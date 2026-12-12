@@ -34,13 +34,20 @@ VoIP downlink. The [audio-input sharing rules](https://developer.android.com/med
 also distinguish accessibility microphone capture from privileged capture of a
 call stream. A successfully started AudioRecord may receive silence.
 
-The existing AUTO source tries voice recognition, then voice communication, then
-microphone only when opening fails. It does not detect one-sided audio. A
-nonzero peak from the local person's microphone cannot safely trigger or validate
-a two-party fallback. Native and ADB sources remain device-dependent; neither is
-a universal workaround. Do not change the live call's mode, route or source
-automatically based on a quiet window: silence may be normal and a route change
-can disrupt the call.
+AUTO checks the Android call capture permission and call type first. On an
+eligible cellular call it tries VOICE_CALL and then downlink with a microphone.
+It otherwise checks voice recognition, microphone, voice communication and finally
+the native microphone. Platform probes keep the first buffer and reject failed,
+unresponsive or framework-silenced sources. Quiet PCM alone never changes routing.
+Projection and shell sources still require explicit setup and selection.
+
+After the first microphone frame, an active call on the earpiece can offer
+speakerphone once. Recorder saves either answer in its call settings. An overlay
+or a session-bound notification asks for consent. Headsets, explicit recording
+sources and direct call inputs do not request speakerphone. The phone plugin
+handles cellular routing when it owns the active call. Otherwise Android may
+deny routing. A missing route or a failed change never establishes that both
+voices are present. Check actual recordings with both parties' consent.
 
 On the affected phone, compare short recordings with the same selected source:
 earpiece, speakerphone, then headset if available. Have each person speak alone

@@ -11,8 +11,9 @@ import java.io.IOException;
 
 public final class AudioInputs {
     public static final int RATE=16000;
-    public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} }
+    public interface Input extends AutoCloseable { int read(byte[] bytes) throws Exception; void stop(); void close(); String label(); default int sampleRate(){return RATE;} default boolean directCall(){return false;} }
     public static Input open(Context context,String mode) throws Exception {
+        if ("AUTO".equals(mode)) return automatic(context);
         if(CallInputOptions.remote(mode)){android.media.AudioManager audio=(android.media.AudioManager)context.getSystemService(Context.AUDIO_SERVICE);int source=CallInputOptions.remoteSource(mode,audio==null?0:audio.getMode());return AudioDiagnostics.observe(remote(source),"shell_"+source,null);}
         final int source="MIC".equals(mode)?1:"CALL".equals(mode)?4:"COMMUNICATION".equals(mode)?7:6;
         if("NATIVE".equals(mode)) {
@@ -22,14 +23,57 @@ public final class AudioInputs {
         try { return platform(source); }
         catch(IOException e) {
             DebugJournal.failure("platform_source_"+source,e);
-            if("AUTO".equals(mode) && source!=7) {
-                try { return platform(7); }
-                catch(IOException e2) { DebugJournal.failure("platform_source_7",e2); }
-            }
+            if ("CALL".equals(mode)) throw e;
             if(source!=1) return platform(1);
             throw e;
         }
     }
+    private static Input automatic(Context context) throws IOException {
+        android.media.AudioManager audio = (android.media.AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        boolean cellular = audio != null && audio.getMode() == android.media.AudioManager.MODE_IN_CALL;
+        boolean privileged = context.checkSelfPermission("android.permission.CAPTURE_AUDIO_OUTPUT")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        DebugJournal.event("call.auto", "cellular=" + cellular + "; direct_permission=" + privileged);
+        for (int source : CallInputOptions.candidates(cellular, privileged)) {
+            Input input = null;
+            try {
+                input = platform(source, RATE, false, false, null, 0, true);
+                if (source == 3) {
+                    Input mic = platform(1, RATE, false, false, null, 0, true);
+                    return PlaybackInput.mix(input, mic);
+                }
+                return input;
+            } catch (IOException | RuntimeException error) {
+                if (input != null) input.close();
+                DebugJournal.failure("auto_input_" + source, error);
+            }
+        }
+        try {
+            return AudioDiagnostics.observe(nativeInput(context, 6), "native_6", null);
+        } catch (Exception | LinkageError error) {
+            throw new IOException("Không có đầu vào cuộc gọi khả dụng", error);
+        }
+    }
+
+    private static int probe(AudioRecord record, byte[] prefix) throws IOException {
+        long deadline = android.os.SystemClock.elapsedRealtime() + 450;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            int count = record.read(prefix, 0, prefix.length, AudioRecord.READ_NON_BLOCKING);
+            if (count < 0) throw new IOException("Không đọc được nguồn âm thanh");
+            if (count > 0) {
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    android.media.AudioRecordingConfiguration config = record.getActiveRecordingConfiguration();
+                    if (config != null && config.isClientSilenced()) {
+                        throw new IOException("Android đã tắt tiếng nguồn ghi");
+                    }
+                }
+                return count;
+            }
+            android.os.SystemClock.sleep(12);
+        }
+        throw new IOException("Nguồn ghi chưa trả dữ liệu");
+    }
+
     static Input nativeInput(Context c,int source) throws Exception {
         AndroidAudioRecord record=new AndroidAudioRecord(c,source,RATE);
         return new Input() {
@@ -51,6 +95,12 @@ public final class AudioInputs {
     static Input platform(int source)throws IOException{return platform(source,RATE,false,false);}
     static Input platform(int source,int rate,boolean noise,boolean agc)throws IOException{return platform(source,rate,noise,agc,null,0);}
     static Input platform(int source,int rate,boolean noise,boolean agc,Context context,int preferredDevice)throws IOException {
+        return platform(source, rate, noise, agc, context, preferredDevice, false);
+    }
+    private static Input platform(int source, int rate, boolean noise, boolean agc, Context context,
+                                  int preferredDevice, boolean check) throws IOException {
+        byte[] prefix = check ? new byte[1024] : null;
+        final int length;
         int minimum=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(minimum<=0)throw new IOException("Thiết bị không hỗ trợ tần số lấy mẫu đã chọn");
         final AudioRecord record;
@@ -63,10 +113,21 @@ public final class AudioInputs {
             if(noise&&android.media.audiofx.NoiseSuppressor.isAvailable())try{android.media.audiofx.NoiseSuppressor fx=android.media.audiofx.NoiseSuppressor.create(record.getAudioSessionId());if(fx!=null){effects.add(fx);if(fx.setEnabled(true)==android.media.audiofx.AudioEffect.SUCCESS)applied+="; lọc tạp âm";}}catch(Exception ignored){}
             if(agc&&android.media.audiofx.AutomaticGainControl.isAvailable())try{android.media.audiofx.AutomaticGainControl fx=android.media.audiofx.AutomaticGainControl.create(record.getAudioSessionId());if(fx!=null){effects.add(fx);if(fx.setEnabled(true)==android.media.audiofx.AudioEffect.SUCCESS)applied+="; tự cân bằng âm";}}catch(Exception ignored){}
             record.startRecording();if(record.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Android chưa cho thu nguồn âm thanh này");
+            length = check ? probe(record, prefix) : 0;
         }catch(Exception e){for(android.media.audiofx.AudioEffect fx:effects)fx.release();record.release();throw new IOException(e.getMessage(),e);}
         final String description="Nguồn Android "+source+", "+rate+" Hz"+route+applied+((noise&&!applied.contains("lọc tạp"))?"; thiết bị không bật được lọc tạp âm":"")+((agc&&!applied.contains("tự cân"))?"; thiết bị không bật được cân bằng âm":"");
         return AudioDiagnostics.observe(new Input(){
-            public int read(byte[] bytes){return record.read(bytes,0,bytes.length);}
+            private int offset;
+            public boolean directCall() { return source == 4 || source == 3; }
+            public int read(byte[] bytes){
+                if (offset < length) {
+                    int count = Math.min(bytes.length, length - offset);
+                    System.arraycopy(prefix, offset, bytes, 0, count);
+                    offset += count;
+                    return count;
+                }
+                return record.read(bytes,0,bytes.length);
+            }
             public void stop(){try{record.stop();}catch(Exception ignored){}}
             public void close(){stop();for(android.media.audiofx.AudioEffect fx:effects)fx.release();record.release();}
             public String label(){return description;}

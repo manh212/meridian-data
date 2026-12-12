@@ -467,7 +467,6 @@ public class CallActivity extends Activity implements CallManager.Listener {
         setTitle((isWaiting ? "Cuộc gọi chờ: " : ringing ? "Cuộc gọi đến: " : choosing ? "Chọn SIM để gọi: " : "Cuộc gọi: ") + who);
 
         boolean speaker = CallManager.speakerOn(), muted = CallManager.muted();
-        boolean recOn = MeridianRecorderBridge.isRecording();
         keypadButton.setText(padShown ? "Ẩn bàn phím" : "Bàn phím");
         ui.styleCallButton(keypadButton, padShown ? ui.callSurfaceActive : ui.callSurface, Color.WHITE);
         speakerButton.setText(speaker ? "Loa ngoài\nĐang bật" : "Loa ngoài\nĐang tắt");
@@ -482,9 +481,7 @@ public class CallActivity extends Activity implements CallManager.Listener {
         addButton.setText(two ? (CallManager.canMerge() ? "Gộp cuộc gọi" : "Đổi cuộc gọi") : "Thêm số");
         addButton.setContentDescription(two ? (CallManager.canMerge() ? "Gộp hai cuộc gọi thành cuộc gọi nhóm" : "Đổi sang người đang giữ máy") : "Thêm số vào cuộc gọi, gọi nhóm");
         ui.styleCallButton(addButton, two ? ui.callSurfaceActive : ui.callSurface, Color.WHITE);
-        recordButton.setText(recOn ? "Dừng ghi âm" : "Ghi âm");
-        recordButton.setContentDescription(recOn ? "Đang ghi âm. Bấm để dừng" : "Bắt đầu ghi âm cuộc gọi");
-        ui.styleCallButton(recordButton, recOn ? ui.callDanger : ui.callSurface, Color.WHITE);
+
         updateStatus();
 
         if (state != lastState) {
@@ -516,7 +513,18 @@ public class CallActivity extends Activity implements CallManager.Listener {
         say("Chọn SIM để gọi");
     }
 
+    private boolean lastSession;
+    private boolean recordingButtonReady;
+
     private void updateStatus() {
+        boolean session = MeridianRecorderBridge.hasSession();
+        if (recordButton != null && (!recordingButtonReady || lastSession != session)) {
+            recordingButtonReady = true;
+            lastSession = session;
+            recordButton.setText(session ? "Dừng ghi âm" : "Ghi âm");
+            recordButton.setContentDescription(session ? "Dừng ghi âm cuộc gọi" : "Bắt đầu ghi âm cuộc gọi");
+            ui.styleCallButton(recordButton, session ? ui.callDanger : ui.callSurface, Color.WHITE);
+        }
         Call call = CallManager.primary();
         if (call == null) return;
         String s;
@@ -540,7 +548,10 @@ public class CallActivity extends Activity implements CallManager.Listener {
                     t.append(String.format(java.util.Locale.US, " · tự tắt sau %02d:%02d", left / 60, left % 60));
                     spoken.append(", tự kết thúc sau ").append(PhoneNumbers.duration(left));
                 }
-                if (MeridianRecorderBridge.isRecording()) { t.append(" · Đang ghi âm"); spoken.append(", đang ghi âm"); }
+                if (MeridianRecorderBridge.isRecording()) {
+                    t.append(" · Đang ghi âm");
+                    spoken.append(", đang ghi âm");
+                }
                 status.setText(t);
                 status.setContentDescription(spoken);
                 return;

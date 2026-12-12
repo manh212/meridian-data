@@ -18,7 +18,6 @@ final class MeridianRecorderBridge {
     private static final String RECORDER_SERVICE = "vn.ghiam.cuocgoi.RecordService";
     private static final String RECORDER_ACTIVITY = "vn.ghiam.cuocgoi.MainActivity";
     private static final String CMD_TOGGLE_CALL = "toggle_call_recording";
-    private static final String CMD_TOGGLE_AUDIO = "toggle_audio";
     private static final String CMD_STOP = "stop_recording";
 
     private static final long START_GRACE_MS = 2000L;
@@ -42,18 +41,24 @@ final class MeridianRecorderBridge {
         return false;
     }
 
-    /** Kiểm tra trạng thái đang ghi âm thực tế từ RecorderHostBridge của Meridian. */
-    static boolean isRecording() {
+    private static boolean query(String command) {
         try {
-            boolean active = RecorderHostBridge.isRecordingOrStarting();
-            if (active) return true;
-            if (startedByDialer && (System.currentTimeMillis() - startedAtMs) < START_GRACE_MS) {
-                return true;
-            }
-            startedByDialer = false;
+            return RecorderHostBridge.isRecordingOrStarting() && CallManager.service != null
+                    && RecorderHostBridge.dispatchCommand(CallManager.service.getApplicationContext(), command);
+        } catch (RuntimeException | LinkageError error) {
             return false;
-        } catch (Throwable ignored) {}
-        return startedByDialer;
+        }
+    }
+
+    static boolean isRecording() {
+        return query("call_recording_ready");
+    }
+
+    static boolean hasSession() {
+        if (query("call_recording_session")) return true;
+        if (startedByDialer && android.os.SystemClock.elapsedRealtime() - startedAtMs < START_GRACE_MS) return true;
+        startedByDialer = false;
+        return false;
     }
 
     /**
@@ -63,7 +68,7 @@ final class MeridianRecorderBridge {
     static String toggleCallRecording(Context c, Call call) {
         if (c == null) return "Chưa thể kết nối ứng dụng Ghi âm Meridian";
         Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
-        if (isRecording()) {
+        if (hasSession()) {
             return stopCallRecording(app);
         }
         return startCallRecording(app, call);
@@ -72,6 +77,14 @@ final class MeridianRecorderBridge {
     static String startCallRecording(Context c, Call call) {
         if (!isAvailable(c)) {
             return "Chưa cài ứng dụng Ghi âm Meridian. Hãy cài Ghi âm trong Kho ứng dụng Meridian.";
+        }
+        if (hasSession()) return "Đã có phiên ghi cuộc gọi";
+        if (RecorderHostBridge.isRecordingOrStarting()) return "Bộ ghi đang bận";
+        if (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            try { RecorderHostBridge.dispatchCommand(c, CMD_TOGGLE_CALL); }
+            catch (RuntimeException | LinkageError ignored) {}
+            return "Cần cấp quyền micro cho Ghi âm";
         }
         String callerName = call == null ? "" : CallManager.name(c, call);
         String callerNum = call == null ? "" : CallManager.number(call);
@@ -83,22 +96,20 @@ final class MeridianRecorderBridge {
         boolean dispatched = false;
         try {
             dispatched = RecorderHostBridge.dispatchCommand(c, CMD_TOGGLE_CALL);
-            if (!dispatched) {
-                dispatched = RecorderHostBridge.dispatchCommand(c, CMD_TOGGLE_AUDIO);
-            }
         } catch (Throwable ignored) {}
 
         if (dispatched) {
             startedByDialer = true;
-            startedAtMs = System.currentTimeMillis();
+            startedAtMs = android.os.SystemClock.elapsedRealtime();
             CallManager.notifyChanged();
-            return "Đang ghi âm cuộc gọi";
+            return "Đang chuẩn bị ghi âm cuộc gọi";
         }
         startedByDialer = false;
         return "Không gọi được lệnh ghi âm cuộc gọi lúc này";
     }
 
     static String stopCallRecording(Context c) {
+        if (!hasSession()) return "Không có phiên ghi cuộc gọi";
         startedByDialer = false;
         startedAtMs = 0L;
         boolean dispatched = false;
@@ -106,7 +117,7 @@ final class MeridianRecorderBridge {
             dispatched = RecorderHostBridge.dispatchCommand(c, CMD_STOP);
         } catch (Throwable ignored) {}
         CallManager.notifyChanged();
-        return dispatched ? "Đã dừng ghi âm cuộc gọi" : "Không dừng được ghi âm lúc này";
+        return dispatched ? "Đã yêu cầu dừng ghi âm cuộc gọi" : "Không dừng được ghi âm lúc này";
     }
 
     /** Tự dừng ghi âm khi kết thúc cuộc gọi nếu phiên ghi được bấm từ màn hình Điện thoại. */
