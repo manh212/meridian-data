@@ -115,6 +115,12 @@ def write_mpk(
         manifest["entryClass"] = resolved_entry_class
     if resolved_entry_asset:
         manifest["entryAsset"] = resolved_entry_asset
+    if plugin_type in ("app", "webapp"):
+        for field in ("showOnHome", "showInTools"):
+            if field in meta:
+                if not isinstance(meta[field], bool):
+                    raise ValueError(f"{plugin_id}: {field} must be a boolean")
+                manifest[field] = meta[field]
     if isinstance(meta.get("commands"), list) and meta["commands"]:
         manifest["commands"] = meta["commands"]
 

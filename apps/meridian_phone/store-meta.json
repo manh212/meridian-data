@@ -2,6 +2,8 @@
   "schema": 1,
   "id": "meridian_phone",
   "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
   "name": "Điện thoại Meridian",
   "minHostApi": 19,
   "entryClass": "com.khiemthi.dienthoai.MainActivity",

@@ -2,6 +2,8 @@
   "schema": 1,
   "id": "meridian_sms",
   "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
   "name": "Tin nhắn Meridian",
   "versionCode": 10,
   "versionName": "1.0.9",

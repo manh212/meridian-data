@@ -107,6 +107,10 @@ public class MainActivity extends Activity {
     private final Set<Long> selectedCallIds = new LinkedHashSet<>();
     private final Set<Long> selectedContactIds = new LinkedHashSet<>();
     private ContentObserver observer;
+    private boolean initialLoad = true;
+    private boolean observingContacts;
+    private boolean observingCalls;
+    private final Runnable reloadContacts = this::refreshAll;
 
     static final class CallEntry {
         long id; String number = ""; String name = ""; String note = ""; int type; long date; long duration;
@@ -171,7 +175,6 @@ public class MainActivity extends Activity {
         int initialTab = savedInstanceState != null ? savedInstanceState.getInt("tab", TAB_KEYPAD) : TAB_KEYPAD;
         selectTab(initialTab, false);
         handleDialIntent(getIntent());
-        refreshAll();
         background.execute(() -> {
             try { MissedCalls.update(getApplicationContext()); } catch (Throwable ignored) {}
         });
@@ -205,12 +208,18 @@ public class MainActivity extends Activity {
         super.onResume();
         buildSimRow();
         if (settingsBody != null) renderSettingsTab();
+        if (initialLoad || observingContacts != granted(Manifest.permission.READ_CONTACTS)
+                || observingCalls != granted(Manifest.permission.READ_CALL_LOG)) {
+            initialLoad = false;
+            refreshAll();
+        }
     }
 
     @Override
     protected void onDestroy() {
         CallRecordings.stop();
         if (observer != null) getContentResolver().unregisterContentObserver(observer);
+        main.removeCallbacksAndMessages(null);
         background.shutdownNow();
         super.onDestroy();
     }
@@ -1119,6 +1128,7 @@ public class MainActivity extends Activity {
     private boolean granted(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
 
     private void refreshAll() {
+        if (isFinishing() || isDestroyed() || background.isShutdown()) return;
         final boolean contactsOk = granted(Manifest.permission.READ_CONTACTS), callsOk = granted(Manifest.permission.READ_CALL_LOG);
         background.execute(() -> {
             List<Contact> contacts;
@@ -1128,7 +1138,7 @@ public class MainActivity extends Activity {
             final List<Contact> finalContacts = contacts;
             final List<CallEntry> finalCalls = calls;
             main.post(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || isDestroyed() || background.isShutdown()) return;
                 allContacts = finalContacts;
                 allCalls = finalCalls;
                 nameByNumber.clear();
@@ -1271,12 +1281,17 @@ public class MainActivity extends Activity {
 
     /** Reloads when calls end or contacts change while the app is open. */
     private void watchChanges(boolean contactsOk, boolean callsOk) {
-        if (observer != null || (!contactsOk && !callsOk)) return;
+        if (observingContacts == contactsOk && observingCalls == callsOk) return;
+        if (observer != null) getContentResolver().unregisterContentObserver(observer);
+        observingContacts = contactsOk;
+        observingCalls = callsOk;
+        observer = null;
+        if (!contactsOk && !callsOk) return;
         observer = new ContentObserver(main) {
-            final Runnable reload = MainActivity.this::refreshAll;
             @Override public void onChange(boolean selfChange) {
-                main.removeCallbacks(reload);
-                main.postDelayed(reload, 800);
+                if (isDestroyed() || background.isShutdown()) return;
+                main.removeCallbacks(reloadContacts);
+                main.postDelayed(reloadContacts, 800);
             }
         };
         try {
@@ -1597,10 +1612,11 @@ public class MainActivity extends Activity {
         background.execute(() -> {
             int n = ContactStore.sync(this);
             main.post(() -> {
+                if (isFinishing() || isDestroyed() || background.isShutdown()) return;
                 refreshAll();
+                main.postDelayed(reloadContacts, 8000);
                 announce(n > 0 ? "Đã yêu cầu đồng bộ " + n + " tài khoản. Danh bạ sẽ tự cập nhật khi đồng bộ xong." : "Đã tải lại danh bạ");
             });
-            main.postDelayed(this::refreshAll, 8000);
         });
     }
 

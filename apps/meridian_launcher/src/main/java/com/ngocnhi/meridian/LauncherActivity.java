@@ -49,6 +49,7 @@ import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntim
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import com.google.android.accessibility.talkback.appstore.PluginManager;
 import java.text.Collator;
 import java.text.Normalizer;
 import java.text.SimpleDateFormat;
@@ -1234,9 +1235,7 @@ public class LauncherActivity extends ContextWrapper {
         homeLayoutLoaded = true;
         addPinnedShortcutItems();
         addPinnedCommandItems();
-        syncFileManagerDockShortcut();
-        syncRadioHomeShortcut();
-        syncSmsHomeShortcut();
+        syncStoreApps(storeApps);
         renderScreen();
         renderDock();
         if (getIntent() != null && ACTION_OPEN_APPS.equals(getIntent().getAction())) {
@@ -1268,10 +1267,7 @@ public class LauncherActivity extends ContextWrapper {
         runtimeHandler.post(refreshRuntime);
         scheduleMeridianCommandSearch();
         shortcutCache.clear();
-        boolean pluginLayoutChanged = syncFileManagerDockShortcut();
-        pluginLayoutChanged |= syncRadioHomeShortcut();
-        pluginLayoutChanged |= syncSmsHomeShortcut();
-        if (pluginLayoutChanged) {
+        if (syncStoreApps(discoverStoreApps())) {
             renderScreen();
             renderDock();
         }
@@ -1719,6 +1715,11 @@ public class LauncherActivity extends ContextWrapper {
     // =====================================================================
 
     private void loadApps() {
+        loadApps(discoverStoreApps());
+    }
+
+    private void loadApps(Map<String, String> installed) {
+        storeApps = installed;
         Set<String> favs = prefs.getStringSet(KEY_FAV, new HashSet<String>());
         Set<String> hidden = prefs.getStringSet(KEY_HIDDEN, new HashSet<String>());
 
@@ -1743,8 +1744,7 @@ public class LauncherActivity extends ContextWrapper {
                     ComponentName cn = info.getComponentName();
                     String pkg = cn.getPackageName();
                     String cls = cn.getClassName();
-                    if (isPrimary && pkg.equals(getPackageName()) && cls != null
-                            && (cls.endsWith(".MeridianLauncherActivity") || cls.endsWith(".MeridianSmsActivity"))) continue;
+                    if (isPrimary && isStoreComponent(pkg, cls)) continue;
                     String key = isPrimary ? cn.flattenToString() : (cn.flattenToString() + "#u" + serial);
                     if (appsByKey.containsKey(key)) continue;
                     AppItem a = new AppItem();
@@ -1779,8 +1779,7 @@ public class LauncherActivity extends ContextWrapper {
                     String pkg = ri.activityInfo.packageName;
                     String cls = ri.activityInfo.name;
                     if (pkg == null || cls == null) continue;
-                    if (pkg.equals(getPackageName())
-                            && (cls.endsWith(".MeridianLauncherActivity") || cls.endsWith(".MeridianSmsActivity"))) continue;
+                    if (isStoreComponent(pkg, cls)) continue;
                     String key = new ComponentName(pkg, cls).flattenToString();
                     if (appsByKey.containsKey(key)) continue;
                     AppItem a = new AppItem();
@@ -1803,9 +1802,10 @@ public class LauncherActivity extends ContextWrapper {
             }
         } catch (Exception ignored) {
         }
-        addInstalledPluginApp(FM_PLUGIN_ID, FM_PLUGIN_KEY, "Quản lý tệp", favs, hidden);
-        addInstalledPluginApp(RADIO_PLUGIN_ID, RADIO_PLUGIN_KEY, "Radio Meridian", favs, hidden);
-        addInstalledPluginApp(SMS_PLUGIN_ID, SMS_PLUGIN_KEY, "Tin nhắn Meridian", favs, hidden);
+        for (Map.Entry<String, String> entry : storeApps.entrySet()) {
+            String id = entry.getKey();
+            addInstalledPluginApp(id, storeKey(id), entry.getValue(), favs, hidden);
+        }
         addPinnedShortcutItems();
         addPinnedCommandItems();
 
@@ -1959,12 +1959,56 @@ public class LauncherActivity extends ContextWrapper {
         return out;
     }
 
-    private static final String FM_PLUGIN_ID = "meridian_file_manager";
-    private static final String FM_PLUGIN_KEY = "plugin:" + FM_PLUGIN_ID;
-    private static final String RADIO_PLUGIN_ID = "meridian_radio";
-    private static final String RADIO_PLUGIN_KEY = "plugin:" + RADIO_PLUGIN_ID;
-    private static final String SMS_PLUGIN_ID = "meridian_sms";
-    private static final String SMS_PLUGIN_KEY = "plugin:" + SMS_PLUGIN_ID;
+    private static final String PHONE_CLASS = "com.khiemthi.dienthoai.MainActivity";
+    private static final String SMS_CLASS = "com.google.android.accessibility.talkback.appstore.MeridianSmsActivity";
+    private static final String PHONE_ID = "meridian_phone";
+    private static final String SMS_ID = "meridian_sms";
+    private static final String FILES_ID = "meridian_file_manager";
+    private Map<String, String> storeApps = Collections.emptyMap();
+
+    private boolean isStoreComponent(String pkg, String cls) {
+        return getPackageName().equals(pkg) && cls != null
+                && (cls.endsWith(".MeridianLauncherActivity") || SMS_CLASS.equals(cls) || PHONE_CLASS.equals(cls));
+    }
+
+    private String storeKey(String id) {
+        if (PHONE_ID.equals(id)) return new ComponentName(getPackageName(), PHONE_CLASS).flattenToString();
+        return "plugin:" + id;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, String> discoverStoreApps() {
+        try {
+            return (Map<String, String>) PluginManager.class.getMethod("launcherApps", Context.class)
+                    .invoke(null, this);
+        } catch (NoSuchMethodException legacy) {
+            Map<String, String> apps = new java.util.LinkedHashMap<>();
+            apps.put(PHONE_ID, "Điện thoại Meridian");
+            apps.put(SMS_ID, "Tin nhắn Meridian");
+            apps.put(FILES_ID, "Quản lý tệp");
+            apps.put("meridian_radio", "Radio Meridian");
+            apps.put("meridian_recorder", "Ghi âm và quay video");
+            apps.put("casio_calculator", "Máy tính");
+            apps.keySet().removeIf(id -> !PluginManager.isInstalled(this, id));
+            return apps;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return storeApps;
+        }
+    }
+
+    private Intent storeIntent(String id) throws ReflectiveOperationException {
+        try {
+            return (Intent) PluginManager.class.getMethod("launcherIntent", Context.class, String.class)
+                    .invoke(null, this, id);
+        } catch (NoSuchMethodException legacy) {
+            Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (SMS_ID.equals(id)) return intent.setClassName(getPackageName(), SMS_CLASS);
+            if (PHONE_ID.equals(id)) return intent.setClassName(getPackageName(), PHONE_CLASS);
+            return intent.setClassName(getPackageName(), "com.google.android.accessibility.talkback.appstore.PluginAppActivity")
+                    .putExtra("meridian_plugin_id", id).setData(Uri.parse("meridian-plugin://" + id))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+        }
+    }
 
     private static String appPrefKey(AppItem a) {
         if (a == null) return null;
@@ -1978,43 +2022,13 @@ public class LauncherActivity extends ContextWrapper {
         return pk != null && !pk.isEmpty() ? ("app:" + pk) : null;
     }
 
-    private java.io.File pluginStateFile(String pluginId) {
-        java.io.File base = getNoBackupFilesDir();
-        if (base != null) {
-            java.io.File state = new java.io.File(base, "meridian-plugins/" + pluginId + "/state.json");
-            if (state.isFile()) return state;
-            java.io.File dir = new java.io.File(base, "meridian-plugins/" + pluginId);
-            java.io.File[] children = dir.listFiles();
-            if (children != null) {
-                for (java.io.File c : children) {
-                    if (c.isDirectory() && new java.io.File(c, "manifest.json").isFile()) {
-                        return new java.io.File(c, "manifest.json");
-                    }
-                }
-            }
-        }
-        java.io.File legacy = new java.io.File(getFilesDir(), "plugins/" + pluginId + "/manifest.json");
-        return legacy.isFile() ? legacy : null;
-    }
-
     private long getPluginInstallTime(String pluginId) {
-        java.io.File f = pluginStateFile(pluginId);
-        return f != null ? f.lastModified() : 0L;
-    }
-
-    private boolean isPluginInstalledLocal(String pluginId) {
-        try {
-            Class<?> pm = Class.forName("com.google.android.accessibility.talkback.appstore.PluginManager");
-            Object res = pm.getMethod("isInstalled", Context.class, String.class).invoke(null, this, pluginId);
-            if (res instanceof Boolean) return (Boolean) res;
-        } catch (Throwable ignored) {
-        }
-        return pluginStateFile(pluginId) != null;
+        java.io.File dir = PluginManager.activePluginDir(this, pluginId);
+        return dir == null ? 0L : dir.lastModified();
     }
 
     private void addInstalledPluginApp(
             String pluginId, String key, String defaultLabel, Set<String> favs, Set<String> hidden) {
-        if (!isPluginInstalledLocal(pluginId)) return;
         AppItem fm = new AppItem();
         fm.key = key;
         fm.origLabel = defaultLabel;
@@ -2023,7 +2037,7 @@ public class LauncherActivity extends ContextWrapper {
         fm.pluginId = pluginId;
         fm.favorite = favs.contains(key);
         appsByKey.put(key, fm);
-        if (!hidden.contains(key)) allApps.add(fm);
+        if (!hidden.contains(key) && !(PHONE_ID.equals(pluginId) && hidden.contains(getPackageName()))) allApps.add(fm);
     }
 
     private boolean isKeyPlacedAnywhere(String key) {
@@ -2062,156 +2076,68 @@ public class LauncherActivity extends ContextWrapper {
         screens.save();
     }
 
-    /**
-     * Khi cài Quản lý tệp Meridian, tự động đồng bộ như một ứng dụng bình thường:
-     * luôn có trong Tất cả ứng dụng; khi tự đặt lần đầu, ưu tiên thanh dưới (trang 1) nếu còn chỗ,
-     * nếu thanh dưới đã đầy thì đặt lên màn hình chính ở trên chứ không tự tạo trang 2 thanh dưới.
-     */
-    private boolean syncFileManagerDockShortcut() {
-        boolean installed = isPluginInstalledLocal(FM_PLUGIN_ID);
-        boolean changed = false;
-        if (installed) {
-            if (appsByKey.get(FM_PLUGIN_KEY) == null) {
-                loadApps();
-                changed = true;
-            }
-            if (!prefs.getBoolean("fm_home_pinned_v2", false)) {
-                boolean oldPinned = prefs.getBoolean("fm_dock_pinned_v1", false);
-                boolean migrated = false;
-                if (oldPinned && docks.pages.size() > 1) {
-                    int lastIdx = docks.pages.size() - 1;
-                    List<String> lastDock = docks.pages.get(lastIdx);
-                    String lastName = lastIdx < docks.names.size() ? docks.names.get(lastIdx) : "";
-                    if (lastDock.size() == 1 && FM_PLUGIN_KEY.equals(lastDock.get(0))
-                            && (lastName == null || lastName.isEmpty())) {
-                        docks.pages.remove(lastIdx);
-                        if (lastIdx < docks.names.size()) docks.names.remove(lastIdx);
-                        if (docks.current >= docks.pages.size()) docks.current = Math.max(0, docks.pages.size() - 1);
-                        docks.save();
-                        if (!isKeyPlacedAnywhere(FM_PLUGIN_KEY)) {
-                            placeOnHomeScreenAbove(FM_PLUGIN_KEY);
-                        }
-                        migrated = true;
-                        changed = true;
-                    }
-                }
-                if (!migrated && !oldPinned && !isKeyPlacedAnywhere(FM_PLUGIN_KEY)) {
-                    List<String> firstDock = docks.pages.isEmpty() ? null : docks.pages.get(0);
-                    if (firstDock != null && filled(firstDock) < DOCK_MAX) {
-                        firstDock.add(FM_PLUGIN_KEY);
-                        docks.save();
-                    } else {
-                        placeOnHomeScreenAbove(FM_PLUGIN_KEY);
-                    }
-                    changed = true;
-                }
-                prefs.edit()
-                        .putBoolean("fm_dock_pinned_v1", true)
-                        .putBoolean("fm_home_pinned_v2", true)
-                        .apply();
-            }
-        } else {
-            boolean hadState = appsByKey.containsKey(FM_PLUGIN_KEY)
-                    || prefs.getBoolean("fm_dock_pinned_v1", false)
-                    || prefs.getBoolean("fm_home_pinned_v2", false)
-                    || isKeyPlacedAnywhere(FM_PLUGIN_KEY);
-            if (hadState) {
-                removeEverywhere(FM_PLUGIN_KEY);
-                screens.save();
-                docks.save();
-                saveFolders();
-                prefs.edit()
-                        .putBoolean("fm_dock_pinned_v1", false)
-                        .putBoolean("fm_home_pinned_v2", false)
-                        .apply();
-                loadApps();
-                changed = true;
-            }
+    private boolean syncStoreApps(Map<String, String> installed) {
+        android.os.UserManager user = getSystemService(android.os.UserManager.class);
+        if (user != null && !user.isUserUnlocked()) return false;
+        boolean changed = !installed.equals(storeApps);
+        if (changed) loadApps(installed);
+        Set<String> placed = new HashSet<>();
+        for (List<String> page : screens.pages) placed.addAll(page);
+        for (List<String> page : docks.pages) placed.addAll(page);
+        for (Folder folder : folders.values()) placed.addAll(folder.items);
+        boolean removed = false;
+        for (String key : placed) {
+            if (key == null) continue;
+            String id = key.startsWith("plugin:") ? key.substring(7)
+                    : key.equals(storeKey(PHONE_ID)) ? PHONE_ID : null;
+            if (id == null || installed.containsKey(id)) continue;
+            if (PluginManager.activePluginDir(this, id) != null) continue;
+            while (isKeyPlacedAnywhere(key)) removeEverywhere(key);
+            removed = true;
         }
-        return changed;
-    }
-
-    private boolean syncRadioHomeShortcut() {
-        boolean installed = isPluginInstalledLocal(RADIO_PLUGIN_ID);
-        boolean cached = appsByKey.containsKey(RADIO_PLUGIN_KEY);
-        boolean changed = installed != cached;
-        if (changed) loadApps();
-
-        boolean placed = isKeyPlacedAnywhere(RADIO_PLUGIN_KEY);
-        java.io.File activeDir = installed
-                ? com.google.android.accessibility.talkback.appstore.PluginManager.activePluginDir(this, RADIO_PLUGIN_ID)
-                : null;
-        java.io.File marker = LauncherPluginHomePlacement.marker(activeDir);
-        boolean recorded = marker != null && marker.isFile();
-        boolean hidden = prefs.getStringSet(KEY_HIDDEN, java.util.Collections.emptySet()).contains(RADIO_PLUGIN_KEY);
-        LauncherPluginHomePlacement.Action action =
-                LauncherPluginHomePlacement.plan(installed, recorded, placed, hidden);
-        if (action == LauncherPluginHomePlacement.Action.REMOVE) {
-            removeEverywhere(RADIO_PLUGIN_KEY);
+        if (removed) {
             screens.save();
             docks.save();
             saveFolders();
-            changed = true;
-        } else if (action == LauncherPluginHomePlacement.Action.ADD && marker != null) {
-            placeOnHomeScreenAbove(RADIO_PLUGIN_KEY);
-            changed = true;
         }
-        if (marker != null && (action == LauncherPluginHomePlacement.Action.ADD
-                || action == LauncherPluginHomePlacement.Action.RECORD)) {
+        Set<String> hidden = prefs.getStringSet(KEY_HIDDEN, Collections.emptySet());
+        boolean autoAdd = prefs.getBoolean("auto_add_new", true);
+        for (String id : installed.keySet()) {
+            String key = storeKey(id);
+            java.io.File dir = PluginManager.activePluginDir(this, id);
+            java.io.File marker = LauncherPluginHomePlacement.marker(dir, LauncherPluginHomePlacement.markerName(id));
+            if (marker == null || marker.isFile()) continue;
+            boolean skipped = hidden.contains(key) || (PHONE_ID.equals(id) && hidden.contains(getPackageName()));
+            if (FILES_ID.equals(id)) {
+                skipped |= prefs.getBoolean("fm_home_pinned_v2", false) || prefs.getBoolean("fm_dock_pinned_v1", false);
+            }
+            LauncherPluginHomePlacement.Action action = LauncherPluginHomePlacement.plan(
+                    true, false, placed.contains(key), skipped, autoAdd, layoutLocked());
+            if (action == LauncherPluginHomePlacement.Action.NONE) continue;
+            if (action == LauncherPluginHomePlacement.Action.ADD) {
+                placeOnHomeScreenAbove(key);
+                changed = true;
+            }
             try {
                 marker.createNewFile();
             } catch (java.io.IOException ignored) {
             }
         }
-        return changed;
-    }
-
-    private boolean syncSmsHomeShortcut() {
-        boolean installed = isPluginInstalledLocal(SMS_PLUGIN_ID);
-        boolean cached = appsByKey.containsKey(SMS_PLUGIN_KEY);
-        boolean changed = installed != cached;
-        if (changed) loadApps();
-
-        boolean placed = isKeyPlacedAnywhere(SMS_PLUGIN_KEY);
-        java.io.File activeDir = installed
-                ? com.google.android.accessibility.talkback.appstore.PluginManager.activePluginDir(this, SMS_PLUGIN_ID)
-                : null;
-        java.io.File marker = LauncherPluginHomePlacement.marker(activeDir, ".launcher-sms-home-v1");
-        boolean recorded = marker != null && marker.isFile();
-        boolean hidden = prefs.getStringSet(KEY_HIDDEN, java.util.Collections.emptySet()).contains(SMS_PLUGIN_KEY);
-        LauncherPluginHomePlacement.Action action =
-                LauncherPluginHomePlacement.plan(installed, recorded, placed, hidden);
-        if (action == LauncherPluginHomePlacement.Action.REMOVE) {
-            removeEverywhere(SMS_PLUGIN_KEY);
-            screens.save();
-            docks.save();
-            saveFolders();
-            changed = true;
-        } else if (action == LauncherPluginHomePlacement.Action.ADD && marker != null) {
-            placeOnHomeScreenAbove(SMS_PLUGIN_KEY);
-            changed = true;
+        if (prefs.contains("fm_home_pinned_v2") || prefs.contains("fm_dock_pinned_v1")) {
+            prefs.edit().remove("fm_home_pinned_v2").remove("fm_dock_pinned_v1").apply();
         }
-        if (marker != null && (action == LauncherPluginHomePlacement.Action.ADD
-                || action == LauncherPluginHomePlacement.Action.RECORD)) {
-            try {
-                marker.createNewFile();
-            } catch (java.io.IOException ignored) {
-            }
-        }
-        return changed;
+        return changed || removed;
     }
 
     private void launchUnlockedApp(final AppItem a) {
         if (a.pluginId != null) {
             try {
-                Intent i = new Intent();
-                i.setClassName(getPackageName(),
-                        SMS_PLUGIN_ID.equals(a.pluginId)
-                                ? "com.google.android.accessibility.talkback.appstore.MeridianSmsActivity"
-                                : "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
-                i.putExtra("meridian_plugin_id", a.pluginId);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                startActivity(i);
+                if (!PluginManager.isInstalled(this, a.pluginId)) {
+                    syncStoreApps(discoverStoreApps());
+                    say("Ứng dụng chưa được cài đặt");
+                    return;
+                }
+                startActivity(storeIntent(a.pluginId));
                 if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
             } catch (Exception e) {
                 say("Không mở được " + a.origLabel);
@@ -2222,9 +2148,7 @@ public class LauncherActivity extends ContextWrapper {
             try {
                 java.io.File f = new java.io.File(a.filePath);
                 java.io.File targetDir = f.isDirectory() ? f : f.getParentFile();
-                Intent i = new Intent();
-                i.setClassName(getPackageName(), "com.google.android.accessibility.talkback.appstore.PluginAppActivity");
-                i.putExtra("meridian_plugin_id", "meridian_file_manager");
+                Intent i = storeIntent(FILES_ID);
                 if (targetDir != null) i.putExtra("path", targetDir.getAbsolutePath());
                 if (!f.isDirectory()) {
                     i.putExtra("focus_name", f.getName());
@@ -2779,6 +2703,13 @@ public class LauncherActivity extends ContextWrapper {
                 if (ri == null || ri.activityInfo == null) continue;
                 String pkg = ri.activityInfo.packageName;
                 if ("android".equals(pkg)) continue;
+                if (getPackageName().equals(pkg) && (PHONE_CLASS.equals(ri.activityInfo.name)
+                        || SMS_CLASS.equals(ri.activityInfo.name))) {
+                    String id = PHONE_CLASS.equals(ri.activityInfo.name) ? PHONE_ID : SMS_ID;
+                    String key = storeKey(id);
+                    if (storeApps.containsKey(id) && !page.contains(key) && page.size() < DOCK_MAX) page.add(key);
+                    continue;
+                }
                 Intent li = pm.getLaunchIntentForPackage(pkg);
                 if (li == null || li.getComponent() == null) continue;
                 String key = li.getComponent().flattenToString();
@@ -3863,6 +3794,10 @@ public class LauncherActivity extends ContextWrapper {
 
     private void setLayoutLocked(boolean on) {
         prefs.edit().putBoolean("layout_locked", on).apply();
+        if (!on && syncStoreApps(discoverStoreApps())) {
+            renderScreen();
+            renderDock();
+        }
         say(on ? "Đã khoá bố cục màn hình chính. Không thể kéo các mục cho đến khi mở khoá."
                : "Đã mở khoá bố cục màn hình chính. Có thể kéo để đổi chỗ.");
     }

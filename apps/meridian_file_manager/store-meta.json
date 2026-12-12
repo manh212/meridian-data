@@ -2,6 +2,8 @@
   "schema": 1,
   "id": "meridian_file_manager",
   "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
   "name": "Quản lý tệp Meridian",
   "author": "Huỳnh Ngọc Nghi và Phương Lê",
   "minHostApi": 17,

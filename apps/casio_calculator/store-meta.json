@@ -2,6 +2,8 @@
   "schema": 1,
   "id": "casio_calculator",
   "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
   "name": "Máy tính Casio",
   "minHostApi": 17,
   "entryClass": "vn.sosang.calculator.CasioPluginApp",

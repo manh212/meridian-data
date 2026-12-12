@@ -6,6 +6,19 @@ import java.nio.file.Files;
 public final class LauncherPluginHomePlacementTest {
     public static void main(String[] args) throws Exception {
         usingPolicy();
+        check(LauncherPluginHomePlacement.plan(true, false, false, false, false, false)
+                == LauncherPluginHomePlacement.Action.RECORD);
+        check(LauncherPluginHomePlacement.plan(true, false, false, false, true, true)
+                == LauncherPluginHomePlacement.Action.NONE);
+        check(LauncherPluginHomePlacement.plan(true, false, false, false, true, false)
+                == LauncherPluginHomePlacement.Action.ADD);
+        check(LauncherPluginHomePlacement.plan(true, false, true, false, true, true)
+                == LauncherPluginHomePlacement.Action.RECORD);
+        check(LauncherPluginHomePlacement.plan(false, true, true, false, true, true)
+                == LauncherPluginHomePlacement.Action.REMOVE);
+        check(".launcher-sms-home-v1".equals(LauncherPluginHomePlacement.markerName("meridian_sms")));
+        check(".launcher-radio-home-v1".equals(LauncherPluginHomePlacement.markerName("meridian_radio")));
+        check(".launcher-home-v1".equals(LauncherPluginHomePlacement.markerName("sample_app")));
         markerSurvivesUpdateAndResetsOnUninstall();
         smsMarkerIsIndependentFromRadio();
         System.out.println("Plugin home placement regression checks passed");

@@ -70,6 +70,17 @@ cat > build/mpk/manifest.json <<JSON
 }
 JSON
 
+python3 - <<'PY'
+import json
+from pathlib import Path
+path = Path("build/mpk/manifest.json")
+manifest = json.loads(path.read_text(encoding="utf-8"))
+meta = json.loads(Path("store-meta.json").read_text(encoding="utf-8"))
+for field in ("showOnHome", "showInTools"):
+    manifest[field] = meta[field]
+path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+PY
+
 (cd build/mpk && zip -q ../meridian_file_manager.mpk manifest.json classes.dex)
 mv build/meridian_file_manager.mpk meridian_file_manager.mpk
 echo "Built meridian_file_manager.mpk ($(du -h meridian_file_manager.mpk | awk '{print $1}'))"

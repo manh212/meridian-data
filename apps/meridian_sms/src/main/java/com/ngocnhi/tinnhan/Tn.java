@@ -69,21 +69,12 @@ public class Tn {
 
     /** Bỏ ký tự định dạng ẩn (LTR/RTL/NBSP), dấu cách, gạch nối, ngoặc để lấy chuỗi số gửi SMS. */
     public static String cleanDialable(String a) {
-        if (a == null) return "";
-        String s = a.replaceAll("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF\\u00A0]", "").trim();
-        return s.replaceAll("[\\s\\-().]", "");
+        return SmsRecipients.cleanDialable(a);
     }
 
     /** Chuẩn hoá để so sánh: bỏ dấu cách, ký tự ẩn, +84 thành 0. */
     public static String norm(String a) {
-        if (a == null) return "";
-        String s = a.replaceAll("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF\\u00A0]", "").trim();
-        boolean digits = s.replaceAll("[\\s\\-().+]", "").matches("\\d+");
-        if (!digits) return s;
-        s = s.replaceAll("[\\s\\-().]", "");
-        if (s.startsWith("+84")) s = "0" + s.substring(3);
-        else if (s.startsWith("84") && s.length() >= 11) s = "0" + s.substring(2);
-        return s;
+        return SmsRecipients.norm(a);
     }
 
     public static boolean isPhone(String a) {

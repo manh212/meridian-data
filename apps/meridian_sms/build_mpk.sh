@@ -31,6 +31,8 @@ manifest = {
     "schema": meta.get("schema", 1),
     "id": meta["id"],
     "type": meta["type"],
+    "showOnHome": meta["showOnHome"],
+    "showInTools": meta["showInTools"],
     "name": meta["name"],
     "versionCode": vc,
     "versionName": vn,

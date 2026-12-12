@@ -1,5 +1,8 @@
 package com.ngocnhi.tinnhan;
 
+import static com.ngocnhi.tinnhan.SmsRecipients.addRecipient;
+import static com.ngocnhi.tinnhan.SmsRecipients.recipientIndex;
+
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
@@ -59,21 +62,32 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     private int firstUnread = -1;
 
     // Tin đang chờ gửi (có thể huỷ)
-    private String pendingTo, pendingBody;
-    private int pendingSub = -1;
-    private int pendingLeft;
-    private final Runnable tick = new Runnable() {
+    private PendingSend pending;
+
+    private final class PendingSend implements Runnable {
+        final String body;
+        final Runnable submit;
+        final android.os.Handler timer = new android.os.Handler(android.os.Looper.getMainLooper());
+        int left;
+
+        PendingSend(String body, int seconds, Runnable submit) {
+            this.body = body;
+            this.left = seconds;
+            this.submit = submit;
+        }
+
         public void run() {
-            if (pendingBody == null) return;
-            pendingLeft--;
-            if (pendingLeft <= 0) {
-                flushPending();
+            if (--left <= 0) {
+                if (pending == this) detachPending();
+                submit.run();
                 return;
             }
-            undoBtn.setText("Huỷ gửi, còn " + pendingLeft + " giây");
-            h.postDelayed(this, 1000);
+            if (pending == this && !isDestroyed()) {
+                undoBtn.setText("Huỷ gửi, còn " + left + " giây");
+            }
+            timer.postDelayed(this, 1000);
         }
-    };
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -86,8 +100,9 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     public void onNewIntent(Intent i) {
         super.onNewIntent(i);
         setIntent(i);
-        flushPending();
+        detachPending();
         saveDraft();
+        recipientEd.setText("");
         readIntent(i);
     }
 
@@ -125,7 +140,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         recips.clear();
         String[] many = i.getStringArrayExtra("recipients");
         if (address == null && many != null) {
-            for (String m : many) if (m != null && !recips.contains(m)) recips.add(m);
+            for (String m : many) addRecipient(recips, m);
         }
         updateRecipBtn();
         boolean newMode = address == null;
@@ -306,7 +321,6 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         visible = false;
         if (Tn.threadListener == this) Tn.threadListener = null;
         if (voiceOn) finishVoice();
-        flushPending();
         saveDraft();
     }
 
@@ -1124,6 +1138,13 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
 
     // ----- Người nhận (tin mới) -----
 
+    private List<String> composeTargets() {
+        List<String> targets = new ArrayList<>(recips);
+        String typed = recipientEd.getText().toString().trim();
+        if (Tn.isSmsRecipient(typed)) addRecipient(targets, typed);
+        return targets;
+    }
+
     private void pickContact() {
         final String q = recipientEd.getText().toString().trim();
         new Thread(new Runnable() {
@@ -1141,7 +1162,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
                         if (n == null || num == null) continue;
                         boolean ok = f.length() == 0 || Tn.fold(n).contains(f)
                                 || (digits.length() >= 3 && Tn.norm(num).contains(digits));
-                        String key = n + Tn.norm(num);
+                        String key = Tn.norm(num);
                         if (ok && !seen.contains(key)) {
                             seen.add(key);
                             found.add(new String[]{n, num});
@@ -1161,7 +1182,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
                         final boolean[] checked = new boolean[found.size()];
                         for (int k = 0; k < found.size(); k++) {
                             labels[k] = found.get(k)[0] + ", " + Tn.spokenNumber(found.get(k)[1]);
-                            checked[k] = recips.contains(found.get(k)[1]);
+                            checked[k] = recipientIndex(recips, found.get(k)[1]) >= 0;
                         }
                         if (isFinishing() || isDestroyed()) return;
                         ui.showStyled(ui.dialogBuilder(host, "Chọn người nhận, chọn được nhiều người")
@@ -1172,8 +1193,9 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
                                     public void onClick(android.content.DialogInterface d, int w) {
                                         for (int k = 0; k < found.size(); k++) {
                                             String num = found.get(k)[1];
-                                            if (checked[k] && !recips.contains(num)) recips.add(num);
-                                            if (!checked[k]) recips.remove(num);
+                                            int index = recipientIndex(recips, num);
+                                            if (checked[k]) addRecipient(recips, num);
+                                            else if (index >= 0) recips.remove(index);
                                         }
                                         recipientEd.setText("");
                                         updateRecipBtn();
@@ -1205,7 +1227,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         String t = recipientEd.getText().toString().trim();
         if (Tn.isSmsRecipient(t)) {
             String clean = Tn.cleanDialable(t);
-            if (!recips.contains(clean)) recips.add(clean);
+            addRecipient(recips, clean);
             recipientEd.setText("");
             updateRecipBtn();
             say("Đã thêm " + Tn.display(this, clean) + ", " + recips.size() + " người nhận");
@@ -1311,32 +1333,35 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     private void sendMany(final List<String> to, final String body) {
         pickSim(new SimCb() {
             public void go(final int sub) {
-                input.setText("");
-                say("Đang gửi tới " + to.size() + " người");
-                new Thread(new Runnable() {
-                    public void run() {
-                        int ok = 0;
-                        final List<String> fail = new ArrayList<>();
-                        for (String r : to) {
-                            if (TnSms.send(getApplicationContext(), r, body, sub) == null) ok++;
-                            else fail.add(Tn.display(getApplicationContext(), r));
-                        }
-                        final int n = ok;
-                        h.post(new Runnable() {
-                            public void run() {
-                                String msg = "Đã gửi tới " + n + " người"
-                                        + (fail.isEmpty() ? "" : ". Chưa gửi được tới " + android.text.TextUtils.join(", ", fail));
-                                if (!PluginHostBridge.speak(getApplicationContext(), msg, true)) {
-                                    android.widget.Toast.makeText(ThreadActivity.this, msg, android.widget.Toast.LENGTH_LONG).show();
-                                }
-                                beep(fail.isEmpty() ? TnSound.SENT : TnSound.ERROR);
-                                finish();
-                            }
-                        });
-                    }
-                }).start();
+                deferSend(body, () -> submitMany(to, body, sub));
             }
         });
+    }
+
+    private void submitMany(final List<String> to, final String body, final int sub) {
+        if (visible && !isDestroyed()) say("Đang gửi tới " + to.size() + " người");
+        new Thread(new Runnable() {
+            public void run() {
+                int ok = 0;
+                final List<String> fail = new ArrayList<>();
+                for (String r : to) {
+                    if (TnSms.send(getApplicationContext(), r, body, sub) == null) ok++;
+                    else fail.add(Tn.display(getApplicationContext(), r));
+                }
+                final int n = ok;
+                h.post(new Runnable() {
+                    public void run() {
+                        String msg = "Đã gửi tới " + n + " người"
+                                + (fail.isEmpty() ? "" : ". Chưa gửi được tới " + android.text.TextUtils.join(", ", fail));
+                        if (!PluginHostBridge.speak(getApplicationContext(), msg, true)) {
+                            android.widget.Toast.makeText(ThreadActivity.this, msg, android.widget.Toast.LENGTH_LONG).show();
+                        }
+                        beep(fail.isEmpty() ? TnSound.SENT : TnSound.ERROR);
+                        if (!isDestroyed() && address == null && input.length() == 0 && pending == null) finish();
+                    }
+                });
+            }
+        }).start();
     }
 
     // ----- Gửi -----
@@ -1353,12 +1378,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         }
         String to = address;
         if (to == null) {
-            List<String> targets = new ArrayList<>(recips);
-            String typed = recipientEd.getText().toString().trim();
-            if (Tn.isSmsRecipient(typed)) {
-                String clean = Tn.cleanDialable(typed);
-                if (!targets.contains(clean)) targets.add(clean);
-            }
+            List<String> targets = composeTargets();
             if (targets.isEmpty()) {
                 say("Hãy nhập số điện thoại rồi chọn Thêm, hoặc chọn Danh bạ");
                 recipientEd.requestFocus();
@@ -1399,45 +1419,45 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
 
     /** Gửi ngay, hoặc chờ vài giây để kịp huỷ nếu đã bật trong Cài đặt. */
     private void queueSend(String to, String body, int sub) {
-        flushPending();
         if (address == null) setRecipient(to);
+        deferSend(body, () -> sendNow(to, body, sub));
+    }
+
+    private void deferSend(String body, Runnable submit) {
+        if (pending != null) {
+            say("Vui lòng chờ tin trước gửi xong hoặc chọn Huỷ gửi");
+            focus(undoBtn);
+            return;
+        }
         input.setText("");
         if (address != null) prefs.edit().remove("draft_" + Tn.norm(address)).apply();
         int wait = prefs.getInt("undo_seconds", 0);
         if (wait <= 0) {
-            sendNow(to, body, sub);
+            submit.run();
             return;
         }
-        pendingSub = sub;
-        pendingTo = to;
-        pendingBody = body;
-        pendingLeft = wait;
+        pending = new PendingSend(body, wait, submit);
         undoBtn.setText("Huỷ gửi, còn " + wait + " giây");
         undoBtn.setVisibility(View.VISIBLE);
         focus(undoBtn);
         say("Gửi sau " + wait + " giây");
-        h.removeCallbacks(tick);
-        h.postDelayed(tick, 1000);
+        pending.timer.postDelayed(pending, 1000);
+    }
+
+    private void detachPending() {
+        pending = null;
+        if (!isDestroyed()) undoBtn.setVisibility(View.GONE);
     }
 
     private void cancelPending() {
-        if (pendingBody == null) return;
-        h.removeCallbacks(tick);
-        input.setText(pendingBody);
+        if (pending == null) return;
+        pending.timer.removeCallbacks(pending);
+        String draft = input.getText().toString();
+        input.setText(pending.body + (draft.isEmpty() ? "" : "\n" + draft));
         input.setSelection(input.getText().length());
-        pendingBody = null;
-        undoBtn.setVisibility(View.GONE);
+        detachPending();
         say("Đã huỷ gửi, tin trả lại ô nhập");
         input.requestFocus();
-    }
-
-    private void flushPending() {
-        h.removeCallbacks(tick);
-        if (pendingBody == null) return;
-        String to = pendingTo, body = pendingBody;
-        pendingBody = null;
-        undoBtn.setVisibility(View.GONE);
-        sendNow(to, body, pendingSub);
     }
 
     private void sendNow(final String to, final String body, final int sub) {
@@ -1450,7 +1470,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
                             beep(TnSound.ERROR);
                             say(err);
                         }
-                        if (!isFinishing()) reload();
+                        if (!isFinishing() && !isDestroyed() && Tn.norm(to).equals(Tn.norm(address))) reload();
                     }
                 });
             }
@@ -1466,12 +1486,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         if (address != null) {
             targets.add(address);
         } else {
-            targets.addAll(recips);
-            String typed = recipientEd.getText().toString().trim();
-            if (Tn.isSmsRecipient(typed)) {
-                String clean = Tn.cleanDialable(typed);
-                if (!targets.contains(clean)) targets.add(clean);
-            }
+            targets.addAll(composeTargets());
         }
         if (body.length() == 0 || targets.isEmpty()) {
             say(body.length() == 0 ? "Hãy nhập nội dung trước" : "Hãy chọn người nhận trước");
@@ -1592,6 +1607,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         say("Đã hẹn gửi lúc " + Tn.whenSpoken(when) + (many.length > 1 ? " cho " + many.length + " người" : ""));
         if (address == null) {
             recips.clear();
+            recipientEd.setText("");
             updateRecipBtn();
         }
     }

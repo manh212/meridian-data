@@ -2,6 +2,8 @@
   "schema": 1,
   "id": "meridian_radio",
   "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
   "name": "Radio Meridian",
   "versionCode": 234,
   "versionName": "2.3.3",
