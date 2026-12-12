@@ -395,11 +395,14 @@ public final class RadioQuickCommands implements PluginCommandHost {
             if (query.isEmpty()) {
                 return "Không có tên kênh ở mục đang trỏ hoặc bảng nhớ tạm";
             }
+            String unavailableSuffix = ", chưa có nguồn phát";
+            if (query.endsWith(unavailableSuffix)) query = query.substring(0, query.length() - unavailableSuffix.length());
             List<ChannelCatalog.Channel> pool = RadioAssistantTools.loadFullCatalog(context, false);
             ChannelCatalog.Channel found = RadioAssistantTools.matchInPool(pool, query, null);
             if (found == null) {
                 return "Không tìm thấy kênh phù hợp với " + query;
             }
+            if (found.sources.isEmpty()) return found.name + " chưa có nguồn phát.";
             playSafely(context, RadioEngine.get(context), found);
             return "Đang phát " + found.name;
         }
