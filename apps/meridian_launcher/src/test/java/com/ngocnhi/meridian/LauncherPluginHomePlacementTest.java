@@ -6,6 +6,7 @@ import java.nio.file.Files;
 public final class LauncherPluginHomePlacementTest {
     public static void main(String[] args) throws Exception {
         usingPolicy();
+        migrateExistingSmsShortcut();
         check(LauncherPluginHomePlacement.plan(true, false, false, false, false, false)
                 == LauncherPluginHomePlacement.Action.RECORD);
         check(LauncherPluginHomePlacement.plan(true, false, false, false, true, true)
@@ -22,6 +23,21 @@ public final class LauncherPluginHomePlacementTest {
         markerSurvivesUpdateAndResetsOnUninstall();
         smsMarkerIsIndependentFromRadio();
         System.out.println("Plugin home placement regression checks passed");
+    }
+
+    private static void migrateExistingSmsShortcut() {
+        String key = "plugin:meridian_sms";
+        String legacy = "host/com.google.android.accessibility.talkback.appstore.MeridianSmsActivity";
+        java.util.List<String> page = new java.util.ArrayList<>(java.util.List.of("first", legacy, "last"));
+        check(LauncherPluginHomePlacement.migrateShortcut(page, legacy, key, false, "_"));
+        check(page.equals(java.util.List.of("first", key, "last")));
+        check(!LauncherPluginHomePlacement.migrateShortcut(page, legacy, key, true, "_"));
+        java.util.List<String> dock = new java.util.ArrayList<>(java.util.List.of(legacy, "other", legacy));
+        check(LauncherPluginHomePlacement.migrateShortcut(dock, legacy, key, true, null));
+        check(dock.equals(java.util.List.of("other")));
+        page.set(0, legacy);
+        check(LauncherPluginHomePlacement.migrateShortcut(page, legacy, key, true, "_"));
+        check(page.equals(java.util.List.of("_", key, "last")));
     }
 
     private static void usingPolicy() {

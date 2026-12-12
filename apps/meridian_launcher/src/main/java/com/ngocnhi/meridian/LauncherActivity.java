@@ -2076,6 +2076,26 @@ public class LauncherActivity extends ContextWrapper {
         screens.save();
     }
 
+    private boolean migrateSmsShortcut(String oldKey) {
+        String key = storeKey(SMS_ID);
+        boolean placed = isKeyPlacedAnywhere(key);
+        boolean changed = false;
+        for (List<String> page : screens.pages) {
+            changed |= LauncherPluginHomePlacement.migrateShortcut(
+                    page, oldKey, key, placed, gridMode() ? EMPTY : null);
+            placed |= page.contains(key);
+        }
+        for (List<String> page : docks.pages) {
+            changed |= LauncherPluginHomePlacement.migrateShortcut(page, oldKey, key, placed, null);
+            placed |= page.contains(key);
+        }
+        for (Folder folder : folders.values()) {
+            changed |= LauncherPluginHomePlacement.migrateShortcut(folder.items, oldKey, key, placed, null);
+            placed |= folder.items.contains(key);
+        }
+        return changed;
+    }
+
     private boolean syncStoreApps(Map<String, String> installed) {
         android.os.UserManager user = getSystemService(android.os.UserManager.class);
         if (user != null && !user.isUserUnlocked()) return false;
@@ -2085,17 +2105,22 @@ public class LauncherActivity extends ContextWrapper {
         for (List<String> page : screens.pages) placed.addAll(page);
         for (List<String> page : docks.pages) placed.addAll(page);
         for (Folder folder : folders.values()) placed.addAll(folder.items);
-        boolean removed = false;
+        String oldSms = new ComponentName(getPackageName(), SMS_CLASS).flattenToString();
+        boolean layoutChanged = false;
+        if (placed.contains(oldSms) && installed.containsKey(SMS_ID)) {
+            layoutChanged = migrateSmsShortcut(oldSms);
+            placed.add(storeKey(SMS_ID));
+        }
         for (String key : placed) {
             if (key == null) continue;
             String id = key.startsWith("plugin:") ? key.substring(7)
-                    : key.equals(storeKey(PHONE_ID)) ? PHONE_ID : null;
+                    : key.equals(storeKey(PHONE_ID)) ? PHONE_ID : key.equals(oldSms) ? SMS_ID : null;
             if (id == null || installed.containsKey(id)) continue;
             if (PluginManager.activePluginDir(this, id) != null) continue;
             while (isKeyPlacedAnywhere(key)) removeEverywhere(key);
-            removed = true;
+            layoutChanged = true;
         }
-        if (removed) {
+        if (layoutChanged) {
             screens.save();
             docks.save();
             saveFolders();
@@ -2107,7 +2132,8 @@ public class LauncherActivity extends ContextWrapper {
             java.io.File dir = PluginManager.activePluginDir(this, id);
             java.io.File marker = LauncherPluginHomePlacement.marker(dir, LauncherPluginHomePlacement.markerName(id));
             if (marker == null || marker.isFile()) continue;
-            boolean skipped = hidden.contains(key) || (PHONE_ID.equals(id) && hidden.contains(getPackageName()));
+            boolean skipped = hidden.contains(key) || (PHONE_ID.equals(id) && hidden.contains(getPackageName()))
+                    || (SMS_ID.equals(id) && hidden.contains(oldSms));
             if (FILES_ID.equals(id)) {
                 skipped |= prefs.getBoolean("fm_home_pinned_v2", false) || prefs.getBoolean("fm_dock_pinned_v1", false);
             }
@@ -2126,7 +2152,7 @@ public class LauncherActivity extends ContextWrapper {
         if (prefs.contains("fm_home_pinned_v2") || prefs.contains("fm_dock_pinned_v1")) {
             prefs.edit().remove("fm_home_pinned_v2").remove("fm_dock_pinned_v1").apply();
         }
-        return changed || removed;
+        return changed || layoutChanged;
     }
 
     private void launchUnlockedApp(final AppItem a) {

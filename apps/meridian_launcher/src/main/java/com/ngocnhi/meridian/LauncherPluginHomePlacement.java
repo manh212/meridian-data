@@ -1,6 +1,7 @@
 package com.ngocnhi.meridian;
 
 import java.io.File;
+import java.util.List;
 
 final class LauncherPluginHomePlacement {
     enum Action { NONE, ADD, RECORD, REMOVE }
@@ -15,6 +16,24 @@ final class LauncherPluginHomePlacement {
                        boolean autoAdd, boolean locked) {
         Action action = plan(installed, recorded, placed, hidden || !autoAdd);
         return locked && action == Action.ADD ? Action.NONE : action;
+    }
+
+    static boolean migrateShortcut(List<String> items, String oldKey, String key,
+                                   boolean placed, String emptySlot) {
+        boolean changed = false;
+        for (int index = 0; index < items.size(); index++) {
+            if (!oldKey.equals(items.get(index))) continue;
+            if (!placed) {
+                items.set(index, key);
+                placed = true;
+            } else if (emptySlot != null) {
+                items.set(index, emptySlot);
+            } else {
+                items.remove(index--);
+            }
+            changed = true;
+        }
+        return changed;
     }
 
     static String markerName(String id) {
