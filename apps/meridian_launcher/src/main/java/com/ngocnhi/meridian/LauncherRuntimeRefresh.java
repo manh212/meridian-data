@@ -1,6 +1,17 @@
 package com.ngocnhi.meridian;
 
 public final class LauncherRuntimeRefresh {
+    static final int SKIP = 0;
+    static final int WAIT = 1;
+    static final int RESTORE = 2;
+
+    static int restoreDecision(boolean windowFocused, boolean ready, boolean alreadyFocused,
+            int frames, long elapsedMs) {
+        if (!windowFocused || alreadyFocused || elapsedMs < 0 || elapsedMs > 180) return SKIP;
+        if (ready) return RESTORE;
+        return frames < 8 ? WAIT : SKIP;
+    }
+
     private int generation;
     private int pending;
     private boolean requested;

@@ -1288,7 +1288,7 @@ public class LauncherActivity extends ContextWrapper {
             restoreFocusPage();
             restorePending = true;
             if (host.hasWindowFocus()) {
-                scheduleRestoreFocus(220);
+                scheduleRestoreFocus();
             }
         }
         // Đã đặt tên trang hoặc lời chào: bỏ tên cửa sổ "Meridian Launcher" để không đọc lặp.
@@ -1311,19 +1311,26 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     public void onWindowFocusChanged(boolean hasFocus) {
-        if (!hasFocus || !restorePending || home == null) return;
-        scheduleRestoreFocus(150);
-    }
-
-    private void scheduleRestoreFocus(long delayMs) {
         if (home == null) return;
         home.removeCallbacks(restoreFocusRunnable);
-        home.postDelayed(restoreFocusRunnable, delayMs);
+        if (hasFocus && restorePending) scheduleRestoreFocus();
+    }
+
+    private int restoreFrames;
+    private long restoreStarted;
+
+    private void scheduleRestoreFocus() {
+        if (home == null || !restorePending) return;
+        home.removeCallbacks(restoreFocusRunnable);
+        restoreFrames = 0;
+        restoreStarted = android.os.SystemClock.uptimeMillis();
+        home.post(restoreFocusRunnable);
     }
 
     private final Runnable restoreFocusRunnable = new Runnable() {
         @Override public void run() {
-            if (destroyed || !resumed || home == null) {
+            if (!restorePending) return;
+            if (destroyed || !resumed || home == null || settingsNavigation.current() != null) {
                 restorePending = false;
                 pendingRestoreFocus = null;
                 return;
@@ -1333,22 +1340,28 @@ public class LauncherActivity extends ContextWrapper {
                 pendingRestoreFocus = null;
                 return;
             }
-            if (reviewPendingRecording()) {
+            if (restoreFrames == 0 && reviewPendingRecording()) {
                 restorePending = false;
                 pendingRestoreFocus = null;
                 return;
             }
             String targetKey = pendingRestoreFocus != null ? pendingRestoreFocus : lastFocus;
-            if (targetKey != null) {
-                lastFocus = targetKey;
-                restoreFocusPage();
-            }
             View v = rememberedView(targetKey);
             String phrase = homePhrase();
             if (v == null && phrase.length() > 0) v = firstHomeView();
+            boolean ready = v != null && v.isAttachedToWindow() && v.isLaidOut()
+                    && !v.isLayoutRequested() && v.isShown() && v.getWidth() > 0 && v.getHeight() > 0;
+            int decision = LauncherRuntimeRefresh.restoreDecision(host.hasWindowFocus(),
+                    ready, v != null && v.isAccessibilityFocused(), restoreFrames,
+                    android.os.SystemClock.uptimeMillis() - restoreStarted);
+            if (decision == LauncherRuntimeRefresh.WAIT && (v != null || targetKey != null)) {
+                restoreFrames++;
+                home.postOnAnimation(this);
+                return;
+            }
             restorePending = false;
             pendingRestoreFocus = null;
-            if (v == null) return;
+            if (v == null || decision != LauncherRuntimeRefresh.RESTORE) return;
             if (phrase.length() > 0) focusWithPhrase(v, phrase);
             else focus(v);
         }
@@ -4642,7 +4655,15 @@ public class LauncherActivity extends ContextWrapper {
                     unreadAnnouncement.focus(null, 0);
                     srFocus = null;
                 }
-                return super.performAccessibilityAction(host, action, args);
+                boolean handled = super.performAccessibilityAction(host, action, args);
+                if (handled && action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS
+                        && restorePending && resumed && home != null && home.hasWindowFocus()) {
+                    home.removeCallbacks(restoreFocusRunnable);
+                    restorePending = false;
+                    pendingRestoreFocus = null;
+                    rememberFocus(host);
+                }
+                return handled;
             }
         });
     }

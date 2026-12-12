@@ -2,6 +2,7 @@ package com.ngocnhi.meridian;
 
 public final class LauncherUnreadRefreshTest {
     public static void main(String[] args) {
+        restoreAtFirstReadyFrame();
         refreshDuringRequest();
         refreshBeforeDebounceRuns();
         returnWhileRequestIsPending();
@@ -11,7 +12,17 @@ public final class LauncherUnreadRefreshTest {
         coalesceUnreadCorrections();
         cancelAfterFocusOrScreenChanges();
         respectReturnWindow();
-        System.out.println("Launcher unread refresh regression checks passed: 9 scenarios");
+        System.out.println("Launcher unread refresh regression checks passed: 10 scenarios");
+    }
+
+    private static void restoreAtFirstReadyFrame() {
+        equal(LauncherRuntimeRefresh.RESTORE, LauncherRuntimeRefresh.restoreDecision(true, true, false, 0, 0), "ready");
+        equal(LauncherRuntimeRefresh.WAIT, LauncherRuntimeRefresh.restoreDecision(true, false, false, 0, 4), "layout");
+        equal(LauncherRuntimeRefresh.RESTORE, LauncherRuntimeRefresh.restoreDecision(true, true, false, 1, 16), "next frame");
+        equal(LauncherRuntimeRefresh.SKIP, LauncherRuntimeRefresh.restoreDecision(true, true, true, 1, 16), "already focused");
+        equal(LauncherRuntimeRefresh.SKIP, LauncherRuntimeRefresh.restoreDecision(false, true, false, 1, 16), "background");
+        equal(LauncherRuntimeRefresh.SKIP, LauncherRuntimeRefresh.restoreDecision(true, false, false, 8, 125), "bounded");
+        equal(LauncherRuntimeRefresh.SKIP, LauncherRuntimeRefresh.restoreDecision(true, true, false, 1, 181), "too late");
     }
 
     private static void refreshDuringRequest() {
