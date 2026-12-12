@@ -1,0 +1,138 @@
+name: Audit Radio sports source availability
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/audit-radio-sports.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check supplied catalog and media manifests without credentials
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import json
+          import socket
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+
+          ids = ("sctv15", "sctv17", "sctv22", "onfootball", "onsportsnews")
+          manifests = {
+              "sctv15 / snapshot + M3U": "https://liveatmvng.vtvprime.vn/live/data8/SCTV15HD/Live_DASHDRM/SCTV15HD.mpd",
+              "sctv17 / snapshot + M3U": "https://liveatmvng.vtvprime.vn/live/data8/SCTV17/Live_DASHDRM/SCTV17.mpd",
+              "sctv22 / snapshot + M3U": "https://liveatmvng.vtvprime.vn/live/data8/SCTV22/Live_DASHDRM/SCTV22.mpd",
+              "onfootball / snapshot + M3U": "https://livevliatmcdw.seenow.vn/live/data8/BONGDA_HD/Live_DASHDRM/BONGDA_HD.mpd",
+              "onsportsnews / snapshot": "https://livevlisctcdnw.seenow.vn/mean/THETHAO_TINTUC_HD/manifest.mpd",
+              "onsportsnews / M3U": "https://livevlisctcdnw.seenow.vn/Live_DASHDRM1/THETHAO_TINTUC_HD/manifest.mpd",
+          }
+          apis = {
+              "catalog " + version: "https://freem3u.xyz/api/channels/x_" + version + "/app.json"
+              for version in ("1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.1.0")
+          }
+          allowed = {urllib.parse.urlsplit(u).hostname for u in (*manifests.values(), *apis.values())}
+
+          class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname or urllib.parse.urlsplit(newurl).scheme != "https":
+                      raise urllib.error.HTTPError(req.full_url, code, "Redirect outside original HTTPS host", headers, fp)
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          def read(url):
+              if urllib.parse.urlsplit(url).hostname not in allowed:
+                  return "unverified host", b""
+              try:
+                  opener = urllib.request.build_opener(RestrictedRedirect())
+                  request = urllib.request.Request(url, headers={"User-Agent": "Meridian-source-audit/1.0", "Accept": "*/*"})
+                  with opener.open(request, timeout=10) as response:
+                      data = response.read(2000001)
+                      if len(data) > 2000000:
+                          return "response exceeds audit limit", b""
+                      return "HTTP " + str(response.status), data
+              except urllib.error.HTTPError as error:
+                  return "HTTP " + str(error.code), b""
+              except urllib.error.URLError as error:
+                  return "connection error (" + type(error.reason).__name__ + ")", b""
+              except (OSError, TimeoutError) as error:
+                  return "connection error (" + type(error).__name__ + ")", b""
+
+          def inspect_manifest(label, url):
+              status, body = read(url)
+              if not body:
+                  return label + ": " + status
+              if any(marker in body.lower() for marker in (b"no-signal", b"signal_low", b"signal_high", b"signal_medium")):
+                  return label + ": " + status + "; placeholder/no signal"
+              try:
+                  root = ET.fromstring(body)
+                  tag = lambda e: e.tag.rsplit("}", 1)[-1]
+                  if tag(root) != "MPD":
+                      return label + ": " + status + "; not a DASH manifest"
+                  protection = any(tag(e) == "ContentProtection" for e in root.iter())
+                  audio = any(
+                      e.get("contentType") == "audio" or e.get("mimeType", "").startswith("audio/")
+                      or e.get("codecs", "").startswith(("mp4a", "ac-3", "ec-3", "opus"))
+                      for e in root.iter()
+                  )
+                  return label + ": " + status + "; DASH manifest; audio advertised=" + str(audio) + "; protection metadata=" + str(protection)
+              except ET.ParseError:
+                  if body.lstrip().startswith(b"#EXTM3U"):
+                      return label + ": " + status + "; HLS playlist; encryption metadata=" + str(b"#EXT-X-KEY" in body or b"#EXT-X-SESSION-KEY" in body)
+                  return label + ": " + status + "; unrecognized response"
+
+          def inspect_catalog(label, url):
+              status, body = read(url)
+              if not body:
+                  return [label + ": " + status], {}
+              try:
+                  root = json.loads(body)
+                  rows = root.get("channels", [])
+                  if not isinstance(rows, list):
+                      raise ValueError("invalid channel list")
+              except (ValueError, AttributeError):
+                  return [label + ": " + status + "; invalid catalog"], {}
+              lines = [label + ": " + status + "; channels=" + str(len(rows))]
+              extra = {}
+              for channel_id in ids:
+                  matches = [r for r in rows if isinstance(r, dict) and r.get("id") == channel_id]
+                  sources = [s for r in matches for s in (r.get("urls") or []) if isinstance(s, dict)]
+                  counts = Counter(str(s.get("provider", "direct")) if s.get("provider", "direct") in ("direct", "webview", "json", "flow", "parser") else "other" for s in sources)
+                  lines.append("  " + channel_id + ": rows=" + str(len(matches)) + "; sources=" + str(len(sources)) + "; types=" + json.dumps(counts, sort_keys=True))
+                  for i, source in enumerate(sources, 1):
+                      if source.get("provider", "direct") != "direct":
+                          continue
+                      media = source.get("url")
+                      if not isinstance(media, str):
+                          continue
+                      parsed = urllib.parse.urlsplit(media)
+                      if parsed.scheme == "https" and parsed.hostname in allowed and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment and parsed.path.endswith((".mpd", ".m3u8")):
+                          extra[label + " / " + channel_id + " / direct " + str(i)] = media
+                      else:
+                          lines.append("    direct " + str(i) + ": not probed (outside approved manifest scope)")
+              return lines, extra
+
+          print("Read-only audit: no playback, DRM keys, authentication, or media decryption")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+              jobs = {label: pool.submit(inspect_manifest, label, url) for label, url in manifests.items()}
+              catalogs = {label: pool.submit(inspect_catalog, label, url) for label, url in apis.items()}
+              for future in jobs.values():
+                  print(future.result())
+              additional = {}
+              for future in catalogs.values():
+                  lines, extra = future.result()
+                  print("\n".join(lines))
+                  additional.update(extra)
+              for label, url in additional.items():
+                  print(inspect_manifest(label, url))
+          print("An accessible manifest does not establish actual playback on Android.")
+          PY
