@@ -20,6 +20,35 @@ class LicensedSportsCatalogTest {
         return JSONObject().put("channels", rows).toString()
     }
 
+    @Test fun bundledSourceWorksWithoutImportAndKeepsOriginalSnapshot() {
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(BundledSportsCatalog.snapshot.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        assertEquals("216e47fc579278a5e749fa2fbb14479539e4ac9a7fef7eb1fa07aaf567b7c0d0", hash)
+        val config = LicensedSportsCatalog.validatedCatalog(BundledSportsCatalog.body)!!
+        val merged = LicensedSportsCatalog.attach(catalog, config)
+        assertEquals(catalog.map { it.key }, merged.map { it.key })
+        val manifests = mutableSetOf<String>()
+        ids.forEach { id ->
+            val channel = merged.single { it.key == key(id) }
+            val sources = channel.sources.filter { LicensedSportsCatalog.isReference(it.resolveId) }
+            assertEquals(if (id in listOf("onfootball", "onsportsnews")) 2 else 1, sources.size)
+            val original = SportsTvCatalog.parseSources(BundledSportsCatalog.snapshot, id).single()
+            sources.forEachIndexed { index, source ->
+                val resolved = LicensedSportsCatalog.resolve(config, source.resolveId, channel.key)!!
+                assertTrue(resolved.url.endsWith(".mpd"))
+                assertTrue(resolved.clearKeys.isNotEmpty())
+                if (index == 0) {
+                    assertTrue(original.url == resolved.url)
+                    assertTrue(original.clearKeys == resolved.clearKeys)
+                }
+                manifests.add(resolved.url)
+                assertTrue(LicensedSportsCatalog.licenseResponse(resolved.clearKeys).isNotEmpty())
+            }
+        }
+        assertEquals(6, manifests.size)
+    }
+
     @Test fun importRequiresAllFiveAndRejectsDuplicateOrInvalidRows() {
         assertNotNull(LicensedSportsCatalog.validatedCatalog(body()))
         assertNull(LicensedSportsCatalog.validatedCatalog(body(ids.dropLast(1))))

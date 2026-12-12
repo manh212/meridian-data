@@ -20,7 +20,7 @@ object LicensedSportsCatalog {
 
     private fun read(context: Context): String = runCatching {
         storage(context).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
-    }.getOrDefault("")
+    }.getOrDefault("").takeIf { it.isNotBlank() } ?: BundledSportsCatalog.body
 
     internal fun validatedCatalog(body: String): String? = runCatching {
         val rows = JSONObject(body).getJSONArray("channels")
