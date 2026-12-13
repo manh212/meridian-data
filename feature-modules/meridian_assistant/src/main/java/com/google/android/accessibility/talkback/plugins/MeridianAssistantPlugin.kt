@@ -198,6 +198,13 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       }
       PoetryCommandHandler.HandleResult.NotHandled -> Unit
     }
+    MonitorCommandHandler.handle(appCtx, trimmed, norm)?.let { answer ->
+      lastWeatherQuery = null
+      lastExchange = null
+      awaitingWeatherPlace = false
+      reply(appCtx, host, token, answer)
+      return true
+    }
     if (isScreenNavigationCommand(norm) && !trimmed.lowercase(Locale.ROOT).startsWith("mưa") &&
         !norm.startsWith("nhan dan te") || AssistantQueries.actionCommand(trimmed)) {
       lastWeatherQuery = null
