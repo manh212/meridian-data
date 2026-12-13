@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.ExcludedRadioChannels;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -88,7 +89,7 @@ final class RecordPlans {
                 Plan p = new Plan();
                 p.id = o.getString("id"); p.title = o.optString("title"); p.start = o.getLong("start"); p.stop = o.getLong("stop");
                 p.channel = fromJson(o.getJSONObject("channel"));
-                if (!p.channel.sources.isEmpty()) out.add(p);
+                if (!ExcludedRadioChannels.contains(p.channel) && !p.channel.sources.isEmpty()) out.add(p);
             }
         } catch (Exception ignored) {}
         out.sort((a, b) -> Long.compare(a.start, b.start));

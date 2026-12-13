@@ -43,6 +43,7 @@ import androidx.media3.common.util.UnstableApi;
 
 import com.apk.radio.RadioPlaylistPolicy.Station;
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.ExcludedRadioChannels;
 import com.apk.radio.core.EpgDialog;
 import com.apk.radio.core.EpgLoadPolicy;
 import com.apk.radio.core.FootballCatalog;
@@ -1265,6 +1266,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 .setPositiveButton("Lưu", (dialog, which) -> {
                     String n = edtName.getText().toString().trim();
                     String u = edtUrl.getText().toString().trim();
+                    if (ExcludedRadioChannels.contains(n, radio)) {
+                        Toast.makeText(this, "Kênh này không còn trong danh mục", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     if (!n.isEmpty() && !u.isEmpty()) {
                         (radio ? customRadio : customStations).add(new Station(n, u));
                         saveStations(radio ? "custom_radio" : "custom_stations", radio ? customRadio : customStations);
@@ -1376,6 +1381,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                     String newName = edtName.getText().toString().trim();
                     String newUrl = edtUrl.getText().toString().trim();
                     if (newName.isEmpty() || newUrl.isEmpty()) { Toast.makeText(this, "Vui lòng nhập đủ", Toast.LENGTH_SHORT).show(); return; }
+                    if (ExcludedRadioChannels.contains(newName, radio)) {
+                        Toast.makeText(this, "Kênh này không còn trong danh mục", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     target.name = newName;
                     target.url = newUrl;
                     saveStations(aptv ? "aptv_stations" : radio ? "custom_radio" : "custom_stations", own);
@@ -1394,7 +1403,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             JSONArray arr = new JSONArray(prefs.getString(key, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
-                into.add(new Station(obj.getString("name"), obj.getString("url")));
+                String name = obj.getString("name");
+                if (ExcludedRadioChannels.contains(name, "custom_radio".equals(key))) continue;
+                into.add(new Station(name, obj.getString("url")));
             }
         } catch (Exception ignored) {}
     }
@@ -1630,7 +1641,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         into.clear();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject obj = arr.getJSONObject(i);
-            into.add(new Station(obj.getString("name"), obj.getString("url")));
+            String name = obj.getString("name");
+            if (ExcludedRadioChannels.contains(name, "custom_radio".equals(key))) continue;
+            into.add(new Station(name, obj.getString("url")));
         }
         saveStations(key, into);
     }

@@ -3,6 +3,7 @@ package com.apk.radio;
 import android.content.Context;
 import android.content.SharedPreferences;
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.ExcludedRadioChannels;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
@@ -19,7 +20,7 @@ final class RecentChannels {
     private RecentChannels() {}
 
     static synchronized void record(Context context, ChannelCatalog.Channel channel) {
-        if (context == null || channel == null || channel.key == null) return;
+        if (context == null || channel == null || channel.key == null || ExcludedRadioChannels.contains(channel)) return;
         if (channel.key.startsWith(RadioSession.REPLAY) || channel.key.startsWith("football:")) return;
         if (channel.sources == null || channel.sources.isEmpty()) return;
         List<ChannelCatalog.Channel> list = load(context);
@@ -68,7 +69,7 @@ final class RecentChannels {
         if (o == null) return null;
         try {
             ChannelCatalog.Channel c = RecordPlans.fromJson(o);
-            if (c.key == null || c.key.isEmpty() || c.sources == null || c.sources.isEmpty()) return null;
+            if (c.key == null || c.key.isEmpty() || c.sources == null || c.sources.isEmpty() || ExcludedRadioChannels.contains(c)) return null;
             return c;
         } catch (Throwable ignored) {
             return null;

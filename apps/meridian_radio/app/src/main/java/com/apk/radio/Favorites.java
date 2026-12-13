@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.ExcludedRadioChannels;
 
 import org.json.JSONArray;
 
@@ -28,7 +29,7 @@ final class Favorites {
             JSONArray arr = new JSONArray(prefs(c).getString(KEY, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 ChannelCatalog.Channel ch = RecordPlans.fromJson(arr.getJSONObject(i));
-                if (!ch.sources.isEmpty() && out.stream().noneMatch(existing -> existing.key.equals(ch.key))) out.add(ch);
+                if (!ExcludedRadioChannels.contains(ch) && !ch.sources.isEmpty() && out.stream().noneMatch(existing -> existing.key.equals(ch.key))) out.add(ch);
             }
         } catch (Exception ignored) {}
         return out;
@@ -54,6 +55,7 @@ final class Favorites {
 
     /** Thêm hoặc bỏ kênh khỏi danh sách yêu thích; trả về true nếu kênh vừa được thêm. */
     static boolean toggle(Context c, ChannelCatalog.Channel channel) {
+        if (ExcludedRadioChannels.contains(channel)) return false;
         List<ChannelCatalog.Channel> list = load(c);
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).key.equals(channel.key)) {

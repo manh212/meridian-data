@@ -16,6 +16,16 @@ import java.util.List;
 import java.util.Map;
 
 public class RadioAppTest {
+    @Test public void savedExcludedRadioChannelIsNotRestored() throws Exception {
+        ChannelCatalog.Channel blocked = new ChannelCatalog.Channel("radio:bolsa vn", "Bolsa Radio VN", true, "Radio",
+                Collections.singletonList(new ChannelCatalog.Source("https://example.org/radio.mp3", "Radio", new HashMap<>(), "")),
+                "", Collections.emptyList(), "catalog");
+        assertNull(RecentChannels.fromJson(RecordPlans.toJson(blocked)));
+        ChannelCatalog.Channel retained = new ChannelCatalog.Channel("radio:other", "VOV1", true, "Radio",
+                blocked.sources, "", Collections.emptyList(), "catalog");
+        assertNotNull(RecentChannels.fromJson(RecordPlans.toJson(retained)));
+    }
+
     @Test public void broadcastVoiceRecognisesVietnameseRadioAliases() {
         assertEquals("vov1", BroadcastVoice.INSTANCE.normalizeSpokenChannel("Tiếng nói Việt Nam"));
         assertEquals("vov1", BroadcastVoice.INSTANCE.normalizeSpokenChannel("Đài Tiếng nói Việt Nam"));

@@ -9,6 +9,7 @@ import android.text.TextUtils;
 import androidx.annotation.Keep;
 import com.apk.radio.core.BroadcastVoice;
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.ExcludedRadioChannels;
 import com.apk.radio.core.LicensedSportsCatalog;
 import com.apk.radio.core.EpgGuide;
 import com.apk.radio.core.EpgLoadPolicy;
@@ -634,6 +635,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
             String url = args.optString("url", "").trim();
             if (name.isEmpty() || url.isEmpty()) return err("Cần nhập đủ tên kênh (name) và đường dẫn (url).");
             boolean radio = "radio".equalsIgnoreCase(args.optString("type", "tv").trim());
+            if (ExcludedRadioChannels.contains(name, radio)) return err("Kênh này không còn trong danh mục.");
             String prefKey = radio ? "custom_radio" : "custom_stations";
             try {
                 JSONArray arr = new JSONArray(prefs.getString(prefKey, "[]"));
@@ -1327,7 +1329,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
                 JSONObject o = arr.getJSONObject(i);
                 String name = o.optString("name", "").trim();
                 String url = o.optString("url", "").trim();
-                if (name.isEmpty() || url.isEmpty()) continue;
+                if (name.isEmpty() || url.isEmpty() || ExcludedRadioChannels.contains(name, radio)) continue;
                 String key = ChannelCatalog.key(name, radio);
                 out.putIfAbsent(key, new ChannelCatalog.Channel(
                         key, name, radio, group,
@@ -1376,6 +1378,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
     }
 
     static ChannelCatalog.Channel matchInPool(List<ChannelCatalog.Channel> pool, String query, Boolean wantRadio) {
+        if (query != null && !Boolean.FALSE.equals(wantRadio) && ExcludedRadioChannels.contains(query, true)) return null;
         if (pool.isEmpty()) return null;
         List<ChannelCatalog.Channel> filtered = wantRadio == null ? pool : filterByRadio(pool, wantRadio);
         if (filtered.isEmpty()) filtered = pool;

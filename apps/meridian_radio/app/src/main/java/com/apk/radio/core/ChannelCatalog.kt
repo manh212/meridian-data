@@ -195,7 +195,7 @@ object ChannelCatalog {
             val o = array.optJSONObject(i) ?: continue
             val url = o.optString("url_resolved").trim()
             val name = o.optString("name").trim()
-            if (url.isEmpty() || name.isEmpty() || url in hiddenUrls) continue
+            if (url.isEmpty() || name.isEmpty() || url in hiddenUrls || ExcludedRadioChannels.contains(name, true)) continue
             out += Entry(name, url, true, "Radio", BROWSER)
         }
         return out
@@ -251,6 +251,7 @@ object ChannelCatalog {
         val candidates = lists.flatten().mapNotNull { raw ->
             if (raw.requiresDrm) return@mapNotNull null
             val decision = ChannelListPolicy.classify(raw.name, raw.group, raw.url, raw.radio) ?: return@mapNotNull null
+            if (ExcludedRadioChannels.contains(raw.name, decision.radio)) return@mapNotNull null
             val row = SupplementalCatalog.match(raw.name, raw.epgId, decision.radio)
                 ?: SupplementalCatalog.byKey(legacyKey(displayName(raw.name), decision.radio))
             val sources = sourcesOf(raw, decision.radio).filter { source ->
@@ -408,9 +409,9 @@ object ChannelCatalog {
 
     /** Adds the user's own channels: a name that matches a catalog channel becomes an extra source of it. */
     @JvmStatic fun withUser(catalog: List<Channel>, user: List<Pair<String, String>>, radio: Boolean, origin: String): List<Channel> {
-        val out = catalog.toMutableList()
+        val out = catalog.filterNot(ExcludedRadioChannels::contains).toMutableList()
         for ((name, url) in user) {
-            if (url.isBlank()) continue
+            if (url.isBlank() || ExcludedRadioChannels.contains(name, radio)) continue
             val k = key(name, radio)
             val at = out.indexOfFirst { it.key == k }
             val source = Source(url.trim(), USER)

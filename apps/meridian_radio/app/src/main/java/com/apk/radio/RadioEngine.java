@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.widget.Toast;
 
 import com.apk.radio.core.ChannelCatalog;
+import com.apk.radio.core.ExcludedRadioChannels;
 import com.apk.radio.core.LicensedSportsCatalog;
 
 import java.io.File;
@@ -239,7 +240,7 @@ final class RadioEngine implements RadioSession.Owner {
 
     /** Starts a channel; the source that worked last time goes first, the others follow as backups. */
     void play(ChannelCatalog.Channel channel, int sourceIndex) {
-        if (channel == null || channel.sources.isEmpty()) return;
+        if (channel == null || channel.sources.isEmpty() || ExcludedRadioChannels.contains(channel)) return;
         runOnMain(() -> {
             cancelFadeIn();
             ensureService();
@@ -300,7 +301,7 @@ final class RadioEngine implements RadioSession.Owner {
 
     /** Đánh thức bằng Radio: tăng âm lượng êm ái trong fadeInSeconds giây và tự hẹn tắt nếu có. */
     void wakeUpChannel(ChannelCatalog.Channel channel, int fadeInSeconds, int autoStopMinutes) {
-        if (channel == null) return;
+        if (channel == null || ExcludedRadioChannels.contains(channel)) return;
         runOnMain(() -> {
             ensureService();
             ensureNetworkCallback();
