@@ -103,6 +103,22 @@ public abstract class DocBaoScreen extends ContextWrapper {
         else if (host != null) host.finish();
     }
 
+    public void finishAndRemoveTask() {
+        if (router != null) router.finishScreen(this);
+        else if (host != null) {
+            if (Build.VERSION.SDK_INT >= 21) host.finishAndRemoveTask();
+            else host.finish();
+        }
+    }
+
+    public android.content.SharedPreferences getPreferences(int mode) {
+        return getSharedPreferences("docbao_" + getClass().getSimpleName(), mode);
+    }
+
+    public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher() {
+        return host.getOnBackInvokedDispatcher();
+    }
+
     public boolean isFinishing() {
         return host == null || host.isFinishing();
     }

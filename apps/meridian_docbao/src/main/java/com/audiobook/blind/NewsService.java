@@ -276,7 +276,7 @@ public final class NewsService extends ContextWrapper {
             case STOP: stopPlaying(); break;
             case EXIT: exit(); break;
         }
-        return START_NOT_STICKY;
+        return Service.START_NOT_STICKY;
     }
 
     private void stopSelf() { if (coordinator != null) coordinator.stopSubService(DocBaoHost.SVC_NEWS); }
