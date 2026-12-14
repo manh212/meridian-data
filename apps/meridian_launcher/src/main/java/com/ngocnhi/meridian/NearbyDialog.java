@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -16,6 +17,7 @@ import java.util.Locale;
 
 /** Keep controls distinct for TalkBack and keyboard users. Focusing a row never opens a map. */
 final class NearbyDialog {
+    private static final String GOOGLE_MAPS = "com.google.android.apps.maps";
     private final LauncherWidgets.Host host;
     private final OnlineWidgetClient client;
     private final Context context;
@@ -65,7 +67,10 @@ final class NearbyDialog {
         b.setAllCaps(false);
         b.setSingleLine(false);
         b.setOnClickListener(v -> run.run());
-        parent.addView(b);
+        b.setFocusable(true);
+        b.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        b.setMinimumHeight(Math.round(48 * context.getResources().getDisplayMetrics().density));
+        parent.addView(b, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         return b;
     }
 
@@ -99,6 +104,11 @@ final class NearbyDialog {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
             status.setText(page == null ? notice : notice + page.status);
             if (center == null) return;
+            // This is one combined tile, not a bus-only query. An empty or failed
+            // OSM response can still have a valid user-selected search area.
+            action(actions, "Tìm trên Google Maps", () -> {
+                if (current(request,center)) search(center);
+            });
             action(actions, "Mở bản đồ khu vực", () -> {
                 if (current(request,center)) map(center,null);
             });
@@ -130,8 +140,16 @@ final class NearbyDialog {
         int end = Math.min(offset+8,rows.size());
         for (int i=offset;i<end;i++) {
             NearbyMap.Item row = rows.get(i);
-            Button b = action(section,"Chỉ đường đến "+row.text, () -> {
+            // Lead with the place, not the same action prefix on every swipe.
+            Button b = action(section,row.text + " · Chỉ đường", () -> {
                 if (current(request,point)) map(point,row);
+            });
+            b.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View hostView, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(hostView,info);
+                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                            AccessibilityNodeInfo.ACTION_CLICK, "Chỉ đường"));
+                }
             });
             if (offset > 0 && i == offset) b.requestFocus();
         }
@@ -158,8 +176,7 @@ final class NearbyDialog {
         // Area only: same coarse centre used in the map query, no fabricated marker.
         // Directions: only the selected public destination, no device origin or automatic start.
         boolean area = item == null;
-        String coords = area ? String.format(Locale.US,"%.3f,%.3f",
-                Math.round(center.lat*200)/200.0,Math.round(center.lon*200)/200.0)
+        String coords = area ? coarse(center)
                 : String.format(Locale.US,"%.7f,%.7f",item.lat,item.lon);
         Uri web = area
                 ? Uri.parse("https://www.google.com/maps/@?api=1&map_action=map&zoom=15").buildUpon()
@@ -167,19 +184,46 @@ final class NearbyDialog {
                 : Uri.parse("https://www.google.com/maps/dir/?api=1").buildUpon()
                     .appendQueryParameter("destination",coords).build();
         Uri geo = Uri.parse(area ? "geo:"+coords+"?z=15" : "geo:0,0?q="+Uri.encode(coords));
+        if (!area && open(web,GOOGLE_MAPS)) return;
         if (open(area ? geo : web)) return;
         if (open(area ? web : geo)) {
             if (!area) host.say("Đã mở điểm đến trên bản đồ. Chọn Chỉ đường trong ứng dụng bản đồ.");
             return;
         }
+        unavailable();
+    }
+
+    private static String coarse(WidgetLocation center) {
+        return String.format(Locale.US,"%.3f,%.3f",
+                Math.round(center.lat*200)/200.0,Math.round(center.lon*200)/200.0);
+    }
+
+    private void search(WidgetLocation center) {
+        // Android geo: biases general queries toward this rounded area.
+        // Maps URLs have no radius parameter: send a plain text search,
+        // not a destination, a precise location, or a reverse-geocoded address.
+        String coords = coarse(center);
+        String query = "Địa điểm";
+        Uri geo = Uri.parse("geo:"+coords+"?q="+Uri.encode(query));
+        if (open(geo,GOOGLE_MAPS)) return;
+        Uri web = Uri.parse("https://www.google.com/maps/search/?api=1").buildUpon()
+                .appendQueryParameter("query",query+" gần "+coords).build();
+        if (!open(web)) unavailable();
+    }
+
+    private void unavailable() {
         String msg = "Không mở được bản đồ. Hãy kiểm tra ứng dụng bản đồ hoặc trình duyệt.";
         status.setText(msg);
         host.say(msg);
     }
 
     private boolean open(Uri uri) {
+        return open(uri,null);
+    }
+
+    private boolean open(Uri uri, String app) {
         try {
-            context.startActivity(new Intent(Intent.ACTION_VIEW,uri));
+            context.startActivity(new Intent(Intent.ACTION_VIEW,uri).setPackage(app));
             return true;
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             return false;
