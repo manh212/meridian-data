@@ -22,7 +22,8 @@ final class Capture implements Runnable {
         if(store.dir.getUsableSpace()<20*1024*1024)throw new IOException("Cần ít nhất 20 MB chỗ trống");
         input=supplied!=null?supplied:("audio".equals(kind)?AudioInputs.microphone(c):AudioInputs.open(c,mode));rate=input.sampleRate();
         android.content.SharedPreferences p=c.getSharedPreferences("recorder",0);int db=p.getInt("audio".equals(kind)?"audio_gain":"call_gain",0);gain=Math.pow(10,db/20.0);
-        speech="call".equals(kind)?new SpeechDsp(rate,1,SpeechDsp.call(c)):null;maximum=MediaPrefs.limit(c,kind);extension="audio".equals(kind)?MediaPrefs.extension(c,false):"wav";bitrate=p.getInt("audio_bitrate",128)*1000;
+        speech="call".equals(kind)?new SpeechDsp(rate,1,SpeechDsp.call(c)):null;maximum=MediaPrefs.limit(c,kind);extension="call".equals(kind)?CallOutput.format(c):MediaPrefs.extension(c,false);
+        bitrate="call".equals(kind)?CallOutput.bitrate(c):p.getInt("audio_bitrate",128)*1000;
         int split=p.getInt("audio_split_seconds",0);splitBytes="audio".equals(kind)&&supplied==null&&split>0?(long)split*rate*2L:0;
         DebugJournal.event("capture.open","kind="+kind+"; automatic="+automatic+"; supplied="+(supplied!=null)+"; rate="+rate+"; "+AudioDiagnostics.settings(c));
         worker=new Thread(this,"GhiAm-Audio");

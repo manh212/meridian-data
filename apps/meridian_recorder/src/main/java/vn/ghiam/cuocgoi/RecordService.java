@@ -136,6 +136,12 @@ public final class RecordService extends Service {
             boolean isVideo=VIDEO.equals(action);int mode=intent.getIntExtra("video_mode",MediaPrefs.videoMode(this)),audio=MediaPrefs.videoAudio(this);boolean projection=INTERNAL.equals(action)||(isVideo&&(mode!=1||audio>=2)),camera=isVideo&&mode!=0,mic=!isVideo||audio!=0;
             if(mic&&!microphone()){publish(this,"Chưa có quyền micro");settle();return sticky();}if(camera&&checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){publish(this,"Chưa có quyền camera");settle();return sticky();}
             String requestedKind=isVideo?"video":intent.getStringExtra("kind")==null?"call":intent.getStringExtra("kind");if("call".equals(requestedKind)&&!CallerRules.allowed(this,intent.getStringExtra("caller_pkg")==null?MeridianCallMonitor.activePackage:intent.getStringExtra("caller_pkg"))){publish(this,"Không ghi theo bộ lọc người gọi");settle();return sticky();}
+            if ("call".equals(requestedKind) && !CallDirections.allowed(this, intent.getStringExtra("caller_pkg"))) {
+                activeKind = "";
+                publish(this, "Không ghi: chiều cuộc gọi không khớp bộ lọc");
+                settle();
+                return sticky();
+            }
             if(START.equals(action)&&"call".equals(requestedKind)&&"PROJECTION".equals(getSharedPreferences("recorder",0).getString("source","AUTO"))){
                 if(Build.VERSION.SDK_INT<29){publish(this,"Âm thanh thiết bị cần Android 10 trở lên");MeridianCallMonitor.suppressCurrent();settle();return sticky();}
                 pendingCall=new Intent(intent);pendingAutomatic=intent.getBooleanExtra("automatic",false);activeKind="call";starting=true;
@@ -157,11 +163,25 @@ public final class RecordService extends Service {
     private void countdownTick(int remaining){android.content.SharedPreferences cp=getSharedPreferences("recorder",0);if(cp.getBoolean("haptic_countdown",false)){RecorderAssist.vibrateCountdown(this,remaining);return;}if(!cp.getBoolean("countdown_sound",true))return;if(RecorderThemeSounds.play("recorder_countdown"))return;try{android.media.ToneGenerator tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,90);tone.startTone(remaining<=3?android.media.ToneGenerator.TONE_PROP_BEEP2:android.media.ToneGenerator.TONE_PROP_BEEP,remaining<=3?160:90);main.postDelayed(tone::release,400);}catch(Exception e){DebugJournal.failure("countdown_sound",e);}}
     private void open(Intent request,int ticket){if(destroyed||ticket!=generation)return;boolean isVideo=VIDEO.equals(request.getAction());final String kind=activeKind;
         RecorderAssist.checkPreRecordEnvironment(this,isVideo&&request.getIntExtra("video_mode",MediaPrefs.videoMode(this))!=0);features.screen(isVideo&&request.getIntExtra("video_mode",MediaPrefs.videoMode(this))!=1);if(isVideo){VideoEngine next=new VideoEngine(this,new VideoEngine.Listener(){public void ready(){if(destroyed||ticket!=generation||video==null)return;recording=true;starting=false;features.started(kind);publish(RecordService.this,"Đang quay");foreground();}public void ended(String result){if(video==null)return;VideoEngine completed=video;video=null;finished(result,completed.saved()?Collections.singletonList(completed.id()):Collections.emptyList(),kind);}});video=next;holdWake();next.start(request);foreground();return;}
+        if ("call".equals(kind) && !CallDirections.allowed(this, request.getStringExtra("caller_pkg"))) {
+            stopCapture();
+            publish(this, "Không ghi: chiều cuộc gọi không khớp bộ lọc");
+            settle();
+            return;
+        }
         final boolean auto=request.getBooleanExtra("automatic",false);final String baseLabel=request.getStringExtra("label")==null?("audio".equals(kind)?"Ghi âm":"Ghi âm cuộc gọi"):request.getStringExtra("label");String callerPackage=request.getStringExtra("caller_pkg");if(callerPackage==null||callerPackage.isEmpty())callerPackage=MeridianCallMonitor.activePackage;if(!AppCatalog.APPS.containsKey(callerPackage)&&MeridianCallMonitor.audioMode!=2&&AppCatalog.APPS.containsKey(CallerNotices.latestPackage))callerPackage=CallerNotices.latestPackage;String who=request.getStringExtra("caller");if(who==null)who=CallerNotices.identity(callerPackage);final String label="call".equals(kind)?CallNames.title(this,"Ghi âm cuộc gọi".equals(baseLabel)&&AppCatalog.APPS.containsKey(callerPackage)?AppCatalog.label(callerPackage):baseLabel,who):baseLabel;final String mode=getSharedPreferences("recorder",0).getString("source","AUTO");
         control.execute(()->{AudioInputs.Input supplied=null;try{if(INTERNAL.equals(request.getAction())){supplied=new PlaybackInput(this,request);if(request.getBooleanExtra("mix",false))try{supplied=PlaybackInput.mix(supplied,AudioInputs.microphone(this));}catch(Exception e){supplied.close();throw e;}}
             Capture next=new Capture(this,auto,label,mode,kind,supplied,(completed,result)->main.post(()->{if(capture==completed){capture=null;finished(result,completed.savedIds(),kind);}}));
             if ("call".equals(kind)) next.onFirstFrame(() -> main.post(() -> callStarted(next, mode)));
-            main.post(()->{if(destroyed||ticket!=generation){next.cancel();return;}capture=next;starting=false;recording=true;paused=false;try{((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).cancel(102);}catch(RuntimeException ignored){}holdWake();features.started(kind);publish(this,"call".equals(kind)?"Đang kiểm tra đầu vào cuộc gọi":"Đang ghi: "+label);foreground();next.start();});
+            main.post(()->{if(destroyed||ticket!=generation){next.cancel();return;}
+                if ("call".equals(kind) && !CallDirections.allowed(this, request.getStringExtra("caller_pkg"))) {
+                    next.cancel();
+                    stopCapture();
+                    publish(this, "Không ghi: chiều cuộc gọi không khớp bộ lọc");
+                    settle();
+                    return;
+                }
+                capture=next;starting=false;recording=true;paused=false;try{((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).cancel(102);}catch(RuntimeException ignored){}holdWake();features.started(kind);publish(this,"call".equals(kind)?"Đang kiểm tra đầu vào cuộc gọi":"Đang ghi: "+label);foreground();next.start();});
         }catch(Throwable e){DebugJournal.failure("open_input",e);if(supplied!=null)try{supplied.close();}catch(Exception ignored){}main.post(()->{if(ticket==generation){
                 String failure=INTERNAL.equals(request.getAction())
                         ?"Không mở được âm thanh thiết bị. Chưa tạo bản ghi. Mở Recorder để chọn đầu vào khác."

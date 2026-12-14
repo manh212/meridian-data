@@ -4,10 +4,8 @@ import com.google.android.accessibility.talkback.R;
 
 import android.app.AlertDialog;
 import android.app.NotificationManager;
-import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Build;
 import android.view.ContextThemeWrapper;
 import android.view.Window;
@@ -108,8 +106,8 @@ final class PostRecordDialog {
                         openInMain(appContext, "play_recording", ids.get(0));
                         complete.run();
                     } else if (n == 2) {
-                        shareFiles(appContext, ids);
-                        complete.run();
+                        chaining[0] = true;
+                        shareFiles(appContext, ids, complete);
                     } else if (n == 3) {
                         chaining[0] = true;
                         AlertDialog confirm = new AlertDialog.Builder(uiContext)
@@ -163,39 +161,18 @@ final class PostRecordDialog {
         }
     }
 
-    static void shareFiles(Context context, List<String> ids) {
-        RecordingStore store = new RecordingStore(context);
-        try {
-            if (ids.size() == 1) {
-                Uri uri = ShareGrants.create(context, ids.get(0));
-                Intent share = new Intent(Intent.ACTION_SEND)
-                        .setType(store.mime(ids.get(0)))
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                share.setClipData(ClipData.newRawUri("Bản ghi", uri));
-                Intent chooser = Intent.createChooser(share, "Chia sẻ bản ghi");
-                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(chooser);
-                return;
+    private static void shareFiles(Context context, List<String> ids, Runnable complete) {
+        Toast.makeText(context, "Đang chuẩn bị tệp chia sẻ", Toast.LENGTH_SHORT).show();
+        ShareFlow.prepare(context, ids, uris -> {
+            try {
+                if (uris.isEmpty()) Toast.makeText(context,"Chưa chuẩn bị được tệp",Toast.LENGTH_SHORT).show();
+                else ShareFlow.send(context, uris);
+            } catch (RuntimeException e) {
+                ShareFlow.discard(uris);
+                Toast.makeText(context,"Chưa mở được trình chia sẻ",Toast.LENGTH_SHORT).show();
+            } finally {
+                complete.run();
             }
-            ArrayList<Uri> uris = new ArrayList<>();
-            ClipData clip = null;
-            for (String id : ids) {
-                Uri uri = ShareGrants.create(context, id);
-                uris.add(uri);
-                if (clip == null) clip = ClipData.newRawUri("Bản ghi", uri);
-                else clip.addItem(new ClipData.Item(uri));
-            }
-            Intent share = new Intent(Intent.ACTION_SEND_MULTIPLE)
-                    .setType(store.mime(ids.get(0)))
-                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            share.setClipData(clip);
-            Intent chooser = Intent.createChooser(share, "Chia sẻ các phần");
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(chooser);
-        } catch (Exception e) {
-            Toast.makeText(context, "Chưa chia sẻ được tệp", Toast.LENGTH_SHORT).show();
-        }
+        });
     }
 }

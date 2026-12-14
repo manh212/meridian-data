@@ -124,6 +124,7 @@ public final class MeridianCallMonitor
             return;
         }
         start(context);
+        CallDirections.notice(context, event);
         CharSequence pkg = event.getPackageName();
         if (pkg == null) {
             return;
@@ -145,6 +146,7 @@ public final class MeridianCallMonitor
         public void run() {
             Context c = MeridianCallMonitor.this.appContext;
             if (c == null || !RecorderHostBridge.isScreenReaderActive()) {
+                CallDirections.reset();
                 connected = false;
                 MeridianCallMonitor.this.tickerStarted = false;
                 return;
@@ -170,6 +172,7 @@ public final class MeridianCallMonitor
                     } catch (Exception ignored) {
                     }
                 }
+                CallDirections.observe(c, currentMode);
                 boolean wasInCall = inCall;
                 audioMode = currentMode;
                 inCall = currentMode == AudioManager.MODE_IN_CALL
@@ -211,6 +214,11 @@ public final class MeridianCallMonitor
                         && now - MeridianCallMonitor.this.lastEvent > 60_000L) {
                     selected = false;
                 }
+                if (selected && inCall && !RecordService.recording && !RecordService.starting) {
+                    selected = CallDirections.allowed(c, fg);
+                }
+                int delay = "PROJECTION".equals(prefs.getString("source", "AUTO")) ? 0 : prefs.getInt("call_delay_ms", 1500);
+                if (CallDirections.filter(c) == 3) delay = Math.max(delay, 3000);
                 String decision = MeridianCallMonitor.this.gate.step(
                         RecordService.armed,
                         RecordService.recording || RecordService.starting,
@@ -218,7 +226,7 @@ public final class MeridianCallMonitor
                         fg,
                         mode,
                         now,
-                        "PROJECTION".equals(prefs.getString("source","AUTO"))?0:prefs.getInt("call_delay_ms", 1500));
+                        delay);
                 if(DebugJournal.enabled()){
                     String state="source="+prefs.getString("source","AUTO")+"; armed="+RecordService.armed+"; selected="+selected+"; mode="+mode+"; busy="+(RecordService.recording||RecordService.starting)+"; suppressed="+suppressed;
                     if(!state.equals(lastDetectorState)||!decision.isEmpty()){DebugJournal.event("call.detector",state+"; decision="+(decision.startsWith("START:")?"start":decision));lastDetectorState=state;}
