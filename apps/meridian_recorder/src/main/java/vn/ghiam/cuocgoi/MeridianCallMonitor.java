@@ -55,6 +55,17 @@ public final class MeridianCallMonitor
         normalSince = 0;
     }
 
+    static void observeCallWindow(SharedPreferences prefs, boolean calling, long now) {
+        if (calling) { normalSince = 0; return; }
+        if (normalSince == 0) normalSince = now;
+        if (now - normalSince < 3000L) return;
+        suppressed = false;
+        // While recording, the live AutomaticCallGate owns this latch. When idle
+        // no service tick remains to release it for the next distinct call.
+        if (!RecordService.running && prefs.getBoolean("automatic_call_attempted", false))
+            prefs.edit().remove("automatic_call_attempted").apply();
+    }
+
     @Override
     public boolean executeCommand(Context context, String commandId) {
         return RecorderCommands.dispatch(context, commandId);
@@ -147,6 +158,7 @@ public final class MeridianCallMonitor
             Context c = MeridianCallMonitor.this.appContext;
             if (c == null || !RecorderHostBridge.isScreenReaderActive()) {
                 CallDirections.reset();
+                normalSince = 0;
                 connected = false;
                 MeridianCallMonitor.this.tickerStarted = false;
                 return;
@@ -197,16 +209,7 @@ public final class MeridianCallMonitor
                 }
                 boolean requested = DailySchedule.requested(c);
                 RecordService.armed = requested;
-                if (!inCall) {
-                    if (normalSince == 0) {
-                        normalSince = now;
-                    }
-                    if (now - normalSince >= 3000L) {
-                        suppressed = false;
-                    }
-                } else {
-                    normalSince = 0;
-                }
+                observeCallWindow(prefs, inCall, now);
                 selected = selected && !suppressed && CallerRules.allowed(c, fg);
                 int mode = am == null ? AudioManager.MODE_NORMAL : am.getMode();
                 if (!RecordService.recording
