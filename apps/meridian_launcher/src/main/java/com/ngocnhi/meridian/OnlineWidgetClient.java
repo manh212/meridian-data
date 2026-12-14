@@ -828,11 +828,153 @@ final class OnlineWidgetClient {
         });
     }
 
-    String getOutageSummary() { return getCached("w_outage_sum", "Lịch cắt điện (" + getSelectedCityName() + "): chạm đúp để kiểm tra"); }
-    String getOutageDetail() { return getCached("w_outage_det", getOutageSummary()); }
+    // The schedule follows Weather until explicitly overridden. Changing this widget
+    // never calls setCity(), changes weather coordinates or asks for new permissions.
+    static final String OUTAGE_FOLLOW = "weather";
+    static final String OUTAGE_GPS = "gps";
+    private static final String OUTAGE_MODE = "w_outage_mode_v2";
+    private int outageRequest;
+    private String outagePending;
+    private String outageError, outageErrorFor;
+    interface ScheduleLoader { OnlineExtraFetchers.FetchResult fetch(String province) throws Exception; }
+    ScheduleLoader scheduleLoader = OnlineExtraFetchers::fetchOutages;
+
+    String outageMode() { return prefs.getString(OUTAGE_MODE,OUTAGE_FOLLOW); }
+
+    void selectOutage(String mode) {
+        if (!OUTAGE_FOLLOW.equals(mode) && !OUTAGE_GPS.equals(mode)
+                && !OutageProvince.NAMES.containsKey(mode)) return;
+        outageRequest++;
+        outagePending = null;
+        outageError = null;
+        prefs.edit().putString(OUTAGE_MODE,mode)
+                .remove("w_outage_slug").remove("w_outage_day")
+                .remove("w_outage_sum").remove("w_outage_det").remove("w_outage_ts").apply();
+    }
+
+    private String outageTarget() {
+        String mode = outageMode();
+        if (!OUTAGE_FOLLOW.equals(mode)) return mode;
+        if (isUseGps() && (prefs.contains("w_use_gps") || !prefs.contains("w_city_name"))) return OUTAGE_GPS;
+        String slug = OutageProvince.resolve(prefs.getString("w_city_name",""));
+        return slug == null ? "" : slug;
+    }
+
+    private String rememberedProvince() {
+        String own = prefs.getString("w_outage_gps_province","");
+        if (OutageProvince.NAMES.containsKey(own) &&
+                prefs.getLong("w_outage_gps_at",0) >= prefs.getLong("w_last_gps_ts",0)) return own;
+        String place = prefs.getString("w_last_gps_place","").trim();
+        if (!place.isEmpty()) return OutageProvince.resolve(place);
+        return null;
+    }
+
+    private String provinceAt(double lat,double lon) {
+        try {
+            Geocoder geocoder = new Geocoder(context,new Locale("vi","VN"));
+            List<Address> results = geocoder.getFromLocation(lat,lon,1);
+            if (results == null || results.isEmpty()) return null;
+            Address address = results.get(0);
+            if (address.getCountryCode() != null && !"VN".equalsIgnoreCase(address.getCountryCode())) return "";
+            String slug = OutageProvince.resolve(address.getAdminArea() == null
+                    ? address.getLocality() : address.getAdminArea());
+            return slug == null ? "" : slug;
+        } catch (Exception unavailable) { return null; }
+    }
+
+    private String locateOutage() {
+        Location location = getLastKnownLocationSafe();
+        if (location != null) {
+            String live = provinceAt(location.getLatitude(),location.getLongitude());
+            if (live != null) return live;
+        }
+        String saved = rememberedProvince();
+        if (saved != null) return saved;
+        if (hasSavedGpsLocation()) {
+            double lat = parseDouble(prefs.getString("w_last_gps_lat",""),Double.NaN);
+            double lon = parseDouble(prefs.getString("w_last_gps_lon",""),Double.NaN);
+            if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return provinceAt(lat,lon);
+        }
+        return null;
+    }
+
+    private String outageSlug() {
+        String target = outageTarget();
+        return OUTAGE_GPS.equals(target) ? rememberedProvince() : target;
+    }
+
+    String outageTitle() {
+        if (outageError != null && outageTarget().equals(outageErrorFor)) return "Lịch cắt điện";
+        String name = OutageProvince.NAMES.get(outageSlug());
+        return name == null ? "Lịch cắt điện" : "Lịch cắt điện ("+name+")";
+    }
+
+    private boolean hasSchedule(String slug) {
+        return slug != null && OutageProvince.NAMES.containsKey(slug)
+                && slug.equals(prefs.getString("w_outage_slug",""))
+                && OutageProvince.today().equals(prefs.getString("w_outage_day",""))
+                && prefs.contains("w_outage_det") && prefs.contains("w_outage_sum");
+    }
+
+    String getOutageSummary() {
+        if (outageError != null && outageTarget().equals(outageErrorFor)) return outageError;
+        if (hasSchedule(outageSlug())) return prefs.getString("w_outage_sum","");
+        if (outagePending != null) return outageTitle()+": đang kiểm tra";
+        return outageTitle()+(OutageProvince.NAMES.containsKey(outageSlug())
+                ? ": chạm đúp để kiểm tra" : ": hãy chọn tỉnh/thành hoặc dùng GPS");
+    }
+
+    String getOutageDetail() {
+        if (outageError != null && outageTarget().equals(outageErrorFor)) return outageError;
+        return hasSchedule(outageSlug()) ? prefs.getString("w_outage_det","") : getOutageSummary();
+    }
+
     void refreshOutage(boolean force, UpdateCallback cb) {
-        final String city = getSelectedCityName();
-        runFetch("#outage", "w_outage_ts", TTL_DAILY_MS, force, cb, () -> OnlineExtraFetchers.fetchOutages(city), "w_outage_sum", "w_outage_det");
+        String target = outageTarget();
+        if (executor.isShutdown() || (!force && target.equals(outagePending))) return;
+        final int request = ++outageRequest;
+        outagePending = target;
+        String mode = outageMode();
+        executor.execute(() -> {
+            boolean gps = OUTAGE_GPS.equals(target);
+            String slug = gps ? locateOutage() : target;
+            String day = OutageProvince.today();
+            OnlineExtraFetchers.FetchResult result = null;
+            String error = null;
+            long age = System.currentTimeMillis()-prefs.getLong("w_outage_ts",0L);
+            if (!OutageProvince.NAMES.containsKey(slug)) {
+                error = "Lịch cắt điện: chưa xác định được tỉnh/thành hỗ trợ. Hãy chọn tỉnh/thành theo dõi.";
+            } else if (force || !hasSchedule(slug) || age < 0 || age >= 30*60_000L) {
+                try {
+                    result = scheduleLoader.fetch(slug);
+                } catch (Exception unavailable) {
+                    error = "Không tải được lịch cắt điện "+OutageProvince.NAMES.get(slug)+". Vui lòng thử lại.";
+                }
+            }
+            OnlineExtraFetchers.FetchResult response = result;
+            String problem = error;
+            mainHandler.post(() -> {
+                if (executor.isShutdown() || request != outageRequest) return;
+                outagePending = null;
+                if (!mode.equals(outageMode()) || !target.equals(outageTarget())) return;
+                if (!day.equals(OutageProvince.today())) { refreshOutage(true,cb); return; }
+                SharedPreferences.Editor edit = prefs.edit();
+                if (gps && OutageProvince.NAMES.containsKey(slug)) {
+                    edit.putString("w_outage_gps_province",slug)
+                            .putLong("w_outage_gps_at",System.currentTimeMillis());
+                }
+                outageError = problem;
+                outageErrorFor = target;
+                if (response != null) {
+                    edit.putString("w_outage_sum",response.summary)
+                            .putString("w_outage_det",response.detail)
+                            .putString("w_outage_slug",slug).putString("w_outage_day",day)
+                            .putLong("w_outage_ts",System.currentTimeMillis());
+                }
+                edit.apply();
+                if (cb != null) cb.onUpdated("#outage");
+            });
+        });
     }
 
     String getFuelSummary() { return getCached("w_fuel_sum", "Giá xăng dầu hôm nay: chạm đúp để cập nhật"); }

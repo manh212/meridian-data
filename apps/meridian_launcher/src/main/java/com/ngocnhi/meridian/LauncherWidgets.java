@@ -424,8 +424,7 @@ final class LauncherWidgets {
             online.refreshOnThisDay(false, k -> host.refreshInfoViews());
             showOnThisDayDialog();
         } else if (W_OUTAGE.equals(key)) {
-            openOnlineWidget("w_outage_sum", "Lịch cắt điện (" + online.getSelectedCityName() + ")",
-                    online::getOutageSummary, online::getOutageDetail, cb -> online.refreshOutage(true, cb));
+            openOutage();
         } else if (W_FUEL.equals(key)) {
             openOnlineWidget("w_fuel_sum", "Giá xăng dầu hôm nay",
                     online::getFuelSummary, online::getFuelDetail, cb -> online.refreshFuel(true, cb));
@@ -561,7 +560,7 @@ final class LauncherWidgets {
                 Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:1558"));
                 host.startActivitySafe(i, "Không mở được trình quay số");
             }));
-            acts.add(new Action("Chọn tỉnh/thành theo dõi", this::showCityPickerDialog));
+            acts.add(new Action("Chọn tỉnh/thành theo dõi", this::showOutagePicker));
         } else if (W_STOCKS.equals(key)) {
             acts.add(new Action("Đổi mã cổ phiếu theo dõi", this::showStocksWatchDialog));
             acts.add(new Action("Làm mới ngay", () -> online.refreshStocks(true, k -> { host.refreshInfoViews(); host.say(online.getStocksSummary()); })));
@@ -1066,6 +1065,71 @@ final class LauncherWidgets {
     // =========================================================================
     //  7-9. THỜI TIẾT / MƯA / AQI — CHỌN THÀNH PHỐ HOẶC GPS
     // =========================================================================
+
+    private void openOutage() {
+        host.say("Đang kiểm tra lịch cắt điện...");
+        online.refreshOutage(true,k -> {
+            host.refreshInfoViews();
+            new AlertDialog.Builder(host.getUiContext())
+                    .setTitle(online.outageTitle())
+                    .setMessage(online.getOutageDetail())
+                    .setPositiveButton("Đóng",null)
+                    .setNegativeButton("Chọn tỉnh/thành", (d,w) -> showOutagePicker())
+                    .setNeutralButton("Làm mới",(d,w) -> openOutage()).show();
+        });
+    }
+
+    private Action outageChoice(String mode,String label) {
+        boolean current = mode.equals(online.outageMode());
+        return new Action(label+(current ? " (đang chọn)" : ""),() -> {
+            online.selectOutage(mode);
+            online.refreshOutage(true,k -> {
+                host.refreshInfoViews();
+                host.say(online.getOutageSummary());
+            });
+            host.refreshInfoViews();
+            host.say("Đã chọn "+label+". Đang tải lịch cắt điện.");
+        },LauncherSettingsNavigation.Selection.RETURN);
+    }
+
+    private void showOutagePicker() {
+        host.showActions("Chọn tỉnh/thành xem lịch cắt điện",() -> {
+            List<Action> options = new ArrayList<>();
+            options.add(outageChoice(OnlineWidgetClient.OUTAGE_FOLLOW,"Theo địa điểm thời tiết"));
+            options.add(outageChoice(OnlineWidgetClient.OUTAGE_GPS,"Tự động theo GPS"));
+            options.add(new Action("Tìm tỉnh/thành hoặc địa danh...",this::searchOutage));
+            OutageProvince.NAMES.forEach((slug,name) -> options.add(outageChoice(slug,name)));
+            return options;
+        });
+    }
+
+    private void searchOutage() {
+        EditText input = new EditText(host.getUiContext());
+        input.setHint("Tên tỉnh/thành hoặc địa danh");
+        new AlertDialog.Builder(host.getUiContext()).setTitle("Tìm nơi xem lịch cắt điện")
+                .setView(input).setNegativeButton("Hủy",null)
+                .setPositiveButton("Tìm",(d,w) -> {
+                    String query = input.getText().toString().trim();
+                    if (query.isEmpty()) return;
+                    String slug = OutageProvince.resolve(query);
+                    if (slug != null) {
+                        host.showActions("Lịch theo tỉnh/thành",java.util.Collections.singletonList(
+                                outageChoice(slug,OutageProvince.NAMES.get(slug))));
+                        return;
+                    }
+                    host.say("Đang tìm địa điểm...");
+                    online.searchCity(query,results -> {
+                        List<Action> options = new ArrayList<>();
+                        for (String[] row : results) {
+                            String province = OutageProvince.resolve(row[0]);
+                            if (province != null) options.add(outageChoice(province,
+                                    row[0]+". Lịch toàn tỉnh/thành: "+OutageProvince.NAMES.get(province)));
+                        }
+                        if (options.isEmpty()) host.say("Không tìm được tỉnh/thành phù hợp. Hãy chọn từ danh sách.");
+                        else host.showActions("Lịch theo tỉnh/thành",options);
+                    });
+                }).show();
+    }
 
     private void showCityPickerDialog() {
         host.showActions("Chọn địa điểm thời tiết", () -> {

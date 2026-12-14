@@ -19,7 +19,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Bộ tải dữ liệu trực tuyến (dùng nguồn Báo Mới __NEXT_DATA__ JSON, CafeF, lichcupdien,
+ * Bộ tải dữ liệu trực tuyến (dùng nguồn Báo Mới __NEXT_DATA__ JSON, CafeF, Báo Hà Tĩnh,
  * VnExpress RSS, XSKT RSS, ESPN, Wikipedia VN và Overpass API) cho Meridian Launcher.
  */
 final class OnlineExtraFetchers {
@@ -158,40 +158,8 @@ final class OnlineExtraFetchers {
     //  1. LỊCH CẮT ĐIỆN THEO TỈNH/THÀNH (#outage)
     // =========================================================================
 
-    static FetchResult fetchOutages(String province) throws Exception {
-        String s = fold(province).replace(' ', '-').replaceFirst("^(tinh|thanh-pho|tp)-", "");
-        if (s.equals("ho-chi-minh") || s.equals("hcm") || s.equals("sai-gon")) s = "thanh-pho-ho-chi-minh";
-        else if (s.equals("hue")) s = "thua-thien-hue";
-        else if (s.isEmpty()) s = "ha-noi";
-        String url = "https://lichcupdien.org/lich-cup-dien-" + s;
-        String html = getText(url);
-
-        List<String> entries = new ArrayList<>();
-        Matcher itemM = Pattern.compile("(?is)<div[^>]*class=\"[^\"]*lcd_item[^\"]*\"[^>]*>(.*?)</div>\\s*</div>").matcher(html);
-        while (itemM.find() && entries.size() < 8) {
-            String clean = stripTags(itemM.group(1));
-            if (!clean.isEmpty()) entries.add(clean);
-        }
-        if (entries.isEmpty()) {
-            String plain = stripTags(html);
-            Matcher lineM = Pattern.compile("([^.]{10,160}?(?:\\d{1,2}:\\d{2}|từ\\s+\\d{1,2}h)[^.]{10,180}\\.)").matcher(plain);
-            while (lineM.find() && entries.size() < 6) {
-                String seg = lineM.group(1).trim();
-                if (!seg.toLowerCase(Locale.ROOT).contains("cookie")) entries.add(seg);
-            }
-        }
-
-        if (entries.isEmpty()) {
-            String sum = "Lịch cắt điện " + province + ": chưa ghi nhận thông báo cắt điện mới";
-            return new FetchResult(sum, sum + "\nNguồn: " + url + "\nTổng đài EVN hỗ trợ 24/7: 1558.");
-        }
-        String sum = "Lịch cắt điện " + province + " (" + entries.size() + " mục): " + entries.get(0);
-        StringBuilder det = new StringBuilder("Lịch cắt điện " + province + ":\n\n");
-        for (int i = 0; i < entries.size(); i++) {
-            det.append(i + 1).append(". ").append(entries.get(i)).append("\n\n");
-        }
-        det.append("Tổng đài EVN: 1558");
-        return new FetchResult(sum, det.toString().trim());
+    static FetchResult fetchOutages(String slug) throws Exception {
+        return OutageProvince.parse(slug,getText(OutageProvince.url(slug)),OutageProvince.today());
     }
 
     // =========================================================================
