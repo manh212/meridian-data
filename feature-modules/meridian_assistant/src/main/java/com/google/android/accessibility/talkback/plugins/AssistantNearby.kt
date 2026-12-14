@@ -140,10 +140,22 @@ internal object AssistantNearby {
     val chosen = items.take(4).toMutableList()
     if (group == Group.ALL && firstStop != null && firstStop !in chosen) chosen[3] = firstStop
     val limited = stops >= 120 || rows.length()-stops >= 500
-    val summary = if (chosen.isEmpty()) {
-      if (group == Group.STOPS) "Chưa thấy trạm xe buýt trong 900 mét trên bản đồ."
-      else "Chưa thấy địa điểm phù hợp trên bản đồ."
-    } else chosen.joinToString(". ") { it.third } + "."
-    return summary + (if (limited) " Danh sách có thể chưa đầy đủ." else "") + " Nguồn: cộng đồng OpenStreetMap."
+    val radius = if (group == Group.ALL) "650 mét cho xe buýt và 500 mét cho địa điểm khác"
+      else group.radius.toString() + " mét"
+    val summary = when {
+      chosen.isNotEmpty() -> chosen.joinToString(". ") { it.third } + "."
+      limited -> "Chưa thấy điểm trong bán kính $radius ở phần dữ liệu đã nhận."
+      rows.length() == 0 -> "Chưa thấy dữ liệu phù hợp trên bản đồ khu vực này. Bản đồ có thể còn thiếu."
+      else -> "Chưa thấy điểm phù hợp trong bán kính $radius. Bản đồ có thể còn thiếu."
+    }
+    // This voice result has no destination-action contract. Never infer a spoken
+    // choice or open a map without the user selecting an actual result.
+    val hint = when {
+      group != Group.ALL && group != Group.STOPS -> ""
+      chosen.isEmpty() -> " Trong tiện ích Quanh đây của Launcher, chọn đúng khu vực rồi thử Tìm rộng hơn hoặc Mở bản đồ khu vực."
+      group == Group.STOPS -> " Mở tiện ích Quanh đây của Launcher ở cùng khu vực. Nếu trạm ở xa hơn 650 mét, chọn Tìm rộng hơn. Chọn Chỉ đường đến trạm cần tìm."
+      else -> " Để xem đường đi, mở tiện ích Quanh đây của Launcher ở cùng khu vực và chọn Chỉ đường đến điểm cần tìm."
+    }
+    return summary + (if (limited) " Danh sách có thể chưa đầy đủ." else "") + hint + " Nguồn: cộng đồng OpenStreetMap."
   }
 }

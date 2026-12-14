@@ -53,6 +53,6 @@ internal object AssistantRegions {
 
   fun nearbyKey(query: String, source: String): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest("$source|$query".toByteArray())
-    return "ext_nearby_v3_" + java.math.BigInteger(1, digest).toString(16)
+    return "ext_nearby_v4_" + java.math.BigInteger(1, digest).toString(16)
   }
 }

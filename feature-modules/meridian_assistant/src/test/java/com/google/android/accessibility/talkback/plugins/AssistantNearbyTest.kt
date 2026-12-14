@@ -65,4 +65,14 @@ class AssistantNearbyTest {
     } catch (e: AssistantNearby.Failure) { assertEquals(502,e.status) }
     assertEquals(1,count)
   }
+
+  @Test fun guidanceIsTiedToResultsAndDoesNotPromiseAnAutomaticRoute() {
+    fun answer(rows: String) = AssistantNearby.fetch(21.0,105.0,"tram xe buyt") { _,_,_ -> """{"elements":$rows}""" }
+    val empty = answer("[]")
+    assertTrue(empty.contains("Mở bản đồ khu vực") && !empty.contains("Chỉ đường"))
+    val outside = answer("""[{"tags":{"highway":"bus_stop"},"lat":21.009,"lon":105}]""")
+    assertTrue(outside.contains("900 mét") && !outside.contains("Chỉ đường"))
+    val real = answer("""[{"tags":{"highway":"bus_stop","name":"Test A"},"lat":21.001,"lon":105}]""")
+    assertTrue(real.contains("Test A") && real.contains("Chỉ đường") && real.contains("Launcher"))
+  }
 }
