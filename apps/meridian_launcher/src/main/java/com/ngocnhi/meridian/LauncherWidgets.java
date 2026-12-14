@@ -242,6 +242,7 @@ final class LauncherWidgets {
     private CameraManager.TorchCallback torchCallback;
 
     private LotteryDialog lotteryDialog;
+    private NearbyDialog nearbyDialog;
 
     LauncherWidgets(Host host) {
         this.host = host;
@@ -266,6 +267,7 @@ final class LauncherWidgets {
     void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (lotteryDialog != null) lotteryDialog.dismiss();
+        if (nearbyDialog != null) nearbyDialog.dismiss();
         online.shutdown();
         wellness.onDestroy();
         try {
@@ -423,7 +425,9 @@ final class LauncherWidgets {
             openOnlineWidget("w_stocks_sum", "Chỉ số Chứng khoán",
                     online::getStocksSummary, online::getStocksDetail, cb -> online.refreshStocks(true, cb));
         } else if (W_NEARBY.equals(key)) {
-            showScoped("Quanh đây & Trạm xe buýt", online::getNearbyDetail, cb -> online.refreshNearby(true, cb));
+            if (nearbyDialog != null) nearbyDialog.dismiss();
+            nearbyDialog = new NearbyDialog(host, online);
+            nearbyDialog.show();
         } else if (W_INTEREST.equals(key)) {
             openOnlineWidget("w_interest_sum", "Lãi suất tiết kiệm",
                     online::getInterestSummary, online::getInterestDetail, cb -> online.refreshInterest(true, cb));
@@ -503,7 +507,7 @@ final class LauncherWidgets {
                     online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(getDisplayText(key)); });
                 }
             }));
-            acts.add(new Action("Chọn tỉnh/thành hoặc dùng GPS", this::showCityPickerDialog));
+            acts.add(new Action("Chọn tỉnh/thành hoặc dùng GPS", () -> showCityPickerDialog(key)));
         } else if (W_NOTE_DEFAULT.equals(key) || (key != null && key.startsWith(W_NOTE_PREFIX))) {
             acts.add(new Action("Sửa ghi chú", () -> showEditNoteDialog(key)));
             acts.add(new Action("Thêm thẻ ghi chú mới", this::createNewNoteWidget));
@@ -1085,19 +1089,19 @@ final class LauncherWidgets {
     }
 
     private void showOutagePicker() {
-        host.showActions("Chọn tỉnh/thành xem lịch cắt điện",() -> {
-            List<Action> options = new ArrayList<>();
-            options.add(outageChoice(OnlineWidgetClient.OUTAGE_FOLLOW,"Theo địa điểm thời tiết"));
-            options.add(outageChoice(OnlineWidgetClient.OUTAGE_GPS,"Tự động theo GPS"));
-            options.add(new Action("Tìm tỉnh/thành hoặc địa danh...",this::searchOutage));
-            OutageProvince.NAMES.forEach((slug,name) -> options.add(outageChoice(slug,name)));
-            return options;
-        });
+        List<Action> modes = new ArrayList<>(), provinces = new ArrayList<>();
+        modes.add(outageChoice(OnlineWidgetClient.OUTAGE_FOLLOW,"Theo địa điểm thời tiết"));
+        modes.add(outageChoice(OnlineWidgetClient.OUTAGE_GPS,"Tự động theo GPS"));
+        for (String[] c : OnlineWidgetClient.VN_CITIES) provinces.add(outageChoice(OutageProvince.resolve(c[0]),c[0]));
+        new ProvincePicker(host.getUiContext(),"Chọn nơi xem lịch cắt điện",
+                "Lịch toàn tỉnh/thành theo thông báo đã đăng. Không có thông báo không có nghĩa là chắc chắn có điện.",
+                modes,provinces,java.util.Collections.emptyList(),this::searchOutage);
     }
 
-    private void searchOutage() {
+    private void searchOutage(String initial) {
         EditText input = new EditText(host.getUiContext());
         input.setHint("Tên tỉnh/thành hoặc địa danh");
+        input.setText(initial);
         new AlertDialog.Builder(host.getUiContext()).setTitle("Tìm nơi xem lịch cắt điện")
                 .setView(input).setNegativeButton("Hủy",null)
                 .setPositiveButton("Tìm",(d,w) -> {
@@ -1123,41 +1127,65 @@ final class LauncherWidgets {
                 }).show();
     }
 
-    private void showCityPickerDialog() {
-        host.showActions("Chọn địa điểm thời tiết và tìm quanh đây", () -> {
-            List<Action> acts = new ArrayList<>();
-            acts.add(new Action("Tự động theo GPS" + (online.isUseGps() ? " (đang chọn)" : ""), () -> {
-                online.setCity(null, 0, 0, true);
-                host.say("Đã chọn định vị tự động theo GPS");
-                cityChanged();
-            }, LauncherSettingsNavigation.Selection.RETURN));
-            acts.add(new Action("Tìm tỉnh/thành phố khác...", this::showSearchCityDialog));
-            for (final String[] c : OnlineWidgetClient.VN_CITIES) {
-                boolean cur = !online.isUseGps() && c[0].equals(online.getSelectedCityName());
-                acts.add(new Action(c[0] + (cur ? " (đang chọn)" : ""), () -> {
-                    online.setCity(c[0], Double.parseDouble(c[1]), Double.parseDouble(c[2]), false);
-                    host.say("Đã chọn " + c[0] + ", đang tải thời tiết...");
-                    cityChanged();
-                }, LauncherSettingsNavigation.Selection.RETURN));
-            }
-            return acts;
+    private void showCityPickerDialog(String key) {
+        List<Action> modes = new ArrayList<>(), provinces = new ArrayList<>(), extras = new ArrayList<>();
+        modes.add(new Action("Tự động theo GPS" + (online.isUseGps() ? " (đang chọn)" : ""), () -> {
+            online.setCity(null, 0, 0, true);
+            host.say("Đã chọn định vị tự động theo GPS");
+            cityChanged(key);
+        }));
+        for (String[] c : OnlineWidgetClient.VN_CITIES) {
+            String point = c[3].isEmpty() ? c[0] : c[3]+", "+c[0];
+            String label = c[3].isEmpty() ? c[0] : c[0]+", điểm "+c[3];
+            provinces.add(pointChoice(key,label,point,Double.parseDouble(c[1]),Double.parseDouble(c[2])));
+        }
+        // The two other old presets are still selectable at their original coordinates.
+        extras.add(pointChoice(key,"Địa danh: Vũng Tàu, Hồ Chí Minh","Vũng Tàu, Hồ Chí Minh",10.3460,107.0843));
+        extras.add(pointChoice(key,"Địa danh: Nam Định, Ninh Bình","Nam Định, Ninh Bình",20.4388,106.1621));
+        String note = W_NEARBY.equals(key) ? "Chỉ tìm quanh điểm đã chọn. Bản đồ có thể thiếu địa điểm hoặc trạm."
+                : W_AQI.equals(key) ? "AQI ước tính tại điểm đã chọn, không phải số đo của từng trạm."
+                : W_RAIN.equals(key) ? "Dự báo mưa tại một điểm, không phải toàn tỉnh/thành."
+                : "Dự báo tại một điểm, không phải toàn tỉnh/thành.";
+        String current = online.isUseGps() ? "GPS" : online.getSelectedCityName();
+        if (!current.isEmpty()) note = "Đang chọn: "+current+". "+note;
+        new ProvincePicker(host.getUiContext(),getTitle(key),note+" Dùng chung cho thời tiết, mưa, AQI và quanh đây.",
+                modes,provinces,extras,query -> showSearchCityDialog(key,query));
+    }
+
+    private Action pointChoice(String key, String label, String name, double lat, double lon) {
+        WidgetLocation current = WidgetLocation.selected(host.getPrefs(),false);
+        boolean selected = !online.isUseGps() && current != null && current.lat == lat && current.lon == lon;
+        return new Action(label+(selected ? " (đang chọn)" : ""), () -> {
+            online.setCity(name,lat,lon,false);
+            host.say("Đã chọn "+name);
+            cityChanged(key);
         });
     }
 
-    private void cityChanged() {
+    private void cityChanged(String key) {
         host.refreshInfoViews();
-        online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(online.getWeatherSummary()); });
-        online.refreshAqi(true, k -> host.refreshInfoViews());
+        online.refreshWeather(true, k -> {
+            host.refreshInfoViews();
+            if (W_WEATHER.equals(key) || W_RAIN.equals(key)) host.say(getDisplayText(key));
+        });
+        online.refreshAqi(true, k -> {
+            host.refreshInfoViews();
+            if (W_AQI.equals(key)) host.say(online.getAqiSummary());
+        });
         List<String> pinned = host.getAllPinnedWidgetKeys();
-        if (pinned.contains(W_NEARBY)) online.refreshNearby(true, k -> host.refreshInfoViews());
+        if (W_NEARBY.equals(key) || pinned.contains(W_NEARBY)) online.refreshNearby(true, k -> {
+            host.refreshInfoViews();
+            if (W_NEARBY.equals(key)) host.say(online.getNearbySummary());
+        });
         if (pinned.contains(W_OUTAGE) && OnlineWidgetClient.OUTAGE_FOLLOW.equals(online.outageMode())) {
             online.refreshOutage(false, k -> host.refreshInfoViews());
         }
     }
 
-    private void showSearchCityDialog() {
+    private void showSearchCityDialog(String key,String initial) {
         final EditText et = new EditText(host.getUiContext());
         et.setHint("Nhập tên thành phố (ví dụ: Biên Hòa, Bắc Ninh)");
+        et.setText(initial);
         new AlertDialog.Builder(host.getUiContext())
                 .setTitle("Tìm địa điểm")
                 .setView(et)
@@ -1167,7 +1195,7 @@ final class LauncherWidgets {
                     host.say("Đang tìm " + q + "...");
                     online.searchCity(q, results -> {
                         if (results.isEmpty()) {
-                            host.say("Không tìm thấy địa điểm " + q);
+                            host.say("Chưa có kết quả cho " + q + ". Kiểm tra tên hoặc kết nối mạng.");
                             return;
                         }
                         List<Action> found = new ArrayList<>();
@@ -1175,7 +1203,7 @@ final class LauncherWidgets {
                             found.add(new Action(r[0], () -> {
                                 online.setCity(r[0], Double.parseDouble(r[1]), Double.parseDouble(r[2]), false);
                                 host.say("Đã chọn " + r[0]);
-                                cityChanged();
+                                cityChanged(key);
                             }));
                         }
                         host.showActions("Kết quả tìm kiếm", found);

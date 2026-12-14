@@ -77,6 +77,12 @@ final class OutageProvince {
         return aliases.get(name);
     }
 
+    static boolean matches(String slug, String foldedQuery) {
+        for (Map.Entry<String,String> entry : aliases.entrySet())
+            if (entry.getValue().equals(slug) && entry.getKey().contains(foldedQuery)) return true;
+        return false;
+    }
+
     static String today() {
         SimpleDateFormat fmt = new SimpleDateFormat("dd/MM/yyyy",Locale.US);
         fmt.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));

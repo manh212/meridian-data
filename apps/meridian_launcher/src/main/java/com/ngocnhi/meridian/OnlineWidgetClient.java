@@ -50,22 +50,44 @@ final class OnlineWidgetClient {
     private static final long TTL_OTD_MS = 6 * 60 * 60_000L;
     private static final long TTL_ADDR_MS = 10 * 60_000L;
 
+    // Province, latitude, longitude, representative locality (blank = same name), official code.
+    // Decision 19/2025/QĐ-TTg. Retain original Launcher points, supplement with rounded
+    // GeoNames populated places (geonames.org, CC BY 4.0). Never interpret as province averages.
     static final String[][] VN_CITIES = {
-        {"Hà Nội", "21.0285", "105.8542"},
-        {"TP. Hồ Chí Minh", "10.8231", "106.6297"},
-        {"Đà Nẵng", "16.0544", "108.2022"},
-        {"Hải Phòng", "20.8449", "106.6881"},
-        {"Cần Thơ", "10.0452", "105.7469"},
-        {"Huế", "16.4637", "107.5909"},
-        {"Nha Trang", "12.2388", "109.1967"},
-        {"Đà Lạt", "11.9404", "108.4583"},
-        {"Vũng Tàu", "10.3460", "107.0843"},
-        {"Vinh (Nghệ An)", "18.6796", "105.6813"},
-        {"Thanh Hóa", "19.8067", "105.7852"},
-        {"Quy Nhơn", "13.7830", "109.2197"},
-        {"Thái Nguyên", "21.5942", "105.8482"},
-        {"Nam Định", "20.4388", "106.1621"},
-        {"Buôn Ma Thuột", "12.6667", "108.0500"}
+        {"An Giang", "10.0125", "105.0809", "Rạch Giá", "91"},
+        {"Bắc Ninh", "21.2731", "106.1946", "Bắc Giang", "24"},
+        {"Cà Mau", "9.1768", "105.1524", "", "96"},
+        {"Cần Thơ", "10.0452", "105.7469", "", "92"},
+        {"Cao Bằng", "22.6657", "106.2579", "", "04"},
+        {"Đà Nẵng", "16.0544", "108.2022", "", "48"},
+        {"Đắk Lắk", "12.6667", "108.0500", "Buôn Ma Thuột", "66"},
+        {"Điện Biên", "21.3860", "103.0230", "Điện Biên Phủ", "11"},
+        {"Đồng Nai", "10.9447", "106.8243", "Biên Hòa", "75"},
+        {"Đồng Tháp", "10.3600", "106.3600", "Mỹ Tho", "82"},
+        {"Gia Lai", "13.7830", "109.2197", "Quy Nhơn", "52"},
+        {"Hà Nội", "21.0285", "105.8542", "", "01"},
+        {"Hà Tĩnh", "18.3428", "105.9057", "", "42"},
+        {"Hải Phòng", "20.8449", "106.6881", "", "31"},
+        {"Hồ Chí Minh", "10.8231", "106.6297", "", "79"},
+        {"Huế", "16.4637", "107.5909", "", "46"},
+        {"Hưng Yên", "20.6464", "106.0511", "", "33"},
+        {"Khánh Hòa", "12.2388", "109.1967", "Nha Trang", "56"},
+        {"Lai Châu", "22.3964", "103.4582", "", "12"},
+        {"Lâm Đồng", "11.9404", "108.4583", "Đà Lạt", "68"},
+        {"Lạng Sơn", "21.8526", "106.7610", "", "20"},
+        {"Lào Cai", "21.7229", "104.9113", "Yên Bái", "15"},
+        {"Nghệ An", "18.6796", "105.6813", "Vinh", "40"},
+        {"Ninh Bình", "20.2581", "105.9797", "Hoa Lư", "37"},
+        {"Phú Thọ", "21.3227", "105.4020", "Việt Trì", "25"},
+        {"Quảng Ngãi", "15.1205", "108.7923", "", "51"},
+        {"Quảng Ninh", "20.9505", "107.0734", "Hạ Long", "22"},
+        {"Quảng Trị", "17.4689", "106.6223", "Đồng Hới", "44"},
+        {"Sơn La", "21.3256", "103.9188", "", "14"},
+        {"Tây Ninh", "10.5359", "106.4137", "Tân An", "80"},
+        {"Thái Nguyên", "21.5942", "105.8482", "", "19"},
+        {"Thanh Hóa", "19.8067", "105.7852", "", "38"},
+        {"Tuyên Quang", "21.8236", "105.2142", "", "08"},
+        {"Vĩnh Long", "10.2537", "105.9722", "", "86"}
     };
 
     private final Context context;
@@ -92,6 +114,9 @@ final class OnlineWidgetClient {
         String get(String url) throws Exception { return httpGet(url); }
         OnlineExtraFetchers.FetchResult nearby(double lat, double lon) throws Exception {
             return OnlineExtraFetchers.fetchNearby(lat, lon);
+        }
+        OnlineExtraFetchers.FetchResult nearbyWide(double lat, double lon) throws Exception {
+            return NearbyMap.fetch(lat, lon, NearbyMap::post, true);
         }
         OnlineExtraFetchers.FetchResult lottery(int region) throws Exception {
             return OnlineExtraFetchers.fetchLottery(region);
@@ -384,13 +409,14 @@ final class OnlineWidgetClient {
                     point.lat, point.lon);
             JSONObject root = new JSONObject(source.get(url));
             JSONObject cur = root.getJSONObject("current");
-            int temp = (int) Math.round(cur.optDouble("temperature_2m", 0));
+            if (!Double.isFinite(cur.optDouble("temperature_2m", Double.NaN))) throw new IllegalStateException("Thiếu nhiệt độ");
+            int temp = (int) Math.round(cur.getDouble("temperature_2m"));
             int feels = (int) Math.round(cur.optDouble("apparent_temperature", temp));
             int hum = (int) Math.round(cur.optDouble("relative_humidity_2m", 0));
             int wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
             int gust = (int) Math.round(cur.optDouble("wind_gusts_10m", 0));
             double uv = cur.optDouble("uv_index", -1.0);
-            int wCode = cur.optInt("weather_code", 0);
+            int wCode = cur.optInt("weather_code", -1);
             String cond = weatherCodeVi(wCode);
 
             List<String> alerts = new ArrayList<>();
@@ -402,13 +428,15 @@ final class OnlineWidgetClient {
             String alertPart = alerts.isEmpty() ? "" : (" · Cảnh báo: " + String.join(", ", alerts));
             String uvPart = uv >= 0 ? String.format(Locale.US, ", UV %.0f", uv) : "";
 
-            String summary = String.format(Locale.getDefault(),
-                    "Thời tiết %s: %d°C (cảm giác %d°C), %s, ẩm %d%%, gió %d km/h%s%s",
-                    placeLabel, temp, feels, cond, hum, wind, uvPart, alertPart);
+            String summary = "Thời tiết " + placeLabel + ": " + temp + "°C"
+                    + (cur.isNull("apparent_temperature") ? "" : " (cảm giác " + feels + "°C)")
+                    + (wCode < 0 ? "" : ", " + cond)
+                    + (cur.isNull("relative_humidity_2m") ? "" : ", ẩm " + hum + "%")
+                    + (cur.isNull("wind_speed_10m") ? "" : ", gió " + wind + " km/h") + uvPart + alertPart;
 
             // Hourly rain next 6 hours
             JSONObject hourly = root.optJSONObject("hourly");
-            int maxProb6 = 0;
+            int maxProb6 = 0, validHours = 0;
             double totalMm6 = 0;
             StringBuilder rainDet = new StringBuilder();
             if (hourly != null) {
@@ -416,9 +444,9 @@ final class OnlineWidgetClient {
                 JSONArray probs = hourly.optJSONArray("precipitation_probability");
                 JSONArray precs = hourly.optJSONArray("precipitation");
                 String curTime = cur.optString("time", "");
-                int startIdx = 0;
-                if (times != null && !curTime.isEmpty()) {
-                    String curHourPrefix = curTime.length() >= 13 ? curTime.substring(0, 13) : curTime;
+                int startIdx = -1;
+                if (times != null && curTime.length() >= 13) {
+                    String curHourPrefix = curTime.substring(0, 13);
                     for (int i = 0; i < times.length(); i++) {
                         if (times.optString(i, "").startsWith(curHourPrefix)) {
                             startIdx = i;
@@ -426,11 +454,13 @@ final class OnlineWidgetClient {
                         }
                     }
                 }
-                if (times != null && probs != null && precs != null) {
+                if (startIdx >= 0 && times != null && probs != null && precs != null) {
                     int end = Math.min(times.length(), startIdx + 6);
                     for (int i = startIdx; i < end; i++) {
-                        int p = probs.optInt(i, 0);
-                        double mm = precs.optDouble(i, 0);
+                        int p = probs.optInt(i, -1);
+                        double mm = precs.optDouble(i, Double.NaN);
+                        if (p < 0 || p > 100 || !Double.isFinite(mm) || mm < 0 || times.optString(i,"").length() < 16) continue;
+                        validHours++;
                         if (p > maxProb6) maxProb6 = p;
                         totalMm6 += mm;
                         String t = times.optString(i, "");
@@ -444,7 +474,9 @@ final class OnlineWidgetClient {
                 }
             }
             String rainSummary;
-            if (maxProb6 >= 60 || totalMm6 >= 1.0) {
+            if (validHours != 6) {
+                rainSummary = "Chưa đủ dữ liệu dự báo mưa trong 6 giờ tới.";
+            } else if (maxProb6 >= 60 || totalMm6 >= 1.0) {
                 rainSummary = String.format(Locale.getDefault(),
                         "Cảnh báo mưa 6 giờ tới: có khả năng mưa (%d%%, khoảng %.1f mm)", maxProb6, totalMm6);
             } else if (maxProb6 >= 30) {
@@ -458,6 +490,7 @@ final class OnlineWidgetClient {
             // 7-day forecast detail
             StringBuilder det = new StringBuilder();
             det.append(summary).append("\nCập nhật lúc ").append(nowHm()).append("\n\nDự báo 7 ngày tới:\n");
+            int dailyStart = det.length();
             JSONObject daily = root.optJSONObject("daily");
             if (daily != null) {
                 JSONArray dates = daily.optJSONArray("time");
@@ -468,21 +501,23 @@ final class OnlineWidgetClient {
                 if (dates != null) {
                     for (int i = 0; i < dates.length(); i++) {
                         String dStr = formatShortDate(dates.optString(i, ""));
-                        String cStr = codes != null ? weatherCodeVi(codes.optInt(i, 0)) : "";
-                        int hi = tmax != null ? (int) Math.round(tmax.optDouble(i, 0)) : 0;
-                        int lo = tmin != null ? (int) Math.round(tmin.optDouble(i, 0)) : 0;
-                        int rp = rmax != null ? rmax.optInt(i, 0) : 0;
-                        det.append("• ").append(dStr).append(": ").append(lo).append("–").append(hi)
-                                .append("°C, ").append(cStr).append(", mưa ").append(rp).append("%\n");
+                        if (dStr.isEmpty() || tmax == null || tmin == null || tmax.isNull(i) || tmin.isNull(i)) continue;
+                        det.append("• ").append(dStr).append(": ").append(Math.round(tmin.getDouble(i)))
+                                .append("–").append(Math.round(tmax.getDouble(i))).append("°C");
+                        if (codes != null && !codes.isNull(i)) det.append(", ").append(weatherCodeVi(codes.getInt(i)));
+                        if (rmax != null && !rmax.isNull(i)) det.append(", mưa ").append(rmax.getInt(i)).append("%");
+                        det.append("\n");
                     }
                 }
             }
 
+            if (det.length() == dailyStart)
+                det.append("Chưa có dữ liệu theo ngày.");
             rainSummary = placeLabel + ". " + rainSummary;
             edit.putString("w_weather_summary", summary)
                 .putString("w_weather_detail", det.toString().trim())
                 .putString("w_rain_summary", rainSummary)
-                .putString("w_rain_detail", rainSummary + "\n\nChi tiết từng giờ:\n" + rainDet.toString().trim());
+                .putString("w_rain_detail", rainSummary + (validHours == 0 ? "" : "\n\nChi tiết từng giờ:\n" + rainDet.toString().trim()));
         });
     }
 
@@ -502,12 +537,10 @@ final class OnlineWidgetClient {
                     point.lat, point.lon);
             JSONObject cur = new JSONObject(source.get(url)).getJSONObject("current");
             int aqi = cur.optInt("us_aqi", -1);
-            double pm25 = cur.optDouble("pm2_5", 0);
-            double pm10 = cur.optDouble("pm10", 0);
-            String level = aqiLevelVi(aqi);
-            String summary = String.format(Locale.getDefault(),
-                    "Không khí AQI %d (%s), bụi mịn PM2.5: %.1f, PM10: %.1f",
-                    aqi, level, pm25, pm10);
+            if (aqi < 0) throw new IllegalStateException();
+            String summary = "Không khí AQI " + aqi + " (" + aqiLevelVi(aqi) + ")"
+                    + (cur.isNull("pm2_5") ? "" : String.format(Locale.getDefault(), ", bụi mịn PM2.5: %.1f", cur.getDouble("pm2_5")))
+                    + (cur.isNull("pm10") ? "" : String.format(Locale.getDefault(), ", PM10: %.1f", cur.getDouble("pm10")));
             edit.putString("w_aqi_summary", resolvePlaceLabel(point) + ". " + summary);
         });
     }
@@ -1084,12 +1117,58 @@ final class OnlineWidgetClient {
 
     String getNearbySummary() { return scopedText(NEARBY, "w_nearby_sum", "Quanh đây: địa điểm trong 500 m, xe buýt trong 650 m. Chạm đúp để tải"); }
     String getNearbyDetail() { return scopedText(NEARBY, "w_nearby_det", getNearbySummary()); }
+    interface Results { void show(WidgetLocation center, String status, NearbyMap.Page page); }
+
     void refreshNearby(boolean force, UpdateCallback cb) {
-        scoped(NEARBY, force, TTL_SHORT_MS, cb, (point, region, edit) -> {
+        refreshNearby(force, cb, null);
+    }
+
+    void refreshNearby(boolean force, UpdateCallback cb, Results results) {
+        // Keep the structured result request-local. The existing generation and
+        // location checks run before anything becomes actionable in the dialog.
+        final NearbyMap.Page[] request = new NearbyMap.Page[1];
+        final String[] notice = new String[1];
+        final String[] fetchedScope = new String[1];
+        scoped(NEARBY, force, TTL_SHORT_MS, k -> {
+            if (cb != null) cb.onUpdated(k);
+            if (results == null) return;
+            WidgetLocation point = WidgetLocation.selected(prefs,false);
+            boolean valid = request[0] != null && point != null && point.scope.equals(fetchedScope[0])
+                    && point.scope.equals(prefs.getString("w_nearby_scope",""))
+                    && prefs.contains("w_nearby_ts");
+            results.show(point, valid ? notice[0] : getNearbyDetail(), valid ? request[0] : null);
+        }, (point, region, edit) -> {
+            request[0] = null;
             OnlineExtraFetchers.FetchResult result = source.nearby(point.lat, point.lon);
             String center = "Tìm quanh " + resolvePlaceLabel(point) + ". ";
+            notice[0] = center;
+            fetchedScope[0] = point.scope;
+            request[0] = result.nearby;
             edit.putBoolean("w_nearby_v3", true).putString("w_nearby_sum", center + result.summary)
                 .putString("w_nearby_det", center + result.detail);
+        });
+    }
+
+    // Expanding is an explicit, one-shot user action. It cannot populate
+    // the normal 500/650 m tile with out-of-range results.
+    void expandNearby(WidgetLocation point, Results results) {
+        if (closed) return;
+        executor.execute(() -> {
+            NearbyMap.Page page = null;
+            String status = "Tìm quanh " + point.label() + ". ";
+            try {
+                page = source.nearbyWide(point.lat,point.lon).nearby;
+                if (page == null) throw new NearbyMap.Failure(0);
+            } catch (Exception e) {
+                status += e instanceof NearbyMap.Failure ? e.getMessage() : "Không tải được bản đồ mở rộng. Hãy thử lại.";
+            }
+            final NearbyMap.Page snapshot = page;
+            final String text = status;
+            mainHandler.post(() -> {
+                if (closed) return;
+                if (point.scope.equals(currentScope(NEARBY))) results.show(point, text, snapshot);
+                else results.show(null, "Khu vực đã thay đổi. Hãy làm mới.", null);
+            });
         });
     }
 

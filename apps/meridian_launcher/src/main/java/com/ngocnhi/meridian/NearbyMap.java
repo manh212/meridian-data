@@ -52,10 +52,13 @@ final class NearbyMap {
         } finally { c.disconnect(); }
     }
 
-    static String query(double lat, double lon) {
+    static String query(double lat, double lon) { return query(lat, lon, false); }
+
+    static String query(double lat, double lon, boolean wide) {
         // 0.005 degree grid: <=395 m from the centre even at the equator.
         double y = Math.round(lat * 200) / 200.0, x = Math.round(lon * 200) / 200.0;
-        double dy = 0.0096, dx = Math.ceil(1050 / (11 * Math.cos(Math.toRadians(Math.abs(y) + dy)))) / 10000;
+        int span = (wide ? 1500 : 650) + 400;
+        double dy = Math.ceil(span / 11.0) / 10000, dx = Math.ceil(span / (11 * Math.cos(Math.toRadians(Math.abs(y) + dy)))) / 10000;
         String bounds = String.format(Locale.US, "[bbox:%.4f,%.4f,%.4f,%.4f]", y-dy, x-dx, y+dy, x+dx);
         return "[out:json][timeout:11]" + bounds + ";"
                 + "(node[highway=bus_stop];nw[public_transport=platform][bus=yes];nw[amenity=bus_station];);out center qt 120;"
@@ -64,29 +67,51 @@ final class NearbyMap {
     }
 
     static OnlineExtraFetchers.FetchResult fetch(double lat, double lon, Transport network) throws IOException {
+        return fetch(lat, lon, network, false);
+    }
+
+    static OnlineExtraFetchers.FetchResult fetch(double lat, double lon, Transport network, boolean wide) throws IOException {
         if (!WidgetLocation.valid(lat,lon) || Math.abs(lat)>89 || Math.abs(lon)>179)
             throw new Failure(0);
-        String q = query(lat,lon);
+        String q = query(lat,lon,wide);
         boolean asia = lat >= 8 && lat <= 24 && lon >= 101 && lon <= 110;
         try {
-            return parse(lat, lon, network.post(MAIN, q, asia ? 4500 : 14000));
+            return parse(lat, lon, network.post(MAIN, q, asia ? 4500 : 14000), wide);
         } catch (IOException e) {
             if (!asia || Thread.currentThread().isInterrupted() || e instanceof javax.net.ssl.SSLException
                     || (e instanceof Failure && ((Failure)e).code != 0 && ((Failure)e).code < 500)) throw e;
-            return parse(lat, lon, network.post(ASIA, q, 15000));
+            return parse(lat, lon, network.post(ASIA, q, 15000), wide);
         }
     }
 
-    private static final class Item {
-        final double distance;
+    // In-memory only. Neither the user's exact search centre nor a list of
+    // destination coordinates is added to persistent widget preferences.
+    static final class Page {
+        final List<Item> stops, places;
+        final String status;
+        Page(List<Item> stops, List<Item> places, String status) {
+            this.stops = stops;
+            this.places = places;
+            this.status = status;
+        }
+    }
+
+    static final class Item {
+        final double distance, lat, lon;
         final String text;
-        Item(double distance, String label) {
+        Item(double distance, String label, double lat, double lon) {
+            this.lat = lat;
+            this.lon = lon;
             this.distance = distance;
             text = label + " (" + Math.round(distance) + " m)";
         }
     }
 
     static OnlineExtraFetchers.FetchResult parse(double lat, double lon, String body) throws Failure {
+        return parse(lat, lon, body, false);
+    }
+
+    static OnlineExtraFetchers.FetchResult parse(double lat, double lon, String body, boolean wide) throws Failure {
         JSONArray rows;
         try {
             JSONObject root = new JSONObject(body);
@@ -95,6 +120,7 @@ final class NearbyMap {
         } catch (JSONException invalid) { throw new Failure(0); }
         List<Item> stops = new ArrayList<>(), places = new ArrayList<>();
         int buses = 0;
+        int busRadius = wide ? 1500 : 650, placeRadius = wide ? 1500 : 500;
         for (int i=0; i<rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             JSONObject t = row == null ? null : row.optJSONObject("tags");
@@ -108,21 +134,32 @@ final class NearbyMap {
                     || ("platform".equals(t.optString("public_transport")) && "yes".equals(t.optString("bus")));
             if (bus) buses++;
             double meters = OnlineExtraFetchers.haversineMeters(lat,lon,y,x);
-            if (meters > (bus ? 650 : 500)) continue;
+            if (meters > (bus ? busRadius : placeRadius)) continue;
             String name = t.optString("name:vi", t.optString("name","")).trim();
             if (bus && name.isEmpty()) name = t.optString("ref","");
             String type = bus ? (station ? "Bến xe buýt" : "Trạm xe buýt") : OnlineExtraFetchers.placeTypeVi(t);
-            (bus ? stops : places).add(new Item(meters, name.isEmpty() ? type : type+" "+name));
+            (bus ? stops : places).add(new Item(meters, name.isEmpty() ? type : type+" "+name,y,x));
         }
         stops.sort(Comparator.comparingDouble(it -> it.distance));
         places.sort(Comparator.comparingDouble(it -> it.distance));
         boolean limited = buses >= 120 || rows.length()-buses >= 500;
-        String a = section(stops, "Trạm và bến xe buýt trong 650 m", 6, limited);
-        String b = section(places, "Địa điểm trong 500 m", 8, limited);
+        String a = section(stops, "Trạm và bến xe buýt trong " + busRadius + " m", 6, buses >= 120);
+        String b = section(places, "Địa điểm trong " + placeRadius + " m", 8, rows.length()-buses >= 500);
         String note = limited ? "Danh sách có thể chưa đầy đủ. " : "";
-        String summary = (stops.isEmpty() ? "Chưa thấy trạm xe buýt trong 650 m" : stops.get(0).text)
-                + ". " + (places.isEmpty() ? "Chưa thấy địa điểm khác trong 500 m" : places.get(0).text) + ". " + note;
-        return new OnlineExtraFetchers.FetchResult(summary.trim(), a+"\n\n"+b+"\n\n"+note+CREDIT);
+        String summary;
+        if (stops.isEmpty() && places.isEmpty()) {
+            if (limited) summary = "Chưa thấy điểm trong bán kính tìm kiếm ở phần dữ liệu đã nhận.";
+            else if (rows.length() == 0) summary = "Chưa thấy dữ liệu phù hợp trên bản đồ khu vực này. Bản đồ có thể còn thiếu.";
+            else summary = "Chưa thấy điểm phù hợp trong bán kính tìm kiếm. Bản đồ có thể còn thiếu.";
+        } else {
+            summary = (stops.isEmpty() ? "Chưa thấy trạm xe buýt trong " + busRadius + " m" : stops.get(0).text)
+                    + ". " + (places.isEmpty() ? "Chưa thấy địa điểm khác trong " + placeRadius + " m" : places.get(0).text) + ".";
+        }
+        String radius = wide ? "Bán kính 1,5 km." : "Xe buýt trong 650 m, địa điểm khác trong 500 m.";
+        String status = stops.isEmpty() && places.isEmpty() ? summary
+                : stops.size() + " trạm hoặc bến xe buýt, " + places.size() + " địa điểm khác. Khoảng cách theo đường thẳng.";
+        return new OnlineExtraFetchers.FetchResult((summary+" "+note).trim(), a+"\n\n"+b+"\n\n"+note+CREDIT,
+                null, new Page(stops, places, (radius+" "+status+" "+note).trim()));
     }
 
     private static String section(List<Item> items, String label, int count, boolean limited) {

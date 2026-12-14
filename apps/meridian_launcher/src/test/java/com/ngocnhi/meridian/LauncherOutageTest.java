@@ -3,7 +3,6 @@ package com.ngocnhi.meridian;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Looper;
-import android.widget.ListView;
 import android.widget.TextView;
 import java.util.*;
 import java.util.concurrent.*;
@@ -76,14 +75,8 @@ public class LauncherOutageTest {
         for (LauncherActivity.QuickAction a : actions) if (a.label.equals("Chọn tỉnh/thành theo dõi")) {
             a.run.run();
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-            ListView list = dialog.getListView();
-            for (int i=0;i<list.getCount();i++) {
-                if (list.getItemAtPosition(i).toString().startsWith(label)) {
-                    assertTrue(list.performItemClick(list.getAdapter().getView(i,null,list),i,i));
-                    dialog.dismiss();
-                    return;
-                }
-            }
+            LauncherProvinceTest.choose(dialog,label);
+            return;
         }
         fail("Missing province action: "+label);
     }

@@ -82,6 +82,10 @@ public class LauncherLocationTest {
                 "Chọn miền" : "Chọn tỉnh/thành hoặc dùng GPS")) {
             a.run.run();
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+            if (!widget.equals("#lottery")) {
+                LauncherProvinceTest.choose(dialog,label);
+                return;
+            }
             ListView list = dialog.getListView();
             for (int i=0;i<list.getCount();i++) {
                 if (list.getItemAtPosition(i).toString().startsWith(label)) {
@@ -120,7 +124,7 @@ public class LauncherLocationTest {
         assertTrue(tile("#nearby").getText().toString().contains("Đà Nẵng"));
         tile("#nearby").performClick();
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("detail 16.0544"));
+        await(() -> nearbyText(dialog.getWindow().getDecorView()).contains("detail 16.0544"));
         dialog.dismiss();
     }
 
@@ -131,7 +135,7 @@ public class LauncherLocationTest {
         assertFalse(client.getWeatherSummary().contains("stale"));
         tile("#nearby").performClick();
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("Chưa có vị trí"));
+        await(() -> nearbyText(dialog.getWindow().getDecorView()).contains("Chưa có vị trí"));
         assertTrue(calls.isEmpty());
         dialog.dismiss();
     }
@@ -240,7 +244,7 @@ public class LauncherLocationTest {
         };
         tile("#nearby").performClick();
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("detail 12.0"));
+        await(() -> nearbyText(dialog.getWindow().getDecorView()).contains("detail 12.0"));
         assertEquals(Arrays.asList("bus:11.0:105.0","bus:12.0:105.0"),calls);
         dialog.dismiss();
     }
@@ -296,7 +300,7 @@ public class LauncherLocationTest {
         };
         tile("#nearby").performClick();
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("A1"));
+        await(() -> nearbyText(dialog.getWindow().getDecorView()).contains("A1"));
         assertEquals(2,queries.size());
         assertEquals(queries.get(0),queries.get(1));
         assertFalse(queries.get(0).contains("21.0242") || queries.get(0).contains("105.8576"));
@@ -319,7 +323,7 @@ public class LauncherLocationTest {
         };
         tile("#nearby").performClick();
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("HTTP 502"));
+        await(() -> nearbyText(dialog.getWindow().getDecorView()).contains("HTTP 502"));
         assertEquals(2,calls.size());
         assertFalse(prefs.contains("w_nearby_ts"));
         assertFalse(client.getNearbySummary().contains("Chưa thấy"));
@@ -344,5 +348,15 @@ public class LauncherLocationTest {
         assertTrue(NearbyMap.fetch(21,105,(url,q,t) -> { calls.add(url); return "{\"elements\":[]}"; })
                 .summary.contains("Chưa thấy"));
         assertEquals(1,calls.size());
+    }
+
+    private String nearbyText(android.view.View v) {
+        if (v instanceof TextView) return ((TextView)v).getText().toString();
+        StringBuilder text = new StringBuilder();
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup)v;
+            for (int i=0; i<group.getChildCount(); i++) text.append(nearbyText(group.getChildAt(i))).append(' ');
+        }
+        return text.toString();
     }
 }

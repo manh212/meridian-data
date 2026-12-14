@@ -38,8 +38,13 @@ final class OnlineExtraFetchers {
         final String summary;
         final String detail;
         final LotteryResults lottery;
+        final NearbyMap.Page nearby;
         FetchResult(String summary, String detail) { this(summary, detail, null); }
         FetchResult(String summary, String detail, LotteryResults lottery) {
+            this(summary, detail, lottery, null);
+        }
+        FetchResult(String summary, String detail, LotteryResults lottery, NearbyMap.Page nearby) {
+            this.nearby = nearby;
             this.summary = summary;
             this.detail = detail;
             this.lottery = lottery;
