@@ -372,21 +372,9 @@ final class LauncherWidgets {
         } else if (W_TIMER.equals(key)) {
             showTimerPicker();
         } else if (W_WEATHER.equals(key)) {
-            online.refreshWeather(true, k -> host.refreshInfoViews());
-            showTextDialog("Dự báo thời tiết 7 ngày", online.getWeatherDetail(), () -> {
-                online.refreshWeather(true, k -> {
-                    host.refreshInfoViews();
-                    host.say(online.getWeatherSummary());
-                });
-            });
+            showScoped("Dự báo thời tiết 7 ngày", online::getWeatherDetail, cb -> online.refreshWeather(true, cb));
         } else if (W_RAIN.equals(key)) {
-            online.refreshWeather(true, k -> host.refreshInfoViews());
-            showTextDialog("Cảnh báo mưa 6 giờ tới", online.getRainDetail(), () -> {
-                online.refreshWeather(true, k -> {
-                    host.refreshInfoViews();
-                    host.say(online.getRainSummary());
-                });
-            });
+            showScoped("Cảnh báo mưa 6 giờ tới", online::getRainDetail, cb -> online.refreshWeather(true, cb));
         } else if (W_AQI.equals(key)) {
             host.say("Đang cập nhật chất lượng không khí...");
             online.refreshAqi(true, k -> {
@@ -432,8 +420,7 @@ final class LauncherWidgets {
             openOnlineWidget("w_stocks_sum", "Chỉ số Chứng khoán",
                     online::getStocksSummary, online::getStocksDetail, cb -> online.refreshStocks(true, cb));
         } else if (W_NEARBY.equals(key)) {
-            openOnlineWidget("w_nearby_sum", "Quanh đây & Trạm xe buýt",
-                    online::getNearbySummary, online::getNearbyDetail, cb -> online.refreshNearby(true, cb));
+            showScoped("Quanh đây & Trạm xe buýt", online::getNearbyDetail, cb -> online.refreshNearby(true, cb));
         } else if (W_INTEREST.equals(key)) {
             openOnlineWidget("w_interest_sum", "Lãi suất tiết kiệm",
                     online::getInterestSummary, online::getInterestDetail, cb -> online.refreshInterest(true, cb));
@@ -449,8 +436,7 @@ final class LauncherWidgets {
         } else if (W_WIKI.equals(key)) {
             showWikiSearchDialog();
         } else if (W_LOTTERY.equals(key)) {
-            openOnlineWidget("w_lot_sum", "Kết quả Xổ số",
-                    online::getLotterySummary, online::getLotteryDetail, cb -> online.refreshLottery(true, cb));
+            showScoped("Kết quả Xổ số", online::getLotteryDetail, cb -> online.refreshLottery(true, cb));
         } else if (W_FOOTBALL.equals(key)) {
             openOnlineWidget("w_fb_sum", "Lịch & Tỷ số Bóng đá",
                     online::getFootballSummary, online::getFootballDetail, cb -> online.refreshFootball(true, cb));
@@ -502,10 +488,12 @@ final class LauncherWidgets {
                     host.say("Đã hủy hẹn giờ");
                 }));
             }
-        } else if (W_WEATHER.equals(key) || W_RAIN.equals(key) || W_AQI.equals(key)) {
+        } else if (W_WEATHER.equals(key) || W_RAIN.equals(key) || W_AQI.equals(key) || W_NEARBY.equals(key)) {
             acts.add(new Action("Làm mới dữ liệu ngay", () -> {
                 host.say("Đang tải dữ liệu mới...");
-                if (W_AQI.equals(key)) {
+                if (W_NEARBY.equals(key)) {
+                    online.refreshNearby(true, k -> { host.refreshInfoViews(); host.say(online.getNearbySummary()); });
+                } else if (W_AQI.equals(key)) {
                     online.refreshAqi(true, k -> { host.refreshInfoViews(); host.say(online.getAqiSummary()); });
                 } else {
                     online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(getDisplayText(key)); });
@@ -1132,13 +1120,12 @@ final class LauncherWidgets {
     }
 
     private void showCityPickerDialog() {
-        host.showActions("Chọn địa điểm thời tiết", () -> {
+        host.showActions("Chọn địa điểm thời tiết và tìm quanh đây", () -> {
             List<Action> acts = new ArrayList<>();
             acts.add(new Action("Tự động theo GPS" + (online.isUseGps() ? " (đang chọn)" : ""), () -> {
-                online.setCity(online.getSelectedCityName(), 21.0285, 105.8542, true);
+                online.setCity(null, 0, 0, true);
                 host.say("Đã chọn định vị tự động theo GPS");
-                online.refreshWeather(true, k -> host.refreshInfoViews());
-                online.refreshAqi(true, k -> host.refreshInfoViews());
+                cityChanged();
             }, LauncherSettingsNavigation.Selection.RETURN));
             acts.add(new Action("Tìm tỉnh/thành phố khác...", this::showSearchCityDialog));
             for (final String[] c : OnlineWidgetClient.VN_CITIES) {
@@ -1146,12 +1133,22 @@ final class LauncherWidgets {
                 acts.add(new Action(c[0] + (cur ? " (đang chọn)" : ""), () -> {
                     online.setCity(c[0], Double.parseDouble(c[1]), Double.parseDouble(c[2]), false);
                     host.say("Đã chọn " + c[0] + ", đang tải thời tiết...");
-                    online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(online.getWeatherSummary()); });
-                    online.refreshAqi(true, k -> host.refreshInfoViews());
+                    cityChanged();
                 }, LauncherSettingsNavigation.Selection.RETURN));
             }
             return acts;
         });
+    }
+
+    private void cityChanged() {
+        host.refreshInfoViews();
+        online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(online.getWeatherSummary()); });
+        online.refreshAqi(true, k -> host.refreshInfoViews());
+        List<String> pinned = host.getAllPinnedWidgetKeys();
+        if (pinned.contains(W_NEARBY)) online.refreshNearby(true, k -> host.refreshInfoViews());
+        if (pinned.contains(W_OUTAGE) && OnlineWidgetClient.OUTAGE_FOLLOW.equals(online.outageMode())) {
+            online.refreshOutage(false, k -> host.refreshInfoViews());
+        }
     }
 
     private void showSearchCityDialog() {
@@ -1174,8 +1171,7 @@ final class LauncherWidgets {
                             found.add(new Action(r[0], () -> {
                                 online.setCity(r[0], Double.parseDouble(r[1]), Double.parseDouble(r[2]), false);
                                 host.say("Đã chọn " + r[0]);
-                                online.refreshWeather(true, k -> { host.refreshInfoViews(); host.say(online.getWeatherSummary()); });
-                                online.refreshAqi(true, k -> host.refreshInfoViews());
+                                cityChanged();
                             }));
                         }
                         host.showActions("Kết quả tìm kiếm", found);
@@ -1757,6 +1753,22 @@ final class LauncherWidgets {
     //  HELPERS
     // =========================================================================
 
+    private void showScoped(String title, Supplier<String> detail,
+                            java.util.function.Consumer<OnlineWidgetClient.UpdateCallback> refresh) {
+        AlertDialog dialog = new AlertDialog.Builder(host.getUiContext()).setTitle(title)
+                .setMessage("Đang cập nhật…").setPositiveButton("Đóng", null)
+                .setNeutralButton("Làm mới", null).show();
+        Runnable update = () -> {
+            dialog.setMessage("Đang cập nhật…");
+            refresh.accept(k -> {
+                host.refreshInfoViews();
+                if (dialog.isShowing()) dialog.setMessage(detail.get());
+            });
+        };
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> update.run());
+        update.run();
+    }
+
     private void showTextDialog(String title, String message, final Runnable onRefresh) {
         AlertDialog.Builder b = new AlertDialog.Builder(host.getUiContext())
                 .setTitle(title)
@@ -1938,7 +1950,8 @@ final class LauncherWidgets {
             for (int i = 0; i < OnlineExtraFetchers.LOTTERY_FEEDS.length; i++) {
                 final int idx = i;
                 acts.add(new Action(OnlineExtraFetchers.LOTTERY_FEEDS[i][0], () -> {
-                    host.getPrefs().edit().putInt("w_lot_region", idx).apply();
+                    online.setLotteryRegion(idx);
+                    host.refreshInfoViews();
                     host.say("Đang tải kết quả xổ số " + OnlineExtraFetchers.LOTTERY_FEEDS[idx][0] + "...");
                     online.refreshLottery(true, k -> { host.refreshInfoViews(); host.say(online.getLotterySummary()); });
                 }, LauncherSettingsNavigation.Selection.RETURN));

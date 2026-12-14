@@ -79,6 +79,7 @@ final class OnlineWidgetClient {
     }
 
     void shutdown() {
+        closed = true;
         executor.shutdownNow();
     }
 
@@ -86,8 +87,26 @@ final class OnlineWidgetClient {
     //  TỌA ĐỘ (GPS HOẶC TỈNH/THÀNH ĐÃ CHỌN)
     // =========================================================================
 
+    // The source is injectable so tests never send real coordinates or contact a server.
+    static class Source {
+        String get(String url) throws Exception { return httpGet(url); }
+        OnlineExtraFetchers.FetchResult nearby(double lat, double lon) throws Exception {
+            return OnlineExtraFetchers.fetchNearby(lat, lon);
+        }
+        OnlineExtraFetchers.FetchResult lottery(int region) throws Exception {
+            return OnlineExtraFetchers.fetchLottery(region);
+        }
+        String extra(double lat, double lon) { return OnlineExtraFetchers.fetchWhereAmIExtra(lat, lon); }
+    }
+    Source source = new Source();
+    private static final String WEATHER = "w_weather", AQI = "w_aqi", ADDRESS = "w_addr",
+            NEARBY = "w_nearby", LOTTERY = "w_lot";
+    private final java.util.Map<String, Object> requests = new java.util.HashMap<>();
+    private volatile boolean closed;
+    private static final String NO_POSITION = "Chưa xác định được vị trí. Hãy bật định vị và cấp quyền vị trí.";
+
     String getSelectedCityName() {
-        return prefs.getString("w_city_name", "Hà Nội");
+        return prefs.getString("w_city_name", "");
     }
 
     boolean isUseGps() {
@@ -95,71 +114,144 @@ final class OnlineWidgetClient {
     }
 
     void setCity(String name, double lat, double lon, boolean useGps) {
-        prefs.edit()
-                .putString("w_city_name", name)
-                .putString("w_city_lat", String.valueOf(lat))
-                .putString("w_city_lon", String.valueOf(lon))
-                .putBoolean("w_use_gps", useGps)
-                .putLong("w_weather_ts", 0L)
-                .putLong("w_aqi_ts", 0L)
-                .apply();
+        synchronized (prefs) {
+            SharedPreferences.Editor edit = prefs.edit().putBoolean("w_use_gps", useGps);
+            if (!useGps) {
+                if (name == null || name.trim().isEmpty() || !WidgetLocation.valid(lat, lon)) return;
+                edit.putString("w_city_name", name.trim())
+                        .putString("w_city_lat", String.valueOf(lat))
+                        .putString("w_city_lon", String.valueOf(lon))
+                        .putBoolean("w_city_manual_valid", true);
+            } else if (!isUseGps() && WidgetLocation.selected(prefs, false) != null) {
+                // A pre-upgrade, explicitly selected city is trusted even if it is Hanoi.
+                edit.putBoolean("w_city_manual_valid", true);
+            }
+            citySearch++;
+            for (String key : new String[]{WEATHER, AQI, NEARBY}) requests.remove(key);
+            WidgetLocation.clearForecast(edit);
+            edit.apply();
+        }
     }
 
-    private void saveLastGpsLocation(double lat, double lon) {
-        double prevLat = parseDouble(prefs.getString("w_last_gps_lat", ""), Double.NaN);
-        double prevLon = parseDouble(prefs.getString("w_last_gps_lon", ""), Double.NaN);
-        boolean movedFar = Double.isNaN(prevLat) || Double.isNaN(prevLon)
-                || Math.abs(prevLat - lat) > 0.02 || Math.abs(prevLon - lon) > 0.02;
-        SharedPreferences.Editor ed = prefs.edit()
-                .putString("w_last_gps_lat", String.valueOf(lat))
-                .putString("w_last_gps_lon", String.valueOf(lon))
-                .putLong("w_last_gps_ts", System.currentTimeMillis());
-        if (movedFar) {
-            ed.remove("w_last_gps_place");
+    void setLotteryRegion(int region) {
+        if (region < 0 || region >= OnlineExtraFetchers.LOTTERY_FEEDS.length) return;
+        synchronized (prefs) {
+            requests.remove(LOTTERY);
+            prefs.edit().putInt("w_lot_region", region).remove("w_lot_scope")
+                    .remove("w_lot_ts").remove("w_lot_sum").remove("w_lot_det").apply();
         }
-        ed.apply();
     }
 
     boolean hasSavedGpsLocation() {
-        return !prefs.getString("w_last_gps_lat", "").isEmpty()
-                && !prefs.getString("w_last_gps_lon", "").isEmpty();
+        return WidgetLocation.saved(prefs) != null;
     }
 
-    double[] resolveCoords() {
-        if (isUseGps()) {
-            Location loc = getLastKnownLocationSafe();
-            if (loc != null) {
-                saveLastGpsLocation(loc.getLatitude(), loc.getLongitude());
-                return new double[]{loc.getLatitude(), loc.getLongitude(), 1.0};
+    private String scope(String key, WidgetLocation point) {
+        if (LOTTERY.equals(key)) return "region:" + prefs.getInt("w_lot_region", 0);
+        return point == null ? "" : point.scope;
+    }
+
+    private String currentScope(String key) {
+        return scope(key, LOTTERY.equals(key) ? null : WidgetLocation.selected(prefs, ADDRESS.equals(key)));
+    }
+
+    private String scopedText(String key, String field, String fallback) {
+        synchronized (prefs) {
+            String scope = currentScope(key);
+            if (scope.isEmpty()) return ADDRESS.equals(key) ? NO_POSITION
+                    : "Chưa có vị trí. Hãy chọn tỉnh/thành hoặc bật định vị.";
+            if (!scope.equals(prefs.getString(key + "_scope", ""))) return fallback;
+            return prefs.getString(field, fallback);
+        }
+    }
+
+    private interface ScopedLoader {
+        void load(WidgetLocation point, int region, SharedPreferences.Editor edit) throws Exception;
+    }
+
+    private void scoped(String key, boolean force, long ttl, UpdateCallback cb, ScopedLoader loader) {
+        scoped(key, force, ttl, cb, loader, true);
+    }
+
+    private void scoped(String key, boolean force, long ttl, UpdateCallback cb, ScopedLoader loader, boolean retry) {
+        final Object token = new Object();
+        synchronized (prefs) {
+            if (closed || (!force && requests.containsKey(key))) return;
+            requests.put(key, token);
+        }
+        executor.execute(() -> {
+            boolean address = ADDRESS.equals(key), lottery = LOTTERY.equals(key);
+            WidgetLocation point;
+            final String scope;
+            int region;
+            boolean cached;
+            Location fix = !lottery && (address || isUseGps()) ? sample(force && retry) : null;
+            synchronized (prefs) {
+                if (closed || token != requests.get(key)) return;
+                WidgetLocation.remember(prefs, fix);
+                point = lottery ? null : WidgetLocation.selected(prefs, address);
+                scope = scope(key, point);
+                region = lottery ? prefs.getInt("w_lot_region", 0) : -1;
+                long age = System.currentTimeMillis() - prefs.getLong(key + "_ts", 0);
+                cached = !force && age >= 0 && age < ttl && scope.equals(prefs.getString(key + "_scope", ""));
             }
-            // Keep using the last remembered user location even when GPS/location is turned off.
-            if (hasSavedGpsLocation()) {
-                double savedLat = parseDouble(prefs.getString("w_last_gps_lat", ""), Double.NaN);
-                double savedLon = parseDouble(prefs.getString("w_last_gps_lon", ""), Double.NaN);
-                if (!Double.isNaN(savedLat) && !Double.isNaN(savedLon)) {
-                    return new double[]{savedLat, savedLon, 1.0};
+            if (!scope.isEmpty() && !cached) {
+                SharedPreferences.Editor edit = prefs.edit();
+                try {
+                    loader.load(point, region, edit);
+                    edit.putLong(key + "_ts", System.currentTimeMillis());
+                } catch (Exception unavailable) {
+                    String reason = lottery ? "kết quả xổ số " + regionName(region)
+                            : address ? "địa chỉ " + point.label()
+                            : (WEATHER.equals(key) ? "thời tiết " : AQI.equals(key) ? "AQI " : "địa điểm quanh ") + point.label();
+                    String msg = "Không tải được " + reason + ". Hãy thử lại.";
+                    edit = prefs.edit().remove(key + "_ts");
+                    if (WEATHER.equals(key)) {
+                        edit.putString("w_weather_summary", msg).putString("w_weather_detail", msg)
+                            .putString("w_rain_summary", msg).putString("w_rain_detail", msg);
+                    } else if (lottery || NEARBY.equals(key)) {
+                        edit.putString(key + "_sum", msg).putString(key + "_det", msg);
+                    } else {
+                        edit.putString(key + "_summary", msg).remove(key + "_detail");
+                    }
+                }
+                synchronized (prefs) {
+                    if (closed || token != requests.get(key)) return;
+                    if (scope.equals(currentScope(key))) edit.putString(key + "_scope", scope).apply();
                 }
             }
-        }
-        double lat = parseDouble(prefs.getString("w_city_lat", "21.0285"), 21.0285);
-        double lon = parseDouble(prefs.getString("w_city_lon", "105.8542"), 105.8542);
-        return new double[]{lat, lon, 0.0};
+            mainHandler.post(() -> {
+                synchronized (prefs) {
+                    if (closed || token != requests.get(key)) return;
+                    requests.remove(key);
+                    if (retry && !scope.equals(currentScope(key))) {
+                        // A different reader moved our shared location while this request was running.
+                        scoped(key, force, ttl, cb, loader, false);
+                        return;
+                    }
+                }
+                if (cb != null) cb.onUpdated(ADDRESS.equals(key) ? "#address" :
+                        LOTTERY.equals(key) ? "#lottery" : "#" + key.substring(2));
+            });
+        });
     }
 
-    private String resolvePlaceLabel(double[] coords) {
-        if (coords[2] <= 0.5) {
-            return getSelectedCityName();
-        }
-        String cached = prefs.getString("w_last_gps_place", "").trim();
-        if (!cached.isEmpty()) {
-            return cached;
-        }
-        String label = reverseGeocodeShort(coords[0], coords[1]);
+    private static String regionName(int i) {
+        return i < 0 || i >= OnlineExtraFetchers.LOTTERY_FEEDS.length ? "" : OnlineExtraFetchers.LOTTERY_FEEDS[i][0];
+    }
+
+    private String resolvePlaceLabel(WidgetLocation point) {
+        if (point.time == 0 || !point.name.isEmpty()) return point.label();
+        String label = reverseGeocodeShort(point.lat, point.lon);
         if (label != null && !label.trim().isEmpty()) {
-            prefs.edit().putString("w_last_gps_place", label.trim()).apply();
-            return label.trim();
+            synchronized (prefs) {
+                if (point.scope.equals(currentScope(ADDRESS))) {
+                    prefs.edit().putString("w_last_gps_place", label.trim()).apply();
+                }
+            }
+            return label.trim() + ", " + point.label();
         }
-        return "Vị trí gần nhất";
+        return point.label();
     }
 
     private String reverseGeocodeShort(double lat, double lon) {
@@ -183,6 +275,47 @@ final class OnlineWidgetClient {
         return null;
     }
 
+    private long nextFixAttempt;
+    private Location lastAttempt;
+    // Only explicit refresh requests a new fix. A forecast refresh, AQI and nearby
+    // launched by the same action share one bounded, off-main-thread request.
+    private synchronized Location sample(boolean explicit) {
+        Location best = getLastKnownLocationSafe();
+        if (!explicit || android.os.Build.VERSION.SDK_INT < 30) return best;
+        long now = System.currentTimeMillis();
+        if (best != null && now - best.getTime() <= 60_000L) return best;
+        if (android.os.SystemClock.elapsedRealtime() < nextFixAttempt) {
+            return lastAttempt != null && (best == null || lastAttempt.getTime() > best.getTime()) ? lastAttempt : best;
+        }
+        boolean fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!fine && context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) return best;
+        android.os.CancellationSignal stop = new android.os.CancellationSignal();
+        try {
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null || !lm.isLocationEnabled()) return best;
+            String provider = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                    ? LocationManager.NETWORK_PROVIDER : LocationManager.GPS_PROVIDER;
+            if (!lm.isProviderEnabled(provider) || (!fine && LocationManager.GPS_PROVIDER.equals(provider))) return best;
+            java.util.concurrent.ArrayBlockingQueue<Location> result = new java.util.concurrent.ArrayBlockingQueue<>(1);
+            lm.getCurrentLocation(provider, stop, Runnable::run, fix -> { if (fix != null) result.offer(fix); });
+            Location fresh = result.poll(3, java.util.concurrent.TimeUnit.SECONDS);
+            if (fresh != null && fresh.getTime() > 0 && fresh.getTime() <= System.currentTimeMillis()
+                    && WidgetLocation.valid(fresh.getLatitude(), fresh.getLongitude())
+                    && (best == null || fresh.getTime() > best.getTime())) best = fresh;
+            lastAttempt = best;
+            nextFixAttempt = android.os.SystemClock.elapsedRealtime() + 3000L;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException unavailable) {
+            // Permission or provider changed: use only the previously known, dated fix.
+        } finally {
+            stop.cancel();
+        }
+        return best;
+    }
+
     private Location getLastKnownLocationSafe() {
         try {
             boolean fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -193,17 +326,13 @@ final class OnlineWidgetClient {
             LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) return null;
             Location best = null;
-            for (String p : lm.getProviders(true)) {
-                Location l = lm.getLastKnownLocation(p);
-                if (l == null) continue;
-                if (best == null || l.getTime() > best.getTime()) best = l;
-            }
-            if (best == null) {
-                for (String p : lm.getProviders(false)) {
+            for (String p : lm.getAllProviders()) {
+                try {
                     Location l = lm.getLastKnownLocation(p);
-                    if (l == null) continue;
+                    if (l == null || l.getTime() <= 0 || l.getTime() > System.currentTimeMillis()
+                            || !WidgetLocation.valid(l.getLatitude(), l.getLongitude())) continue;
                     if (best == null || l.getTime() > best.getTime()) best = l;
-                }
+                } catch (SecurityException | IllegalArgumentException unavailable) { /* next provider */ }
             }
             return best;
         } catch (Throwable ignored) {
@@ -216,141 +345,132 @@ final class OnlineWidgetClient {
     // =========================================================================
 
     String getWeatherSummary() {
-        return prefs.getString("w_weather_summary", "Thời tiết: chạm đúp để tải dữ liệu");
+        return scopedText(WEATHER, "w_weather_summary", "Thời tiết: chạm đúp để tải dữ liệu");
     }
 
     String getWeatherDetail() {
-        return prefs.getString("w_weather_detail", "Chưa có dữ liệu dự báo. Hãy kết nối mạng và làm mới.");
+        return scopedText(WEATHER, "w_weather_detail", "Chưa có dữ liệu dự báo. Hãy kết nối mạng và làm mới.");
     }
 
     String getRainSummary() {
-        return prefs.getString("w_rain_summary", "Cảnh báo mưa: chạm đúp để kiểm tra");
+        return scopedText(WEATHER, "w_rain_summary", "Cảnh báo mưa: chạm đúp để kiểm tra");
     }
 
     String getRainDetail() {
-        return prefs.getString("w_rain_detail", "Chưa có dữ liệu mưa theo giờ.");
+        return scopedText(WEATHER, "w_rain_detail", "Chưa có dữ liệu mưa theo giờ.");
     }
 
     void refreshWeather(boolean force, final UpdateCallback cb) {
-        long now = System.currentTimeMillis();
-        if (!force && now - prefs.getLong("w_weather_ts", 0L) < TTL_WEATHER_MS) return;
-        executor.execute(() -> {
-            try {
-                double[] coords = resolveCoords();
-                String placeLabel = resolvePlaceLabel(coords);
-                String url = String.format(Locale.US,
-                        "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-                                + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,uv_index"
-                                + "&hourly=precipitation_probability,precipitation,temperature_2m"
-                                + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max"
-                                + "&timezone=auto&forecast_days=7",
-                        coords[0], coords[1]);
-                JSONObject root = new JSONObject(httpGet(url));
-                JSONObject cur = root.getJSONObject("current");
-                int temp = (int) Math.round(cur.optDouble("temperature_2m", 0));
-                int feels = (int) Math.round(cur.optDouble("apparent_temperature", temp));
-                int hum = (int) Math.round(cur.optDouble("relative_humidity_2m", 0));
-                int wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
-                int gust = (int) Math.round(cur.optDouble("wind_gusts_10m", 0));
-                double uv = cur.optDouble("uv_index", -1.0);
-                int wCode = cur.optInt("weather_code", 0);
-                String cond = weatherCodeVi(wCode);
+        scoped(WEATHER, force, TTL_WEATHER_MS, cb, (point, region, edit) -> {
+            String placeLabel = resolvePlaceLabel(point);
+            String url = String.format(Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+                            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,uv_index"
+                            + "&hourly=precipitation_probability,precipitation,temperature_2m"
+                            + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max"
+                            + "&timezone=auto&forecast_days=7",
+                    point.lat, point.lon);
+            JSONObject root = new JSONObject(source.get(url));
+            JSONObject cur = root.getJSONObject("current");
+            int temp = (int) Math.round(cur.optDouble("temperature_2m", 0));
+            int feels = (int) Math.round(cur.optDouble("apparent_temperature", temp));
+            int hum = (int) Math.round(cur.optDouble("relative_humidity_2m", 0));
+            int wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
+            int gust = (int) Math.round(cur.optDouble("wind_gusts_10m", 0));
+            double uv = cur.optDouble("uv_index", -1.0);
+            int wCode = cur.optInt("weather_code", 0);
+            String cond = weatherCodeVi(wCode);
 
-                List<String> alerts = new ArrayList<>();
-                if (temp >= 37) alerts.add("Nắng nóng gay gắt");
-                else if (temp <= 13) alerts.add("Trời rét");
-                if (uv >= 8.0) alerts.add(String.format(Locale.US, "UV rất cao (%.0f)", uv));
-                if (gust >= 45) alerts.add("Gió giật mạnh " + gust + " km/h");
-                if (wCode >= 95 || wCode == 65 || wCode == 82) alerts.add("Cảnh báo mưa giông");
-                String alertPart = alerts.isEmpty() ? "" : (" · Cảnh báo: " + String.join(", ", alerts));
-                String uvPart = uv >= 0 ? String.format(Locale.US, ", UV %.0f", uv) : "";
+            List<String> alerts = new ArrayList<>();
+            if (temp >= 37) alerts.add("Nắng nóng gay gắt");
+            else if (temp <= 13) alerts.add("Trời rét");
+            if (uv >= 8.0) alerts.add(String.format(Locale.US, "UV rất cao (%.0f)", uv));
+            if (gust >= 45) alerts.add("Gió giật mạnh " + gust + " km/h");
+            if (wCode >= 95 || wCode == 65 || wCode == 82) alerts.add("Cảnh báo mưa giông");
+            String alertPart = alerts.isEmpty() ? "" : (" · Cảnh báo: " + String.join(", ", alerts));
+            String uvPart = uv >= 0 ? String.format(Locale.US, ", UV %.0f", uv) : "";
 
-                String summary = String.format(Locale.getDefault(),
-                        "Thời tiết %s: %d°C (cảm giác %d°C), %s, ẩm %d%%, gió %d km/h%s%s",
-                        placeLabel, temp, feels, cond, hum, wind, uvPart, alertPart);
+            String summary = String.format(Locale.getDefault(),
+                    "Thời tiết %s: %d°C (cảm giác %d°C), %s, ẩm %d%%, gió %d km/h%s%s",
+                    placeLabel, temp, feels, cond, hum, wind, uvPart, alertPart);
 
-                // Hourly rain next 6 hours
-                JSONObject hourly = root.optJSONObject("hourly");
-                int maxProb6 = 0;
-                double totalMm6 = 0;
-                StringBuilder rainDet = new StringBuilder();
-                if (hourly != null) {
-                    JSONArray times = hourly.optJSONArray("time");
-                    JSONArray probs = hourly.optJSONArray("precipitation_probability");
-                    JSONArray precs = hourly.optJSONArray("precipitation");
-                    String curTime = cur.optString("time", "");
-                    int startIdx = 0;
-                    if (times != null && !curTime.isEmpty()) {
-                        String curHourPrefix = curTime.length() >= 13 ? curTime.substring(0, 13) : curTime;
-                        for (int i = 0; i < times.length(); i++) {
-                            if (times.optString(i, "").startsWith(curHourPrefix)) {
-                                startIdx = i;
-                                break;
-                            }
-                        }
-                    }
-                    if (times != null && probs != null && precs != null) {
-                        int end = Math.min(times.length(), startIdx + 6);
-                        for (int i = startIdx; i < end; i++) {
-                            int p = probs.optInt(i, 0);
-                            double mm = precs.optDouble(i, 0);
-                            if (p > maxProb6) maxProb6 = p;
-                            totalMm6 += mm;
-                            String t = times.optString(i, "");
-                            String hh = t.length() >= 16 ? t.substring(11, 16) : t;
-                            rainDet.append(hh).append(": xác suất ").append(p).append("%");
-                            if (mm > 0.05) {
-                                rainDet.append(String.format(Locale.US, ", %.1f mm", mm));
-                            }
-                            rainDet.append("\n");
+            // Hourly rain next 6 hours
+            JSONObject hourly = root.optJSONObject("hourly");
+            int maxProb6 = 0;
+            double totalMm6 = 0;
+            StringBuilder rainDet = new StringBuilder();
+            if (hourly != null) {
+                JSONArray times = hourly.optJSONArray("time");
+                JSONArray probs = hourly.optJSONArray("precipitation_probability");
+                JSONArray precs = hourly.optJSONArray("precipitation");
+                String curTime = cur.optString("time", "");
+                int startIdx = 0;
+                if (times != null && !curTime.isEmpty()) {
+                    String curHourPrefix = curTime.length() >= 13 ? curTime.substring(0, 13) : curTime;
+                    for (int i = 0; i < times.length(); i++) {
+                        if (times.optString(i, "").startsWith(curHourPrefix)) {
+                            startIdx = i;
+                            break;
                         }
                     }
                 }
-                String rainSummary;
-                if (maxProb6 >= 60 || totalMm6 >= 1.0) {
-                    rainSummary = String.format(Locale.getDefault(),
-                            "Cảnh báo mưa 6 giờ tới: có khả năng mưa (%d%%, khoảng %.1f mm)", maxProb6, totalMm6);
-                } else if (maxProb6 >= 30) {
-                    rainSummary = String.format(Locale.getDefault(),
-                            "Cảnh báo mưa 6 giờ tới: khả năng mưa nhẹ %d%%", maxProb6);
-                } else {
-                    rainSummary = String.format(Locale.getDefault(),
-                            "Cảnh báo mưa 6 giờ tới: ít khả năng mưa (%d%%)", maxProb6);
-                }
-
-                // 7-day forecast detail
-                StringBuilder det = new StringBuilder();
-                det.append(summary).append("\nCập nhật lúc ").append(nowHm()).append("\n\nDự báo 7 ngày tới:\n");
-                JSONObject daily = root.optJSONObject("daily");
-                if (daily != null) {
-                    JSONArray dates = daily.optJSONArray("time");
-                    JSONArray codes = daily.optJSONArray("weather_code");
-                    JSONArray tmax = daily.optJSONArray("temperature_2m_max");
-                    JSONArray tmin = daily.optJSONArray("temperature_2m_min");
-                    JSONArray rmax = daily.optJSONArray("precipitation_probability_max");
-                    if (dates != null) {
-                        for (int i = 0; i < dates.length(); i++) {
-                            String dStr = formatShortDate(dates.optString(i, ""));
-                            String cStr = codes != null ? weatherCodeVi(codes.optInt(i, 0)) : "";
-                            int hi = tmax != null ? (int) Math.round(tmax.optDouble(i, 0)) : 0;
-                            int lo = tmin != null ? (int) Math.round(tmin.optDouble(i, 0)) : 0;
-                            int rp = rmax != null ? rmax.optInt(i, 0) : 0;
-                            det.append("• ").append(dStr).append(": ").append(lo).append("–").append(hi)
-                                    .append("°C, ").append(cStr).append(", mưa ").append(rp).append("%\n");
+                if (times != null && probs != null && precs != null) {
+                    int end = Math.min(times.length(), startIdx + 6);
+                    for (int i = startIdx; i < end; i++) {
+                        int p = probs.optInt(i, 0);
+                        double mm = precs.optDouble(i, 0);
+                        if (p > maxProb6) maxProb6 = p;
+                        totalMm6 += mm;
+                        String t = times.optString(i, "");
+                        String hh = t.length() >= 16 ? t.substring(11, 16) : t;
+                        rainDet.append(hh).append(": xác suất ").append(p).append("%");
+                        if (mm > 0.05) {
+                            rainDet.append(String.format(Locale.US, ", %.1f mm", mm));
                         }
+                        rainDet.append("\n");
                     }
                 }
+            }
+            String rainSummary;
+            if (maxProb6 >= 60 || totalMm6 >= 1.0) {
+                rainSummary = String.format(Locale.getDefault(),
+                        "Cảnh báo mưa 6 giờ tới: có khả năng mưa (%d%%, khoảng %.1f mm)", maxProb6, totalMm6);
+            } else if (maxProb6 >= 30) {
+                rainSummary = String.format(Locale.getDefault(),
+                        "Cảnh báo mưa 6 giờ tới: khả năng mưa nhẹ %d%%", maxProb6);
+            } else {
+                rainSummary = String.format(Locale.getDefault(),
+                        "Cảnh báo mưa 6 giờ tới: ít khả năng mưa (%d%%)", maxProb6);
+            }
 
-                prefs.edit()
-                        .putString("w_weather_summary", summary)
-                        .putString("w_weather_detail", det.toString().trim())
-                        .putString("w_rain_summary", rainSummary)
-                        .putString("w_rain_detail", rainSummary + "\n\nChi tiết từng giờ:\n" + rainDet.toString().trim())
-                        .putLong("w_weather_ts", System.currentTimeMillis())
-                        .apply();
-                notifyUi(cb, "#weather");
-                notifyUi(cb, "#rain");
-            } catch (Throwable ignored) {}
+            // 7-day forecast detail
+            StringBuilder det = new StringBuilder();
+            det.append(summary).append("\nCập nhật lúc ").append(nowHm()).append("\n\nDự báo 7 ngày tới:\n");
+            JSONObject daily = root.optJSONObject("daily");
+            if (daily != null) {
+                JSONArray dates = daily.optJSONArray("time");
+                JSONArray codes = daily.optJSONArray("weather_code");
+                JSONArray tmax = daily.optJSONArray("temperature_2m_max");
+                JSONArray tmin = daily.optJSONArray("temperature_2m_min");
+                JSONArray rmax = daily.optJSONArray("precipitation_probability_max");
+                if (dates != null) {
+                    for (int i = 0; i < dates.length(); i++) {
+                        String dStr = formatShortDate(dates.optString(i, ""));
+                        String cStr = codes != null ? weatherCodeVi(codes.optInt(i, 0)) : "";
+                        int hi = tmax != null ? (int) Math.round(tmax.optDouble(i, 0)) : 0;
+                        int lo = tmin != null ? (int) Math.round(tmin.optDouble(i, 0)) : 0;
+                        int rp = rmax != null ? rmax.optInt(i, 0) : 0;
+                        det.append("• ").append(dStr).append(": ").append(lo).append("–").append(hi)
+                                .append("°C, ").append(cStr).append(", mưa ").append(rp).append("%\n");
+                    }
+                }
+            }
+
+            rainSummary = placeLabel + ". " + rainSummary;
+            edit.putString("w_weather_summary", summary)
+                .putString("w_weather_detail", det.toString().trim())
+                .putString("w_rain_summary", rainSummary)
+                .putString("w_rain_detail", rainSummary + "\n\nChi tiết từng giờ:\n" + rainDet.toString().trim());
         });
     }
 
@@ -359,33 +479,24 @@ final class OnlineWidgetClient {
     // =========================================================================
 
     String getAqiSummary() {
-        return prefs.getString("w_aqi_summary", "Không khí (AQI): chạm đúp để kiểm tra");
+        return scopedText(AQI, "w_aqi_summary", "Không khí (AQI): chạm đúp để kiểm tra");
     }
 
     void refreshAqi(boolean force, final UpdateCallback cb) {
-        long now = System.currentTimeMillis();
-        if (!force && now - prefs.getLong("w_aqi_ts", 0L) < TTL_AQI_MS) return;
-        executor.execute(() -> {
-            try {
-                double[] coords = resolveCoords();
-                String url = String.format(Locale.US,
-                        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f"
-                                + "&current=us_aqi,pm2_5,pm10&timezone=auto",
-                        coords[0], coords[1]);
-                JSONObject cur = new JSONObject(httpGet(url)).getJSONObject("current");
-                int aqi = cur.optInt("us_aqi", -1);
-                double pm25 = cur.optDouble("pm2_5", 0);
-                double pm10 = cur.optDouble("pm10", 0);
-                String level = aqiLevelVi(aqi);
-                String summary = String.format(Locale.getDefault(),
-                        "Không khí AQI %d (%s), bụi mịn PM2.5: %.1f, PM10: %.1f",
-                        aqi, level, pm25, pm10);
-                prefs.edit()
-                        .putString("w_aqi_summary", summary)
-                        .putLong("w_aqi_ts", System.currentTimeMillis())
-                        .apply();
-                notifyUi(cb, "#aqi");
-            } catch (Throwable ignored) {}
+        scoped(AQI, force, TTL_AQI_MS, cb, (point, region, edit) -> {
+            String url = String.format(Locale.US,
+                    "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f"
+                            + "&current=us_aqi,pm2_5,pm10&timezone=auto",
+                    point.lat, point.lon);
+            JSONObject cur = new JSONObject(source.get(url)).getJSONObject("current");
+            int aqi = cur.optInt("us_aqi", -1);
+            double pm25 = cur.optDouble("pm2_5", 0);
+            double pm10 = cur.optDouble("pm10", 0);
+            String level = aqiLevelVi(aqi);
+            String summary = String.format(Locale.getDefault(),
+                    "Không khí AQI %d (%s), bụi mịn PM2.5: %.1f, PM10: %.1f",
+                    aqi, level, pm25, pm10);
+            edit.putString("w_aqi_summary", resolvePlaceLabel(point) + ". " + summary);
         });
     }
 
@@ -605,89 +716,54 @@ final class OnlineWidgetClient {
     // =========================================================================
 
     String getAddressSummary() {
-        return prefs.getString("w_addr_summary", "Vị trí hiện tại: chạm đúp để định vị");
+        return scopedText(ADDRESS, "w_addr_summary", "Vị trí hiện tại: chạm đúp để định vị");
     }
 
     void refreshAddress(boolean force, final UpdateCallback cb) {
-        long now = System.currentTimeMillis();
-        if (!force && now - prefs.getLong("w_addr_ts", 0L) < TTL_ADDR_MS) return;
-        executor.execute(() -> {
+        scoped(ADDRESS, force, TTL_ADDR_MS, cb, (point, region, edit) -> {
+            double lat = point.lat, lon = point.lon;
+            String resolved = "";
             try {
-                Location loc = getLastKnownLocationSafe();
-                double lat;
-                double lon;
-                boolean fromLiveGps = false;
-                if (loc != null) {
-                    lat = loc.getLatitude();
-                    lon = loc.getLongitude();
-                    saveLastGpsLocation(lat, lon);
-                    fromLiveGps = true;
-                } else if (hasSavedGpsLocation()) {
-                    // GPS is off: keep the existing remembered address if already present,
-                    // or reverse-geocode the last saved coordinates.
-                    String existing = prefs.getString("w_addr_summary", "");
-                    if (!force && (existing.startsWith("Vị trí: ") || existing.startsWith("Vị trí gần nhất: "))) {
-                        return;
-                    }
-                    lat = parseDouble(prefs.getString("w_last_gps_lat", ""), Double.NaN);
-                    lon = parseDouble(prefs.getString("w_last_gps_lon", ""), Double.NaN);
-                    if (Double.isNaN(lat) || Double.isNaN(lon)) {
-                        return;
-                    }
-                } else {
-                    String existing = prefs.getString("w_addr_summary", "");
-                    if (!existing.startsWith("Vị trí: ") && !existing.startsWith("Vị trí gần nhất: ")) {
-                        prefs.edit().putString("w_addr_summary",
-                                "Vị trí hiện tại: chưa có quyền vị trí hoặc chưa bật GPS").apply();
-                        notifyUi(cb, "#address");
-                    }
-                    return;
-                }
-                String resolved = "";
-                try {
-                    if (Geocoder.isPresent()) {
-                        Geocoder geo = new Geocoder(context, new Locale("vi", "VN"));
-                        List<Address> list = geo.getFromLocation(lat, lon, 1);
-                        if (list != null && !list.isEmpty()) {
-                            Address a = list.get(0);
-                            resolved = a.getAddressLine(0);
-                            String shortPlace = reverseGeocodeShort(lat, lon);
-                            if (shortPlace != null && !shortPlace.isEmpty()) {
-                                prefs.edit().putString("w_last_gps_place", shortPlace).apply();
-                            }
+                if (Geocoder.isPresent()) {
+                    Geocoder geo = new Geocoder(context, new Locale("vi", "VN"));
+                    List<Address> list = geo.getFromLocation(lat, lon, 1);
+                    if (list != null && !list.isEmpty()) {
+                        Address a = list.get(0);
+                        resolved = a.getAddressLine(0);
+                        String shortPlace = reverseGeocodeShort(lat, lon);
+                        if (shortPlace != null && !shortPlace.isEmpty()) {
+                            edit.putString("w_last_gps_place", shortPlace);
                         }
                     }
-                } catch (Throwable ignored) {}
-                if (resolved == null || resolved.trim().isEmpty()) {
-                    String nomUrl = String.format(Locale.US,
-                            "https://nominatim.openstreetmap.org/reverse?format=json&lat=%.6f&lon=%.6f&accept-language=vi",
-                            lat, lon);
-                    JSONObject nom = new JSONObject(httpGet(nomUrl));
-                    resolved = nom.optString("display_name", "");
                 }
-                if (resolved == null || resolved.trim().isEmpty()) {
-                    resolved = String.format(Locale.US, "%.5f, %.5f", lat, lon);
-                }
-                String extra = OnlineExtraFetchers.fetchWhereAmIExtra(lat, lon);
-                String prefix = fromLiveGps ? "Vị trí: " : "Vị trí gần nhất: ";
-                String full = prefix + resolved.trim() + (extra.isEmpty() ? "" : (". " + extra));
-                prefs.edit()
-                        .putString("w_addr_summary", full)
-                        .putString("w_addr_detail", full + String.format(Locale.US, "\nTọa độ: %.5f, %.5f", lat, lon))
-                        .putLong("w_addr_ts", System.currentTimeMillis())
-                        .apply();
-                notifyUi(cb, "#address");
             } catch (Throwable ignored) {}
+            if (resolved == null || resolved.trim().isEmpty()) {
+                String nomUrl = String.format(Locale.US,
+                        "https://nominatim.openstreetmap.org/reverse?format=json&lat=%.6f&lon=%.6f&accept-language=vi",
+                        lat, lon);
+                JSONObject nom = new JSONObject(source.get(nomUrl));
+                resolved = nom.optString("display_name", "");
+            }
+            if (resolved == null || resolved.trim().isEmpty()) {
+                resolved = String.format(Locale.US, "%.5f, %.5f", lat, lon);
+            }
+            String extra = source.extra(lat, lon);
+            String full = "Địa chỉ theo " + point.label() + ": " + resolved.trim() + (extra.isEmpty() ? "" : (". " + extra));
+            edit.putString("w_addr_summary", full)
+                .putString("w_addr_detail", full + String.format(Locale.US, "\nTọa độ: %.5f, %.5f", lat, lon));
         });
     }
 
+    private int citySearch;
+
     void searchCity(final String query, final java.util.function.Consumer<List<String[]>> onResult) {
+        final int request = ++citySearch;
         executor.execute(() -> {
             List<String[]> found = new ArrayList<>();
             try {
                 String url = "https://geocoding-api.open-meteo.com/v1/search?name="
                         + URLEncoder.encode(query, "UTF-8") + "&count=6&language=vi&format=json";
-                JSONObject root = new JSONObject(httpGet(url));
+                JSONObject root = new JSONObject(source.get(url));
                 JSONArray arr = root.optJSONArray("results");
                 if (arr != null) {
                     for (int i = 0; i < arr.length(); i++) {
@@ -697,12 +773,16 @@ final class OnlineWidgetClient {
                         String country = o.optString("country", "");
                         String label = name + (admin.isEmpty() ? "" : ", " + admin)
                                 + (country.isEmpty() ? "" : ", " + country);
-                        found.add(new String[]{label, String.valueOf(o.optDouble("latitude", 0)),
-                                String.valueOf(o.optDouble("longitude", 0))});
+                        double lat = o.optDouble("latitude", Double.NaN), lon = o.optDouble("longitude", Double.NaN);
+                        if (!name.trim().isEmpty() && WidgetLocation.valid(lat, lon)) {
+                            found.add(new String[]{label, String.valueOf(lat), String.valueOf(lon)});
+                        }
                     }
                 }
             } catch (Throwable ignored) {}
-            mainHandler.post(() -> onResult.accept(found));
+            mainHandler.post(() -> {
+                if (!closed && request == citySearch) onResult.accept(found);
+            });
         });
     }
 
@@ -990,13 +1070,15 @@ final class OnlineWidgetClient {
         runFetch("#stocks", "w_stocks_ts", TTL_SHORT_MS, force, cb, () -> OnlineExtraFetchers.fetchStocks(watch), "w_stocks_sum", "w_stocks_det");
     }
 
-    String getNearbySummary() { return getCached("w_nearby_sum", "Quanh đây & Xe buýt: chạm đúp để quét bán kính 500 m"); }
-    String getNearbyDetail() { return getCached("w_nearby_det", getNearbySummary()); }
+    String getNearbySummary() { return scopedText(NEARBY, "w_nearby_sum", "Quanh đây & Xe buýt: chạm đúp để quét bán kính 500 m"); }
+    String getNearbyDetail() { return scopedText(NEARBY, "w_nearby_det", getNearbySummary()); }
     void refreshNearby(boolean force, UpdateCallback cb) {
-        runFetch("#nearby", "w_nearby_ts", TTL_SHORT_MS, force, cb, () -> {
-            double[] c = resolveCoords();
-            return OnlineExtraFetchers.fetchNearby(c[0], c[1]);
-        }, "w_nearby_sum", "w_nearby_det");
+        scoped(NEARBY, force, TTL_SHORT_MS, cb, (point, region, edit) -> {
+            OnlineExtraFetchers.FetchResult result = source.nearby(point.lat, point.lon);
+            String center = "Tìm quanh " + resolvePlaceLabel(point) + ". ";
+            edit.putString("w_nearby_sum", center + result.summary)
+                .putString("w_nearby_det", center + result.detail);
+        });
     }
 
     String getInterestSummary() { return getCached("w_interest_sum", "Lãi suất tiết kiệm: chạm đúp để xem 6–12 tháng"); }
@@ -1032,11 +1114,15 @@ final class OnlineWidgetClient {
         runFetch("#wiki", "w_wiki_ts", 0L, true, cb, () -> OnlineExtraFetchers.fetchWiki(query), "w_wiki_sum", "w_wiki_det");
     }
 
-    String getLotterySummary() { return getCached("w_lot_sum", "Kết quả Xổ số 3 miền: chạm đúp để xem"); }
-    String getLotteryDetail() { return getCached("w_lot_det", getLotterySummary()); }
+    String getLotterySummary() { return scopedText(LOTTERY, "w_lot_sum", "Kết quả Xổ số 3 miền: chạm đúp để xem"); }
+    String getLotteryDetail() { return scopedText(LOTTERY, "w_lot_det", getLotterySummary()); }
     void refreshLottery(boolean force, UpdateCallback cb) {
-        final int reg = prefs.getInt("w_lot_region", 0);
-        runFetch("#lottery", "w_lot_ts", TTL_DAILY_MS, force, cb, () -> OnlineExtraFetchers.fetchLottery(reg), "w_lot_sum", "w_lot_det");
+        scoped(LOTTERY, force, TTL_DAILY_MS, cb, (point, region, edit) -> {
+            if (regionName(region).isEmpty()) throw new IllegalArgumentException();
+            OnlineExtraFetchers.FetchResult result = source.lottery(region);
+            edit.putString("w_lot_sum", result.summary)
+                .putString("w_lot_det", regionName(region) + ". " + result.detail);
+        });
     }
 
     String getFootballSummary() { return getCached("w_fb_sum", "Bóng đá hôm nay: chạm đúp để xem tỷ số & lịch đá"); }
