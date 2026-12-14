@@ -2674,7 +2674,7 @@ public class DocBaoActivity extends DocBaoScreen {
         return b;
     }
 
-    private void small(LinearLayout parent, String label, Runnable action) {
+    private Button small(LinearLayout parent, String label, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
@@ -2683,6 +2683,7 @@ public class DocBaoActivity extends DocBaoScreen {
         b.setPadding(dp(4), 0, dp(4), 0);
         b.setOnClickListener(v -> action.run());
         parent.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        return b;
     }
 
     private void toggle(ViewGroup parent, String label, boolean on, Change change) {
