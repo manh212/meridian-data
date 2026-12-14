@@ -58,6 +58,7 @@ public class FileOps {
         public int type;
         public String title = "";
         public List<File> sources = new ArrayList<>();
+        public final List<File> undoTargets = new ArrayList<>(); // Đích gốc theo từng nguồn khi hoàn tác.
         public File dest;                    // thư mục đích, hoặc tệp ZIP khi nén
         public List<String> ids = new ArrayList<>(); // mã trong thùng rác (khôi phục)
         public boolean shareAfter;           // nén xong thì chia sẻ (chia sẻ thư mục)
@@ -76,13 +77,15 @@ public class FileOps {
 
         // Hỏi khi trùng tên
         public volatile String conflictName;
-        public volatile boolean conflictIsDir;
+        public volatile boolean conflictIsDir, conflictTypeMismatch;
+        private boolean replaceDirectories;
         private int conflictAll = ASK;
         private int answer = -1;
 
         // Để hoàn tác
         public final List<String[]> moved = new ArrayList<>();   // {từ, đến}
         public final List<String> created = new ArrayList<>();   // mục mới tạo ra (chép, nén, giải nén)
+        Object extractionDirectoryKey;
         public final List<String> trashed = new ArrayList<>();   // mã trong thùng rác
 
         public int percent() {
@@ -115,9 +118,15 @@ public class FileOps {
         }
 
         synchronized int ask(String name, boolean isDir) throws InterruptedException {
-            if (conflictAll != ASK) return conflictAll;
-            conflictName = name;
+            return ask(name, isDir, isDir);
+        }
+
+        synchronized int ask(String name, boolean sourceDir, boolean isDir) throws InterruptedException {
+            if (conflictAll == KEEP_BOTH || conflictAll == SKIP) return conflictAll;
+            if (conflictAll == REPLACE && sourceDir == isDir && replaceDirectories == isDir) return REPLACE;
+            conflictTypeMismatch = sourceDir != isDir;
             conflictIsDir = isDir;
+            conflictName = name;
             answer = -1;
             postConflict(this);
             while (answer < 0 && !cancelled) wait(500);
@@ -126,7 +135,11 @@ public class FileOps {
         }
 
         public synchronized void answer(int a, boolean all) {
-            if (all && a != CANCEL) conflictAll = a;
+            if (a == REPLACE && conflictTypeMismatch) a = CANCEL;
+            if (all && a != CANCEL) {
+                conflictAll = a;
+                replaceDirectories = conflictIsDir;
+            }
             answer = a;
             if (a == CANCEL) cancelled = true;
             notifyAll();
@@ -234,15 +247,13 @@ public class FileOps {
         switch (j.type) {
             case COPY:
             case MOVE:
+                if (!j.undoTargets.isEmpty()) {
+                    undoMoves(j);
+                    break;
+                }
                 countAll(j);
                 if (j.type == COPY || !sameVolume(j)) checkSpace(j.dest, j.totalBytes);
-                for (File s : j.sources) {
-                    checkStop(j);
-                    if (j.type == COPY) copyTop(j, s);
-                    else moveTop(j, s);
-                }
-                j.doneBytes = j.totalBytes;
-                j.message = (j.type == COPY ? "Đã chép " : "Đã di chuyển ") + (j.sources.size() - j.skipped) + " mục";
+                transfer(j);
                 break;
             case DELETE:
                 countAll(j);
@@ -283,11 +294,7 @@ public class FileOps {
                 j.message = "Đã xoá vĩnh viễn " + j.ids.size() + " mục trong thùng rác";
                 break;
             case ZIP:
-                countAll(j);
-                checkSpace(j.dest.getParentFile(), j.totalBytes);
-                if (j.password != null) FmZip.writeEncrypted(j);
-                else zip(j);
-                j.message = "Đã nén thành " + j.dest.getName() + (j.password != null ? ", có mật khẩu" : "");
+                createZip(j);
                 break;
             case EXTRACT:
                 FmArchive.extract(j);
@@ -354,130 +361,233 @@ public class FileOps {
         }
     }
 
-    // ----- Chép -----
+    // ----- Chép, di chuyển, hoàn tác di chuyển -----
 
-    private static void copyTop(Job j, File src) throws Exception {
-        if (Fm.inside(j.dest, src)) throw new IOException("Không thể dán " + src.getName() + " vào chính nó hoặc thư mục con của nó");
-        File target = new File(j.dest, src.getName());
-        if (Fm.canon(target).equals(Fm.canon(src))) {
-            target = Fm.unique(j.dest, src.getName()); // chép vào chính thư mục đang chứa: tạo bản sao
-        } else if (target.exists()) {
-            int a = j.ask(src.getName(), target.isDirectory());
-            if (a == CANCEL) throw new InterruptedException("Đã huỷ");
-            if (a == SKIP) {
-                j.skipped++;
-                j.doneBytes += src.isDirectory() ? 0 : src.length();
-                return;
-            }
-            if (a == KEEP_BOTH) target = Fm.unique(j.dest, src.getName());
-            else if (a == REPLACE && !(src.isDirectory() && target.isDirectory())) deleteRec(null, target);
-        }
-        boolean existed = target.exists();
-        copyRec(j, src, target, 0);
-        if (!existed) j.created.add(target.getAbsolutePath());
+    static int transferWithoutOverwrite(List<File> sources, File destination, boolean move) throws Exception {
+        Job j = new Job();
+        j.type = move ? MOVE : COPY;
+        j.sources.addAll(sources);
+        j.dest = destination;
+        j.conflictAll = KEEP_BOTH; // Trợ lý không có hộp thoại để hỏi.
+        return transfer(j);
     }
 
-    private static boolean copyRec(Job j, File src, File dst, int depth) throws Exception {
-        checkStop(j);
-        if (depth > 64) throw new IOException("Thư mục lồng quá sâu: " + src);
-        if (src.isDirectory()) {
-            if (dst.exists() && !dst.isDirectory()) deleteRec(null, dst);
-            if (!dst.exists() && !dst.mkdirs()) throw new IOException("Không tạo được thư mục " + dst.getName());
-            boolean allCopied = true;
-            File[] list = src.listFiles();
-            if (list != null) {
-                for (File f : list) {
-                    File t = new File(dst, f.getName());
-                    if (t.exists() && depth >= 0 && (!t.isDirectory() || !f.isDirectory())) {
-                        int a = j.ask(f.getName(), t.isDirectory());
-                        if (a == CANCEL) throw new InterruptedException("Đã huỷ");
-                        if (a == SKIP) {
-                            j.skipped++;
-                            j.doneBytes += f.isDirectory() ? 0 : f.length();
-                            allCopied = false;
-                            continue;
-                        }
-                        if (a == KEEP_BOTH) t = Fm.unique(dst, f.getName());
-                        else if (a == REPLACE && t.isDirectory()) deleteRec(null, t);
-                    }
-                    if (!copyRec(j, f, t, depth + 1)) allCopied = false;
-                }
-            }
-            dst.setLastModified(src.lastModified());
-            j.doneItems++;
-            return allCopied;
+    private static int transfer(Job j) throws Exception {
+        int complete = 0;
+        for (File source : j.sources) {
+            checkStop(j);
+            if (transferOne(j, source, new File(j.dest, source.getName()), false)) complete++;
         }
+        j.doneBytes = j.totalBytes;
+        j.message = (j.type == COPY ? "Đã chép " : "Đã di chuyển ") + complete + " mục";
+        return complete;
+    }
+
+    private static void undoMoves(Job j) throws Exception {
+        if (j.type != MOVE || j.sources.size() != j.undoTargets.size()) {
+            throw new IOException("Không đủ đường dẫn gốc để hoàn tác");
+        }
+        for (int i = 0; i < j.sources.size(); i++) {
+            checkStop(j);
+            try {
+                if (!transferOne(j, j.sources.get(i), j.undoTargets.get(i), true)) j.skipped++;
+            } catch (IOException | SecurityException ex) {
+                j.skipped++;
+            }
+        }
+        j.message = "Đã hoàn tác di chuyển " + j.moved.size() + " mục";
+        if (j.skipped > 0) throw new IOException(j.message + ", không thể hoàn tác " + j.skipped + " mục");
+    }
+
+    private static final class Destination {
+        final File file;
+        final boolean replace;
+        Destination(File file, boolean replace) {
+            this.file = file;
+            this.replace = replace;
+        }
+    }
+
+    private static Destination choose(Job j, File src, File dst, boolean nested) throws Exception {
+        if (Files.isSymbolicLink(dst.toPath())) throw new IOException("Đích không phù hợp: " + dst.getName());
+        if (!dst.exists()) return new Destination(dst, false);
+        boolean sourceDir = src.isDirectory(), targetDir = dst.isDirectory();
+        if (nested && sourceDir && targetDir) return new Destination(dst, true);
+        int a = j.ask(src.getName(), sourceDir, targetDir);
+        checkStop(j);
+        if (a == CANCEL) throw new InterruptedException("Đã huỷ");
+        if (a == SKIP) {
+            j.skipped++;
+            if (!sourceDir) j.doneBytes += src.length();
+            return null;
+        }
+        if (a == KEEP_BOTH) return new Destination(Fm.unique(dst.getParentFile(), dst.getName()), false);
+        if (a != REPLACE || sourceDir != targetDir) throw new IOException("Không thể thay thế khác loại: " + dst.getName());
+        return new Destination(dst, true);
+    }
+
+    private static boolean sameDevice(File source, File parent) {
+        try {
+            return android.system.Os.stat(source.getPath()).st_dev == android.system.Os.stat(parent.getPath()).st_dev;
+        } catch (Exception | LinkageError ignored) {
+            return false; // Không chắc cùng ổ: chép có kiểm tra thay vì đổi tên.
+        }
+    }
+
+    private static boolean transferOne(Job j, File src, File dst, boolean undo) throws Exception {
+        boolean moving = j.type == MOVE;
+        File parent = dst.getParentFile();
+        if (parent == null || !parent.isDirectory()) throw new IOException("Thư mục đích không còn khả dụng");
+        if (Fm.inside(parent, src)) throw new IOException("Không thể dán " + src.getName() + " vào chính nó hoặc thư mục con");
+        validateSource(src);
+        if (undo && (dst.exists() || Files.isSymbolicLink(dst.toPath()))) return false;
+        if (Fm.canon(dst).equals(Fm.canon(src))) {
+            if (moving) {
+                if (!undo) j.skipped++;
+                return false;
+            }
+            dst = Fm.unique(parent, src.getName());
+        }
+        Destination choice = undo ? new Destination(dst, false) : choose(j, src, dst, false);
+        if (choice == null) return false;
+        File target = choice.file;
+        if (choice.replace && Fm.inside(src, target)) throw new IOException("Thư mục đích đang chứa mục nguồn");
+        boolean merge = choice.replace && src.isDirectory();
         j.current = src.getName();
-        copyFile(j, src, dst);
-        j.doneItems++;
+        checkStop(j);
+        if (moving && !choice.replace && sameDevice(src, parent)) {
+            // Files.move không có REPLACE_EXISTING: không ghi đè nếu đích vừa xuất hiện.
+            long length = src.isDirectory() ? 0 : src.length();
+            Files.move(src.toPath(), target.toPath());
+            j.doneBytes += length;
+            j.doneItems++;
+        } else {
+            List<Source> originals = moving ? new ArrayList<Source>() : null;
+            if (src.isDirectory() && !merge) {
+                File stage = Files.createTempDirectory(parent.toPath(), ".meridian-").toFile();
+                try {
+                    if (!copyRec(j, src, new Destination(stage, true), 0, originals)) return false;
+                    checkStop(j);
+                    Files.move(stage.toPath(), target.toPath());
+                } finally {
+                    if (stage.exists()) deleteRec(null, stage);
+                }
+            } else if (!copyRec(j, src, choice, 0, originals)) {
+                return false;
+            }
+            if (moving) {
+                // Kiểm tra cả cây trước khi xoá; không quét lại để xoá mục vừa xuất hiện.
+                checkStop(j);
+                for (Source item : originals) item.verify();
+                checkStop(j);
+                for (Source item : originals) {
+                    if (!item.directory) item.verify();
+                    Files.delete(item.file.toPath());
+                }
+            } else if (!choice.replace) {
+                j.created.add(target.getAbsolutePath());
+            }
+        }
+        if (moving && !merge) j.moved.add(new String[]{src.getAbsolutePath(), target.getAbsolutePath()});
         return true;
     }
 
-    private static void copyFile(Job j, File src, File dst) throws Exception {
-        File tmp = new File(dst.getParentFile(), "." + dst.getName() + ".dangchep");
-        InputStream in = null;
-        OutputStream out = null;
-        try {
-            in = new BufferedInputStream(new FileInputStream(src), 262144);
-            out = new BufferedOutputStream(new FileOutputStream(tmp), 262144);
-            byte[] buf = new byte[262144];
-            int n;
-            while ((n = in.read(buf)) > 0) {
+    private static void validateSource(File file) throws IOException {
+        if (Files.isSymbolicLink(file.toPath()) || (!file.isFile() && !file.isDirectory())) {
+            throw new IOException("Không đọc được " + file.getName());
+        }
+    }
+
+    private static final class Source {
+        final File file;
+        final long length, modified;
+        final boolean directory;
+
+        Source(File file) throws IOException {
+            validateSource(file);
+            this.file = file;
+            directory = file.isDirectory();
+            length = directory ? 0 : file.length();
+            modified = file.lastModified();
+        }
+
+        void verify() throws IOException {
+            validateSource(file);
+            if (file.isDirectory() != directory || (!directory && file.length() != length)
+                    || file.lastModified() != modified) throw new IOException("Mục nguồn đã thay đổi: " + file.getName());
+        }
+    }
+
+    private static boolean copyRec(Job j, File src, Destination dest, int depth, List<Source> originals) throws Exception {
+        checkStop(j);
+        if (depth > 64) throw new IOException("Thư mục lồng quá sâu: " + src);
+        File dst = dest.file;
+        Source snapshot = new Source(src);
+        if (snapshot.directory) {
+            File[] list = src.listFiles();
+            if (list == null) throw new IOException("Không đọc được thư mục " + src.getName());
+            if (!dest.replace) Files.createDirectory(dst.toPath());
+            if (!dst.isDirectory() || Files.isSymbolicLink(dst.toPath())) throw new IOException("Thư mục đích đã thay đổi");
+            boolean complete = true;
+            for (File child : list) {
                 checkStop(j);
-                out.write(buf, 0, n);
-                j.doneBytes += n;
+                Destination next = choose(j, child, new File(dst, child.getName()), true);
+                if (next == null || !copyRec(j, child, next, depth + 1, originals)) complete = false;
             }
-            out.flush();
-            out.close();
-            out = null;
-            in.close();
-            in = null;
-            if (dst.exists() && !dst.delete()) throw new IOException("Không thay được " + dst.getName());
-            if (!tmp.renameTo(dst)) throw new IOException("Không ghi được " + dst.getName());
-            dst.setLastModified(src.lastModified());
+            if (!complete) return false;
+            snapshot.verify();
+            dst.setLastModified(snapshot.modified);
+        } else {
+            j.current = src.getName();
+            copyFile(j, snapshot, dst, dest.replace);
+        }
+        j.doneItems++;
+        if (originals != null) originals.add(snapshot);
+        return true;
+    }
+
+    private static void copyFile(Job j, Source source, File dst, boolean replace) throws Exception {
+        long oldSize = dst.length(), oldTime = dst.lastModified();
+        File tmp = File.createTempFile(".meridian-", ".dangchep", dst.getParentFile());
+        try {
+            long written = 0;
+            try (InputStream in = new BufferedInputStream(new FileInputStream(source.file), 262144);
+                 FileOutputStream file = new FileOutputStream(tmp);
+                 OutputStream out = new BufferedOutputStream(file, 262144)) {
+                byte[] buf = new byte[262144];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    checkStop(j);
+                    out.write(buf, 0, n);
+                    written += n;
+                    j.doneBytes += n;
+                }
+                out.flush();
+                file.getFD().sync();
+            }
+            checkStop(j);
+            source.verify();
+            if (written != source.length || tmp.length() != source.length) {
+                throw new IOException("Chưa chép đủ dữ liệu: " + source.file.getName());
+            }
+            tmp.setLastModified(source.modified);
+            if (replace) {
+                if (!dst.isFile() || Files.isSymbolicLink(dst.toPath())
+                        || dst.length() != oldSize || dst.lastModified() != oldTime) {
+                    throw new IOException("Tệp đích đã thay đổi: " + dst.getName());
+                }
+                checkStop(j);
+                // Không xoá bản cũ khi hệ thống không hỗ trợ thay thế nguyên tử.
+                Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                checkStop(j);
+                Files.move(tmp.toPath(), dst.toPath());
+            }
         } finally {
-            close(in);
-            close(out);
-            if (tmp.exists()) tmp.delete();
+            tmp.delete();
         }
     }
 
-    // ----- Di chuyển -----
-
-    private static void moveTop(Job j, File src) throws Exception {
-        if (Fm.inside(j.dest, src)) throw new IOException("Không thể di chuyển " + src.getName() + " vào chính nó hoặc thư mục con của nó");
-        if (src.getParentFile() != null && Fm.canon(src.getParentFile()).equals(Fm.canon(j.dest))) {
-            j.skipped++;
-            return; // đã ở đúng chỗ
-        }
-        File target = new File(j.dest, src.getName());
-        boolean merge = false;
-        if (target.exists()) {
-            int a = j.ask(src.getName(), target.isDirectory());
-            if (a == CANCEL) throw new InterruptedException("Đã huỷ");
-            if (a == SKIP) {
-                j.skipped++;
-                return;
-            }
-            if (a == KEEP_BOTH) target = Fm.unique(j.dest, src.getName());
-            else if (src.isDirectory() && target.isDirectory()) merge = true;
-            else deleteRec(null, target);
-        }
-        j.current = src.getName();
-        if (!merge && src.renameTo(target)) {
-            long size = src.isDirectory() ? 0 : target.length();
-            j.doneBytes += size;
-            j.doneItems++;
-            j.moved.add(new String[]{src.getAbsolutePath(), target.getAbsolutePath()});
-            return;
-        }
-        // Khác ổ hoặc gộp thư mục: chép rồi xoá nguồn (chỉ xoá nguồn nếu không có mục nào bị bỏ qua)
-        boolean copiedAll = copyRec(j, src, target, 0);
-        if (copiedAll) {
-            deleteRec(null, src);
-            if (!merge) j.moved.add(new String[]{src.getAbsolutePath(), target.getAbsolutePath()});
-        }
-    }
 
     // ----- Xoá -----
 
@@ -506,19 +616,33 @@ public class FileOps {
 
     // ----- Nén ZIP -----
 
+    static void createZip(Job j) throws Exception {
+        for (File source : j.sources) {
+            if (Fm.inside(j.dest, source)) throw new IOException("Không thể tạo ZIP trong thư mục nguồn");
+            countZipSource(j, source);
+        }
+        checkSpace(j.dest.getParentFile(), j.totalBytes);
+        checkStop(j);
+        if (j.password != null) FmZip.writeEncrypted(j);
+        else zip(j);
+        j.message = "Đã nén thành " + j.dest.getName() + (j.password != null ? ", có mật khẩu" : "");
+    }
+
+    static void publishZip(Job j, File tmp) throws Exception {
+        checkStop(j);
+        Files.move(tmp.toPath(), j.dest.toPath());
+        j.created.add(j.dest.getAbsolutePath());
+    }
+
     private static void zip(Job j) throws Exception {
-        File tmp = new File(j.dest.getParentFile(), "." + j.dest.getName() + ".dangnen");
-        ZipOutputStream zo = null;
+        File tmp = File.createTempFile(".meridian-", ".dangnen", j.dest.getParentFile());
         try {
-            zo = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 262144));
-            for (File s : j.sources) zipRec(j, zo, s, s.getName());
-            zo.close();
-            zo = null;
-            if (!tmp.renameTo(j.dest)) throw new IOException("Không ghi được " + j.dest.getName());
-            j.created.add(j.dest.getAbsolutePath());
+            try (ZipOutputStream zo = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 262144))) {
+                for (File source : j.sources) zipRec(j, zo, source, source.getName());
+            }
+            publishZip(j, tmp);
         } finally {
-            close(zo);
-            if (tmp.exists()) tmp.delete();
+            tmp.delete();
         }
     }
 
@@ -532,8 +656,8 @@ public class FileOps {
             zo.putNextEntry(new ZipEntry(name + "/"));
             zo.closeEntry();
             File[] list = f.listFiles();
-            if (list == null && j.type == UPDATE_ZIP) throw new IOException("Không đọc được thư mục " + f.getName());
-            if (list != null) for (File c : list) zipRec(j, zo, c, name + "/" + c.getName());
+            if (list == null) throw new IOException("Không đọc được thư mục " + f.getName());
+            for (File c : list) zipRec(j, zo, c, name + "/" + c.getName());
             j.doneItems++;
             return;
         }
@@ -721,8 +845,7 @@ public class FileOps {
             j.totalBytes = total;
             j.totalItems = count;
             checkSpace(j.dest.getParentFile(), total);
-            if (!j.dest.exists() && !j.dest.mkdirs()) throw new IOException("Không tạo được thư mục " + j.dest.getName());
-            j.created.add(j.dest.getAbsolutePath());
+            FmZip.prepareDestination(j);
             String root = Fm.canon(j.dest) + "/";
             en = zf.entries();
             byte[] buf = new byte[262144];
@@ -735,24 +858,23 @@ public class FileOps {
                     throw new IOException("Tệp nén có đường dẫn không an toàn: " + e.getName());
                 }
                 if (e.isDirectory()) {
-                    out.mkdirs();
+                    if (!out.mkdirs() && !out.isDirectory()) throw new IOException("Không tạo được thư mục " + out.getName());
                     j.doneItems++;
                     continue;
                 }
                 File parent = out.getParentFile();
                 if (parent != null && !parent.exists()) parent.mkdirs();
                 j.current = out.getName();
-                InputStream in = null;
-                OutputStream os = null;
+                OutputStream owned = FmZip.newOutput(out);
                 boolean ok = false;
                 try {
-                    in = zf.getInputStream(e);
-                    os = new BufferedOutputStream(new FileOutputStream(out), 262144);
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        checkStop(j);
-                        os.write(buf, 0, n);
-                        j.doneBytes += n;
+                    try (OutputStream os = owned; InputStream in = zf.getInputStream(e)) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            checkStop(j);
+                            os.write(buf, 0, n);
+                            j.doneBytes += n;
+                        }
                     }
                     ok = true;
                 } catch (java.util.zip.ZipException ze) {
@@ -761,8 +883,6 @@ public class FileOps {
                     }
                     throw ze;
                 } finally {
-                    close(in);
-                    close(os);
                     if (!ok) out.delete();
                 }
                 if (e.getTime() > 0) out.setLastModified(e.getTime());
@@ -840,22 +960,41 @@ public class FileOps {
             return c.getSharedPreferences(Fm.PREFS, Context.MODE_PRIVATE);
         }
 
+        // Sổ lưu trên tất cả các ổ. Không dùng danh sách đang hiển thị để ghi lại sổ:
+        // thẻ nhớ có thể đang tháo ra hoặc tạm thời không đọc được.
+        private static JSONArray records(Context c) throws IOException {
+            try {
+                return new JSONArray(p(c).getString("trash_records", "[]"));
+            } catch (Exception e) {
+                throw new IOException("Không đọc được danh sách thùng rác", e);
+            }
+        }
+
+        private static Item item(JSONObject o) {
+            if (o == null) return null;
+            try {
+                Item it = new Item();
+                it.id = o.getString("id");
+                it.orig = o.getString("orig");
+                it.stored = o.getString("stored");
+                it.time = o.getLong("time");
+                it.size = o.optLong("size");
+                it.dir = o.optBoolean("dir");
+                return it;
+            } catch (org.json.JSONException ignored) {
+                return null;
+            }
+        }
+
         public static synchronized List<Item> list(Context c) {
             List<Item> out = new ArrayList<>();
             try {
-                JSONArray a = new JSONArray(p(c).getString("trash_records", "[]"));
-                for (int i = 0; i < a.length(); i++) {
-                    JSONObject o = a.getJSONObject(i);
-                    Item it = new Item();
-                    it.id = o.getString("id");
-                    it.orig = o.getString("orig");
-                    it.stored = o.getString("stored");
-                    it.time = o.getLong("time");
-                    it.size = o.optLong("size");
-                    it.dir = o.optBoolean("dir");
-                    if (new File(it.stored).exists()) out.add(it);
+                JSONArray all = records(c);
+                for (int i = 0; i < all.length(); i++) {
+                    Item it = item(all.optJSONObject(i));
+                    if (it != null && new File(it.stored).exists()) out.add(it);
                 }
-            } catch (Exception ignored) {
+            } catch (IOException ignored) {
             }
             Collections.sort(out, new Comparator<Item>() {
                 public int compare(Item x, Item y) { return Long.compare(y.time, x.time); }
@@ -863,18 +1002,11 @@ public class FileOps {
             return out;
         }
 
-        private static synchronized void save(Context c, List<Item> items) {
-            JSONArray a = new JSONArray();
-            try {
-                for (Item it : items) {
-                    JSONObject o = new JSONObject();
-                    o.put("id", it.id).put("orig", it.orig).put("stored", it.stored).put("time", it.time)
-                            .put("size", it.size).put("dir", it.dir);
-                    a.put(o);
-                }
-            } catch (Exception ignored) {
+        private static void save(Context c, JSONArray all) throws IOException {
+            String value = all.toString();
+            if (value == null || !p(c).edit().putString("trash_records", value).commit()) {
+                throw new IOException("Không lưu được danh sách thùng rác");
             }
-            p(c).edit().putString("trash_records", a.toString()).commit();
         }
 
         static File dirFor(Context c, File f) {
@@ -897,33 +1029,41 @@ public class FileOps {
 
         static synchronized String put(Context c, File f) throws IOException {
             if (isTrashPath(f)) throw new IOException(f.getName() + " đã ở trong thùng rác");
+            JSONArray all = records(c);
             String id = System.currentTimeMillis() + "_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8);
             File stored = new File(dirFor(c, f), id + "_" + f.getName());
-            Item it = new Item();
-            it.id = id;
-            it.orig = f.getAbsolutePath();
-            it.stored = stored.getAbsolutePath();
-            it.time = System.currentTimeMillis();
-            it.dir = f.isDirectory();
-            it.size = f.isDirectory() ? 0 : f.length();
-            if (!f.renameTo(stored)) throw new IOException("Không chuyển được " + f.getName() + " vào thùng rác");
-            List<Item> all = list(c);
-            all.add(it);
+            if (stored.exists()) throw new IOException("Đã có mục trùng tên trong thùng rác");
+            try {
+                all.put(new JSONObject().put("id", id).put("orig", f.getAbsolutePath())
+                        .put("stored", stored.getAbsolutePath()).put("time", System.currentTimeMillis())
+                        .put("size", f.isDirectory() ? 0 : f.length()).put("dir", f.isDirectory()));
+            } catch (org.json.JSONException e) {
+                throw new IOException("Không tạo được mục trong thùng rác", e);
+            }
+            // Ghi đường dẫn khôi phục trước khi di chuyển tệp.
             save(c, all);
+            if (!f.renameTo(stored)) {
+                all.remove(all.length() - 1);
+                save(c, all);
+                throw new IOException("Không chuyển được " + f.getName() + " vào thùng rác");
+            }
             return id;
         }
 
         /** Trả về đường dẫn sau khi khôi phục. */
         static synchronized String restore(Context c, String id) throws IOException {
-            List<Item> all = list(c);
-            for (Item it : all) {
-                if (!it.id.equals(id)) continue;
+            JSONArray all = records(c);
+            for (int i = 0; i < all.length(); i++) {
+                Item it = item(all.optJSONObject(i));
+                if (it == null || !it.id.equals(id)) continue;
+                File stored = new File(it.stored);
+                if (!stored.exists()) throw new IOException("Không truy cập được " + name(it) + " trong thùng rác");
                 File orig = new File(it.orig);
                 File parent = orig.getParentFile();
                 if (parent != null && !parent.exists()) parent.mkdirs();
                 File to = orig.exists() ? Fm.unique(parent, orig.getName()) : orig;
-                if (!new File(it.stored).renameTo(to)) throw new IOException("Không khôi phục được " + orig.getName());
-                all.remove(it);
+                if (!stored.renameTo(to)) throw new IOException("Không khôi phục được " + orig.getName());
+                all.remove(i);
                 save(c, all);
                 return to.getAbsolutePath();
             }
@@ -931,11 +1071,20 @@ public class FileOps {
         }
 
         static synchronized void remove(Context c, String id, boolean deleteData) throws Exception {
-            List<Item> all = list(c);
-            for (Item it : all) {
-                if (!it.id.equals(id)) continue;
-                if (deleteData) deleteRec(null, new File(it.stored));
-                all.remove(it);
+            JSONArray all = records(c);
+            for (int i = 0; i < all.length(); i++) {
+                Item it = item(all.optJSONObject(i));
+                if (it == null || !it.id.equals(id)) continue;
+                if (deleteData) {
+                    File stored = new File(it.stored);
+                    if (!stored.exists()) throw new IOException("Không truy cập được " + name(it) + " trong thùng rác");
+                    deleteRec(null, stored);
+                    // Nếu ổ bị tháo giữa chừng, không coi mất kết nối là xoá thành công.
+                    if (!stored.getParentFile().isDirectory() || !Files.notExists(stored.toPath())) {
+                        throw new IOException("Không xác nhận được đã xoá " + name(it));
+                    }
+                }
+                all.remove(i);
                 save(c, all);
                 return;
             }

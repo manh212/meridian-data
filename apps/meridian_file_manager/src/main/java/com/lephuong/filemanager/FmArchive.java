@@ -117,15 +117,14 @@ public class FmArchive {
     static void extract(FileOps.Job j) throws Exception {
         File src = j.sources.get(0);
         String k = kind(src.getName());
+        if (k == null) throw new IOException("Không nhận ra loại tệp nén");
+        String lib = missingLibrary(k);
+        if (lib != null) throw new IOException(libraryHelp(lib));
+        FmZip.prepareDestination(j);
         if (!"tar".equals(k) && !"gz".equals(k) && !"tgz".equals(k) && hasSevenZipJBinding()) {
             extractWithSevenZipJBinding(j, src);
             return;
         }
-        if (k == null) throw new IOException("Không nhận ra loại tệp nén");
-        String lib = missingLibrary(k);
-        if (lib != null) throw new IOException(libraryHelp(lib));
-        if (!j.dest.exists() && !j.dest.mkdirs()) throw new IOException("Không tạo được thư mục " + j.dest.getName());
-        j.created.add(j.dest.getAbsolutePath());
         j.totalBytes = src.length();
         switch (k) {
             case "7z":

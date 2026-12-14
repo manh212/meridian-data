@@ -3,6 +3,11 @@ package com.lephuong.filemanager;
 import android.database.Cursor;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Iterator;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -25,6 +30,9 @@ final class FmLazyScanner {
     static final long EARLY_FLUSH_MS = 90L;
     static final int PREFETCH_THRESHOLD = 12;
     private static final int MAX_DEPTH = 64;
+    static final int MAX_FOLDER_VISITS = 20_000;
+    static final int MAX_FOLDER_RESULTS = 1_000;
+    private static final int VISITS_PER_BATCH = 512;
 
     interface FileMatcher {
         boolean matches(String path, String name, long size, long modMs);
@@ -58,15 +66,28 @@ final class FmLazyScanner {
         }
     }
 
+    // Do not materialize an entire directory just to show the first page.
     private static final class DirFrame {
-        final File[] entries;
+        final DirectoryStream<Path> stream;
+        final Iterator<Path> entries;
         final int depth;
-        int index;
 
-        DirFrame(File[] entries, int depth) {
-            this.entries = entries;
+        DirFrame(File dir, int depth) throws IOException {
+            stream = Files.newDirectoryStream(dir.toPath());
+            entries = stream.iterator();
             this.depth = depth;
-            this.index = 0;
+        }
+
+        void close() {
+            try { stream.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    private void descend(File directory, int depth) {
+        try {
+            dfsStack.push(new DirFrame(directory, depth));
+        } catch (IOException | SecurityException inaccessible) {
+            // An unreadable subtree must not prevent sibling results.
         }
     }
 
@@ -76,6 +97,11 @@ final class FmLazyScanner {
     private final HiddenCheck hiddenCheck;
     private final boolean includeDot;
     private final int totalLimit;
+    private final boolean folders;
+    private int folderVisits;
+    private volatile boolean limited;
+
+    boolean reachedFolderLimit() { return limited; }
 
     private Cursor cursor;
     private boolean cursorInitialized;
@@ -93,12 +119,20 @@ final class FmLazyScanner {
             HiddenCheck hiddenCheck,
             boolean includeDot,
             int totalLimit) {
-        this.cursorFactory = cursorFactory;
+        this(cursorFactory, fallbackRoot, matcher, hiddenCheck, includeDot, totalLimit, false);
+    }
+
+    FmLazyScanner(CursorFactory cursorFactory, File fallbackRoot, FileMatcher matcher,
+                  HiddenCheck hiddenCheck, boolean includeDot, int totalLimit, boolean folders) {
+        this.folders = folders;
+        // MediaStore is not a directory index: even empty directories must be discoverable.
+        this.cursorFactory = folders ? null : cursorFactory;
         this.fallbackRoot = fallbackRoot;
         this.matcher = matcher;
         this.hiddenCheck = hiddenCheck;
         this.includeDot = includeDot;
-        this.totalLimit = totalLimit > 0 ? totalLimit : Integer.MAX_VALUE;
+        int requested = totalLimit > 0 ? totalLimit : Integer.MAX_VALUE;
+        this.totalLimit = folders ? Math.min(MAX_FOLDER_RESULTS, requested) : requested;
     }
 
     synchronized boolean hasMore() {
@@ -164,14 +198,14 @@ final class FmLazyScanner {
                     continue;
                 }
                 if (p == null) continue;
-                if (!includeDot && (p.contains("/.") || p.contains("/Android/data/") || p.contains("/Android/obb/"))) {
+                if ((!includeDot && p.contains("/.")) || p.contains("/Android/data/") || p.contains("/Android/obb/")) {
                     continue;
                 }
                 int slash = p.lastIndexOf('/');
                 String n = slash >= 0 ? p.substring(slash + 1) : p;
                 if (!matcher.matches(p, n, size, modMs)) continue;
                 File f = new File(p);
-                if (!f.isFile() || isHidden(f)) continue;
+                if (isHidden(f) || Files.isSymbolicLink(f.toPath()) || !f.isFile()) continue;
                 if (!seenPaths.add(p)) continue;
 
                 pending.add(f);
@@ -191,46 +225,50 @@ final class FmLazyScanner {
         // Giai đoạn 2: Dự phòng quét trực tiếp bộ nhớ bằng DFS tạm dừng được (chỉ khi MediaStore không có gì)
         if (cursorExhausted && deliveredCount == 0 && !fallbackInitialized && !isCancelled(cancel)) {
             fallbackInitialized = true;
-            if (fallbackRoot != null && fallbackRoot.isDirectory()) {
-                File[] rootEntries = fallbackRoot.listFiles();
-                if (rootEntries != null && rootEntries.length > 0) {
-                    dfsStack.push(new DirFrame(rootEntries, 0));
-                }
-            }
+            if (fallbackRoot != null && !isHidden(fallbackRoot) && !Files.isSymbolicLink(fallbackRoot.toPath())
+                    && fallbackRoot.isDirectory()) descend(fallbackRoot, 0);
         }
 
         if (fallbackInitialized && !isCancelled(cancel)) {
+            int visited = 0;
             while (!dfsStack.isEmpty() && collectedInBatch < target && !isCancelled(cancel)) {
+                if (folders && visited >= VISITS_PER_BATCH) break;
                 DirFrame frame = dfsStack.peek();
-                if (frame.index >= frame.entries.length) {
-                    dfsStack.pop();
+                File f;
+                try {
+                    f = frame.entries.hasNext() ? frame.entries.next().toFile() : null;
+                } catch (java.nio.file.DirectoryIteratorException | SecurityException inaccessible) {
+                    f = null;
+                }
+                if (f == null) {
+                    dfsStack.pop().close();
                     continue;
                 }
-                File f = frame.entries[frame.index++];
-                if (f == null) continue;
+                visited++;
+                if (folders && ++folderVisits > MAX_FOLDER_VISITS) {
+                    limited = true;
+                    break;
+                }
                 String n = f.getName();
-                if (!includeDot && n.startsWith(".")) continue;
-                if (f.isDirectory()) {
-                    if ("Android".equals(n) || frame.depth >= MAX_DEPTH) continue;
-                    File[] sub = f.listFiles();
-                    if (sub != null && sub.length > 0) {
-                        dfsStack.push(new DirFrame(sub, frame.depth + 1));
-                    }
-                } else if (!isHidden(f)) {
-                    String path = f.getAbsolutePath();
-                    if (!matcher.matches(path, n, f.length(), f.lastModified())) continue;
-                    if (!seenPaths.add(path)) continue;
-                    pending.add(f);
-                    collectedInBatch++;
-                    deliveredCount++;
-
-                    if (allowEarlyFlush && !flushedEarly && sink != null
-                            && (pending.size() >= EARLY_FLUSH_COUNT
-                            || (!pending.isEmpty() && System.currentTimeMillis() - startMs >= EARLY_FLUSH_MS))) {
-                        flushedEarly = true;
-                        sink.onChunk(new ArrayList<>(pending));
-                        pending.clear();
-                    }
+                if ((!includeDot && n.startsWith(".")) || isHidden(f) || Files.isSymbolicLink(f.toPath())) continue;
+                boolean dir = f.isDirectory();
+                if (dir) {
+                    if ("Android".equalsIgnoreCase(n) || frame.depth >= MAX_DEPTH || isCancelled(cancel)) continue;
+                    descend(f, frame.depth + 1);
+                }
+                if (dir != folders || (!dir && !f.isFile())) continue;
+                String path = f.getAbsolutePath();
+                if (!matcher.matches(path, n, dir ? 0 : f.length(), f.lastModified())) continue;
+                if (!seenPaths.add(path) || isCancelled(cancel)) continue;
+                pending.add(f);
+                collectedInBatch++;
+                deliveredCount++;
+                if (allowEarlyFlush && !flushedEarly && sink != null
+                        && (pending.size() >= EARLY_FLUSH_COUNT
+                        || System.currentTimeMillis() - startMs >= EARLY_FLUSH_MS)) {
+                    flushedEarly = true;
+                    sink.onChunk(new ArrayList<>(pending));
+                    pending.clear();
                 }
             }
         }
@@ -242,7 +280,8 @@ final class FmLazyScanner {
         }
 
         boolean moreRemaining;
-        if (deliveredCount >= totalLimit) {
+        if (folders && deliveredCount >= totalLimit && !dfsStack.isEmpty()) limited = true;
+        if (limited || deliveredCount >= totalLimit) {
             moreRemaining = false;
         } else if (!cursorExhausted) {
             moreRemaining = true;
@@ -277,7 +316,7 @@ final class FmLazyScanner {
 
     private void closeResourcesLocked() {
         closeCursorLocked();
-        dfsStack.clear();
+        while (!dfsStack.isEmpty()) dfsStack.pop().close();
     }
 
     private boolean isHidden(File f) {

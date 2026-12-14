@@ -140,8 +140,8 @@ public class FmZip {
     }
 
     private static void writeEncryptedWithZip4j(FileOps.Job j) throws Exception {
-        File tmp = new File(j.dest.getParentFile(), "." + j.dest.getName() + ".dangnen");
-        if (tmp.exists()) tmp.delete();
+        File stage = java.nio.file.Files.createTempDirectory(j.dest.getParentFile().toPath(), ".meridian-").toFile();
+        File tmp = new File(stage, "archive.zip");
         try {
             Class<?> zfCls = Class.forName("net.lingala.zip4j.ZipFile");
             Class<?> zpCls = Class.forName("net.lingala.zip4j.model.ZipParameters");
@@ -163,14 +163,14 @@ public class FmZip {
                 }
                 j.doneItems++;
             }
-            if (!tmp.renameTo(j.dest)) throw new IOException("Không ghi được " + j.dest.getName());
-            j.created.add(j.dest.getAbsolutePath());
+            FileOps.publishZip(j, tmp);
         } catch (Exception ex) {
             Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
             if (cause instanceof Exception) throw (Exception) cause;
             throw new IOException(cause.getMessage(), cause);
         } finally {
-            if (tmp.exists()) tmp.delete();
+            tmp.delete();
+            stage.delete();
         }
     }
 
@@ -387,6 +387,40 @@ public class FmZip {
         }
     }
 
+    // Không ghi cả thư mục vào danh sách hoàn tác nếu nó đã có trước.
+    static void prepareDestination(FileOps.Job j) throws IOException {
+        String path = j.dest.getAbsolutePath();
+        if (j.created.contains(path) && j.dest.isDirectory()) return; // Trợ lý đã tạo.
+        if (!j.dest.mkdirs()) throw new IOException("Không tạo được thư mục " + j.dest.getName() + ", không ghi đè.");
+        j.created.add(path);
+        j.extractionDirectoryKey = directoryKey(j.dest);
+    }
+
+    private static Object directoryKey(File dir) {
+        try {
+            java.nio.file.attribute.BasicFileAttributes attrs = java.nio.file.Files.readAttributes(
+                    dir.toPath(), java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            return attrs.isDirectory() ? attrs.fileKey() : null;
+        } catch (IOException | SecurityException ignored) {
+            return null;
+        }
+    }
+
+    // Sai mật khẩu: chỉ bỏ thư mục trống do việc này tạo, không xoá đệ quy.
+    static void discardEmptyDestination(FileOps.Job j) {
+        if (j.dest != null && j.created.contains(j.dest.getAbsolutePath()) && j.extractionDirectoryKey != null
+                && j.extractionDirectoryKey.equals(directoryKey(j.dest))) j.dest.delete();
+    }
+
+    static OutputStream newOutput(File out) throws IOException {
+        try {
+            return new BufferedOutputStream(java.nio.file.Files.newOutputStream(out.toPath(),
+                    java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE), 262144);
+        } catch (java.nio.file.FileAlreadyExistsException conflict) {
+            throw new IOException("Đã có " + out.getName() + ", không ghi đè.", conflict);
+        }
+    }
+
     /** Giải nén toàn bộ vào j.dest, có mật khẩu j.password. */
     static void extractAll(FileOps.Job j) throws Exception {
         File zip = j.sources.get(0);
@@ -395,8 +429,7 @@ public class FmZip {
         for (Entry e : entries) total += e.usize;
         j.totalBytes = total;
         j.totalItems = entries.size();
-        if (!j.dest.exists() && !j.dest.mkdirs()) throw new IOException("Không tạo được thư mục " + j.dest.getName());
-        j.created.add(j.dest.getAbsolutePath());
+        prepareDestination(j);
         String root = Fm.canon(j.dest) + "/";
         for (Entry e : entries) {
             if (j.cancelled) throw new InterruptedException("Đã huỷ");
@@ -405,22 +438,12 @@ public class FmZip {
                 throw new IOException("Tệp nén có đường dẫn không an toàn: " + e.name);
             }
             if (e.isDir()) {
-                out.mkdirs();
+                if (!out.mkdirs() && !out.isDirectory()) throw new IOException("Không tạo được thư mục " + out.getName());
                 j.doneItems++;
                 continue;
             }
-            File parent = out.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
             j.current = out.getName();
-            boolean ok = false;
-            OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 262144);
-            try {
-                extract(zip, e, j.password, os, j);
-                ok = true;
-            } finally {
-                os.close();
-                if (!ok) out.delete();
-            }
+            extractNew(zip, e, j.password, out, j);
             out.setLastModified(dosToMillis(e.date, e.time));
             j.doneItems++;
         }
@@ -428,18 +451,23 @@ public class FmZip {
 
     /** Lấy một tệp trong ZIP ra (dùng khi xem bên trong ZIP). */
     public static File extractOne(File zip, Entry e, String password, File dest) throws Exception {
+        extractNew(zip, e, password, dest, null);
+        return dest;
+    }
+
+    private static void extractNew(File zip, Entry e, String password, File dest, FileOps.Job j) throws Exception {
         File parent = dest.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
+        OutputStream owned = newOutput(dest);
         boolean ok = false;
-        OutputStream os = new BufferedOutputStream(new FileOutputStream(dest), 262144);
         try {
-            extract(zip, e, password, os, null);
+            try (OutputStream os = owned) {
+                extract(zip, e, password, os, j);
+            }
             ok = true;
         } finally {
-            os.close();
             if (!ok) dest.delete();
         }
-        return dest;
     }
 
     // ----- Ghi ZIP có mật khẩu -----
@@ -501,11 +529,12 @@ public class FmZip {
             writeEncryptedWithZip4j(j);
             return;
         }
-        File tmp = new File(j.dest.getParentFile(), "." + j.dest.getName() + ".dangnen");
-        CountOut out = new CountOut(new BufferedOutputStream(new FileOutputStream(tmp), 262144));
+        File tmp = File.createTempFile(".meridian-", ".dangnen", j.dest.getParentFile());
+        CountOut out = null;
         List<Rec> recs = new ArrayList<>();
         SecureRandom rnd = new SecureRandom();
         try {
+            out = new CountOut(new BufferedOutputStream(new FileOutputStream(tmp), 262144));
             for (File s : j.sources) addRec(j, out, recs, s, s.getName(), rnd);
             long cdStart = out.count;
             for (Rec r : recs) {
@@ -540,8 +569,7 @@ public class FmZip {
             w16(out, 0);
             out.close();
             out = null;
-            if (!tmp.renameTo(j.dest)) throw new IOException("Không ghi được " + j.dest.getName());
-            j.created.add(j.dest.getAbsolutePath());
+            FileOps.publishZip(j, tmp);
         } finally {
             if (out != null) try {
                 out.close();
@@ -577,7 +605,8 @@ public class FmZip {
         if (r.dir) {
             recs.add(r);
             File[] l = f.listFiles();
-            if (l != null) for (File c : l) addRec(j, out, recs, c, name + "/" + c.getName(), rnd);
+            if (l == null) throw new IOException("Không đọc được thư mục " + f.getName());
+            for (File c : l) addRec(j, out, recs, c, name + "/" + c.getName(), rnd);
             j.doneItems++;
             return;
         }

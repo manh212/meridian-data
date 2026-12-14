@@ -12,8 +12,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -23,8 +21,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
  * Bộ công cụ toàn diện tích hợp cho Trợ lý Meridian (Meridian Assistant):
@@ -91,7 +87,7 @@ public final class AssistantTools implements PluginToolProvider {
                 "Tạo tệp văn bản mới, ghi nội dung, nối thêm vào cuối tệp hoặc lưu bảng nhớ tạm thành tệp",
                 "path?:string; dir?:string; name?:string; content?:string; from_clipboard?:boolean; mode?:create|overwrite|append", false));
         tools.put(PluginToolProvider.tool("extract_archive",
-                "Giải nén tệp ZIP, RAR, 7Z, TAR, GZ, BZ2, XZ (hỗ trợ mật khẩu và chọn thư mục đích tự nhiên)",
+                "Giải nén tệp ZIP, RAR, 7Z, TAR, GZ, BZ2, XZ (hỗ trợ mật khẩu; nếu thư mục đích đã có, tạo thư mục con mới để không ghi đè)",
                 "path:string (hỗ trợ 'moi_nhat' cho tệp nén mới tải về); dest_dir?:string; password?:string", false));
         tools.put(PluginToolProvider.tool("list_archive",
                 "Xem danh sách tệp bên trong kho nén (ZIP, RAR, 7Z, TAR...) trước khi giải nén",
@@ -939,47 +935,17 @@ public final class AssistantTools implements PluginToolProvider {
         File outFile = Fm.unique(parent, outName);
         String password = args.optString("password", "");
 
-        if (password != null && !password.isEmpty()) {
-            FileOps.Job job = new FileOps.Job();
-            job.type = FileOps.ZIP;
-            job.sources.addAll(sources);
-            job.dest = outFile;
-            job.password = password;
-            FmZip.writeEncrypted(job);
-        } else {
-            byte[] buf = new byte[65536];
-            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(outFile))) {
-                for (File f : sources) {
-                    zipRecursive(zos, f, f.getName(), buf);
-                }
-            }
-        }
+        FileOps.Job job = new FileOps.Job();
+        job.type = FileOps.ZIP;
+        job.sources.addAll(sources);
+        job.dest = outFile;
+        if (password != null && !password.isEmpty()) job.password = password;
+        FileOps.createZip(job);
         return PluginToolProvider.result("success",
                 "Đã nén " + sources.size() + " mục thành " + outFile.getName()
                         + (password != null && !password.isEmpty() ? " (có mật khẩu)" : "")
                         + " (" + Fm.size(outFile.length()) + ").",
                 new JSONObject().put("path", outFile.getAbsolutePath()).put("count", sources.size()));
-    }
-
-    private static void zipRecursive(ZipOutputStream zos, File f, String entryName, byte[] buf) throws Exception {
-        if (f.isDirectory()) {
-            File[] children = f.listFiles();
-            if (children == null || children.length == 0) {
-                zos.putNextEntry(new ZipEntry(entryName + "/"));
-                zos.closeEntry();
-            } else {
-                for (File c : children) {
-                    zipRecursive(zos, c, entryName + "/" + c.getName(), buf);
-                }
-            }
-        } else if (f.isFile()) {
-            zos.putNextEntry(new ZipEntry(entryName));
-            try (FileInputStream in = new FileInputStream(f)) {
-                int n;
-                while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
-            }
-            zos.closeEntry();
-        }
     }
 
     private static String runTransferFiles(Context context, JSONObject args, boolean move) throws Exception {
@@ -991,52 +957,12 @@ public final class AssistantTools implements PluginToolProvider {
         if (!destDir.exists() && !destDir.mkdirs()) {
             return PluginToolProvider.result("error", "Không tạo được thư mục đích " + destDir.getName(), null);
         }
-        int done = 0;
-        byte[] buf = new byte[65536];
-        for (File src : sources) {
-            if (src.isDirectory() && Fm.inside(destDir, src)) continue; // Tránh chép thư mục vào chính nó
-            File dst = Fm.unique(destDir, src.getName());
-            if (move && src.renameTo(dst)) {
-                done++;
-                continue;
-            }
-            copyRecursive(src, dst, buf);
-            if (move) deleteRecursive(src);
-            done++;
-        }
+        int done = FileOps.transferWithoutOverwrite(sources, destDir, move);
+        if (done == 0) return PluginToolProvider.result("error", "Không có mục nào được chuyển hoặc chép.", null);
         String destLabel = context != null ? Fm.folderTitle(context, destDir) : destDir.getName();
         return PluginToolProvider.result("success",
                 (move ? "Đã di chuyển " : "Đã sao chép ") + done + " mục vào " + destLabel + ".",
                 new JSONObject().put("count", done).put("dest", destDir.getAbsolutePath()));
-    }
-
-    private static void copyRecursive(File src, File dst, byte[] buf) throws Exception {
-        if (src.isDirectory()) {
-            if (!dst.exists() && !dst.mkdirs()) {
-                throw new java.io.IOException("Không tạo được thư mục " + dst.getName());
-            }
-            File[] children = src.listFiles();
-            if (children != null) {
-                for (File c : children) {
-                    copyRecursive(c, new File(dst, c.getName()), buf);
-                }
-            }
-        } else if (src.isFile()) {
-            try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            }
-        }
-    }
-
-    private static void deleteRecursive(File f) {
-        if (f.isDirectory()) {
-            File[] children = f.listFiles();
-            if (children != null) {
-                for (File c : children) deleteRecursive(c);
-            }
-        }
-        f.delete();
     }
 
     private static String runOcrImage(Context context, JSONObject args) throws Exception {
@@ -1219,35 +1145,40 @@ public final class AssistantTools implements PluginToolProvider {
             return PluginToolProvider.result("error", "Không tìm thấy tệp nén: " + raw, null);
         }
         String destRaw = args.optString("dest_dir", "").trim();
-        File baseDir = destRaw.isEmpty()
-                ? (archive.getParentFile() != null ? archive.getParentFile() : Fm.internalRoot())
-                : resolveNaturalDir(context, destRaw);
-        if (baseDir == null) {
+        String ext = Fm.ext(archive.getName());
+        if (!"zip".equals(ext) && FmArchive.kind(archive.getName()) == null) {
+            return PluginToolProvider.result("error", "Định dạng không phải tệp nén hỗ trợ: " + archive.getName(), null);
+        }
+        File baseDir = destRaw.isEmpty() ? archive.getParentFile()
+                : destRaw.startsWith("/") ? new File(destRaw) : resolveNaturalDir(context, destRaw);
+        if (!isInsideAnyRoot(context, baseDir) || (baseDir.exists() && !baseDir.isDirectory())) {
             return PluginToolProvider.result("error", "Thư mục đích không hợp lệ.", null);
         }
-        if (!baseDir.exists()) baseDir.mkdirs();
-        String folderName = FmArchive.baseName(archive.getName());
-        if (folderName == null || folderName.isEmpty()) folderName = "giai_nen";
-        File outDir = destRaw.isEmpty() ? Fm.unique(baseDir, folderName) : baseDir;
-        if (!outDir.exists()) outDir.mkdirs();
+        // Chỉ giải nén vào thư mục vừa tạo, kể cả với định dạng ngoài ZIP.
+        File outDir = baseDir;
+        if (destRaw.isEmpty() || baseDir.exists()) {
+            String folderName = "zip".equals(ext)
+                    ? archive.getName().substring(0, archive.getName().length() - 4)
+                    : FmArchive.baseName(archive.getName());
+            if (!Fm.validName(folderName)) folderName = "giai_nen";
+            outDir = Fm.unique(baseDir, folderName);
+        }
+        if (!isInsideAnyRoot(context, outDir) || !outDir.mkdirs()) {
+            return PluginToolProvider.result("error", "Không tạo được thư mục mới để giải nén.", null);
+        }
 
         String password = args.optString("password", "");
         FileOps.Job job = new FileOps.Job();
         job.type = FileOps.UNZIP;
         job.sources.add(archive);
         job.dest = outDir;
+        job.created.add(outDir.getAbsolutePath()); // Đã tạo riêng cho thao tác này ở trên.
         if (password != null && !password.isEmpty()) job.password = password;
 
-        String ext = Fm.ext(archive.getName());
-        if ("zip".equals(ext)) {
-            FmZip.extractAll(job);
-        } else if (FmArchive.kind(archive.getName()) != null) {
-            FmArchive.extract(job);
-        } else {
-            return PluginToolProvider.result("error", "Định dạng không phải tệp nén hỗ trợ: " + archive.getName(), null);
-        }
+        if ("zip".equals(ext)) FmZip.extractAll(job);
+        else FmArchive.extract(job);
         return PluginToolProvider.result("success",
-                "Đã giải nén " + archive.getName() + " vào thư mục " + outDir.getName() + ".",
+                "Đã giải nén " + archive.getName() + " vào " + Fm.spokenPath(context, outDir) + ".",
                 new JSONObject().put("dest", outDir.getAbsolutePath()));
     }
 

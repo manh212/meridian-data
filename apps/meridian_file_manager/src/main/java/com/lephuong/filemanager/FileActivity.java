@@ -31,7 +31,6 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AbsListView;
@@ -82,6 +81,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private final Activity host;
     private View rootView;
     private boolean focusRestorePending = false;
+    private String restoreTargetPath;
+    private boolean allowInitialRow;
+    // FileOps runs independently of the activity. Reconcile completion even if paused.
+    private static FileOps.Job pendingMoveUndo;
     private BroadcastReceiver wifiReceiver;
     private static final int REQ_VOICE_INPUT = 7701;
     private EditText voiceTargetEd;
@@ -129,7 +132,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private File cur;
     private final List<File> all = new ArrayList<>();
     private final List<File> shown = new ArrayList<>();
+    // all is the unfiltered source on both directory and result pages; shown is only a view.
     private boolean resultsMode = false;
+    private String resultFilter = "all";
+    private int resultOrder = -1; // Preserve query ranking until the user explicitly changes it.
+    private String resultSummary = "";
     private String resultsTitle = "";
     private final ArrayList<String> backStack = new ArrayList<>(), fwdStack = new ArrayList<>();
     private final Map<String, String> focusMem = new HashMap<>();
@@ -151,7 +158,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         final String order;
         final int limit;
 
-        QuerySpec(String title, Filter filter, String order, int limit) {
+        final boolean folders;
+
+        QuerySpec(String title, Filter filter, String order, int limit, boolean folders) {
+            this.folders = folders;
             this.title = title;
             this.filter = filter;
             this.order = order;
@@ -170,10 +180,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         final String searchText = searchEd.getText().toString();
         final String filter = prefs.getString("filter_cat", "all");
         final boolean results = tab == TAB_FILES && resultsMode;
-        final String title = resultsTitle;
-        final List<File> files = results ? new ArrayList<>(shown) : Collections.emptyList();
+        final String title = resultSummary;
+        final String category = resultFilter;
+        final int order = resultOrder;
+        final List<File> files = results ? new ArrayList<>(all) : Collections.emptyList();
         final Map<String, String> notes = results ? new HashMap<>(resultNotes) : Collections.emptyMap();
-        final QuerySpec query = results ? activeQuerySpec : null;
+        final QuerySpec query = results && activeLazyHasMore ? activeQuerySpec : null;
     }
     private final Set<String> selected = new LinkedHashSet<>();
     private boolean selectMode = false;
@@ -357,6 +369,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         visible = true;
         instance = this;
         FileOps.setListener(this);
+        if (pendingMoveUndo != null && pendingMoveUndo.finished) finishMoveUndo(pendingMoveUndo);
         // Nhận thông báo qua wifiReceiver (tránh gọi trùng 2 lần với WifiShareService.listener)
         if (wifiReceiver == null) {
             wifiReceiver = new BroadcastReceiver() {
@@ -420,6 +433,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     public void onDestroy() {
         pageHistory.clear();
+        invalidatePageWork();
         closeLazyQuery();
         FmViewers.audioStateListener = null;
         h.removeCallbacksAndMessages(null);
@@ -585,6 +599,13 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
             public void afterTextChanged(Editable s) {
                 h.removeCallbacks(filterRun);
+                h.removeCallbacks(countSay);
+                if (searchRow.getVisibility() != View.VISIBLE) return;
+                if (pendingGlobal) {
+                    ++searchGen;
+                    pendingGlobal = false;
+                    resumeLazyQuery();
+                }
                 h.postDelayed(filterRun, 250);
             }
         });
@@ -668,6 +689,18 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         filesTabPanel.addView(pasteBar);
 
         list = new ListView(this);
+        list.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) cancelFileFocusRestore();
+            return false;
+        });
+        list.setOnHoverListener((v, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_HOVER_ENTER) cancelFileFocusRestore();
+            return false;
+        });
+        list.setOnKeyListener((v, code, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) cancelFileFocusRestore();
+            return false;
+        });
         list.setDivider(null);
         list.setDividerHeight(dp(6));
         list.setClipToPadding(false);
@@ -875,7 +908,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             focusRestorePending = false;
             pendingPrefix = null;
             prefixPos = -1;
-            if (announce && activeLazyQuery == null) ++searchGen;
+            cancelSearchWork();
+            pauseLazyQuery();
         }
         currentTab = tabIndex;
         homeTabPanel.setVisibility(tabIndex == TAB_HOME ? View.VISIBLE : View.GONE);
@@ -897,6 +931,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         else if (tabIndex == TAB_TOOLS) renderToolsTab();
         else if (tabIndex == TAB_SETTINGS) renderSettingsTab();
         else if (tabIndex == TAB_FILES) {
+            resumeLazyQuery();
             rebuildFilterChips();
             updateHeader();
         }
@@ -1374,7 +1409,13 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         return true;
                     }
                     if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
-                        if (!focusRestorePending) {
+                        // A deliberate move to another item supersedes queued focus retries.
+                        if (pos < shown.size() && f.equals(shown.get(pos))) {
+                            // TalkBack may auto-focus the first visible row just after a
+                            // reveal. Only allow that once, before our first request.
+                            boolean initial = allowInitialRow && pos == list.getFirstVisiblePosition();
+                            allowInitialRow = false;
+                            if (!initial && !f.getAbsolutePath().equals(restoreTargetPath)) cancelFileFocusRestore();
                             lastFocusName = f.getName();
                             lastFocusPath = f.getAbsolutePath();
                             if (!resultsMode && cur != null) focusMem.put(cur.getAbsolutePath(), f.getName());
@@ -1518,7 +1559,26 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     void reload(boolean keepFocus) {
-        if (resultsMode || cur == null) return;
+        if (cur == null) return;
+        if (resultsMode) {
+            String path = lastFocusPath;
+            int index = focusedIndex();
+            for (Iterator<File> it = all.iterator(); it.hasNext();) {
+                File file = it.next();
+                if (!file.exists() || isUserHidden(file)) {
+                    it.remove();
+                    activeLazyPaths.remove(file.getAbsolutePath());
+                    resultNotes.remove(file.getAbsolutePath());
+                }
+            }
+            applyFilter();
+            updateHeader();
+            if (keepFocus && currentTab == TAB_FILES && searchRow.getVisibility() != View.VISIBLE) {
+                restoreFileFocus(path, index);
+            }
+            requestVisibleResults();
+            return;
+        }
         pendingFocus = keepFocus ? lastFocusName : null;
         loadList(false);
         if (keepFocus && pendingFocus != null) focusAfterLoad(null);
@@ -1551,9 +1611,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private final Runnable filterRun = new Runnable() {
         public void run() {
-            if (resultsMode) return;
+            if (currentTab != TAB_FILES || searchRow.getVisibility() != View.VISIBLE) return;
             applyFilter();
             updateHeader();
+            requestVisibleResults();
             h.removeCallbacks(countSay);
             if (searchEd.getText().length() > 0) h.postDelayed(countSay, 700);
         }
@@ -1566,18 +1627,49 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
     };
 
+    private String currentFilter() {
+        return resultsMode ? resultFilter : prefs.getString("filter_cat", "all");
+    }
+
+    private int currentOrder() {
+        return resultsMode ? resultOrder : prefs.getInt("sort_mode", 0);
+    }
+
+    private String sortLabel(int mode) {
+        return mode < 0 ? "Thứ tự kết quả ban đầu" : SORT_NAMES[mode];
+    }
+
     private void applyFilter() {
         shown.clear();
-        String cat = prefs.getString("filter_cat", "all");
+        project(all);
+    }
+
+    private void project(List<File> source) {
+        String cat = currentFilter();
         String q = Fm.fold(searchRow.getVisibility() == View.VISIBLE ? searchEd.getText().toString().trim() : "");
-        for (File f : all) {
+        for (File f : source) {
             if (!matchCat(f, cat)) continue;
-            if (q.length() > 0 && !Fm.fold(f.getName()).contains(q)
+            if (!q.isEmpty() && !Fm.fold(f.getName()).contains(q)
                     && !FmNotesStore.matches(this, f.getAbsolutePath(), q)) continue;
             shown.add(f);
         }
-        sort(shown);
+        if (currentOrder() >= 0) sort(shown);
+        if (resultsMode) {
+            resultsTitle = resultSummary;
+            if (!"all".equals(cat) || !q.isEmpty()) resultsTitle += ", đang hiện " + shown.size() + " mục";
+        }
         adapter.notifyDataSetChanged();
+    }
+
+    private void refreshOrderOrFilter() {
+        String path = lastFocusPath;
+        int index = focusedIndex();
+        applyFilter();
+        updateHeader();
+        if (currentTab == TAB_FILES) {
+            restoreFileFocus(path, index);
+            requestVisibleResults();
+        }
     }
 
     private boolean matchCat(File f, String cat) {
@@ -1594,7 +1686,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             "Dung lượng, lớn đến nhỏ", "Ngày sửa, mới nhất trước", "Ngày sửa, cũ nhất trước", "Loại tệp"};
 
     private void sort(List<File> l) {
-        final int mode = prefs.getInt("sort_mode", 0);
+        final int mode = currentOrder();
         final java.text.Collator col = java.text.Collator.getInstance(new java.util.Locale("vi"));
         Collections.sort(l, new Comparator<File>() {
             public int compare(File a, File b) {
@@ -1609,7 +1701,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     case 6: r = Fm.ext(a.getName()).compareTo(Fm.ext(b.getName())); break;
                     default: r = 0;
                 }
-                return r != 0 ? r : col.compare(a.getName(), b.getName());
+                if (r == 0) r = col.compare(a.getName(), b.getName());
+                return r != 0 ? r : a.getAbsolutePath().compareTo(b.getAbsolutePath());
             }
         });
     }
@@ -1656,11 +1749,38 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         return false;
     }
 
+    private void cancelFileFocusRestore() {
+        if (!focusRestorePending) return;
+        ++focusGen;
+        focusRestorePending = false;
+        clearFocusPrefix();
+    }
+
+    private void clearFocusPrefix() {
+        pendingPrefix = null;
+        int old = prefixPos;
+        prefixPos = -1;
+        View w = old >= 0 ? rowView(old) : null;
+        if (w != null && old < shown.size()) w.setContentDescription(describe(shown.get(old), old));
+    }
+
+    private boolean stillRestoring(int gen, int pos) {
+        if (gen != focusGen || !focusRestorePending) return false;
+        if (currentTab != TAB_FILES || pos >= shown.size()
+                || !shown.get(pos).getAbsolutePath().equals(restoreTargetPath)) {
+            cancelFileFocusRestore();
+            return false;
+        }
+        return true;
+    }
+
     /** Đặt tiêu điểm vào mục đã nhớ (hoặc mục đầu), đọc kèm tên thư mục trong cùng một câu. */
     private void focusAfterLoad(final String prefix) {
         if (currentTab != TAB_FILES) return;
         final int gen = ++focusGen;
         if (shown.isEmpty()) {
+            focusRestorePending = false;
+            clearFocusPrefix();
             if (prefix != null) say(prefix + (resultsMode ? "Không có kết quả" : "Thư mục trống"));
             pendingFocus = null;
             return;
@@ -1682,16 +1802,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 }
             }
         }
+        allowInitialRow = pendingFocus != null;
         pendingFocus = null;
         final int p = pos;
         pendingPrefix = prefix;
         prefixPos = prefix == null ? -1 : p;
         focusRestorePending = true;
+        restoreTargetPath = shown.get(p).getAbsolutePath();
         adapter.notifyDataSetChanged();
         list.post(new Runnable() {
             public void run() {
-                if (gen != focusGen) return;
-                list.setSelectionFromTop(p, dp(48));
+                if (stillRestoring(gen, p)) list.setSelectionFromTop(p, dp(48));
             }
         });
         scheduleAccessibilityFocus(gen, p, prefix, 0);
@@ -1701,7 +1822,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         long delay = attempt == 0 ? 220L : 320L;
         h.postDelayed(new Runnable() {
             public void run() {
-                if (gen != focusGen) return;
+                if (!stillRestoring(gen, p)) return;
                 View v = rowView(p);
                 if (v == null) {
                     list.setSelectionFromTop(p, dp(48));
@@ -1710,46 +1831,26 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         return;
                     }
                     if (prefix != null) say(prefix);
-                    focusRestorePending = false;
+                    cancelFileFocusRestore();
                     return;
                 }
+                allowInitialRow = false;
                 v.requestFocus();
-                v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
-                v.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED);
-                if (p < shown.size()) {
-                    lastFocusName = shown.get(p).getName();
-                    lastFocusPath = shown.get(p).getAbsolutePath();
-                    if (!resultsMode && cur != null) focusMem.put(cur.getAbsolutePath(), lastFocusName);
+                if (!stillRestoring(gen, p)) return;
+                boolean accepted = v.isAccessibilityFocused() ||
+                        v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                if (!stillRestoring(gen, p)) return;
+                // Retry only a failed request, never steal focus back after a successful one.
+                if (!accepted && attempt == 0) {
+                    scheduleAccessibilityFocus(gen, p, prefix, 1);
+                    return;
                 }
-                if (attempt == 0) {
-                    // Xác nhận lại tiêu điểm sau khi hộp thoại/tab trước đóng hẳn
-                    h.postDelayed(new Runnable() {
-                        public void run() {
-                            if (gen != focusGen) return;
-                            View curRow = rowView(p);
-                            if (curRow == null) {
-                                list.setSelectionFromTop(p, dp(48));
-                                scheduleAccessibilityFocus(gen, p, prefix, 1);
-                            } else if (!curRow.isAccessibilityFocused()) {
-                                curRow.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
-                            }
-                        }
-                    }, 300);
-                }
-                h.postDelayed(new Runnable() {
-                    public void run() {
-                        if (gen == focusGen) focusRestorePending = false;
-                    }
-                }, 450);
-                h.postDelayed(new Runnable() {
-                    public void run() {
-                        if (gen != focusGen) return;
-                        pendingPrefix = null;
-                        int old = prefixPos;
-                        prefixPos = -1;
-                        View w = old >= 0 ? rowView(old) : null;
-                        if (w != null && old < shown.size()) w.setContentDescription(describe(shown.get(old), old));
-                    }
+                focusRestorePending = false;
+                lastFocusName = shown.get(p).getName();
+                lastFocusPath = restoreTargetPath;
+                if (!resultsMode && cur != null) focusMem.put(cur.getAbsolutePath(), lastFocusName);
+                if (prefix != null) h.postDelayed(() -> {
+                    if (gen == focusGen) clearFocusPrefix();
                 }, 2500);
             }
         }, delay);
@@ -1788,17 +1889,22 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         resumeFocusPath = item == null ? null : item.getAbsolutePath();
     }
 
-    private void invalidatePageWork() {
+    private void cancelSearchWork() {
         ++searchGen;
-        ++focusGen;
+        pendingGlobal = false;
         contentRunning = false;
+        h.removeCallbacks(filterRun);
+        h.removeCallbacks(countSay);
+    }
+
+    private void invalidatePageWork() {
+        cancelSearchWork();
+        ++focusGen;
         focusRestorePending = false;
         pendingFocus = null;
         pendingPrefix = null;
         prefixPos = -1;
         resumeFocusPath = null;
-        h.removeCallbacks(filterRun);
-        h.removeCallbacks(countSay);
     }
 
     private void rememberReturnPage() {
@@ -1809,6 +1915,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private void beginResults() {
         rememberReturnPage();
         invalidatePageWork();
+        closeLazyQuery();
+        resultFilter = "all";
+        resultOrder = -1;
         searchRow.setVisibility(View.GONE);
         searchEd.setText("");
         lastFocusPath = null;
@@ -1833,14 +1942,15 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         prefs.edit().putString("filter_cat", page.filter).apply();
         if (cur == null || !cur.isDirectory()) cur = Fm.internalRoot();
         if (page.results) {
+            resultFilter = page.category;
+            resultOrder = page.order;
             if (page.query != null) startLazyQuery(page.query, page.files);
             else {
                 resultsMode = true;
-                resultsTitle = page.title;
+                resultSummary = page.title;
                 all.clear();
-                shown.clear();
-                for (File file : page.files) if (file.exists()) shown.add(file);
-                adapter.notifyDataSetChanged();
+                for (File file : page.files) if (file.exists() && !isUserHidden(file)) all.add(file);
+                applyFilter();
             }
             resultNotes.putAll(page.notes);
             updateHeader();
@@ -1886,8 +1996,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private void restoreFileFocus(String path, int fallback) {
         if (currentTab != TAB_FILES) return;
+        clearFocusPrefix();
         if (shown.isEmpty()) {
             final int generation = ++focusGen;
+            focusRestorePending = false;
             titleTv.post(() -> {
                 if (generation == focusGen && currentTab == TAB_FILES && shown.isEmpty() && !isHostDead()) {
                     titleTv.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
@@ -1907,9 +2019,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         lastFocusName = shown.get(index).getName();
         final int generation = ++focusGen;
         focusRestorePending = true;
+        allowInitialRow = true;
+        restoreTargetPath = lastFocusPath;
         list.post(() -> {
-            if (generation != focusGen || currentTab != TAB_FILES) return;
-            list.setSelectionFromTop(index, dp(48));
+            if (stillRestoring(generation, index)) list.setSelectionFromTop(index, dp(48));
         });
         scheduleAccessibilityFocus(generation, index, null, 0);
     }
@@ -1995,6 +2108,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     public boolean onBackPressed() {
+        if (contentRunning) {
+            stopContentSearch();
+            return true;
+        }
         if (currentTab != TAB_FILES) {
             if (currentTab != TAB_HOME) {
                 selectTab(TAB_HOME, true);
@@ -2718,7 +2835,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         msg.setText("Thư mục đích đã có " + (j.conflictIsDir ? "thư mục " : "tệp ") + j.conflictName + ". Bạn muốn làm gì?");
         box.addView(msg);
         final CheckBox all = new CheckBox(this);
-        all.setText("Áp dụng cho tất cả các mục trùng tên");
+        if (j.conflictTypeMismatch) msg.append(" Không thể thay thế tệp bằng thư mục hoặc ngược lại.");
+        all.setText("Áp dụng cho các mục trùng tên tương tự");
         box.addView(all);
         final AlertDialog[] d = new AlertDialog[1];
         String[][] opts = {
@@ -2727,6 +2845,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 {"Giữ cả hai, đặt tên mới", String.valueOf(FileOps.KEEP_BOTH)},
                 {"Huỷ toàn bộ", String.valueOf(FileOps.CANCEL)}};
         for (final String[] o : opts) {
+            if (j.conflictTypeMismatch && o[1].equals(String.valueOf(FileOps.REPLACE))) continue;
             box.addView(button(o[0], new View.OnClickListener() {
                 public void onClick(View v) {
                     j.answer(Integer.parseInt(o[1]), all.isChecked());
@@ -2741,8 +2860,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     @Override
     public void onDone(final FileOps.Job j) {
         updateOpStatus(null);
+        if (!j.undoTargets.isEmpty()) {
+            if (pendingMoveUndo == j) finishMoveUndo(j);
+            return;
+        }
         if (!j.ok && j.type == FileOps.UNZIP && !j.errors.isEmpty() && j.errors.get(0).startsWith("Sai mật khẩu")) {
-            FmViewers.deleteQuiet(j.dest);
+            FmZip.discardEmptyDestination(j);
             beep(TONE_ERR);
             say("Sai mật khẩu");
             askPassword("Sai mật khẩu. Nhập lại mật khẩu của " + j.sources.get(0).getName(), false, new Input() {
@@ -2752,7 +2875,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
         if (!j.ok && j.type == FileOps.EXTRACT && !j.errors.isEmpty()
                 && (j.errors.get(0).startsWith("Sai mật khẩu") || j.errors.get(0).startsWith("Cần mật khẩu"))) {
-            FmViewers.deleteQuiet(j.dest);
+            FmZip.discardEmptyDestination(j);
             beep(TONE_ERR);
             final File src = j.sources.get(0);
             askPassword((j.errors.get(0).startsWith("Sai") ? "Sai mật khẩu. " : "") + "Mật khẩu của " + src.getName(), false, new Input() {
@@ -3344,13 +3467,25 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private void toggleSearch(boolean on) {
         if (on) {
             searchRow.setVisibility(View.VISIBLE);
+            searchEd.setHint(resultsMode ? "Lọc trong kết quả..." : "Tìm trong thư mục này...");
             searchEd.requestFocus();
-            say("Gõ tên để lọc thư mục này. Nhấn Tìm trên bàn phím hoặc nút Tìm toàn máy để tìm trong cả máy");
+            say(resultsMode ? "Gõ tên để lọc kết quả. Nhấn Tìm để tìm trong cả máy."
+                    : "Gõ tên để lọc thư mục này. Nhấn Tìm trên bàn phím hoặc nút Tìm toàn máy để tìm trong cả máy");
+            return;
+        }
+        if (resultsMode && searchRow.getVisibility() == View.VISIBLE) {
+            cancelSearchWork();
+            pauseLazyQuery();
+            searchRow.setVisibility(View.GONE);
+            searchEd.setText("");
+            refreshOrderOrFilter();
+            resumeLazyQuery();
             return;
         }
         if (resultsMode && returnToPreviousPage()) return;
         boolean wasResults = resultsMode;
         invalidatePageWork();
+        closeLazyQuery();
         searchRow.setVisibility(View.GONE);
         searchEd.setText("");
         resultsMode = false;
@@ -3362,7 +3497,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
     }
 
-    private int searchGen = 0;
+    private volatile int searchGen;
+    private boolean pendingGlobal;
+
+    private int beginSearchWork() {
+        cancelSearchWork();
+        pauseLazyQuery();
+        return searchGen;
+    }
 
     /** Tìm toàn máy qua chỉ mục của Android (nhanh), không phân biệt dấu tiếng Việt. */
     private void globalSearch(final String q, final boolean deep) {
@@ -3370,7 +3512,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             say("Hãy gõ tên cần tìm");
             return;
         }
-        final int gen = ++searchGen;
+        final int gen = beginSearchWork();
+        pendingGlobal = true;
         final boolean dot = prefs.getBoolean("show_dot", false);
         final File scope = deep ? cur : Fm.internalRoot();
         say(deep ? "Đang tìm kỹ trong " + Fm.folderTitle(this, cur) : "Đang tìm " + q + " trong cả máy");
@@ -3385,14 +3528,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         c = getContentResolver().query(MediaStore.Files.getContentUri("external"),
                                 new String[]{MediaStore.MediaColumns.DATA}, null, null,
                                 MediaStore.MediaColumns.DATE_MODIFIED + " DESC");
-                        while (c != null && c.moveToNext() && found.size() < 1000 && gen == searchGen) {
+                        while (gen == searchGen && found.size() < 1000 && c != null && c.moveToNext()) {
                             String p = c.getString(0);
                             if (p == null) continue;
-                            if (!dot && (p.contains("/.") || p.contains("/Android/data/") || p.contains("/Android/obb/"))) continue;
+                            if ((!dot && p.contains("/.")) || p.contains("/Android/data/") || p.contains("/Android/obb/")) continue;
                             String n = p.substring(p.lastIndexOf('/') + 1);
                             if (Fm.fold(n).contains(fq)) {
                                 File f = new File(p);
-                                if (f.exists() && !isUserHidden(f)) found.add(f);
+                                if (f.exists() && !skipSearchPath(f)) found.add(f);
                             }
                         }
                     } catch (Exception ignored) {
@@ -3402,7 +3545,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 }
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != searchGen) return;
+                        if (gen != searchGen || !pendingGlobal || isHostDead()) return;
+                        pendingGlobal = false;
                         showResults("Kết quả tìm " + q + ", " + found.size() + " mục" + (found.size() >= 1000 ? ", chỉ hiện 1000 mục đầu" : ""), found, q);
                     }
                 });
@@ -3411,12 +3555,13 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void deepSearch(File dir, String fq, List<File> out, boolean dot, int depth, int gen) {
-        if (depth > 40 || out.size() >= 1000 || gen != searchGen) return;
+        if (depth > 40 || out.size() >= 1000 || gen != searchGen || skipSearchPath(dir)) return;
         File[] l = dir.listFiles();
         if (l == null) return;
         for (File f : l) {
-            if (!dot && f.getName().startsWith(".")) continue;
-            if (Fm.fold(f.getName()).contains(fq) && !isUserHidden(f)) out.add(f);
+            if (gen != searchGen || out.size() >= 1000) return;
+            if ((!dot && f.getName().startsWith(".")) || skipSearchPath(f)) continue;
+            if (Fm.fold(f.getName()).contains(fq)) out.add(f);
             if (f.isDirectory()) deepSearch(f, fq, out, dot, depth + 1, gen);
         }
     }
@@ -3427,25 +3572,24 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private void showResultsWithNotes(String title, List<File> found, final String q, Map<String, String> notes) {
         beginResults();
-        closeLazyQuery();
         resultNotes.clear();
         resultNotes.putAll(notes);
         resultsMode = true;
-        resultsTitle = title;
+        resultSummary = title;
         all.clear();
-        shown.clear();
-        shown.addAll(found);
+        all.addAll(found);
         countCache.clear();
-        adapter.notifyDataSetChanged();
+        applyFilter();
         updateHeader();
         if (found.isEmpty() && q == null) {
             say(title);
             return;
         }
         if (found.isEmpty()) {
+            final int request = searchGen;
             showActs("Không tìm thấy " + q, list(
                     new Act("Tìm kỹ trong " + Fm.folderTitle(this, cur) + " (chậm hơn, tìm cả tệp mới tạo)", new Runnable() {
-                        public void run() { globalSearch(q, true); }
+                        public void run() { if (request == searchGen && !isHostDead()) globalSearch(q, true); }
                     }),
                     new Act("Đóng", new Runnable() {
                         public void run() { }
@@ -3519,16 +3663,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
         goFindG.add(new Act("Đi tới đường dẫn", new Runnable() { public void run() { goToPath(); } }));
         goFindG.add(new Act("Tìm nâng cao: theo loại, dung lượng, ngày", new Runnable() { public void run() { advancedSearch(); } }));
-        goFindG.add(new Act(contentRunning ? "Dừng tìm chữ bên trong tệp" : "Tìm chữ bên trong tệp", new Runnable() {
-            public void run() {
-                if (contentRunning) { contentRunning = false; say("Đã dừng tìm trong nội dung"); }
-                else contentSearchAsk();
-            }
+        final boolean stopping = contentRunning;
+        final int menuGen = searchGen;
+        goFindG.add(new Act(stopping ? "Dừng tìm chữ bên trong tệp" : "Tìm chữ bên trong tệp", () -> {
+            if (menuGen != searchGen) return;
+            if (stopping) stopContentSearch();
+            else contentSearchAsk();
         }));
         addGroup(a, "Đi tới và Tìm kiếm", goFindG);
 
-        a.add(new Act("Sắp xếp: " + SORT_NAMES[prefs.getInt("sort_mode", 0)], new Runnable() { public void run() { chooseSort(); } }));
-        a.add(new Act("Lọc theo loại: " + catName(prefs.getString("filter_cat", "all")), new Runnable() { public void run() { chooseFilter(); } }));
+        a.add(new Act("Sắp xếp: " + sortLabel(currentOrder()), new Runnable() { public void run() { chooseSort(); } }));
+        a.add(new Act("Lọc theo loại: " + catName(currentFilter()), new Runnable() { public void run() { chooseFilter(); } }));
         if (!resultsMode) {
             a.add(new Act("Thuộc tính thư mục này", new Runnable() { public void run() { properties(cur); } }));
         }
@@ -3549,17 +3694,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private void chooseSort() {
         List<Act> a = new ArrayList<>();
-        final int curMode = prefs.getInt("sort_mode", 0);
-        for (int i = 0; i < SORT_NAMES.length; i++) {
+        final int curMode = currentOrder();
+        for (int i = resultsMode ? -1 : 0; i < SORT_NAMES.length; i++) {
             final int m = i;
-            a.add(new Act(SORT_NAMES[i] + (i == curMode ? ", đang dùng" : ""), new Runnable() {
+            a.add(new Act(sortLabel(i) + (i == curMode ? ", đang dùng" : ""), new Runnable() {
                 public void run() {
-                    prefs.edit().putInt("sort_mode", m).apply();
+                    if (resultsMode) resultOrder = m;
+                    else if (m >= 0) prefs.edit().putInt("sort_mode", m).apply();
                     rebuildFilterChips();
-                    applyFilter();
+                    refreshOrderOrFilter();
                     if (currentTab == TAB_SETTINGS) renderSettingsTab();
-                    say("Sắp xếp theo " + SORT_NAMES[m]);
-                    focusAfterLoad(null);
+                    say("Sắp xếp theo " + sortLabel(m));
                 }
             }));
         }
@@ -3568,16 +3713,15 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private void chooseFilter() {
         List<Act> a = new ArrayList<>();
-        final String c = prefs.getString("filter_cat", "all");
+        final String c = currentFilter();
         for (int i = 0; i < CAT_KEYS.length; i++) {
             final String k = CAT_KEYS[i];
             a.add(new Act(CAT_NAMES[i] + (k.equals(c) ? ", đang dùng" : ""), new Runnable() {
                 public void run() {
-                    prefs.edit().putString("filter_cat", k).apply();
-                    applyFilter();
-                    updateHeader();
+                    if (resultsMode) resultFilter = k;
+                    else prefs.edit().putString("filter_cat", k).apply();
+                    refreshOrderOrFilter();
                     say("Lọc: " + catName(k) + ", " + shown.size() + " mục");
-                    focusAfterLoad(null);
                 }
             }));
         }
@@ -3745,13 +3889,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         return s;
     }
 
-    private Set<String> hiddenCache;
+    private volatile Set<String> hiddenCache;
 
     private boolean isUserHidden(File f) {
-        if (hiddenCache == null) hiddenCache = hiddenSet();
-        if (hiddenCache.isEmpty()) return false;
+        Set<String> hidden = hiddenCache;
+        if (hidden == null) hiddenCache = hidden = hiddenSet();
+        if (hidden.isEmpty()) return false;
         String p = f.getAbsolutePath();
-        for (String h : hiddenCache) if (p.equals(h) || p.startsWith(h + "/")) return true;
+        for (String h : hidden) if (p.equals(h) || p.startsWith(h + "/")) return true;
         return false;
     }
 
@@ -3890,7 +4035,54 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         pushUndo(u);
     }
 
+    static FileOps.Job makeMoveUndo(Undo u) {
+        FileOps.Job j = new FileOps.Job();
+        j.type = FileOps.MOVE;
+        j.title = "Hoàn tác di chuyển";
+        for (String[] pair : u.pairs) {
+            j.sources.add(new File(pair[1]));
+            j.undoTargets.add(new File(pair[0]));
+        }
+        return j;
+    }
+
+    // Only the exact completed reverse pair counts. Never create another undo for
+    // the reverse move itself; retain collisions, failures and unstarted items.
+    static Undo remainingMoveUndo(FileOps.Job j) {
+        Map<String, String> completed = new HashMap<>();
+        for (String[] moved : j.moved) completed.put(moved[0], moved[1]);
+        Undo retry = new Undo();
+        retry.type = Undo.MOVE;
+        for (int i = 0; i < j.sources.size(); i++) {
+            String from = j.sources.get(i).getAbsolutePath();
+            String to = j.undoTargets.get(i).getAbsolutePath();
+            if (!to.equals(completed.get(from))) retry.pairs.add(new String[]{to, from});
+        }
+        retry.label = "di chuyển " + retry.pairs.size() + " mục về chỗ cũ";
+        return retry;
+    }
+
+    private void finishMoveUndo(FileOps.Job j) {
+        pendingMoveUndo = null;
+        Undo retry = remainingMoveUndo(j);
+        int pending = retry.pairs.size();
+        if (pending > 0) pushUndo(retry);
+        reload(true);
+        beep(pending == 0 ? TONE_DONE : TONE_ERR);
+        String message = (j.cancelled ? "Đã huỷ. " : "") + "Đã đưa "
+                + (j.sources.size() - pending) + " trên " + j.sources.size() + " mục về chỗ cũ.";
+        if (pending > 0) {
+            if (j.skipped == 0 && !j.errors.isEmpty()) message += " " + j.errors.get(0);
+            message += " Còn " + pending + " mục chưa chuyển. Có thể thử Hoàn tác lại.";
+        }
+        say(message);
+    }
+
     private void doUndo() {
+        if (pendingMoveUndo != null || FileOps.busy()) {
+            say("Đang có việc khác chạy. Hãy chờ xong hoặc huỷ việc đó");
+            return;
+        }
         if (undo.isEmpty()) {
             say("Không có gì để hoàn tác");
             return;
@@ -3908,20 +4100,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 break;
             }
             case Undo.MOVE: {
-                List<String[]> left = new ArrayList<>();
-                for (String[] p : u.pairs) if (!new File(p[1]).renameTo(new File(p[0]))) left.add(p);
-                if (!left.isEmpty()) {
-                    // Khác ổ: chuyển lại bằng cách chép rồi xoá
-                    FileOps.Job j = new FileOps.Job();
-                    j.type = FileOps.MOVE;
-                    j.title = "Hoàn tác di chuyển";
-                    j.dest = new File(left.get(0)[0]).getParentFile();
-                    for (String[] p : left) j.sources.add(new File(p[1]));
-                    startJob(j);
-                } else {
-                    reload(false);
-                    say("Đã hoàn tác: " + u.label);
-                }
+                FileOps.Job j = makeMoveUndo(u);
+                if (startJob(j)) pendingMoveUndo = j;
+                else pushUndo(u);
                 break;
             }
             case Undo.TRASH: {
@@ -4543,7 +4724,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     // =====================================================================
 
     private String groupOf(File f) {
-        int mode = prefs.getInt("sort_mode", 0);
+        int mode = currentOrder();
         if (mode == 4 || mode == 5) {
             long age = System.currentTimeMillis() - f.lastModified();
             java.util.Calendar c = java.util.Calendar.getInstance();
@@ -4599,7 +4780,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         a.add(new Act("Mục cuối danh sách", new Runnable() {
             public void run() { focusPos(shown.size() - 1); }
         }));
-        showActs("Nhảy nhanh, theo " + SORT_NAMES[prefs.getInt("sort_mode", 0)].split(",")[0].toLowerCase(), a);
+        showActs("Nhảy nhanh, theo " + sortLabel(currentOrder()).split(",")[0].toLowerCase(), a);
     }
 
     private String typeBuf = "";
@@ -4627,7 +4808,36 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         boolean ok(String path, String name, long size, long modMs);
     }
 
-    private FmLazyScanner activeLazyQuery;
+    private volatile FmLazyScanner activeLazyQuery;
+    private boolean activeLazyHasMore;
+
+    // An in-flight worker must not render over another pane or a replacement search.
+    // Keep the loaded source and resume from the same query, deduplicating restored paths.
+    private void pauseLazyQuery() {
+        if (activeLazyQuery == null) return;
+        QuerySpec resume = activeLazyHasMore ? activeQuerySpec : null;
+        closeLazyQuery();
+        activeQuerySpec = resume;
+        activeLazyHasMore = resume != null;
+    }
+
+    private void resumeLazyQuery() {
+        if (currentTab == TAB_FILES && resultsMode && activeLazyQuery == null
+                && activeQuerySpec != null && !contentRunning && !pendingGlobal) {
+            startLazyQuery(activeQuerySpec, new ArrayList<>(all));
+            requestVisibleResults();
+        }
+    }
+
+    private void requestVisibleResults() {
+        if (activeQuerySpec == null || !activeLazyHasMore) return;
+        // Do not page through the entire file index looking for directories (or vice versa).
+        if (activeQuerySpec.folders ? !("all".equals(resultFilter) || "folder".equals(resultFilter))
+                : "folder".equals(resultFilter)) return;
+        if (shown.isEmpty() || list.getLastVisiblePosition() >= shown.size() - FmLazyScanner.PREFETCH_THRESHOLD) {
+            maybeLoadMoreLazyQuery();
+        }
+    }
     private int activeLazyGen = -1;
     private String activeLazyTitle = "";
     private boolean activeLazyLoading = false;
@@ -4639,6 +4849,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         activeQuerySpec = null;
         activeLazyPaths.clear();
         activeLazyGen = -1;
+        activeLazyHasMore = false;
         activeLazyTitle = "";
         activeLazyLoading = false;
         activeLazyFocused = false;
@@ -4650,8 +4861,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void queryFiles(final String title, final Filter fl, final String order, final int limit) {
+        queryFiles(title, fl, order, limit, false);
+    }
+
+    private void queryFiles(String title, Filter fl, String order, int limit, boolean folders) {
         beginResults();
-        startLazyQuery(new QuerySpec(title, fl, order, limit), Collections.emptyList());
+        startLazyQuery(new QuerySpec(title, fl, order, limit, folders), Collections.emptyList());
     }
 
     private void startLazyQuery(QuerySpec spec, List<File> restored) {
@@ -4664,19 +4879,19 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         final int gen = ++searchGen;
         final boolean dot = prefs.getBoolean("show_dot", false);
         resultsMode = true;
-        resultsTitle = title;
+        resultSummary = title;
         activeLazyTitle = title;
+        activeLazyHasMore = true;
         activeLazyGen = gen;
         activeLazyFocused = false;
         all.clear();
-        shown.clear();
         for (File file : restored) {
-            if (file.exists() && activeLazyPaths.add(file.getAbsolutePath())) shown.add(file);
+            if (file.exists() && !isUserHidden(file) && activeLazyPaths.add(file.getAbsolutePath())) all.add(file);
         }
-        activeLazyFocused = !shown.isEmpty();
         resultNotes.clear();
         countCache.clear();
-        adapter.notifyDataSetChanged();
+        applyFilter();
+        activeLazyFocused = !shown.isEmpty();
         updateHeader();
 
         FmLazyScanner scanner = new FmLazyScanner(
@@ -4701,16 +4916,16 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     }
                 },
                 dot,
-                limit);
+                limit, spec.folders);
         activeLazyQuery = scanner;
-        if (shown.isEmpty()) loadLazyQueryBatch(scanner, gen, true);
-        else updateLazyTitleSilently(true);
+        if (all.isEmpty()) loadLazyQueryBatch(scanner, gen, true);
+        else requestVisibleResults();
     }
 
     private void maybeLoadMoreLazyQuery() {
         FmLazyScanner scanner = activeLazyQuery;
         if (currentTab != TAB_FILES || !resultsMode || scanner == null || activeLazyLoading || activeLazyGen != searchGen) return;
-        if (!scanner.hasMore()) return;
+        if (!activeLazyHasMore || !scanner.hasMore()) return;
         loadLazyQueryBatch(scanner, activeLazyGen, false);
     }
 
@@ -4729,7 +4944,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         if (chunk == null || chunk.isEmpty()) return;
                         h.post(new Runnable() {
                             public void run() {
-                                if (gen != searchGen || scanner != activeLazyQuery || !resultsMode) return;
+                                if (gen != searchGen || scanner != activeLazyQuery || !resultsMode || currentTab != TAB_FILES || isHostDead()) return;
                                 appendLazyItems(chunk, true);
                             }
                         });
@@ -4739,24 +4954,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         FmLazyScanner.BATCH_SIZE, isFirstBatch, cancel, sink);
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != searchGen || scanner != activeLazyQuery || !resultsMode) return;
+                        if (gen != searchGen || scanner != activeLazyQuery || !resultsMode || currentTab != TAB_FILES || isHostDead()) return;
                         activeLazyLoading = false;
-                        int before = shown.size();
-                        if (!res.remaining.isEmpty()) {
-                            appendLazyItems(res.remaining, res.hasMore);
-                        } else if (!res.hasMore) {
-                            if (shown.isEmpty()) {
-                                resultsTitle = activeLazyTitle + ", 0 tệp";
-                                updateHeader();
-                                say(activeLazyTitle + ", không có tệp nào");
-                            } else {
-                                updateLazyTitleSilently(false);
-                            }
-                        }
-                        if (res.hasMore && shown.size() == before
-                                && list.getLastVisiblePosition() >= shown.size() - FmLazyScanner.PREFETCH_THRESHOLD) {
-                            maybeLoadMoreLazyQuery();
-                        }
+                        appendLazyItems(res.remaining, res.hasMore);
+                        if (!res.hasMore && shown.isEmpty()) say(resultsTitle + ", không có kết quả");
+                        if (res.hasMore) requestVisibleResults();
                     }
                 });
             }
@@ -4764,27 +4966,27 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void appendLazyItems(List<File> items, boolean hasMore) {
+        int previousSize = all.size();
+        String path = lastFocusPath;
+        int previousIndex = path == null ? -1 : focusedIndex();
         for (File item : items) {
-            if (activeLazyPaths.add(item.getAbsolutePath())) shown.add(item);
+            if (!isUserHidden(item) && activeLazyPaths.add(item.getAbsolutePath())) all.add(item);
         }
-        adapter.notifyDataSetChanged();
-        if (!activeLazyFocused) {
+        activeLazyHasMore = hasMore;
+        String unit = activeQuerySpec.folders ? " thư mục" : " tệp";
+        resultSummary = hasMore ? activeLazyTitle : activeLazyTitle + ", " + all.size() + unit;
+        if (activeLazyQuery.reachedFolderLimit()) resultSummary += ", đã giới hạn phạm vi tìm";
+        // Only re-filter new records. If sorted, re-merge them into the current projection.
+        project(all.subList(previousSize, all.size()));
+        if (!activeLazyFocused && !shown.isEmpty()) {
             activeLazyFocused = true;
-            resultsTitle = activeLazyTitle;
             updateHeader();
-            focusAfterLoad(activeLazyTitle + ". ");
+            if (searchRow.getVisibility() != View.VISIBLE) focusAfterLoad(activeLazyTitle + ". ");
         } else {
-            updateLazyTitleSilently(hasMore);
-        }
-    }
-
-    private void updateLazyTitleSilently(boolean hasMore) {
-        resultsTitle = hasMore
-                ? activeLazyTitle
-                : (activeLazyTitle + ", " + shown.size() + " tệp");
-        if (titleTv != null) {
             titleTv.setText(resultsTitle);
             titleTv.setContentDescription(resultsTitle + ". Chạm đúp để đóng danh sách kết quả");
+            if (path != null && resultOrder >= 0 && searchRow.getVisibility() != View.VISIBLE
+                    && previousIndex != focusedIndex()) restoreFileFocus(path, previousIndex);
         }
     }
 
@@ -4795,7 +4997,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 if ("document".equals(cat)) return Fm.CAT_DOC.equals(c) || Fm.CAT_TEXT.equals(c);
                 if ("archive".equals(cat)) return Fm.CAT_ARCHIVE.equals(c) || Fm.CAT_APK.equals(c);
                 if ("media".equals(cat)) return Fm.CAT_AUDIO.equals(c) || Fm.CAT_VIDEO.equals(c);
-                if ("all".equals(cat) || "folder".equals(cat)) return true;
+                if ("folder".equals(cat)) return new File(p).isDirectory();
+                if ("all".equals(cat)) return true;
                 return cat.equals(c);
             }
         };
@@ -4833,6 +5036,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     // ----- Tìm nâng cao -----
 
     private void advancedSearch() {
+        final int request = searchGen;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), 0);
@@ -4846,6 +5050,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         final Button type = button("", null), size = button("", null), date = button("", null);
         final Runnable upd = new Runnable() {
             public void run() {
+                boolean folder = "folder".equals(CAT_KEYS[sel[0]]);
+                if (folder) sel[1] = 0;
+                size.setEnabled(!folder);
                 type.setText("Loại: " + CAT_NAMES[sel[0]]);
                 size.setText("Dung lượng: " + sizeNames[sel[1]]);
                 date.setText("Ngày sửa: " + dateNames[sel[2]]);
@@ -4872,13 +5079,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 .setView(box)
                 .setPositiveButton("Tìm", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
+                        if (request != searchGen || isHostDead()) return;
                         final String q = Fm.fold(name.getText().toString().trim());
+                        final boolean folders = "folder".equals(CAT_KEYS[sel[0]]);
                         final Filter cat = catFilter(CAT_KEYS[sel[0]]);
                         final long[] sizes = {0, 1L << 20, 10L << 20, 100L << 20, 1L << 30};
                         final int si = sel[1], di = sel[2];
                         java.util.Calendar c = java.util.Calendar.getInstance();
                         c.set(java.util.Calendar.HOUR_OF_DAY, 0);
                         c.set(java.util.Calendar.MINUTE, 0);
+                        c.set(java.util.Calendar.SECOND, 0);
+                        c.set(java.util.Calendar.MILLISECOND, 0);
                         final long today = c.getTimeInMillis();
                         c.set(java.util.Calendar.DAY_OF_YEAR, 1);
                         final long yearStart = c.getTimeInMillis();
@@ -4889,7 +5100,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 if (!cat.ok(p, n, s, m)) return false;
                                 if (si == 5) {
                                     if (s >= 100 * 1024) return false;
-                                } else if (s < sizes[si]) return false;
+                                } else if (si > 0 && s <= sizes[si]) return false;
                                 switch (di) {
                                     case 1: return m >= today;
                                     case 2: return m >= now - 7L * 86400000L;
@@ -4899,7 +5110,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                                 }
                                 return true;
                             }
-                        }, si >= 1 && si <= 4 ? MediaStore.MediaColumns.SIZE + " DESC" : BY_DATE, Integer.MAX_VALUE);
+                        }, si >= 1 && si <= 4 ? MediaStore.MediaColumns.SIZE + " DESC" : BY_DATE,
+                                Integer.MAX_VALUE, folders);
                     }
                 })
                 .setNegativeButton("Huỷ", null).show();
@@ -4909,15 +5121,28 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private volatile boolean contentRunning = false;
 
+    private boolean skipSearchPath(File file) {
+        String p = file.getAbsolutePath() + "/";
+        return p.contains("/Android/data/") || p.contains("/Android/obb/")
+                || isUserHidden(file) || java.nio.file.Files.isSymbolicLink(file.toPath());
+    }
+
+    private void stopContentSearch() {
+        if (!contentRunning) return;
+        cancelSearchWork();
+        resumeLazyQuery();
+        say("Đã dừng tìm chữ trong tệp");
+    }
+
     private void contentSearchAsk() {
         if (contentRunning) {
-            searchGen++;
-            contentRunning = false;
-            say("Đã dừng tìm chữ trong tệp");
+            stopContentSearch();
             return;
         }
+        final int request = searchGen;
         askText("Tìm chữ bên trong tệp", "Chữ cần tìm", "", false, new Input() {
             public void done(String q) {
+                if (request != searchGen || isHostDead()) return;
                 if (q.length() < 2) {
                     say("Hãy gõ ít nhất 2 ký tự");
                     return;
@@ -4928,7 +5153,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void contentSearch(final String q) {
-        final int gen = ++searchGen;
+        final int gen = beginSearchWork();
         final File scope = cur;
         contentRunning = true;
         say("Đang tìm " + q + " bên trong các tệp văn bản và Word trong " + Fm.folderTitle(this, cur)
@@ -4941,16 +5166,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             final String lq = q.toLowerCase(), fq = Fm.fold(q);
 
             void walk(File dir, int depth) {
-                if (depth > 64 || gen != searchGen) return;
+                if (depth > 64 || gen != searchGen || skipSearchPath(dir)) return;
                 File[] l = dir.listFiles();
                 if (l == null) return;
                 for (File f : l) {
                     if (gen != searchGen) return;
-                    if (f.getName().startsWith(".")) continue;
+                    if (f.getName().startsWith(".") || skipSearchPath(f)) continue;
                     if (f.isDirectory()) {
                         walk(f, depth + 1);
                         continue;
                     }
+                    if (!f.isFile() || !f.canRead()) continue;
                     String cat = Fm.category(f), e = Fm.ext(f.getName());
                     boolean txt = Fm.CAT_TEXT.equals(cat);
                     boolean docx = "docx".equals(e);
@@ -4958,6 +5184,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     seen++;
                     try {
                         String t = txt ? FmViewers.readText(f, FmViewers.MAX_READ) : FmViewers.docxText(f);
+                        if (gen != searchGen) return;
                         String snip = snippet(t, lq, fq);
                         if (snip != null) {
                             found.add(f);
@@ -4968,8 +5195,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     if (System.currentTimeMillis() - lastSay > 6000) {
                         lastSay = System.currentTimeMillis();
                         final String m = "Đã xem " + seen + " tệp, thấy " + found.size();
-                        h.post(new Runnable() {
-                            public void run() { say(m); }
+                        h.post(() -> {
+                            if (gen == searchGen && contentRunning && !isHostDead()) say(m);
                         });
                     }
                 }
@@ -4977,9 +5204,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
             public void run() {
                 walk(scope, 0);
+                if (gen != searchGen) return;
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != searchGen) return;
+                        if (gen != searchGen || !contentRunning || isHostDead()) return;
                         contentRunning = false;
                         showResultsWithNotes("Tệp có chữ " + q + ", " + found.size() + " tệp, đã xem " + seen + " tệp", found, null, notes);
                     }
@@ -5037,7 +5265,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private void biggestFolders() {
         final File dir = cur;
-        final int gen = ++searchGen;
+        final int gen = beginSearchWork();
         say("Đang tính dung lượng các thư mục trong " + Fm.folderTitle(this, dir));
         background(new Runnable() {
             public void run() {
@@ -5072,7 +5300,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void duplicates() {
-        final int gen = ++searchGen;
+        final int gen = beginSearchWork();
         final boolean dot = prefs.getBoolean("show_dot", false);
         say("Đang tìm tệp trùng nhau. Việc này có thể mất vài phút");
         background(new Runnable() {
@@ -5083,7 +5311,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     c = getContentResolver().query(MediaStore.Files.getContentUri("external"),
                             new String[]{MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE},
                             MediaStore.MediaColumns.SIZE + " >= ?", new String[]{"10240"}, null);
-                    while (c != null && c.moveToNext()) {
+                    while (gen == searchGen && c != null && c.moveToNext()) {
                         String p = c.getString(0);
                         if (p == null || (!dot && (p.contains("/.") || p.contains("/Android/data/")))) continue;
                         long s = c.getLong(1);
@@ -5104,6 +5332,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     if (e.getValue().size() < 2) continue;
                     Map<String, List<File>> byHash = new HashMap<>();
                     for (String p : e.getValue()) {
+                        if (gen != searchGen) return;
                         File f = new File(p);
                         if (!f.isFile()) continue;
                         try {
@@ -5118,7 +5347,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             lastSay = System.currentTimeMillis();
                             final String m = "Đã so " + hashed + " tệp, thấy " + extra.size() + " bản trùng";
                             h.post(new Runnable() {
-                                public void run() { say(m); }
+                                public void run() { if (gen == searchGen && !isHostDead()) say(m); }
                             });
                         }
                     }
@@ -5232,7 +5461,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             return;
         }
         final String name = e.name.substring(e.name.lastIndexOf('/') + 1);
-        final File dest = open ? new File(new File(getCacheDir(), "xem_zip"), name) : Fm.unique(cur, name);
+        final File dest = Fm.unique(open ? new File(getCacheDir(), "xem_zip") : cur, name);
         say(open && !"apk".equals(Fm.ext(name)) ? "Đang mở " + name : "Đang giải nén " + name);
         background(new Runnable() {
             public void run() {
@@ -5242,13 +5471,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 } catch (FmZip.WrongPassword wp) {
                     err = "wrong";
                 } catch (Exception ex) {
-                    err = ex.getMessage();
+                    err = ex.getMessage() != null ? ex.getMessage() : name;
                 }
                 final String fe = err;
                 h.post(new Runnable() {
                     public void run() {
                         if ("wrong".equals(fe)) {
-                            dest.delete();
                             beep(TONE_ERR);
                             askPassword("Sai mật khẩu. Nhập lại mật khẩu của " + zip.getName(), false, new Input() {
                                 public void done(String pw) { zipExtractEntry(zip, e, prefix, pw, open); }
@@ -5256,7 +5484,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                             return;
                         }
                         if (fe != null) {
-                            dest.delete();
                             say("Không giải nén được: " + fe);
                             return;
                         }
@@ -5508,6 +5735,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     public boolean onKeyDown(int keyCode, KeyEvent e) {
         if (currentTab != TAB_FILES || e == null || e.getAction() != KeyEvent.ACTION_DOWN || searchEd.hasFocus()) return false;
+        cancelFileFocusRestore();
         int k = keyCode;
         boolean ctrl = e.isCtrlPressed(), alt = e.isAltPressed();
         File f = focusedFile();

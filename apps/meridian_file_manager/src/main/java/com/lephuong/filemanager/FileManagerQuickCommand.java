@@ -60,9 +60,15 @@ public final class FileManagerQuickCommand implements PluginCommandHost {
     public static final class OpenDownloads implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
-            File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-            String path = dl != null && dl.isDirectory() ? dl.getAbsolutePath() : Fm.internalRoot().getAbsolutePath();
-            return launch(context, path, null, "Đã mở thư mục Tải xuống");
+            return openDownloads(context,
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
+        }
+
+        static String openDownloads(Context context, File dl) {
+            if (dl == null || !dl.isDirectory() || !dl.canRead()) {
+                return "Không tìm thấy hoặc không đọc được thư mục Tải xuống";
+            }
+            return launch(context, dl.getAbsolutePath(), null, "Đang mở thư mục Tải xuống");
         }
     }
 
