@@ -82,6 +82,8 @@ public class LawActivity extends DocBaoScreen {
     private int documentIndex = -1, openRequest;
     private UtilityPlayback playback;
     private UtilityExport exporter;
+    private Button readerOptions;
+    private AlertDialog readerDialog;
     private List<String> readerRows;
     private int textSize = 17;
     private LawRepository.Doc currentDoc;
@@ -103,7 +105,7 @@ public class LawActivity extends DocBaoScreen {
         container.setBackgroundColor(BG);
         setContentView(container);
         playback = new UtilityPlayback(this, this::updateReadingPosition);
-        exporter = new UtilityExport(this, pool);
+        exporter = new UtilityExport(this, pool, this::trackMenu);
         buildListScreen();
         voice = new com.audiobook.blind.UtilityVoice(this, status, REQ_MIC, "Nói từ khóa cần tìm", text -> {
             input.setText(text);
@@ -438,13 +440,14 @@ public class LawActivity extends DocBaoScreen {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         Button back = readerButton("Quay lại", this::onBackPressed);
-        bar.addView(back);
+        bar.addView(back, new LinearLayout.LayoutParams(0, -2, 1f));
         readerTitle = label("Văn bản", 14, INK, true);
         readerTitle.setSingleLine(true);
         readerTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (Build.VERSION.SDK_INT >= 28) readerTitle.setAccessibilityHeading(true);
         bar.addView(readerTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        bar.addView(readerButton("Tùy chọn", this::readerMenu));
+        readerOptions = readerButton("Tùy chọn khác", this::readerMenu);
+        bar.addView(readerOptions, new LinearLayout.LayoutParams(0, -2, 1.4f));
         root.addView(bar);
 
         readerList = new ListView(this);
@@ -462,7 +465,7 @@ public class LawActivity extends DocBaoScreen {
         position.addView(readingPosition, new LinearLayout.LayoutParams(0, -2, 1f));
         position.addView(readerButton("Mục lục", this::showOutline));
         root.addView(position);
-        root.addView(playback.controls(() -> export(true), () -> export(false),
+        root.addView(playback.controls(null, null,
                 () -> openDoc(documentIndex - 1), () -> openDoc(documentIndex + 1)));
         readerScreen = root;
     }
@@ -471,6 +474,8 @@ public class LawActivity extends DocBaoScreen {
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText(text);
+        button.setSingleLine(false);
+        button.setEllipsize(null);
         button.setTextSize(14);
         button.setMinHeight(dp(48));
         button.setPadding(dp(4), 0, dp(4), 0);
@@ -538,18 +543,42 @@ public class LawActivity extends DocBaoScreen {
     }
 
     private void readerMenu() {
-        String[] items = {"Tăng cỡ chữ", "Giảm cỡ chữ", "Đến đoạn đang đọc", "Về đầu văn bản", "Mở bản trên web"};
-        new AlertDialog.Builder(this)
-                .setTitle("Tùy chọn")
+        String[] items = {"Tăng cỡ chữ", "Giảm cỡ chữ", "Đến đoạn đang đọc", "Về đầu văn bản", "Mở bản trên web",
+                "Chia sẻ", "Xuất"};
+        LawRepository.Doc owner = currentDoc;
+        trackMenu(new AlertDialog.Builder(this)
+                .setTitle("Tùy chọn khác")
                 .setItems(items, (dialog, which) -> {
+                    if (readerDialog != dialog || currentDoc != owner || openingDoc) return;
+                    // Navigation deliberately moves away from the toolbar.
+                    if (which >= 2 && which <= 4) readerDialog = null;
                     switch (which) {
                         case 0: changeTextSize(2); break;
                         case 1: changeTextSize(-2); break;
                         case 2: readerList.setSelection(Math.min(playback.position(), readerRows.size() - 1)); break;
                         case 3: seekReading(0); break;
                         case 4: openOriginal(); break;
+                        case 5: export(true); break;
+                        case 6: export(false); break;
                     }
-                }).show();
+                }).setNegativeButton("Đóng", null).show());
+    }
+
+    private void trackMenu(AlertDialog dialog) {
+        readerDialog = dialog;
+        LawRepository.Doc owner = currentDoc;
+        dialog.setOnDismissListener(d -> {
+            if (readerDialog != dialog) return;
+            readerDialog = null;
+            readerOptions.post(() -> {
+                if (owner != currentDoc || openingDoc || readerDialog != null || !readerOptions.isShown()
+                        || isDestroyed() || isFinishing()) return;
+                if (!readerOptions.isInTouchMode()) readerOptions.requestFocus();
+                android.view.accessibility.AccessibilityManager manager = getSystemService(android.view.accessibility.AccessibilityManager.class);
+                if (manager != null && manager.isTouchExplorationEnabled())
+                    readerOptions.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+            });
+        });
     }
 
     private void changeTextSize(int delta) {
@@ -607,6 +636,7 @@ public class LawActivity extends DocBaoScreen {
 
     @Override
     public void onBackPressed() {
+        if (readerDialog != null && readerDialog.isShowing()) { readerDialog.cancel(); return; }
         if (readerScreen != null && readerScreen.getParent() != null) {
             if (openingDoc) {
                 openRequest++;
@@ -647,6 +677,7 @@ public class LawActivity extends DocBaoScreen {
     }
 
     @Override protected void onDestroy() {
+        if (readerDialog != null) { readerDialog.dismiss(); readerDialog = null; }
         searchGeneration++;
         if (pendingSearch != null) pendingSearch.cancel(true);
         openRequest++;

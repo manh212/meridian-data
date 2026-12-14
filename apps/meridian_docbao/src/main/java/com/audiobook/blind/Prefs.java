@@ -130,7 +130,7 @@ final class Prefs {
     }
 
     // ---------- bản tin trong ngày ----------
-    boolean dailyAuto() { return p.getBoolean("daily_auto", true); }
+    boolean dailyAuto() { return p.getBoolean("daily_auto", false); }
     void dailyAuto(boolean on) { p.edit().putBoolean("daily_auto", on).apply(); }
     Set<String> dailySlots() {
         Set<String> d = new HashSet<>(java.util.Arrays.asList("MORNING", "NOON", "EVENING", "NIGHT"));

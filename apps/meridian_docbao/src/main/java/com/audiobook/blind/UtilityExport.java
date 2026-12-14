@@ -33,13 +33,20 @@ public final class UtilityExport {
     private AlertDialog progress;
     private Runnable pendingDownload;
 
+    private final java.util.function.Consumer<AlertDialog> onMenu;
+
     public UtilityExport(DocBaoScreen activity, ExecutorService worker) {
+        this(activity, worker, ignored -> {});
+    }
+
+    public UtilityExport(DocBaoScreen activity, ExecutorService worker, java.util.function.Consumer<AlertDialog> onMenu) {
         this.activity = activity;
         this.worker = worker;
+        this.onMenu = onMenu;
     }
 
     public void share(String title, String source, String url, List<String> rows) {
-        new AlertDialog.Builder(activity).setTitle("Chia sẻ")
+        onMenu.accept(new AlertDialog.Builder(activity).setTitle("Chia sẻ")
                 .setItems(new String[]{"Chia sẻ đường link gốc", "Chia sẻ nội dung dưới dạng tệp", "Mở trong Trình soạn thảo Meridian"}, (dialog, index) -> {
                     if (index == 0) {
                         if (url.isEmpty()) { notifyUser("Nguồn chưa cung cấp đường link gốc."); return; }
@@ -53,7 +60,7 @@ public final class UtilityExport {
                             notifyUser("Chưa mở được Trình soạn thảo Meridian.");
                         }
                     }
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton("Đóng", null).show());
     }
 
     public void download(String title, String source, String url, List<String> rows) {
@@ -61,7 +68,7 @@ public final class UtilityExport {
     }
 
     private void formats(String title, String source, String url, List<String> rows, boolean share) {
-        new AlertDialog.Builder(activity).setTitle(share ? "Chọn định dạng chia sẻ" : "Tải xuống")
+        onMenu.accept(new AlertDialog.Builder(activity).setTitle(share ? "Chọn định dạng chia sẻ" : "Tải xuống")
                 .setItems(LABELS, (dialog, index) -> {
                     Runnable action = () -> export(title, source, url, rows, FORMATS[index], share);
                     if (!share && Build.VERSION.SDK_INT <= 28 && activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -69,7 +76,7 @@ public final class UtilityExport {
                         pendingDownload = action;
                         activity.requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_STORAGE);
                     } else action.run();
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton("Đóng", null).show());
     }
 
     public void storagePermission(boolean granted) {

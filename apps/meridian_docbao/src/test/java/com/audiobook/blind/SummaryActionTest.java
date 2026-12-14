@@ -109,6 +109,25 @@ public class SummaryActionTest {
         return ShadowAlertDialog.getLatestAlertDialog();
     }
 
+    private AlertDialog selectSummary(View source) {
+        android.view.accessibility.AccessibilityManager manager=
+                screen.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        shadowOf(manager).setEnabled(true);
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        Button button = getField(screen, "readerOptions");
+        if (source == button) assertTrue(button.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
+        else assertTrue(source.performAccessibilityAction(action(source, "Tùy chọn khác"), null));
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        shadowOf(Looper.getMainLooper()).idle();
+        ListView choices = menu.getListView();
+        assertEquals(3, choices.getCount());
+        assertEquals("Tóm tắt", choices.getItemAtPosition(0));
+        assertTrue(choices.getChildAt(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(menu.isShowing());
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
     private static String message(AlertDialog d) {
         return ((TextView)d.findViewById(android.R.id.message)).getText().toString();
     }
@@ -200,19 +219,19 @@ public class SummaryActionTest {
         assertFalse(prefs.online());
     }
 
-    @Test public void articleHasSingleActionOnEachReaderAnchorAndButtonWorks() throws Exception {
+    @Test public void articleOverflowOwnsSummaryAndReceivesFocusAfterResult() throws Exception {
         prefs.autoRead(false);
         String url = "https://example.org/article";
         Extract.registerCustom(url, "Bài mẫu", Collections.singletonList(BODY));
         View row = row(url);
         assertTrue(list.performItemClick(row, 0, 0));
-        action(find(content, "Tiêu đề mẫu"), "Tóm tắt");
-        action(getField(screen,"pPlay"), "Tóm tắt");
+        action(find(content, "Tiêu đề mẫu"), "Tùy chọn khác");
+        assertNull(find(content, "Tóm tắt"));
         ViewGroup body = (ViewGroup)content.getChildAt(content.getChildCount()-1);
         await(() -> body.getChildCount() > 0 && ((TextView)body.getChildAt(0)).getText().toString().startsWith("Toàn văn"));
-        action(body.getChildAt(0), "Tóm tắt");
-        Button b = (Button)find(content, "Tóm tắt");
-        assertEquals("Tóm tắt", b.getText().toString());
+        action(body.getChildAt(0), "Tùy chọn khác");
+        Button b = (Button)find(getField(screen, "top"), "Tùy chọn khác");
+        assertEquals("Tùy chọn khác", b.getText().toString());
         int before = content.getChildCount();
         android.view.accessibility.AccessibilityManager manager = screen.getSystemService(android.view.accessibility.AccessibilityManager.class);
         shadowOf(manager).setEnabled(true);
@@ -224,16 +243,18 @@ public class SummaryActionTest {
                 return super.performAccessibilityAction(host, action, arguments);
             }
         });
-        assertTrue(b.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = selectSummary(b);
+        assertEquals(0, PluginHostBridge.remoteCalls);
+        assertNull(PluginHostBridge.prompt);
         choose(dialog, false);
+        assertEquals(0, PluginHostBridge.remoteCalls);
         AlertDialog output = result(dialog);
         assertTrue(message(output).contains("Toàn văn"));
         assertEquals(before, content.getChildCount());
         assertNull(find(content, "• "));
         dismissResult(output);
         await(() -> focus[0]);
-        assertSame(b, find(content, "Tóm tắt"));
+        assertSame(b, find(getField(screen, "top"), "Tùy chọn khác"));
         assertNull(getStaticField(NewsService.class, "pending"));
         assertFalse(prefs.autoRead());
     }
@@ -302,7 +323,7 @@ public class SummaryActionTest {
         assertTrue(list.performItemClick(v, 0, 0));
         String answer = "Dòng tóm tắt.\n".repeat(60) + "Hết.";
         PluginHostBridge.answer = answer;
-        AlertDialog d = activate(find(content,"Tiêu đề mẫu"));
+        AlertDialog d = selectSummary(find(content,"Tiêu đề mẫu"));
         assertNull(PluginHostBridge.prompt);
         choose(d, true);
         AlertDialog output = result(d);
@@ -329,7 +350,7 @@ public class SummaryActionTest {
         Extract.registerCustom(second, "Khác", Collections.singletonList("Bài khác."));
         View v = row(url);
         assertTrue(list.performItemClick(v, 0, 0));
-        AlertDialog d = activate(getField(screen,"pPlay"));
+        AlertDialog d = selectSummary(getField(screen,"readerOptions"));
         choose(d, true);
         assertTrue(message(d).contains("Đang tóm tắt"));
         assertTrue(d.getButton(AlertDialog.BUTTON_NEGATIVE).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
@@ -339,7 +360,7 @@ public class SummaryActionTest {
         assertFalse(d.isShowing());
 
         await(() -> find(content,"Toàn văn") != null);
-        AlertDialog again = activate(find(content,"Toàn văn"));
+        AlertDialog again = selectSummary(find(content,"Toàn văn"));
         choose(again, true);
         callInstanceMethod(screen, "openArticle", ClassParameter.from(java.util.List.class, Collections.singletonList(story(second))),
                 ClassParameter.from(int.class, 0));

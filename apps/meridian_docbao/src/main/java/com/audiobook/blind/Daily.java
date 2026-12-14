@@ -60,6 +60,7 @@ final class Daily {
     /** Bản tin trong ngày bắt đầu gom tin sớm hơn giờ phát vài phút để đúng giờ là có bản tin. */
     static final int LEAD_MINUTES = 5;
     static final int JOB = DocBaoHost.JOB_DAILY;
+    static final int AUDIO_JOB = JOB + 1; // Tạo âm thanh do người dùng yêu cầu, không hẹn bản tin.
     static final String ALL = "all", MY = "my:", WEEK = "week";
     /** Kênh thông báo bản tin mới (bản 2.3: có âm thanh hệ thống; kênh cũ không có tiếng nên đổi tên kênh). */
     private static final String CHANNEL = "doc_bao_ban_tin_moi", OLD_CHANNEL = "doc_bao_ban_tin";
@@ -1039,8 +1040,13 @@ final class Daily {
 
     /** Tổng hợp các bản tin còn thiếu của một khung giờ hôm nay. Trả về số bản tin vừa tạo, -1 nếu không tải được tin. */
     static int build(Context c, Slot slot, AtomicBoolean stop, boolean notify) {
+        return build(c, slot, stop, notify, false);
+    }
+
+    private static int build(Context c, Slot slot, AtomicBoolean stop, boolean notify, boolean scheduled) {
         synchronized (BUILD) {
             Prefs prefs = new Prefs(c);
+            if (stop.get() || (scheduled && !prefs.dailyAuto())) return 0;
             long now = System.currentTimeMillis();
             cleanup(c, now);
             Plan plan = plan(c, prefs, now, stop);
@@ -1054,13 +1060,14 @@ final class Daily {
             log(c, "Bắt đầu tổng hợp " + slot.title + " (lên sóng " + slot.clock() + ")");
             changed("Đang tổng hợp " + slot.title + "…");
             List<Bulletin> made = compose(plan, m -> changed(slot.title + ": " + m));
+            if (stop.get() || (scheduled && !prefs.dailyAuto())) { changed(""); return 0; }
             int saved = 0;
             for (Bulletin b : made) { try { save(c, b, slot.name() + "-" + b.key); saved++; } catch (Exception ignored) { } }
             if (saved == 0) { log(c, "Chưa tải được tin cho " + slot.title); changed("Chưa tải được tin cho " + slot.title + ". Sẽ thử lại khi có mạng."); return have.isEmpty() ? -1 : 0; }
             version++;
             log(c, "Xong " + slot.title + ": " + saved + " bản tin");
             changed("Đã tổng hợp " + slot.title + ".");
-            if (notify && prefs.dailyNotify()) notifyReady(c, 60 + slot.ordinal(), slot.title, made, slot.name());
+            if (notify && !stop.get() && (!scheduled || prefs.dailyAuto()) && prefs.dailyNotify()) notifyReady(c, 60 + slot.ordinal(), slot.title, made, slot.name());
             return saved;
         }
     }
@@ -1090,19 +1097,25 @@ final class Daily {
         }
     }
 
+    private static String dueStamp(Custom cu, long now) {
+        String latest = null;
+        for (String hm : cu.times) {
+            int[] x = parseTime(hm);
+            if (x == null) continue;
+            long t = timeOn(now, x[0], x[1]);
+            if (now >= t - LEAD_MINUTES * 60_000L && now - t < CATCH_UP)
+                latest = String.format(Locale.ROOT, "%02d%02d", x[0], x[1]);
+        }
+        return latest;
+    }
+
     /** Các bản tin tự tạo đến giờ hẹn mà chưa tổng hợp (trong vòng 3 giờ). */
     private static void buildDueCustoms(Context c, AtomicBoolean stop) {
         Prefs prefs = new Prefs(c);
         long now = System.currentTimeMillis();
         String date = today(now);
         for (Custom cu : customs(prefs)) {
-            String latestStamp = null;
-            for (String hm : cu.times) {
-                int[] x = parseTime(hm);
-                if (x == null) continue;
-                long t = timeOn(now, x[0], x[1]);
-                if (now >= t - LEAD_MINUTES * 60_000L && now - t < 3 * 3600_000L) latestStamp = String.format(Locale.ROOT, "%02d%02d", x[0], x[1]);
-            }
+            String latestStamp = dueStamp(cu, now);
             if (latestStamp == null || stop.get()) continue;
             if (new File(dayDir(c, date), "my-" + cu.id + "-" + latestStamp + ".json").isFile()) continue;
             buildCustom(c, cu, latestStamp, stop, true);
@@ -1113,13 +1126,23 @@ final class Daily {
 
     /** Đúng tối Chủ nhật (từ 19 giờ 50 đến 23 giờ) mà chưa có bản tin tuần. */
     static boolean weekMissing(Context c, long now) {
-        if (!new Prefs(c).weekOn()) return false;
+        return weekDue(new Prefs(c), now) && !new File(dayDir(c, today(now)), WEEK + ".json").isFile();
+    }
+
+    private static boolean weekDue(Prefs prefs, long now) {
+        if (!prefs.weekOn()) return false;
         Calendar k = Calendar.getInstance(ZONE);
         k.setTimeInMillis(now);
         if (k.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY) return false;
         long at = timeOn(now, WEEK_HOUR, 0);
-        if (now < at - LEAD_MINUTES * 60_000L || now > at + CATCH_UP) return false;
-        return !new File(dayDir(c, today(now)), WEEK + ".json").isFile();
+        return now >= at - LEAD_MINUTES * 60_000L && now <= at + CATCH_UP;
+    }
+
+    // Dùng chung báo thức và việc thử lại. Tuần và giờ tự đặt độc lập với bốn khung giờ trong ngày.
+    static boolean scheduledWork(Prefs prefs, long now) {
+        if ((prefs.dailyAuto() && !enabledSlots(prefs).isEmpty()) || weekDue(prefs, now)) return true;
+        for (Custom custom : customs(prefs)) if (dueStamp(custom, now) != null) return true;
+        return false;
     }
 
     /** Khung giờ đang tới hạn (5 phút trước giờ lên sóng đến 3 giờ sau) mà còn thiếu bản tin. */
@@ -1286,21 +1309,24 @@ final class Daily {
     static boolean work(Context c, AtomicBoolean stop) {
         Prefs prefs = new Prefs(c);
         migrate(prefs);
+        if (!scheduledWork(prefs, System.currentTimeMillis())) return true;
         boolean ok = true;
         for (int round = 0; round < 8 && !stop.get(); round++) {
             long now = System.currentTimeMillis();
             if (prefs.dailyAuto()) {
-                // Lần đầu sau khi cài: tổng hợp một lần bản tin của khung giờ vừa qua. Sau đó chỉ tổng hợp khi tới giờ.
+                // Lần đầu sau khi bật: tổng hợp một lần bản tin của khung giờ vừa qua. Sau đó chỉ tổng hợp khi tới giờ.
                 Slot s = prefs.firstBuilt() ? dueNow(now, enabledSlots(prefs)) : due(now, enabledSlots(prefs));
                 if (s != null) {
-                    int made = build(c, s, stop, prefs.firstBuilt());
-                    if (made < 0) ok = false; else prefs.firstBuilt(true);
+                    int made = build(c, s, stop, prefs.firstBuilt(), true);
+                    if (prefs.dailyAuto() && !stop.get()) {
+                        if (made < 0) ok = false; else prefs.firstBuilt(true);
+                    }
                 } else if (!prefs.firstBuilt() && due(now, enabledSlots(prefs)) == null) prefs.firstBuilt(true);
             }
             if (weekMissing(c, now) && buildWeek(c, stop, true) == null) ok = false;
             buildDueCustoms(c, stop);
-            if (!prefs.dailyPrepare() || !prefs.dailyOnline()) break;
-            int did = prepare(c, stop);
+            if (!prefs.dailyPrepare() || !prefs.dailyOnline() || !scheduledWork(prefs, now)) break;
+            int did = prepare(c, stop, false);
             if (did < 0) { ok = false; break; }
             if (did == 0) break;
         }
@@ -1361,14 +1387,18 @@ final class Daily {
     private static final Object PREPARE = new Object();
     static volatile String priority = "";
 
-    static int prepare(Context c, AtomicBoolean stop) {
+    static int prepare(Context c, AtomicBoolean stop, boolean manual) {
         synchronized (PREPARE) {
             int made = 0, fails = 0;
             pass:
             while (!stop.get()) {
                 String first = priority;
                 String date = today(System.currentTimeMillis());
+                Prefs prefs = new Prefs(c);
+                if (!prefs.dailyOnline() || !prefs.dailyPrepare()) return made;
                 List<Bulletin> list = list(c, date);
+                if (!manual && !prefs.dailyAuto()) list.removeIf(b -> b.slot != null);
+                if (list.isEmpty()) return made;
                 Collections.sort(list, (a, b) -> {
                     boolean pa = a.file != null && a.file.getName().equals(first), pb = b.file != null && b.file.getName().equals(first);
                     if (pa != pb) return pa ? -1 : 1;
@@ -1379,22 +1409,20 @@ final class Daily {
                 File audio = audioDir(c, date);
                 if (!audio.isDirectory() && !audio.mkdirs()) return -1;
                 int total = 0, have = 0;
-                Prefs prefs = new Prefs(c);
-                if (!prefs.dailyOnline() || !prefs.dailyPrepare()) return made;
                 for (Bulletin b : list) b.useChosenVoices(prefs);
                 for (Bulletin b : list) { int[] r = b.ready(audio); have += r[0]; total += r[1]; }
                 for (Bulletin b : list) {
                     for (int i = 0; i < b.scripts.size(); i++) {
                         if (!b.needsAudio(i)) continue;
                         for (String piece : pieces(b.viText(i))) {
-                            if (stop.get()) return made;
+                            if (stop.get() || !prefs.dailyPrepare() || (!manual && b.slot != null && !prefs.dailyAuto())) return made;
                             Prefs.Voice v = b.voices.get(i);
                             if (new File(audio, audioName(v, piece)).isFile()) continue;
                             changed("Đang tạo sẵn giọng đọc " + (have + 1) + "/" + total + ": " + b.title);
                             Prefs.Voice used = synth(c, audio, v, piece, stop);
                             if (used == null && i > 0 && i <= b.count() && !stop.get()) {
                                 for (Prefs.Voice alt : alternatives(v)) {
-                                    if (stop.get()) return made;
+                                    if (stop.get() || !prefs.dailyPrepare() || (!manual && b.slot != null && !prefs.dailyAuto())) return made;
                                     // đổi giọng cả tin: các đoạn khác của tin cũng đọc bằng giọng mới
                                     used = synth(c, audio, alt, piece, stop);
                                     if (used != null) { b.voices.set(i, used); try { resave(c, b); } catch (Exception ignored) { } continue pass; }
@@ -1590,17 +1618,28 @@ final class Daily {
     /** Giờ báo thức tổng hợp kế tiếp (để hiện cho người dùng). */
     static volatile long nextAlarm;
 
-    static void schedule(Context c) {
+    static synchronized void schedule(Context c) {
         Prefs prefs = new Prefs(c);
+        migrate(prefs);
+        long now = System.currentTimeMillis();
+        if (!scheduledWork(prefs, now)) {
+            JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js != null) for (JobInfo job : js.getAllPendingJobs()) {
+                int id = job.getId();
+                if ((id == JOB || id == JOB + 2)
+                        && DocBaoHost.PLUGIN_ID.equals(job.getExtras().getString(DocBaoHost.EXTRA_PLUGIN_ID))
+                        && DailyJob.class.getName().equals(job.getExtras().getString(DocBaoHost.EXTRA_TARGET_CLASS))) js.cancel(id);
+            }
+        }
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         DocBaoHost.ensureBootReceiverRegistered(c);
         PendingIntent pi = PendingIntent.getBroadcast(c, 16041, DocBaoHost.receiverIntent(c, DailyReceiver.ALARM),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         am.cancel(pi);
         Set<Slot> slots = prefs.dailyAuto() ? enabledSlots(prefs) : new HashSet<Slot>();
-        long at = next(System.currentTimeMillis(), slots, customs(prefs), prefs.weekOn());
-        if (at < 0) return;
-        nextAlarm = at;
+        long at = next(now, slots, customs(prefs), prefs.weekOn());
+        nextAlarm = Math.max(0L, at);
+        if (at < 0) { pi.cancel(); return; }
         try {
             if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
@@ -1611,14 +1650,24 @@ final class Daily {
 
     /** Chạy việc nền ngay: ưu tiên dịch vụ chạy nền (đúng giờ); nếu máy không cho thì dùng việc chờ mạng. */
     static void kick(Context c) {
-        if (DailyService.start(c)) return;
+        if (!allowed(c, false) || DailyService.start(c)) return;
         log(c, "Máy không cho chạy dịch vụ nền, chuyển sang việc nền khẩn");
-        if (!expedited(c)) later(c);
+        if (!expedited(c)) later(c, false);
+    }
+
+    // Không đưa thao tác Tạo sẵn âm thanh / nghe bản tin có sẵn qua bộ tổng hợp theo lịch.
+    static void requestAudio(Context c) {
+        if (allowed(c, true) && !DailyService.start(c, false, true)) later(c, true);
+    }
+
+    static boolean allowed(Context c, boolean audioOnly) {
+        Prefs prefs = new Prefs(c);
+        return audioOnly ? prefs.dailyOnline() && prefs.dailyPrepare() : scheduledWork(prefs, System.currentTimeMillis());
     }
 
     /** Việc nền chạy ngay (Android 12 trở lên), dùng khi máy không cho mở dịch vụ nền. */
     static boolean expedited(Context c) {
-        if (Build.VERSION.SDK_INT < 31) return false;
+        if (Build.VERSION.SDK_INT < 31 || !allowed(c, false)) return false;
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (js == null) return false;
         try {
@@ -1630,11 +1679,13 @@ final class Daily {
     }
 
     /** Việc nền chờ có mạng (thử lại sau). */
-    static void later(Context c) {
+    static void later(Context c, boolean audioOnly) {
+        if (!allowed(c, audioOnly)) return;
+        int id = audioOnly ? AUDIO_JOB : JOB;
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (js == null) return;
-        if (js.getPendingJob(JOB) != null) return;
-        js.schedule(DocBaoHost.jobBuilder(c, JOB, DailyJob.class)
+        for (JobInfo pending : js.getAllPendingJobs()) if (pending.getId() == id) return;
+        js.schedule(DocBaoHost.jobBuilder(c, id, DailyJob.class)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setBackoffCriteria(120_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .build());

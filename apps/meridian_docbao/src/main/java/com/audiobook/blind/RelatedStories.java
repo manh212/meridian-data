@@ -123,12 +123,12 @@ final class RelatedStories {
         urls.add(original);
         for (Feed.Story story : pool) {
             if (story == null || story.title == null || story.english != target.english) continue;
-            String url = key(story.url);
-            if (url.isEmpty() || urls.contains(url)) continue;
             String title = Catalog.normal(story.title);
             if (title.equals(name) && target.source != null && target.source.equalsIgnoreCase(story.source)) continue;
             int score = score(words,lead,story,title);
-            if (score == 0 || !titles.add(title)) continue;
+            if (score == 0) continue;
+            String url = key(story.url);
+            if (url.isEmpty() || urls.contains(url) || !titles.add(title)) continue;
             scores.put(story,score);
             urls.add(url);
             out.add(story);
@@ -137,7 +137,18 @@ final class RelatedStories {
             int diff = Integer.compare(scores.get(b),scores.get(a));
             return diff != 0 ? diff : Long.compare(b.time,a.time);
         });
-        return new ArrayList<>(out.subList(0,Math.min(20,out.size())));
+        // Keep one publisher's many sections from occupying the first page.
+        // Preserve score order within each publisher and within each pass.
+        Map<String,Integer> byHost = new HashMap<>();
+        Map<Feed.Story,Integer> round = new HashMap<>();
+        for (Feed.Story row : out) {
+            String host = Net.host(row.url);
+            int index = byHost.getOrDefault(host,0);
+            byHost.put(host,index+1);
+            round.put(row,index);
+        }
+        Collections.sort(out, (a,b) -> Integer.compare(round.get(a),round.get(b)));
+        return out;
     }
 
     interface Reader { String read(String url) throws IOException; }
@@ -150,7 +161,12 @@ final class RelatedStories {
             c.setReadTimeout(4500);
             c.setRequestProperty("Accept","application/rss+xml, application/atom+xml, text/xml, application/xml");
             if (c.getResponseCode() != 200) throw new IOException();
-            return Net.decode(Net.read(c.getInputStream()), c.getContentType());
+            byte[] raw = Net.read(c.getInputStream());
+            // Most Android connections decompress transparently. Some publishers
+            // also send gzip without the encoding header.
+            if (raw.length >= 2 && raw[0] == 0x1f && raw[1] == (byte) 0x8b)
+                raw = Net.read(new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(raw)));
+            return Net.decode(raw, c.getContentType());
         } finally { c.disconnect(); }
     }
 
@@ -174,39 +190,82 @@ final class RelatedStories {
         return usable;
     }
 
-    static Map<String,String> channels(Feed.Story story) {
-        Map<String,String> feeds = new LinkedHashMap<>();
-        if (story.english) {
-            feeds.put("BBC News (Anh)", "https://feeds.bbci.co.uk/news/rss.xml");
-            feeds.put("CBS News (Mỹ)", "https://www.cbsnews.com/latest/rss/main");
-            feeds.put("ABC News (Mỹ)", "https://abcnews.go.com/abcnews/topstories");
-        } else {
-            feeds.put("Dân trí", "https://dantri.com.vn/rss/home.rss");
-            feeds.put("Tuổi Trẻ", "https://tuoitre.vn/home.rss");
-            feeds.put("Thanh Niên", "https://thanhnien.vn/rss/home.rss");
+    /** Use the user's selected section, never an inferred query made from the article. */
+    static Catalog.Common section(Catalog.Topic category) {
+        if (category != null) for (Catalog.Common c : Catalog.Common.values())
+            if (c != Catalog.Common.LATEST && c.names.matcher(Catalog.normal(category.name)).find()) return c;
+        return Catalog.Common.LATEST;
+    }
+
+    private static String direct(String url) {
+        return url.equals("https://tuoitre.vn/rss/tin-moi-nhat.rss") ? "https://tuoitre.vn/home.rss" : url;
+    }
+
+    private static final class Channel {
+        final String source, url, host;
+        final boolean english;
+        Channel(Catalog.Source s, String url) {
+            this.source = s.name;
+            this.url = direct(url);
+            this.host = Net.host(this.url);
+            this.english = s.english();
         }
-        // At most one extra publisher chosen from the app's fixed catalog.
-        for (Catalog.Source src : Catalog.ALL) {
-            if (src.english() != story.english || src.topics.isEmpty() || !src.name.equals(story.source)) continue;
-            String url = src.topics.get(0).url;
-            if (url.startsWith("https://") && !url.contains("baomoi.com/") && !feeds.containsValue(url))
-                feeds.putIfAbsent(src.name, url);
-            break;
+    }
+
+    /** All catalog sections are eligible locally. On the wire, one feed per
+     * publisher first, then complementary headlines for the selected section.
+     * Never request unrelated sections or an HTML aggregator. */
+    private static final class Plan {
+        final Map<String,Channel> catalog = new LinkedHashMap<>();
+        final List<Channel> order = new ArrayList<>();
+        int total;
+        Plan(Feed.Story target, Catalog.Common section) {
+            Map<String,Channel> first = new LinkedHashMap<>(), extra = new LinkedHashMap<>();
+            for (Catalog.Source s : Catalog.ALL) {
+                if (s.english() != target.english || s.topics.isEmpty()) continue;
+                for (Catalog.Topic t : s.topics) {
+                    Channel c = new Channel(s,t.url);
+                    if (c.url.startsWith("https://") && !c.host.isEmpty() && !c.host.equals("baomoi.com"))
+                        catalog.putIfAbsent(c.url,c);
+                }
+            }
+            for (int pass = 0; pass < 2; pass++) for (Catalog.Source s : Catalog.ALL) {
+                if (s.english() != target.english || s.topics.isEmpty() || (pass == 0) != s.name.equals(target.source)) continue;
+                Channel headlines = catalog.get(direct(s.topics.get(0).url));
+                Channel chosen = catalog.get(direct(section.feed(s)));
+                if (chosen != null) add(first,extra,chosen);
+                if (headlines != null) add(first,extra,headlines);
+            }
+            total = first.size();
+            order.addAll(first.values());
+            order.addAll(extra.values());
         }
-        return feeds;
+        private static void add(Map<String,Channel> first, Map<String,Channel> extra, Channel c) {
+            Channel primary = first.putIfAbsent(c.host,c);
+            if (primary != null && !primary.url.equals(c.url)) extra.putIfAbsent(c.url,c);
+        }
     }
 
     static final class Outcome {
-        List<Feed.Story> rows = Collections.emptyList();
-        int ok, unavailable, invalid;
+        final List<Feed.Story> rows;
+        final int ok, unavailable, invalid, total, remaining;
+        Outcome(Search s) {
+            rows = new ArrayList<>(s.rows);
+            ok = s.checked.size();
+            unavailable = s.unavailable;
+            invalid = s.invalid;
+            total = s.total;
+            remaining = s.todo.size();
+        }
         String message() {
             int n = rows.size();
             String text = n > 0 ? "Tìm thấy " + n + " bài cùng chủ đề."
-                    : ok > 0 ? "Chưa tìm thấy bài phù hợp trong các nguồn đã kiểm tra."
+                    : ok > 0 ? "Chưa tìm thấy bài phù hợp."
                     : "Chưa kiểm tra được tin mới. Không có bài phù hợp trong danh sách đã tải.";
-            if (ok > 0) text += " Đã kiểm tra " + ok + " nguồn tin gần đây.";
-            if (unavailable > 0) text += " Không tải được " + unavailable + " nguồn.";
-            if (invalid > 0) text += " Không đọc được danh sách của " + invalid + " nguồn.";
+            text += " " + ok + "/" + total + " nguồn đã kiểm tra.";
+            if (unavailable > 0) text += " Không tải được " + unavailable + " kênh.";
+            if (invalid > 0) text += " Không đọc được danh sách của " + invalid + " kênh.";
+            if (remaining > 0) text += " Còn " + remaining + " kênh.";
             return text;
         }
     }
@@ -214,54 +273,144 @@ final class RelatedStories {
     private static final class Batch {
         final List<Feed.Story> rows;
         final boolean invalid;
-        final long then = System.currentTimeMillis();
+        final long then = System.nanoTime();
         Batch(List<Feed.Story> rows, boolean invalid) { this.rows = rows; this.invalid = invalid; }
+        boolean fresh() {
+            return System.nanoTime() - then < TimeUnit.SECONDS.toNanos(rows == null ? 25 : 180);
+        }
     }
-    private final Map<String,Batch> cache = new LinkedHashMap<String,Batch>(8,0.75f,true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<String,Batch> eldest) { return size() > 8; }
+
+    private final Map<String,Batch> cache = new LinkedHashMap<String,Batch>(160,0.75f,true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String,Batch> eldest) { return size() > 160; }
     };
 
-    private Batch read(String source, String url, boolean en, boolean force) {
-        synchronized (cache) {
-            Batch batch = cache.get(url);
-            if (!force && batch != null && System.currentTimeMillis() >= batch.then
-                    && System.currentTimeMillis()-batch.then < 180000L) return batch;
-        }
-        String xml;
-        try { xml = reader.read(url); }
-        catch (Exception offline) { return new Batch(null,false); }
-        try {
-            return new Batch(parse(xml, source, en, url),false);
-        } catch (Exception invalid) { return new Batch(null,true); }
+    private synchronized Batch cached(String url) {
+        Batch batch = cache.get(url);
+        return batch != null && batch.fresh() ? batch : null;
     }
 
-    Outcome find(Feed.Story story, List<Feed.Story> loaded, ExecutorService feeds, boolean force)
-            throws InterruptedException {
-        Map<String,String> sources = channels(story);
-        List<Callable<Batch>> tasks = new ArrayList<>();
-        for (Map.Entry<String,String> entry : sources.entrySet())
-            tasks.add(() -> read(entry.getKey(),entry.getValue(),story.english,force));
-        Outcome result = new Outcome();
-        List<Feed.Story> all = new ArrayList<>(loaded);
-        Map<String,Batch> completed = new HashMap<>();
-        Iterator<String> urls = sources.values().iterator();
-        for (Future<Batch> f : feeds.invokeAll(tasks, 9, TimeUnit.SECONDS)) {
-            String url = urls.next();
+    private synchronized void remember(String url, Batch batch) {
+        if (batch.rows != null && batch.rows.size() > 100)
+            batch = new Batch(new ArrayList<>(batch.rows.subList(0,100)),false);
+        cache.put(url,batch);
+    }
+
+    void rememberHome(String url, List<Feed.Story> rows) {
+        if (!rows.isEmpty() && !Net.host(url).equals("baomoi.com")) remember(direct(url),new Batch(rows,false));
+    }
+
+    private Batch read(Channel c, boolean force) {
+        Batch hit = force ? null : cached(c.url); // Home can finish while queued.
+        if (hit != null) return hit;
+        String xml;
+        try { xml = reader.read(c.url); }
+        catch (Exception offline) { return new Batch(null,false); }
+        try { return new Batch(parse(xml, c.source, c.english, c.url),false); }
+        catch (Exception invalid) { return new Batch(null,true); }
+    }
+
+    interface Update { void show(Outcome result); }
+    static final int PARALLEL = 4;
+    static final int MAX_REQUESTS = 88;
+    static final long BUDGET_MS = 16000L;
+
+    /** One dialog, one coordinator. Only completed jobs update this session.
+     * Append instead of re-sorting already focused rows under TalkBack. */
+    final class Search {
+        final Feed.Story target;
+        final boolean force;
+        final int total;
+        final List<Channel> todo = new ArrayList<>();
+        final Set<String> checked = new HashSet<>(), urls = new HashSet<>(), titles = new HashSet<>();
+        final List<Feed.Story> rows = new ArrayList<>();
+        int unavailable, invalid;
+
+        Search(Feed.Story target, Catalog.Common section, boolean force) {
+            this.target = target;
+            this.force = force;
+            Plan plan = new Plan(target,section);
+            total = plan.total;
+            Set<String> used = new HashSet<>();
+            if (force) for (Channel c : plan.order) plan.catalog.remove(c.url);
+            for (Channel c : plan.catalog.values()) {
+                Batch b = cached(c.url);
+                if (b != null && b.rows != null) {
+                    accept(c,b);
+                    used.add(c.url);
+                }
+            }
+            for (Channel c : plan.order) if (!used.contains(c.url)) todo.add(c);
+        }
+
+        void local(List<Feed.Story> pool) {
+            for (Feed.Story item : match(target,pool)) {
+                String u = key(item.url), t = Catalog.normal(item.title);
+                if (urls.contains(u) || titles.contains(t)) continue;
+                urls.add(u);
+                titles.add(t);
+                rows.add(item);
+            }
+        }
+
+        private void accept(Channel c, Batch b) {
+            if (b.invalid) invalid++;
+            else if (b.rows == null) unavailable++;
+            else {
+                checked.add(c.host);
+                local(b.rows);
+            }
+        }
+
+        Outcome next(ExecutorService feeds, int limit, long millis, Update progress) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+            long last = 0;
+            int rendered = 0, submitted = 0;
+            CompletionService<Batch> queue = new ExecutorCompletionService<>(feeds);
+            Map<Future<Batch>,Channel> active = new LinkedHashMap<>();
+            Set<String> busy = new HashSet<>();
             try {
-                Batch b = f.get();
-                if (b.invalid) result.invalid++;
-                else if (b.rows == null) result.unavailable++;
-                else { result.ok++; all.addAll(b.rows); completed.put(url,b); }
-            } catch (CancellationException | ExecutionException unavailable) { result.unavailable++; }
+                while (true) {
+                    if (Thread.interrupted()) throw new InterruptedException();
+                    long now = System.nanoTime();
+                    if (now >= deadline) break;
+                    if (progress != null && rendered < rows.size() &&
+                            (rendered == 0 || now-last >= TimeUnit.MILLISECONDS.toNanos(550))) {
+                        progress.show(new Outcome(this));
+                        last = now;
+                        rendered = rows.size();
+                    }
+                    for (Iterator<Channel> it = todo.iterator(); it.hasNext() &&
+                            active.size() < PARALLEL && submitted < limit;) {
+                        Channel c = it.next();
+                        if (!busy.add(c.host)) continue;
+                        it.remove();
+                        active.put(queue.submit(() -> read(c,force)),c);
+                        submitted++;
+                    }
+                    if (active.isEmpty()) break;
+                    Future<Batch> done = queue.poll(deadline-System.nanoTime(),TimeUnit.NANOSECONDS);
+                    if (done == null) break;
+                    Channel c = active.remove(done);
+                    busy.remove(c.host);
+                    Batch b;
+                    try { b = done.get(); }
+                    catch (CancellationException | ExecutionException failed) { b = new Batch(null,false); }
+                    if (Thread.interrupted()) throw new InterruptedException();
+                    // A cache hit must not renew its own expiry.
+                    if (b != cached(c.url)) remember(c.url,b);
+                    accept(c,b);
+                }
+                return finish(active);
+            } finally {
+                for (Future<Batch> f : active.keySet()) f.cancel(true);
+            }
         }
-        if (Thread.interrupted()) throw new InterruptedException();
-        result.rows = Hot.related(story, all);
-        // Only the coordinating task may publish completed batches. A slow feed can
-        // finish long after its dialog was dismissed or the network deadline expired.
-        synchronized (cache) {
-            if (Thread.interrupted()) throw new InterruptedException();
-            cache.putAll(completed);
+
+        private Outcome finish(Map<Future<Batch>,Channel> active) {
+            // Don't count an unfinished or queued feed as checked. Continue with
+            // untouched ones first, retry interrupted work at the tail.
+            todo.addAll(active.values());
+            return new Outcome(this);
         }
-        return result;
     }
 }

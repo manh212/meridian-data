@@ -236,7 +236,7 @@ public class DocBaoBackTest {
         assertTrue(row.isShown());
         assertNull(find(root(),"Khẩu lệnh"));
         assertNull(find(root(),"Ra lệnh bằng giọng nói Meridian"));
-        String[] names = {"Chia sẻ",previous,"Phát",next,"Xuất"};
+        String[] names = {previous,"Phát",next};
         assertEquals(names.length,row.getChildCount());
         for (int i=0;i<names.length;i++) {
             View button=row.getChildAt(i);
@@ -253,10 +253,37 @@ public class DocBaoBackTest {
             if(action.getLabel()!=null)labels.add(action.getLabel().toString());
         }
         assertFalse(labels.contains("Ra lệnh bằng giọng nói"));
+        for (String unexpected : new String[]{"Tóm tắt","Chia sẻ","Xuất","Xuất hoặc Sao chép","Tùy chọn khác"}) {
+            assertFalse(labels.contains(unexpected));
+            if (!"Tùy chọn khác".equals(unexpected)) assertNull(find(root(),unexpected));
+        }
         assertTrue(labels.contains(previous));
         assertTrue(labels.contains(next));
     }
-    @Test public void playerHasFiveActionsOnArticlesAndBulletins() throws Exception {
+    private android.app.AlertDialog menu() {
+        android.view.accessibility.AccessibilityManager manager=
+                host.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        shadowOf(manager).setEnabled(true);
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        tap("Tùy chọn khác");
+        android.app.AlertDialog options=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(options.isShowing());
+        return options;
+    }
+    private void chooseTop(int choice) {
+        android.app.AlertDialog options=menu();
+        ListView list=options.getListView();
+        assertEquals(3,list.getCount());
+        String[] labels={"Tóm tắt","Chia sẻ","Xuất"};
+        for(int i=0;i<3;i++) {
+            assertEquals(labels[i],list.getItemAtPosition(i));
+            assertEquals(labels[i],list.getChildAt(i).createAccessibilityNodeInfo().getText().toString());
+        }
+        assertTrue(list.getChildAt(choice).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        layout();
+        assertFalse(options.isShowing());
+    }
+    @Test public void onlyPlaybackOnArticlesAndBulletins() throws Exception {
         fromAppHost();
         callInstanceMethod(top(),"openArticle",ClassParameter.from(List.class,Arrays.asList(story(11),story(12))),
                 ClassParameter.from(int.class,0));
@@ -267,7 +294,7 @@ public class DocBaoBackTest {
         assertSame(sameKey,getField(top(),"pPlay"));
         tap("Bài trước");await("Đoạn mẫu 11");
         assertSame(sameKey,getField(top(),"pPlay"));
-        tap("Chia sẻ");
+        chooseTop(1);
         android.app.AlertDialog share=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertEquals("Chia sẻ link gốc",share.getListView().getAdapter().getItem(0));
         share.dismiss();
@@ -287,6 +314,22 @@ public class DocBaoBackTest {
         setField(top(),"opened",bulletin);
         callInstanceMethod(top(),"show",ClassParameter.from(Runnable.class,getField(top(),"bulletinR")));
         checkPlayerRow("Tin trước","Tin sau");
+        Button options = getField(top(),"readerOptions");
+        final boolean[] focused = {false};
+        options.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public boolean performAccessibilityAction(View v,int action,android.os.Bundle args) {
+                if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) focused[0] = true;
+                return super.performAccessibilityAction(v,action,args);
+            }
+        });
+        android.app.AlertDialog tools = menu();
+        assertEquals(2,tools.getListView().getCount());
+        assertEquals("Chia sẻ bản tin MP3",tools.getListView().getItemAtPosition(0));
+        assertEquals("Tải bản tin MP3 về máy",tools.getListView().getItemAtPosition(1));
+        gesture();
+        assertFalse(tools.isShowing());
+        assertTrue(focused[0]);
+        assertNotNull(find(root(),"Bản tin mẫu"));
         gesture();assertHome();
         tap("Tìm kiếm");
         android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
@@ -316,12 +359,21 @@ public class DocBaoBackTest {
         ViewGroup footer=getField(top(),"player");
         float density=host.getResources().getDisplayMetrics().density;
         int w=Math.round(320*density), h=Math.round(560*density);
-        for(int i=0;i<5;i++)((TextView)row.getChildAt(i)).setTextSize(34);
+        Button more=(Button)find(root(),"Tùy chọn khác");
+        assertSame(getField(top(),"top"),more.getParent());
+        assertTrue(more.createAccessibilityNodeInfo().isClickable());
+        more.setTextSize(34);
+        for(int i=0;i<row.getChildCount();i++)((TextView)row.getChildAt(i)).setTextSize(34);
         root().measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
         root().layout(0,0,w,h);
         assertEquals(h,footer.getBottom());
-        for(int i=0;i<5;i++) {
+        assertTrue(more.getHeight()>=Math.round(48*density));
+        assertTrue(more.getWidth()>=Math.round(48*density));
+        assertTrue(more.getRight()<=w);
+        assertTrue(more.getLayout().getLineEnd(more.getLineCount()-1)==more.length());
+        assertTrue(((View)getField(top(),"scroll")).getHeight()>0);
+        for(int i=0;i<row.getChildCount();i++) {
             View key=row.getChildAt(i);
             assertTrue(key.getWidth()>=Math.round(48*density));
             assertTrue(key.getHeight()>=Math.round(48*density));
@@ -341,19 +393,55 @@ public class DocBaoBackTest {
         assertNull(getStaticField(NewsService.class,"pending"));
         assertSame(play,getField(top(),"pPlay"));
         assertTrue(play.isFocused());
-        tap("Chia sẻ");
+        chooseTop(1);
         android.app.AlertDialog share=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(share.isShowing());
         assertEquals(3,share.getListView().getCount());
         assertEquals("Chia sẻ nội dung",share.getListView().getAdapter().getItem(1));
-        share.dismiss();
-        tap("Xuất");
+        share.dismiss(); layout();
+        chooseTop(2);
         android.app.AlertDialog export=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(export.isShowing());
         assertEquals(8,export.getListView().getCount());
         export.dismiss();
         assertNull(shadowOf(host).getNextStartedActivityForResult());
         gesture();assertHome();
+    }
+
+    @Test public void staleMenuCannotShareNewArticleAndOnlyExplicitShareOpensChooser() throws Exception {
+        fromAppHost();
+        callInstanceMethod(top(),"openArticle",ClassParameter.from(List.class,Arrays.asList(story(21),story(22))),
+                ClassParameter.from(int.class,0));
+        await("Đoạn mẫu 21");
+        android.app.AlertDialog old=menu();
+        callInstanceMethod(top(),"moveArticle",ClassParameter.from(int.class,1));
+        await("Đoạn mẫu 22");
+        assertFalse(old.isShowing());
+        old.getListView().performItemClick(null,1,1);
+        layout();
+        assertNull(getField(top(),"readerDialog"));
+        chooseTop(1);
+        android.app.AlertDialog share=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        for (Intent before; (before = shadowOf(host).getNextStartedActivity()) != null;) {
+            assertNotEquals(Intent.ACTION_CHOOSER, before.getAction());
+            assertNotEquals(Intent.ACTION_SEND, before.getAction());
+        }
+        assertTrue(share.getListView().getChildAt(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        layout();
+        Intent chooser=shadowOf(host).getNextStartedActivity();
+        assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+        Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+        assertEquals(Intent.ACTION_SEND,send.getAction());
+        assertEquals("https://example.org/tin/22",send.getStringExtra(Intent.EXTRA_TEXT));
+        chooseTop(2);
+        android.app.AlertDialog export=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Xuất tệp PDF (.pdf)",export.getListView().getItemAtPosition(3));
+        assertTrue(export.getListView().getChildAt(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        layout();
+        android.content.ClipboardManager clipboard=host.getSystemService(android.content.ClipboardManager.class);
+        assertTrue(clipboard.getPrimaryClip().getItemAt(0).getText().toString().contains("Đoạn mẫu 22"));
+        gesture();assertHome();
+        assertNull(find(root(),"Tùy chọn khác"));
     }
 
     @Test public void stopUsesPauseAndResumeOnTheSameSavedParagraph() throws Exception {

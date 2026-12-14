@@ -118,9 +118,9 @@ public class RelatedStoriesTest {
         open(article(CURRENT,"first"));
         AlertDialog d=trigger(true);
         View root=d.getWindow().getDecorView();
-        await(()->rows(root)!=null && rows(root).getCount()==1);
+        await(()->rows(root)!=null && rows(root).getCount()==1 && d.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
         ListView list=rows(root);
-        assertEquals(3,fetches.get());
+        assertEquals(52,fetches.get());
         assertTrue(list.getItemAtPosition(0).toString().contains(NEXT));
         assertTrue(list.performItemClick(list.getAdapter().getView(0,null,list),0,0));
         await(()->find(content,NEXT)!=null);
@@ -129,7 +129,7 @@ public class RelatedStoriesTest {
         assertFalse(d.isShowing());
         AlertDialog second=trigger(false);
         await(()->rows(second.getWindow().getDecorView()).getCount()==1);
-        assertEquals(3,fetches.get());
+        assertEquals(52,fetches.get());
         second.cancel();
         shadowOf(Looper.getMainLooper()).idle();
         assertNotNull(find(content,CURRENT));
@@ -145,7 +145,7 @@ public class RelatedStoriesTest {
         View root=again.getWindow().getDecorView();
         await(()->find(root,"Chưa kiểm tra được")!=null);
         String status=find(root,"Chưa kiểm tra được").getText().toString();
-        assertTrue(status.contains("Không tải được 1") && status.contains("Không đọc được danh sách của 2"));
+        assertTrue(status.contains("Không tải được 1") && status.contains("Không đọc được danh sách của 51"));
     }
     @Test public void lateRequestCannotOpenOrOverwriteAnotherDialog() throws Exception {
         open(article(CURRENT,"first"));
@@ -183,9 +183,11 @@ public class RelatedStoriesTest {
         related.reader=url->{throw new IOException();};
         ExecutorService executor=Executors.newFixedThreadPool(3);
         try {
-            RelatedStories.Outcome result=related.find(target,pool,executor,false);
+            RelatedStories.Search search=related.new Search(target,Catalog.Common.LATEST,false);
+            search.local(pool);
+            RelatedStories.Outcome result=search.next(executor,100,3000,null);
             assertEquals(Collections.singletonList(good),result.rows);
-            assertEquals(3,result.unavailable);
+            assertEquals(52,result.unavailable);
             assertTrue(result.message().contains("Tìm thấy 1"));
         } finally {executor.shutdownNow();}
     }
@@ -203,8 +205,8 @@ public class RelatedStoriesTest {
         open(link);
         Extract.registerCustom(link.url,CURRENT,Collections.singletonList("Không gửi nội dung."));
         AlertDialog d=trigger(false);
-        await(()->rows(d.getWindow().getDecorView()).getCount()==1);
-        assertEquals(3,fetches.get());
+        await(()->rows(d.getWindow().getDecorView()).getCount()==1 && d.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
+        assertEquals(52,fetches.get());
     }
     @Test public void meaningfulShortTopicsEnglishAndGenericNegative() {
         Feed.Story shortOne=article("Bão Yagi","storm");
@@ -218,5 +220,139 @@ public class RelatedStoriesTest {
                 article("Công an Hà Nội giải tỏa ùn tắc giao thông","3"))).isEmpty());
         assertTrue(Hot.related(article("TPHCM chi 12.100 tỷ đồng hỗ trợ doanh nghiệp","4"),
                 Collections.singletonList(article("Phú Quốc dừng dự án du lịch 1.500 tỷ đồng","5"))).isEmpty());
+    }
+    @Test public void fifthFeedAppearsBeforeSlowOnesAndFinalCountIsDistinct() throws Exception {
+        open(article(CURRENT,"first"));
+        AtomicInteger active=new AtomicInteger(),peak=new AtomicInteger();
+        Set<String> urls=Collections.synchronizedSet(new HashSet<>());
+        related.reader=url->{
+            int rank=fetches.incrementAndGet();
+            urls.add(url);
+            peak.accumulateAndGet(active.incrementAndGet(),Math::max);
+            try {
+                if (rank==5) return RSS;
+                if (rank>5) try { resume.await(5,TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return EMPTY;
+            } finally { active.decrementAndGet(); }
+        };
+        AlertDialog d=trigger(false);
+        View root=d.getWindow().getDecorView();
+        await(()->rows(root).getCount()==1);
+        assertFalse(d.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
+        assertTrue(rows(root).getItemAtPosition(0).toString().startsWith(NEXT));
+        resume.countDown();
+        await(()->d.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
+        assertTrue(find(root,"Tìm thấy 1").getText().toString().contains("52/52 nguồn đã kiểm tra"));
+        assertEquals(52,urls.size());
+        assertTrue(peak.get()<=4);
+        for(String url:urls) assertTrue(url.startsWith("https://")&&!url.contains("example.org")
+                && !url.contains("baomoi.com") && !url.contains("?"));
+        d.cancel();
+    }
+
+    @Test public void homeSectionCacheAndSavedStoriesStayLocalWhilePublishersAreSlow() throws Exception {
+        Feed.Story saved=article(NEXT,"saved");
+        SavedArticles.save(screen,saved,Collections.singletonList("Không gửi thân bài."));
+        try {
+            open(article(CURRENT,"first"));
+            String cached="https://dantri.com.vn/rss/home.rss";
+            related.rememberHome(cached,Arrays.asList(article("Dự kiến tăng chuyến đường sắt Cát Linh","local"),
+                    article("Đường sắt Cát Linh đang tăng chuyến","first?utm_medium=RSS")));
+            Set<String> urls=Collections.synchronizedSet(new HashSet<>());
+            related.reader=url->{
+                urls.add(url);
+                try { resume.await(5,TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return EMPTY;
+            };
+            AlertDialog d=trigger(true);
+            View root=d.getWindow().getDecorView();
+            await(()->rows(root).getCount()==2);
+            assertFalse(d.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
+            assertTrue(rows(root).getItemAtPosition(1).toString().startsWith(NEXT));
+            resume.countDown();
+            await(()->d.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
+            assertTrue(find(root,"Tìm thấy 2").getText().toString().contains("52/52 nguồn đã kiểm tra"));
+            assertEquals(51,urls.size());
+            assertFalse(urls.contains(cached));
+            d.dismiss();
+        } finally { SavedArticles.remove(screen,saved.url); }
+    }
+
+    @Test public void nextBatchUsesNewPublishersBeforeRevisitingSectionsAndKeepsResults() throws Exception {
+        Feed.Story target=article(CURRENT,"first");
+        Set<String> urls=Collections.synchronizedSet(new LinkedHashSet<>());
+        related.reader=url->{urls.add(url);return url.contains("vnexpress")?RSS:EMPTY;};
+        ExecutorService executor=Executors.newFixedThreadPool(6);
+        try {
+            RelatedStories.Search search=related.new Search(target,Catalog.Common.SPORTS,false);
+            RelatedStories.Outcome first=search.next(executor,6,3000,null);
+            assertEquals(6,first.ok);
+            assertTrue(urls.contains("https://vnexpress.net/rss/the-thao.rss"));
+            assertEquals(1,first.rows.size());
+            assertTrue(first.remaining>46);
+            Set<String> hosts=new HashSet<>();
+            for(String url:urls) hosts.add(Net.host(url));
+            assertEquals(6,hosts.size());
+            RelatedStories.Outcome next=search.next(executor,46,4000,null);
+            assertEquals(52,next.ok);
+            assertTrue(next.remaining>0);
+            RelatedStories.Outcome done=search.next(executor,88,4000,null);
+            assertEquals(0,done.remaining);
+            assertEquals(52,done.ok);
+            assertTrue(urls.size()>52);
+            assertEquals(first.rows,done.rows);
+            assertTrue(done.message().contains("52/52 nguồn đã kiểm tra"));
+        } finally {executor.shutdownNow();}
+    }
+
+    @Test public void interruptedFeedsAreNotReportedCheckedAndCanContinue() throws Exception {
+        Feed.Story target=article(CURRENT,"first");
+        related.reader=url->{
+            try {resume.await(4,TimeUnit.SECONDS);} catch(InterruptedException stop){Thread.currentThread().interrupt();}
+            return RSS;
+        };
+        ExecutorService executor=Executors.newFixedThreadPool(4);
+        try {
+            RelatedStories.Search search=related.new Search(target,Catalog.Common.LATEST,false);
+            RelatedStories.Outcome partial=search.next(executor,52,35,null);
+            assertEquals(0,partial.ok);
+            assertEquals(52,partial.remaining);
+            assertTrue(partial.rows.isEmpty());
+            related.reader=url->EMPTY;
+            resume.countDown();
+            RelatedStories.Outcome done=search.next(executor,52,4000,null);
+            assertEquals(52,done.ok);
+            assertEquals(0,done.remaining);
+            assertTrue(done.rows.isEmpty());
+        } finally {executor.shutdownNow();}
+    }
+
+    @Test public void worldFeedSectionsSharePublisherCountsAndDoNotMatchVietnameseCache() throws Exception {
+        Feed.Story target=new Feed.Story(CURRENT,"https://example.org/world","",0,"BBC Sport",true);
+        related.rememberHome("https://dantri.com.vn/rss/home.rss",Collections.singletonList(article(NEXT,"viet")));
+        Set<String> urls=Collections.synchronizedSet(new HashSet<>());
+        related.reader=url->{urls.add(url);return EMPTY;};
+        ExecutorService executor=Executors.newFixedThreadPool(4);
+        try {
+            RelatedStories.Search search=related.new Search(target,Catalog.Common.LATEST,false);
+            search.local(Collections.singletonList(article(NEXT,"viet")));
+            RelatedStories.Outcome done=search.next(executor,88,4000,null);
+            assertEquals(85,done.ok);
+            assertEquals(85,done.total);
+            assertEquals(88,urls.size());
+            assertEquals(0,done.remaining);
+            assertTrue(done.rows.isEmpty());
+            for(String url:urls) assertFalse(url.contains("dantri.com.vn") || url.contains("example.org"));
+        } finally {executor.shutdownNow();}
+    }
+    @Test public void loadedResultsRotateHostsWithoutHidingOtherStoriesFromSamePaper() {
+        Feed.Story one=article("Tăng chuyến đường sắt Cát Linh vào cuối tuần","first");
+        Feed.Story two=article("Tăng chuyến đường sắt Cát Linh phục vụ lễ hội","second");
+        Feed.Story third=new Feed.Story("Tàu đường sắt Cát Linh chạy tăng chuyến","https://another.example/third","",0,"Khác",false);
+        List<Feed.Story> result=RelatedStories.match(article(CURRENT,"original"),Arrays.asList(one,two,third));
+        assertEquals(3,result.size());
+        assertNotEquals(Net.host(result.get(0).url),Net.host(result.get(1).url));
     }
 }

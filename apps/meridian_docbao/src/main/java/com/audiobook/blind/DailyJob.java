@@ -14,12 +14,15 @@ public final class DailyJob implements PluginJobHost {
 
     @Override
     public boolean onStartJob(JobService host, JobParameters params) {
+        boolean audioOnly = params != null && params.getJobId() == Daily.AUDIO_JOB;
+        if (!Daily.allowed(host, audioOnly)) return false;
         stop.set(false);
         thread = new Thread(() -> {
             boolean ok = false;
-            try { ok = Daily.work(host.getApplicationContext(), stop); }
+            try { ok = audioOnly ? Daily.prepare(host.getApplicationContext(), stop, true) >= 0
+                    : Daily.work(host.getApplicationContext(), stop); }
             catch (Throwable ignored) { }
-            if (!stop.get()) host.jobFinished(params, !ok);
+            if (!stop.get()) host.jobFinished(params, !ok && Daily.allowed(host, audioOnly));
         }, "ban-tin-trong-ngay");
         thread.start();
         return true;
@@ -29,6 +32,6 @@ public final class DailyJob implements PluginJobHost {
     public boolean onStopJob(JobService host, JobParameters params) {
         stop.set(true);
         if (thread != null) thread.interrupt();
-        return true;
+        return Daily.allowed(host, params != null && params.getJobId() == Daily.AUDIO_JOB);
     }
 }

@@ -113,6 +113,9 @@ public class DocBaoUtilityTest {
         tap("Đội X");
         await("Diễn biến");
         assertNotNull(find(root(),"Phát"));
+        assertNull(find(root(),"Tóm tắt"));
+        assertNull(find(root(),"Chia sẻ"));
+        assertNull(find(root(),"Xuất"));
         tap("Quay lại");
         await("Đội X");
         chooseUtility(UtilityChrome.LAW);
@@ -238,8 +241,10 @@ public class DocBaoUtilityTest {
         assertTrue(find(root(),"Phát").isEnabled());
         View play=find(root(),"Phát");
         ViewGroup row=(ViewGroup)play.getParent();
-        assertEquals(5,row.getChildCount());
-        assertSame(play,row.getChildAt(2));
+        assertEquals(3,row.getChildCount());
+        assertSame(play,row.getChildAt(1));
+        assertNull(find(root(),"Xuất"));
+        assertNull(find(root(),"Chia sẻ"));
         int forward=0;
         for(AccessibilityNodeInfo.AccessibilityAction a:play.createAccessibilityNodeInfo().getActionList())
             if("Tua tới một đoạn".equals(a.getLabel()))forward=a.getId();
@@ -249,12 +254,39 @@ public class DocBaoUtilityTest {
         assertTrue(play.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK,null));
         select(2);
         select(1);
-        tap("Xuất");
+        View options=find(root(),"Tùy chọn khác");
+        android.view.accessibility.AccessibilityManager manager=host.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        shadowOf(manager).setEnabled(true);
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        final boolean[] focused={false};
+        options.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public boolean performAccessibilityAction(View v,int action,Bundle args) {
+                if(action==AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) focused[0]=true;
+                return super.performAccessibilityAction(v,action,args);
+            }
+        });
+        tap("Tùy chọn khác");
+        assertEquals(7,dialog().getListView().getCount());
+        assertEquals("Mở bản trên web",dialog().getListView().getItemAtPosition(4));
+        assertEquals("Xuất",dialog().getListView().getItemAtPosition(6));
+        select(6);
         assertEquals(6,dialog().getListView().getAdapter().getCount());
+        assertFalse(focused[0]);
         dialog().dismiss();
-        tap("Chia sẻ");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(focused[0]);
+        tap("Tùy chọn khác");
+        assertEquals("Chia sẻ",dialog().getListView().getItemAtPosition(5));
+        select(5);
         assertEquals(3,dialog().getListView().getAdapter().getCount());
-        dialog().dismiss();
+        focused[0]=false;
+        select(1);
+        assertFalse(focused[0]);
+        assertEquals(6,dialog().getListView().getCount());
+        router.onBackPressed();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(focused[0]);
+        assertNotNull(find(root(),"Mục lục"));
         router.onBackPressed();
         await("VB 123");
         router.onBackPressed();
