@@ -26,7 +26,24 @@ final class Net {
     }
 
     static Page get(String address) throws IOException {
-        String url = address;
+        return get(address, false);
+    }
+
+    static Page article(String address) throws IOException {
+        return get(address, true);
+    }
+
+    static String articleRedirect(String from, String location) throws IOException {
+        try {
+            String url = DocumentRequest.link(URI.create(from).resolve(location.trim().replace(" ", "%20")).toString());
+            if (!url.isEmpty()) return url;
+        } catch (IllegalArgumentException invalid) { /* same error as an empty URL */ }
+        throw new IOException("Liên kết chuyển hướng của bài báo không hợp lệ.");
+    }
+
+    private static Page get(String address, boolean article) throws IOException {
+        String url = article ? DocumentRequest.link(address) : address;
+        if (article && url.isEmpty()) throw new IOException("Liên kết bài báo không hợp lệ.");
         String cookie = null;
         for (int hop = 0; hop < 8; hop++) {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -46,7 +63,12 @@ final class Net {
                 if (code >= 300 && code < 400) {
                     String loc = c.getHeaderField("Location");
                     if (loc == null) throw new IOException("Trang báo chuyển hướng không rõ địa chỉ.");
-                    url = URI.create(url).resolve(loc.trim().replace(" ", "%20")).toString();
+                    if (article) {
+                        url = articleRedirect(url, loc);
+                        cookie = null;
+                    } else {
+                        url = URI.create(url).resolve(loc.trim().replace(" ", "%20")).toString();
+                    }
                     continue;
                 }
                 if (code == 403 || code == 401) throw new IOException("Trang báo không cho ứng dụng đọc (HTTP " + code + ").");

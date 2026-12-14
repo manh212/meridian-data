@@ -114,6 +114,28 @@ public class CallLogRemovalTest {
         start();assertEquals(1,calls.getAdapter().getCount());
     }
 
+    @Test public void compactSwipeActionsStillOfferTheFullLogMenuWithoutActing() throws Exception {
+        start();
+        View entry=row(0);
+        Map<Integer,CharSequence> options=new HashMap<>();
+        for (android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction option:
+                entry.createAccessibilityNodeInfo().getActionList()) options.put(option.getId(),option.getLabel());
+        assertEquals("Nhắn tin",options.get(PhoneIds.ACTION_SMS));
+        assertEquals("Sao chép số",options.get(PhoneIds.ACTION_COPY));
+        assertEquals("Xóa khỏi nhật ký",options.get(PhoneIds.ACTION_DELETE));
+        assertEquals("Tất cả thao tác",options.get(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK));
+        assertFalse(options.containsKey(PhoneIds.ACTION_DELETE_ALL_NUM));
+        assertFalse(options.containsKey(PhoneIds.ACTION_MULTI_SELECT));
+        assertTrue(entry.performLongClick());
+        ListView menu=ShadowAlertDialog.getLatestAlertDialog().getListView();
+        List<String> all=new ArrayList<>();
+        for(int i=0;i<menu.getCount();i++) all.add(menu.getItemAtPosition(i).toString());
+        assertTrue(all.contains("Chọn nhiều, bắt đầu từ mục này"));
+        assertTrue(all.contains("Xóa các cuộc gọi đã tải của số này"));
+        assertTrue(tries.isEmpty());
+        assertEquals(4,rows.size());
+    }
+
     @Test public void tableOnlyProviderAcceptsAGroupAndRestartKeepsResult() throws Exception {
         start();assertEquals(3,calls.getAdapter().getCount());
         row(0).performClick();pick("Xóa khỏi nhật ký");confirm();

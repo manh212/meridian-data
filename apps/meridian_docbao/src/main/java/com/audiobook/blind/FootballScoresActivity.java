@@ -62,6 +62,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private Button play, updated, tracked;
     private String refreshTime = "";
     private Match trackedMatch;
+    private DocBaoAppearance app;
     private long liveRequestStarted;
     private final Runnable liveRefresh = () -> {
         if (active && mode == LIVE && !detailVisible && !loading) loadBoard(false);
@@ -69,9 +70,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(0xfff7faf9);
-        getWindow().setNavigationBarColor(0xfff7faf9);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        app = new DocBaoAppearance(this);
+        app.applyWindowBars(hostActivity());
         favorites.addAll(getPreferences(MODE_PRIVATE).getStringSet("teams", Collections.emptySet()));
         favoriteLeagues.addAll(getPreferences(MODE_PRIVATE).getStringSet("favorite_leagues", Collections.emptySet()));
         favoriteMatches.addAll(getPreferences(MODE_PRIVATE).getStringSet("favorite_matches", Collections.emptySet()));
@@ -102,13 +102,13 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private void build() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xfff7faf9);
+        root.setBackgroundColor(app.background);
         root.setFitsSystemWindows(true);
         browseHeader = new LinearLayout(this);
         browseHeader.setOrientation(LinearLayout.VERTICAL);
         LinearLayout top = UtilityChrome.toolbar(this, UtilityChrome.FOOTBALL, () -> UtilityChrome.settings(this),
                 this::assistant, "", this::chooseSection);
-        sectionButton = (Button) top.getChildAt(3);
+        sectionButton = (Button) top.getChildAt(2);
         browseHeader.addView(top);
         LinearLayout filters = new LinearLayout(this);
         filters.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 2.15f));
@@ -171,17 +171,15 @@ public final class FootballScoresActivity extends DocBaoScreen {
         TextView view = new TextView(this);
         view.setText(label);
         view.setTextSize(sp);
-        view.setTextColor(0xff1b2a2e);
+        view.setTextColor(app.ink);
         return view;
     }
 
     private Button button(String label, Runnable action) {
         Button button = new Button(this);
-        button.setAllCaps(false);
         button.setText(label);
-        button.setTextColor(0xff1b2a2e);
-        button.setTextSize(13);
-        button.setMinHeight(dp(48));
+        app.styleCardButton(button);
+        button.setTextSize(14);
         button.setOnClickListener(v -> action.run());
         return button;
     }
@@ -1236,14 +1234,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void assistantWithMicrophone() {
-        Intent input = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội");
-        try { startActivityForResult(input, SPEAK_REQUEST); }
-        catch (android.content.ActivityNotFoundException unavailable) {
-            if (!com.google.android.accessibility.talkback.appstore.PluginHostBridge.speak(this, "Máy chưa có nhận dạng giọng nói. Hãy tìm bằng văn bản.", true)) android.widget.Toast.makeText(this, "Máy chưa có nhận dạng giọng nói. Hãy tìm bằng văn bản.", android.widget.Toast.LENGTH_SHORT).show();
-        }
+        MeridianSpeech.listen(hostActivity(), "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội", SPEAK_REQUEST, text -> {
+            if (text != null && !text.trim().isEmpty()) handleVoice(text.trim());
+            else announce("Chưa nghe rõ lệnh. Vui lòng thử lại.");
+        });
     }
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {

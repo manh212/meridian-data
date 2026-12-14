@@ -159,10 +159,15 @@ final class Extract {
     /** Toàn văn bài (nhớ 40 bài gần nhất để màn hình và giọng đọc dùng chung, không tải lại). */
     static Article load(String url) throws IOException {
         synchronized (CACHE) { Article a = CACHE.get(url); if (a != null) return a; }
-        Net.Page page = Net.get(url);
+        Net.Page page = Net.article(url);
         Article a = parse(page.body, page.url);
         synchronized (CACHE) { CACHE.put(url, a); }
         return a;
+    }
+
+    static void registerCustom(String url, String title, List<String> paragraphs) {
+        if (url == null || paragraphs == null) return;
+        synchronized (CACHE) { CACHE.put(url, new Article(title == null ? "" : title, url, new ArrayList<>(paragraphs))); }
     }
 
     static Article cached(String url) { synchronized (CACHE) { return CACHE.get(url); } }
@@ -280,12 +285,23 @@ final class Extract {
             for (Element u : used) if (root.parents().contains(u)) { inside = true; break; }
             if (inside) continue;
             used.add(root);
-            Elements blocks = root.select("p, h2, h3, h4, li, blockquote");
+            Elements blocks = root.select("p, h2, h3, h4, li, blockquote, table");
             int inBlocks = 0;
             for (Element b : blocks) inBlocks += b.text().length();
             if (blocks.isEmpty() || inBlocks < 300 && root.text().length() > inBlocks + 300) {
                 // Bài viết bằng xuống dòng (br) thay vì đoạn p: tách theo dòng, bỏ chú thích ảnh.
                 Element c = root.clone();
+                for (Element tbl : c.select("table")) {
+                    boolean nested = false;
+                    for (Element par = tbl.parent(); par != null && par != c; par = par.parent()) {
+                        if ("table".equalsIgnoreCase(par.tagName())) { nested = true; break; }
+                    }
+                    if (nested) continue;
+                    List<String> lines = HtmlTableFormatter.formatTable(tbl);
+                    Element rep = new Element("p");
+                    rep.text(String.join("\n", lines));
+                    tbl.replaceWith(rep);
+                }
                 c.select(".cap, .caption, [class*=photo], [class*=img], [class*=image]").remove();
                 for (Element br : c.select("br")) br.after("\n");
                 for (Element b : c.select("p, div, h2, h3, h4, li")) b.after("\n");
@@ -294,6 +310,21 @@ final class Extract {
             }
             for (Element b : blocks) {
                 if (junk(b, root)) continue;
+                if ("table".equalsIgnoreCase(b.tagName())) {
+                    boolean nestedTable = false;
+                    for (Element par = b.parent(); par != null && par != root; par = par.parent()) {
+                        if ("table".equalsIgnoreCase(par.tagName())) { nestedTable = true; break; }
+                    }
+                    if (!nestedTable) {
+                        for (String line : HtmlTableFormatter.formatTable(b)) add(out, seen, line);
+                    }
+                    continue;
+                }
+                boolean insideTable = false;
+                for (Element par = b.parent(); par != null && par != root; par = par.parent()) {
+                    if ("table".equalsIgnoreCase(par.tagName())) { insideTable = true; break; }
+                }
+                if (insideTable) continue;
                 if (!b.select("p, li").isEmpty() && (b.tagName().equals("blockquote") || b.tagName().equals("li"))) continue;
                 if (b.tagName().equals("li") && b.text().length() < 40) continue;
                 add(out, seen, b.text());

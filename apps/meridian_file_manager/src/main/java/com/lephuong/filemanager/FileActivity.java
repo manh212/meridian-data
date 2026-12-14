@@ -50,6 +50,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+import com.google.android.accessibility.talkback.appstore.PluginManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -5800,6 +5801,15 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         acts.add(new Act("Đọc toàn bộ trong Trình soạn thảo Meridian", new Runnable() {
             public void run() { openFullPdfEpubInEditor(f); }
         }));
+        try {
+            if (docBaoReady()) {
+                acts.add(new Act("Mở bằng Đọc Báo (nghe hoặc xuất âm thanh)", new Runnable() {
+                    public void run() { openPdfEpubInDocBao(f); }
+                }));
+            } else if (PluginHostBridge.getInstalledPluginIds(this).contains("meridian_docbao")) {
+                acts.add(new Act("Cần cập nhật Đọc Báo", () -> say("Cập nhật Đọc Báo trong Kho để mở tài liệu này.")));
+            }
+        } catch (Throwable ignored) {}
         acts.add(new Act("Xuất toàn bộ sang tệp văn bản (.txt)", new Runnable() {
             public void run() { exportPdfEpubToTxt(f); }
         }));
@@ -5898,6 +5908,72 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     });
                 }
             }
+        });
+    }
+
+    private boolean docBaoReady() {
+        try {
+            return PluginManager.installedVersion(this, "meridian_docbao") >= 5
+                    && PluginManager.isInstalled(this, "meridian_docbao");
+        } catch (LinkageError | RuntimeException unavailable) { return false; }
+    }
+
+    // Only send selected text to the explicit in-app reader; never expose a file path or URI.
+    static final int DOCBAO_LIMIT = 24000;
+    static String textForDocBao(Context context, File file) throws java.io.IOException {
+        boolean pdf = FmDocumentReader.isPdf(file);
+        if (!pdf && !FmDocumentReader.isEpub(file)) throw new java.io.IOException();
+        List<FmDocumentReader.Chapter> chapters = pdf ? null : FmDocumentReader.listEpubChapters(file);
+        int count = pdf ? FmDocumentReader.pdfPageCount(file) : chapters.size();
+        if (count > (pdf ? 40 : 100)) throw new IllegalArgumentException();
+        StringBuilder body = new StringBuilder();
+        try (java.util.zip.ZipFile zip = pdf ? null : new java.util.zip.ZipFile(file)) {
+            for (int i = 0; i < count; i++) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                if (!pdf) {
+                    java.util.zip.ZipEntry item = zip.getEntry(chapters.get(i).entryPath);
+                    if (item == null) throw new java.io.IOException();
+                    if (item.getSize() < 0 || item.getSize() > 512 * 1024) throw new IllegalArgumentException();
+                }
+                String part = pdf ? FmDocumentReader.extractPdfPageText(context, file, i, true)
+                        : FmDocumentReader.extractEpubChapterText(file, chapters.get(i));
+                if (part == null || part.trim().isEmpty()) continue;
+                if (body.length() + part.length() + (body.length() == 0 ? 0 : 2) > DOCBAO_LIMIT)
+                    throw new IllegalArgumentException();
+                if (body.length() > 0) body.append((char)10).append((char)10);
+                body.append(part.trim());
+            }
+        }
+        if (body.length() == 0) throw new java.io.IOException();
+        return body.toString();
+    }
+
+    private void openPdfEpubInDocBao(final File f) {
+        if (!docBaoReady()) { say("Cần cập nhật Đọc Báo trong Kho."); return; }
+        say("Đang trích văn bản để mở trong Đọc Báo.");
+        background(() -> {
+            final String text;
+            try {
+                text = textForDocBao(FileActivity.this, f);
+            } catch (IllegalArgumentException tooLarge) {
+                h.post(() -> say("Tài liệu quá dài. Giới hạn 24.000 ký tự, 40 trang PDF hoặc 100 chương EPUB. Hãy mở từng phần trong Trình soạn thảo."));
+                return;
+            } catch (Exception unavailable) {
+                h.post(() -> say("Không trích được văn bản. Hãy mở từng trang hoặc chương."));
+                return;
+            }
+            h.post(() -> {
+                if (!docBaoReady()) { say("Cần cập nhật Đọc Báo trong Kho."); return; }
+                Bundle extras = new Bundle();
+                extras.putString("docbao.screen", "com.audiobook.blind.DocBaoActivity");
+                extras.putString("docbao.custom_title", f.getName().length() <= 160 ? f.getName() : "Tài liệu");
+                extras.putString("docbao.custom_text", text);
+                try {
+                    if (PluginHostBridge.launchProxyActivity(FileActivity.this, "meridian_docbao",
+                            "com.audiobook.blind.DocBaoRouterActivity", extras, false)) return;
+                } catch (LinkageError | RuntimeException unavailable) { }
+                say("Không mở được Đọc Báo. Hãy thử lại.");
+            });
         });
     }
 

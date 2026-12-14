@@ -42,7 +42,10 @@ final class Prefs {
 
     // ---------- giọng online ----------
     boolean online() { return p.getBoolean("online", false); }
-    void online(boolean on) { p.edit().putBoolean("online", on).apply(); }
+    boolean onlineInformed() { return online() && p.getBoolean("online_informed", false); }
+    void online(boolean on) {
+        p.edit().putBoolean("online", on).putBoolean("online_informed", on).apply();
+    }
     String service() { return p.getString("service", Online.AIDANCING); }
     void service(String id) { p.edit().putString("service", id).apply(); }
     boolean rotate() { return p.getBoolean("rotate", true); }
@@ -144,7 +147,8 @@ final class Prefs {
     boolean dailyMine() { return p.getBoolean("daily_mine", false); }
     void dailyMine(boolean on) { p.edit().putBoolean("daily_mine", on).apply(); }
     /** Bản tin trong ngày đọc bằng giọng online, mỗi tin một giọng. */
-    boolean dailyOnline() { return p.getBoolean("daily_online", true); }
+    // A missing preference is not consent to submit new bulletins for background speech.
+    boolean dailyOnline() { return p.getBoolean("daily_online", false); }
     void dailyOnline(boolean on) { p.edit().putBoolean("daily_online", on).apply(); }
     /** 0: AI Dancing, 1: ZeroTTS, 2: cả hai trang, 3: danh sách giọng của tôi. */
     int dailyPool() { return p.getInt("daily_pool", 0); }
@@ -260,6 +264,33 @@ final class Prefs {
         catch (Exception ignored) { }
         p.edit().putString("slot_voices_" + slot, a.toString()).apply();
     }
+
+    // ---------- nhớ vị trí đọc dở từng bài ----------
+    int articlePosition(String url) {
+        if (url == null || url.isEmpty()) return 0;
+        try {
+            JSONObject o = new JSONObject(p.getString("article_positions", "{}"));
+            return Math.max(0, o.optInt(url, 0));
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    synchronized void articlePosition(String url, int index) {
+        if (url == null || url.isEmpty()) return;
+        try {
+            JSONObject old = new JSONObject(p.getString("article_positions", "{}"));
+            JSONObject next = new JSONObject();
+            if (index > 0) next.put(url, index);
+            java.util.Iterator<String> keys = old.keys();
+            while (keys.hasNext() && next.length() < 200) {
+                String k = keys.next();
+                if (!url.equals(k)) next.put(k, old.optInt(k, 0));
+            }
+            p.edit().putString("article_positions", next.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
     /** Nhật ký chạy nền (giờ báo thức, giờ bắt đầu và xong tổng hợp), mới nhất ở đầu. */
     String bgLog() { return p.getString("bg_log", ""); }
     synchronized void bgLog(String line) {

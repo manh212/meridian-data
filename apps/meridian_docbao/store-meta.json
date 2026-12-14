@@ -5,15 +5,15 @@
   "showOnHome": true,
   "showInTools": true,
   "name": "Đọc Báo",
-  "versionName": "3.1.1",
+  "versionName": "3.2.0",
   "minHostApi": 23,
   "entryClass": "com.audiobook.blind.DocBaoPlugin",
-  "summary": "Nghe tin tức, điểm tin nhanh, báo quốc tế song ngữ, tra cứu pháp luật, bóng đá trực tiếp và xuất âm thanh MP3 ngay trong Meridian.",
-  "description": "Đọc Báo giúp bạn nghe tin tức hằng ngày, tổng hợp điểm tin tự động, tra cứu văn bản pháp luật và theo dõi bóng đá trực tiếp với giao diện tối ưu hoàn toàn cho người dùng trình đọc màn hình Meridian.\n\nTính năng nổi bật:\n• Đọc báo & điểm tin nhanh: tổng hợp nhiều đầu báo trong nước và quốc tế, hỗ trợ đọc từng bài, đọc liên tục nhiều bài, điều chỉnh tốc độ, dùng giọng hệ thống, Giọng Trợ lý Meridian hoặc giọng đọc trực tuyến.\n• Báo quốc tế song ngữ: sử dụng trực tiếp công cụ dịch trong Trình đọc màn hình Meridian để dịch và đọc song ngữ (chỉ đọc bản dịch, đọc luân phiên hoặc chồng tiếng) kèm tùy chọn giọng đọc riêng cho bản dịch.\n• Tổng hợp bản tin tự động & cảnh báo tin nóng: hẹn giờ tự động soạn bản tin theo khung giờ, nhận thông báo tin nóng nền kể cả sau khi khởi động lại máy, hỗ trợ mở trong Trình soạn thảo Meridian hoặc xuất/chia sẻ ra TXT, DOCX, PDF, WAV, MP3, M4A.\n• Tiện ích Tra cứu văn bản pháp luật: tìm kiếm bằng văn bản hoặc giọng nói, xem mục lục, đọc toàn văn điều khoản, phát đọc nền và chia sẻ.\n• Tiện ích Bóng đá trực tiếp: xem lịch thi đấu, tỉ số trực tiếp theo ngày, giải đấu, khu vực, đội yêu thích và theo dõi diễn biến trận đấu dưới nền.\n• Thời tiết & điều khiển rảnh tay: đọc dự báo thời tiết đầu bản tin lấy từ Meridian Launcher (không cần xin quyền vị trí riêng), hỗ trợ hẹn giờ tắt và lệnh điều khiển phát/tạm dừng, bài tiếp theo, bài trước bằng lệnh Meridian.",
+  "summary": "Nghe tin tức, tóm tắt AI, đọc hộ liên kết, tủ đọc sau ngoại tuyến, báo quốc tế song ngữ, tra cứu pháp luật, bóng đá trực tiếp và xuất âm thanh MP3 ngay trong Meridian.",
+  "description": "Đọc Báo giúp bạn nghe tin tức hằng ngày, tổng hợp điểm tin tự động, tra cứu văn bản pháp luật và theo dõi bóng đá trực tiếp với giao diện tối ưu hoàn toàn cho người dùng trình đọc màn hình Meridian.\n\nTính năng nổi bật:\n• Đọc báo thông minh & Tóm tắt AI: tổng hợp nhiều đầu báo trong nước và quốc tế, tóm tắt nhanh 3–5 ý chính bằng AI, xem các báo khác đưa tin cùng sự kiện, đọc bảng biểu tài chính ghép tên cột dễ nghe.\n• Tủ bài Đọc sau ngoại tuyến & Nhớ vị trí đọc dở: lưu bài báo lẻ để nghe khi mất mạng, tự nhớ đoạn đang nghe dở từng bài.\n• Đọc hộ liên kết, Bảng nhớ tạm & Ảnh OCR: nhận đường link bài báo chia sẻ từ Zalo/Facebook/trình duyệt, đọc văn bản dài từ Bảng nhớ tạm hoặc ảnh chụp OCR bằng giọng online / Giọng Trợ lý Meridian và xuất MP3.\n• Báo quốc tế song ngữ: sử dụng trực tiếp công cụ dịch trong Trình đọc màn hình Meridian để dịch và đọc song ngữ.\n• Tiện ích Tra cứu văn bản pháp luật & Bóng đá trực tiếp: tìm kiếm bằng giọng nói Meridian, khẩu lệnh trong trình phát và 7 lệnh nhanh hệ thống.",
   "commands": [
     {
       "id": "toggle",
-      "title": "Phát hoặc tạm dừng đọc báo",
+      "title": "Đọc Báo: Phát hoặc tạm dừng đọc báo",
       "actionClass": "com.audiobook.blind.DocBaoPlugin$TogglePlayback",
       "voicePhrases": [
         "phát tạm dừng đọc báo",
@@ -22,7 +22,7 @@
     },
     {
       "id": "next",
-      "title": "Bài báo tiếp theo",
+      "title": "Đọc Báo: Bài báo tiếp theo",
       "actionClass": "com.audiobook.blind.DocBaoPlugin$NextStory",
       "voicePhrases": [
         "bài báo tiếp theo"
@@ -30,10 +30,46 @@
     },
     {
       "id": "prev",
-      "title": "Bài báo trước",
+      "title": "Đọc Báo: Bài báo trước",
       "actionClass": "com.audiobook.blind.DocBaoPlugin$PrevStory",
       "voicePhrases": [
         "bài báo trước"
+      ]
+    },
+    {
+      "id": "play_latest_bulletin",
+      "title": "Đọc Báo: Đọc bản tin mới nhất",
+      "actionClass": "com.audiobook.blind.DocBaoPlugin$PlayLatestBulletin",
+      "voicePhrases": [
+        "đọc bản tin mới nhất",
+        "nghe bản tin mới nhất"
+      ]
+    },
+    {
+      "id": "read_hot_news",
+      "title": "Đọc Báo: Đọc tin nóng hôm nay",
+      "actionClass": "com.audiobook.blind.DocBaoPlugin$ReadHotNews",
+      "voicePhrases": [
+        "đọc tin nóng hôm nay",
+        "tin nóng hôm nay"
+      ]
+    },
+    {
+      "id": "open_law_search",
+      "title": "Đọc Báo: Tra cứu văn bản pháp luật",
+      "actionClass": "com.audiobook.blind.DocBaoPlugin$OpenLawSearch",
+      "voicePhrases": [
+        "tra cứu văn bản pháp luật",
+        "mở tra cứu pháp luật"
+      ]
+    },
+    {
+      "id": "open_football_scores",
+      "title": "Đọc Báo: Xem tỉ số bóng đá hôm nay",
+      "actionClass": "com.audiobook.blind.DocBaoPlugin$OpenFootballScores",
+      "voicePhrases": [
+        "xem tỉ số bóng đá hôm nay",
+        "tỉ số bóng đá hôm nay"
       ]
     }
   ]

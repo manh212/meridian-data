@@ -14,8 +14,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -52,12 +50,12 @@ public class LawActivity extends DocBaoScreen {
 
     private static final int REQ_MIC = 101;
 
-    private static final int BG = UtilityChrome.BG;
-    private static final int INK = UtilityChrome.INK;
-    private static final int MUTED = 0xff4f6367;
-    private static final int ACCENT = UtilityChrome.ACCENT;
-    private static final int LINE = 0xffdfe9e7;
-    private static final int CARD = Color.parseColor("#FFFFFF");
+    private int BG = UtilityChrome.BG;
+    private int INK = UtilityChrome.INK;
+    private int MUTED = 0xff4f6367;
+    private int ACCENT = UtilityChrome.ACCENT;
+    private int LINE = 0xffdfe9e7;
+    private int CARD = Color.parseColor("#FFFFFF");
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -93,7 +91,6 @@ public class LawActivity extends DocBaoScreen {
     private LawRepository.Doc currentDoc;
     private String currentUrl = "";
 
-    private SpeechRecognizer speech;
     private boolean waitingMic;
 
     private SharedPreferences prefs;
@@ -101,6 +98,9 @@ public class LawActivity extends DocBaoScreen {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        com.audiobook.blind.DocBaoAppearance app = new com.audiobook.blind.DocBaoAppearance(this);
+        BG = app.background; INK = app.ink; MUTED = app.secondary; ACCENT = app.green; LINE = app.line; CARD = app.surface;
+        app.applyWindowBars(hostActivity());
         prefs = getSharedPreferences("phapluat", MODE_PRIVATE);
         container = new FrameLayout(this);
         container.setBackgroundColor(BG);
@@ -616,84 +616,20 @@ public class LawActivity extends DocBaoScreen {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            toast("Máy chưa có bộ nhận giọng nói (cài Google rồi thử lại).");
-            return;
-        }
-        try {
-            stopSpeech();
-            speech = SpeechRecognizer.createSpeechRecognizer(this);
-            speech.setRecognitionListener(new android.speech.RecognitionListener() {
-                @Override
-                public void onReadyForSpeech(Bundle params) {
-                    status.setText("Đang nghe… nói từ khoá cần tìm");
-                }
-
-                @Override
-                public void onBeginningOfSpeech() {
-                }
-
-                @Override
-                public void onRmsChanged(float rmsdB) {
-                }
-
-                @Override
-                public void onBufferReceived(byte[] buffer) {
-                }
-
-                @Override
-                public void onEndOfSpeech() {
-                }
-
-                @Override
-                public void onError(int error) {
-                    status.setText("Chưa nghe rõ — mở Tìm kiếm để nói lại");
-                }
-
-                @Override
-                public void onResults(Bundle results) {
-                    ArrayList<String> list = results == null ? null
-                            : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (list == null || list.isEmpty()) {
-                        status.setText("Chưa nghe rõ — mở Tìm kiếm để nói lại");
-                        return;
-                    }
-                    String said = list.get(0);
-                    if (said == null || said.trim().isEmpty()) {
-                        return;
-                    }
-                    startSearch(said.trim());
-                }
-
-                @Override
-                public void onPartialResults(Bundle partialResults) {
-                }
-
-                @Override
-                public void onEvent(int eventType, Bundle params) {
-                }
-            });
-            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN");
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "vi-VN");
-            i.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "vi-VN");
-            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
-            i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-            speech.startListening(i);
-        } catch (Exception e) {
-            toast("Không mở được micro.");
-        }
+        stopSpeech();
+        status.setText("Đang nghe… nói từ khoá cần tìm");
+        com.audiobook.blind.MeridianSpeech.listen(hostActivity(), "Nói từ khoá cần tìm", 0, said -> {
+            if (said == null || said.trim().isEmpty()) {
+                status.setText("Chưa nghe rõ — mở Tìm kiếm để nói lại");
+                return;
+            }
+            startSearch(said.trim());
+        });
     }
 
     private void stopSpeech() {
         try {
-            if (speech != null) {
-                speech.cancel();
-                speech.destroy();
-                speech = null;
-            }
+            com.google.android.accessibility.talkback.appstore.PluginHostBridge.cancelSpeechListening();
         } catch (Exception ignored) {
         }
     }

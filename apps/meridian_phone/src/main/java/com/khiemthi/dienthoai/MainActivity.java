@@ -920,6 +920,29 @@ public class MainActivity extends Activity {
                             android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Thao tác với các mục đã chọn"));
                     return;
                 }
+                if (entry != null) {
+                    // Nhật ký cuộc gọi: chỉ giữ các thao tác hay dùng nhất khi vuốt lên/xuống; bấm vào mục sẽ hiện đầy đủ.
+                    if (!number.isEmpty()) {
+                        List<SimCards.Sim> sims = SimCards.list(MainActivity.this);
+                        if (sims.size() >= 2) {
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CALL_SIM1, sims.get(0).label(true)));
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CALL_SIM2, sims.get(1).label(true)));
+                        } else {
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_CALL, sims.isEmpty() ? "Gọi" : sims.get(0).label(false)));
+                        }
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_SMS, "Nhắn tin"));
+                        if (!nameByNumber.containsKey(PhoneNumbers.key(number))) {
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_ADD_CONTACT, "Thêm vào danh bạ"));
+                        }
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_COPY, "Sao chép số"));
+                    }
+                    if (granted(Manifest.permission.WRITE_CALL_LOG)) {
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE, "Xóa khỏi nhật ký"));
+                    }
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Tất cả thao tác"));
+                    return;
+                }
                 if (!number.isEmpty()) {
                     List<SimCards.Sim> sims = SimCards.list(MainActivity.this);
                     if (sims.size() >= 2) {

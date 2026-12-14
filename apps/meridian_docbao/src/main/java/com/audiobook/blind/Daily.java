@@ -305,7 +305,23 @@ final class Daily {
 
         Sfx.Theme themeOf() { return Sfx.Theme.of(theme); }
 
+        // A saved bulletin can outlive its original voice selection. Never
+        // submit it to a provider excluded by the current slot or voice pool.
+        void useChosenVoices(Prefs prefs) {
+            List<Prefs.Voice> choices = slot == null ? new ArrayList<>() : prefs.slotVoices(slot.name());
+            if (choices.isEmpty()) choices = pool(prefs);
+            Set<String> allowed = new HashSet<>();
+            for (Prefs.Voice voice : choices) allowed.add(voice.key());
+            while (voices.size() < scripts.size()) voices.add(null);
+            for (int i = 0; i < voices.size(); i++) {
+                Prefs.Voice voice = voices.get(i);
+                if (voice != null && allowed.contains(voice.key())) continue;
+                voices.set(i, choices.isEmpty() ? null : choices.get(Math.max(0, i - 1) % choices.size()));
+            }
+        }
+
         NewsService.Program program(Context c, boolean online) {
+            if (online) useChosenVoices(new Prefs(c));
             NewsService.Program p = new NewsService.Program(title, stories, true, 0);
             p.scripts = new ArrayList<>(scripts);
             p.voices = new ArrayList<>(voices);
@@ -342,6 +358,16 @@ final class Daily {
 
     static String audioName(Prefs.Voice v, String text) {
         return Online.digest(v.service + "|" + v.id + "|" + text) + ".mp3";
+    }
+
+    static List<Bulletin> list(Context c) {
+        List<Bulletin> all = recent(c, System.currentTimeMillis());
+        all.removeIf(b -> b.count() == 0);
+        return all;
+    }
+
+    static NewsService.Program program(Context c, Bulletin b) {
+        return b.program(c, new Prefs(c).dailyOnline());
     }
 
     static List<Bulletin> list(Context c, String date) {
@@ -942,8 +968,7 @@ final class Daily {
         List<Prefs.Voice> out = new ArrayList<>();
         if (kind == 3) {
             out.addAll(prefs.activeVoices());
-            if (!out.isEmpty()) return out;
-            kind = 0;
+            return out;
         }
         List<Online.VoiceInfo> a = Online.voices(Online.AIDANCING), z = Online.voices(Online.ZERO);
         if (kind == 1) { for (Online.VoiceInfo v : z) out.add(voice(v)); return out; }
@@ -1354,6 +1379,9 @@ final class Daily {
                 File audio = audioDir(c, date);
                 if (!audio.isDirectory() && !audio.mkdirs()) return -1;
                 int total = 0, have = 0;
+                Prefs prefs = new Prefs(c);
+                if (!prefs.dailyOnline() || !prefs.dailyPrepare()) return made;
+                for (Bulletin b : list) b.useChosenVoices(prefs);
                 for (Bulletin b : list) { int[] r = b.ready(audio); have += r[0]; total += r[1]; }
                 for (Bulletin b : list) {
                     for (int i = 0; i < b.scripts.size(); i++) {
@@ -1391,8 +1419,10 @@ final class Daily {
 
     private static List<Prefs.Voice> alternatives(Prefs.Voice v) {
         List<Prefs.Voice> out = new ArrayList<>();
-        String other = Online.ZERO.equals(v.service) ? Online.AIDANCING : Online.ZERO;
-        List<Online.VoiceInfo> l = new ArrayList<>(Online.voices(other));
+        // A failed voice is not consent to send this text to a different provider.
+        if (!Online.ZERO.equals(v.service) && !Online.AIDANCING.equals(v.service)) return out;
+        List<Online.VoiceInfo> l = new ArrayList<>(Online.voices(v.service));
+        l.removeIf(candidate -> candidate.id.equals(v.id));
         Collections.shuffle(l);
         for (int i = 0; i < 2 && i < l.size(); i++) out.add(voice(l.get(i)));
         return out;
@@ -1404,7 +1434,7 @@ final class Daily {
         if (target.isFile()) return v;
         File raw = new File(audio, target.getName() + ".pcm"), part = new File(audio, target.getName() + ".part");
         try {
-            if (stop.get()) return null;
+            if (stop.get() || !new Prefs(c).dailyOnline()) return null;
             Online.init(c);
             File wav = Online.speak(c.getCacheDir(), v.service, v.id, text, new Online.Call());
             byte[] pcm = WavAudio.normalize(Files.readAllBytes(wav.toPath()));
@@ -1463,6 +1493,7 @@ final class Daily {
         File audio = audioDir(c, b.date);
         if (!audio.isDirectory() && !audio.mkdirs()) throw new IOException("Không tạo được thư mục âm thanh.");
         List<File> parts = new ArrayList<>();
+        if (prefs.dailyOnline()) b.useChosenVoices(prefs);
         int total = b.scripts.size(), done = 0;
         if (prefs.effectiveReadMode() != Prefs.READ_ORIGINAL && missingTranslation(b)) {
             progress.on("Đang dịch các tin báo nước ngoài…");
@@ -1478,7 +1509,7 @@ final class Daily {
             String text = b.scripts.get(i);
             if (i == 0 && !prefs.briefGreeting()) text = b.title + ".";
             if (last && !prefs.briefEnding()) text = "Hết bản tin.";
-            Prefs.Voice v = b.voices.get(i);
+            Prefs.Voice v = prefs.dailyOnline() && i < b.voices.size() ? b.voices.get(i) : null;
             String tr = b.english(i) ? b.viText(i) : null;
             int mode = tr == null ? Prefs.READ_ORIGINAL : prefs.effectiveReadMode();
             if (mode == Prefs.READ_BOTH) {

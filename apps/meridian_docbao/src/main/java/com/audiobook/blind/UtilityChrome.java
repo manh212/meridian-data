@@ -3,10 +3,6 @@ package com.audiobook.blind;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
@@ -34,11 +30,11 @@ public final class UtilityChrome {
 
     public static LinearLayout toolbar(DocBaoScreen activity, int selected, Runnable settings, Runnable search,
                                         String section, Runnable sections) {
+        DocBaoAppearance app = new DocBaoAppearance(activity);
         LinearLayout row = new LinearLayout(activity);
-        row.setPadding(dp(activity, 6), dp(activity, 5), dp(activity, 6), 0);
-        button(row, "Cài đặt", settings, 1f);
-        button(row, "Tìm kiếm", search, 1.15f);
-        Button utilities = button(row, "Chọn tiện ích", () -> choose(activity, choice -> {
+        row.setPadding(app.dp(6), app.dp(6), app.dp(6), app.dp(4));
+        button(row, app, "Tìm kiếm", search, 1.15f);
+        Button utilities = button(row, app, "Chọn tiện ích", () -> choose(activity, choice -> {
             if (selected == choice) return;
             activity.startActivity(intent(activity, choice));
             if (!(activity instanceof DocBaoActivity)) activity.finish();
@@ -46,17 +42,19 @@ public final class UtilityChrome {
         if (selected >= 0) utilities.setContentDescription("Chọn tiện ích, đang chọn "
                 + (selected == LAW ? "Tra cứu văn bản pháp luật" : "Bóng đá trực tiếp"));
         if (sections != null) {
-            Button category = button(row, "Chọn mục", sections, 1f);
+            Button category = button(row, app, "Chọn mục", sections, 1f);
             category.setContentDescription("Chọn mục bóng đá" + (section.isEmpty() ? "" : ", đang xem " + section));
         }
         return row;
     }
 
     public static void choose(DocBaoScreen activity, Consumer<Integer> chosen) {
-        new AlertDialog.Builder(activity).setTitle("Chọn tiện ích")
+        AlertDialog d = new AlertDialog.Builder(activity).setTitle("Chọn tiện ích")
                 .setItems(new String[]{"Tra cứu văn bản pháp luật", "Bóng đá trực tiếp"},
                         (dialog, index) -> chosen.accept(index))
-                .setNegativeButton("Đóng", null).show();
+                .setNegativeButton("Đóng", null).create();
+        d.show();
+        new DocBaoAppearance(activity).styleDialog(d);
     }
 
     public static void settings(DocBaoScreen activity) {
@@ -64,14 +62,33 @@ public final class UtilityChrome {
     }
 
     public static LinearLayout navigation(DocBaoScreen activity) {
+        DocBaoAppearance app = new DocBaoAppearance(activity);
+        LinearLayout wrap = new LinearLayout(activity);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(app.surface);
+        wrap.addView(app.divider());
+
         LinearLayout row = new LinearLayout(activity);
-        row.setBackgroundColor(0xffdfe9e7);
-        button(row, "Trang chủ", () -> go(activity, 0), 1f);
-        button(row, "Điểm tin nhanh", () -> go(activity, 1), 1f);
-        Button utility = button(row, "Tiện ích", () -> {}, 1f);
-        utility.setSelected(true);
-        utility.setTypeface(Typeface.DEFAULT_BOLD);
-        return row;
+        row.setPadding(app.dp(6), app.dp(6), app.dp(6), app.dp(6));
+        tabButton(row, app, "Trang chủ", false, () -> go(activity, 0));
+        tabButton(row, app, "Điểm tin nhanh", false, () -> go(activity, 1));
+        tabButton(row, app, "Tiện ích", true, () -> {});
+        tabButton(row, app, "Cài đặt", false, () -> {
+            if (activity instanceof DocBaoActivity) go(activity, 3);
+            else settings(activity);
+        });
+        wrap.addView(row);
+        return wrap;
+    }
+
+    private static Button tabButton(LinearLayout row, DocBaoAppearance app, String title, boolean selected, Runnable action) {
+        Button button = new Button(app.context);
+        app.styleTab(button, title, selected);
+        button.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(app.dp(3), 0, app.dp(3), 0);
+        row.addView(button, lp);
+        return button;
     }
 
     private static void go(DocBaoScreen activity, int tab) {
@@ -106,26 +123,20 @@ public final class UtilityChrome {
             return true;
         });
         dialog.show();
+        new DocBaoAppearance(activity).styleDialog(dialog);
     }
 
     public static Button button(LinearLayout row, String title, Runnable action, float weight) {
-        Context activity = row.getContext();
-        Button button = new Button(activity);
-        button.setAllCaps(false);
+        return button(row, new DocBaoAppearance(row.getContext()), title, action, weight);
+    }
+
+    private static Button button(LinearLayout row, DocBaoAppearance app, String title, Runnable action, float weight) {
+        Button button = new Button(app.context);
         button.setText(title);
-        button.setTextSize(13);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(dp(activity, 50));
-        button.setPadding(dp(activity, 3), dp(activity, 4), dp(activity, 3), dp(activity, 4));
-        button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{0xff62777b, ACCENT}));
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(0xffe5f2ef);
-        background.setCornerRadius(dp(activity, 10));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0xffbadbd5), background, null));
+        app.styleToolbarButton(button);
         button.setOnClickListener(view -> action.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
-        lp.setMargins(dp(activity, 2), dp(activity, 2), dp(activity, 2), dp(activity, 2));
+        lp.setMargins(app.dp(3), app.dp(2), app.dp(3), app.dp(2));
         row.addView(button, lp);
         return button;
     }

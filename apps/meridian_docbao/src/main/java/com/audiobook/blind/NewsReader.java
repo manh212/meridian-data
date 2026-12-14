@@ -150,6 +150,7 @@ final class NewsReader {
   return false;
  }
  static String text(Element root){Element e=root.clone();e.select("script,style,iframe,form,nav,header,footer,aside,button,input,select,noscript,svg").remove();for(Element child:new ArrayList<Element>(e.getAllElements()))if(child!=e&&junkBodyNode(child))child.remove();e.select("[hidden],[aria-hidden=true],.subscription,.paywall,.sharedaddy,.td-post-source-tags,.td-a-rec,.td-post-sharing,.box-related,.widget,.message-signature").remove();
+  for(Element tbl:e.select("table")){boolean nested=false;for(Element par=tbl.parent();par!=null&&par!=e;par=par.parent())if("table".equalsIgnoreCase(par.tagName())){nested=true;break;}if(!nested){Element rep=new Element("p");rep.text(String.join("\n",HtmlTableFormatter.formatTable(tbl)));tbl.replaceWith(rep);}}
   e.select("br").before("\n");for(Element p:e.select("p,h2,h3,li,blockquote,figcaption"))p.after(new TextNode("\n\n"));return normalized(e.wholeText());
  }
  static String joinFragments(List<String> fragments){StringBuilder out=new StringBuilder();for(String fragment:fragments){String t=normalized(fragment);if(t.isEmpty())continue;if(out.length()>0)out.append("\n\n");out.append(t);}return out.toString();}

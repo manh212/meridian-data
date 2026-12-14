@@ -152,11 +152,11 @@ public class WeatherTest {
         };
         screen.attach(activity, null, new Intent());
         screen.onCreate(null);
-        find(screen.contentView(), "Cài đặt bản tin").performClick();
+        find(screen.contentView(), "Bản tin tự động").performClick();
         assertNotNull(find(screen.contentView(), SUMMARY));
         prefs.edit().putString("w_city_name", "Huế").commit();
         find(screen.contentView(), "Quay lại").performClick();
-        find(screen.contentView(), "Cài đặt bản tin").performClick();
+        find(screen.contentView(), "Bản tin tự động").performClick();
         assertNull(find(screen.contentView(), SUMMARY));
     }
 

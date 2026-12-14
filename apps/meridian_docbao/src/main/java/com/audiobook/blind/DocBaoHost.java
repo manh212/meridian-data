@@ -27,6 +27,9 @@ public final class DocBaoHost {
     public static final String EXTRA_TARGET_CLASS = "meridian.plugin.target_class";
     public static final String EXTRA_SCREEN = "docbao.screen";
     public static final String EXTRA_SERVICE = "docbao.service";
+    public static final String EXTRA_SHARED_URL = "docbao.shared_url";
+    public static final String EXTRA_CUSTOM_TITLE = "docbao.custom_title";
+    public static final String EXTRA_CUSTOM_TEXT = "docbao.custom_text";
 
     public static final String SVC_NEWS = "news";
     public static final String SVC_FOOTBALL = "football";

@@ -81,6 +81,12 @@ public final class NewsService extends ContextWrapper {
         /** Tệp của bản tin đang phát (để chạm vào thông báo thì mở đúng bản tin). */
         File file;
         boolean forceOnline;
+        // Only the per-document choice authorizes online generation, including prefetch.
+        Prefs.Voice documentVoice;
+        boolean document(int index) {
+            Feed.Story selected = story(index);
+            return selected != null && DocumentRequest.custom(selected.url);
+        }
         List<Seg> utilitySegments;
         Class<?> utilityScreen;
         int startSegment;
@@ -167,6 +173,8 @@ public final class NewsService extends ContextWrapper {
     private Program program;
     private int item, seg;
     private boolean playing, paused, done;
+    private String restoredUrl;
+    private boolean lastSegTr;
     private int gen;
     private List<Seg> segs;
     private int segsItem = -1;
@@ -405,6 +413,8 @@ public final class NewsService extends ContextWrapper {
     void play(Program p) {
         synchronized (lock) {
             program = p;
+            restoredUrl = null;
+            lastSegTr = false;
             item = p.start;
             seg = p.startSegment;
             segs = null;
@@ -555,6 +565,7 @@ public final class NewsService extends ContextWrapper {
                 int to = item + items;
                 if (to < 0 || to >= program.count()) { say(items > 0 ? "Đã là bài cuối" : "Đã là bài đầu"); return; }
                 item = to; seg = 0;
+                Haptics.nextStory(this);
             } else {
                 int size = segs == null || segsItem != item ? 0 : segs.size();
                 int to = seg + segments;
@@ -617,25 +628,42 @@ public final class NewsService extends ContextWrapper {
             if (!wake.isHeld()) wake.acquire(3 * 60 * 60 * 1000L);
             List<Seg> list = segments(p, it, g);
             if (list == null) continue;   // đã có lệnh khác trong lúc tải
+            Feed.Story curStory = p.story(it);
+            boolean trackPos = !p.brief && p.scripts == null && p.utilitySegments == null && curStory != null && curStory.url != null;
             synchronized (lock) {
                 if (g != gen) continue;
                 segs = list; segsItem = it;
+                if (trackPos && sg == 0 && it == p.start && !curStory.url.equals(restoredUrl)) {
+                    restoredUrl = curStory.url;
+                    int savedPos = prefs.articlePosition(curStory.url);
+                    if (savedPos > 0 && savedPos < list.size()) {
+                        sg = savedPos;
+                        seg = savedPos;
+                    }
+                }
                 if (sg >= list.size()) {
+                    if (trackPos) prefs.articlePosition(curStory.url, 0);
                     boolean more = it + 1 < p.count() && (p.brief || prefs.continuous());
-                    if (more) { item = it + 1; seg = 0; }
+                    if (more) { item = it + 1; seg = 0; Haptics.nextStory(this); }
                     else { playing = false; done = true; status = p.brief ? "Đã phát xong " + p.title : p.utilitySegments != null ? "Đã đọc hết nội dung" : "Đã đọc xong bài"; }
                     changed();
                     if (!more && wake.isHeld()) wake.release();
                     continue;
                 }
+                if (sg > 0 && list.get(sg).tr != lastSegTr) Haptics.bilingualSwitch(this);
+                lastSegTr = list.get(sg).tr;
             }
+            Seg currentSeg = list.get(sg);
             prefetch(p, it, list, sg, g);
             playingItem = it;
-            if (list.get(sg).pairTr != null) pairJob(list.get(sg), p, it, g);
-            if (list.get(sg).pairTr != null) for (int k = sg + 1; k < list.size(); k++) if (list.get(k).pairTr != null) { pairJob(list.get(k), p, it, g); break; }
-            boolean ok = playSeg(list.get(sg), segVoice(p, it, list.get(sg)), p, g);
+            if (currentSeg.pairTr != null) pairJob(currentSeg, p, it, g);
+            if (currentSeg.pairTr != null) for (int k = sg + 1; k < list.size(); k++) if (list.get(k).pairTr != null) { pairJob(list.get(k), p, it, g); break; }
+            boolean ok = playSeg(currentSeg, segVoice(p, it, currentSeg), p, g);
             synchronized (lock) {
-                if (ok && g == gen && seg == sg && item == it) { seg = sg + 1; }
+                if (ok && g == gen && seg == sg && item == it) {
+                    seg = sg + 1;
+                    if (trackPos) prefs.articlePosition(curStory.url, seg);
+                }
                 if (p.utilitySegments != null && g == gen) changed();
             }
         }
@@ -795,6 +823,8 @@ public final class NewsService extends ContextWrapper {
     /** Giọng của một đoạn: giọng online/Trợ lý, hoặc null nếu đọc bằng giọng hệ thống. */
     private Prefs.Voice segVoice(Program p, int it, Seg s) {
         if (s.english || s.text == null) return null;
+        Feed.Story entry = p.story(it);
+        if (entry != null && DocumentRequest.custom(entry.url)) return p.documentVoice;
         if (s.tr && p.scripts == null) {
             if (prefs.trTool() == 1) return prefs.trOnline();
             return Online.ASSISTANT.equals(prefs.trEngine()) ? assistantVoice() : null;
@@ -811,6 +841,12 @@ public final class NewsService extends ContextWrapper {
         try {
             out = Extract.load(s.url).paragraphs;
         } catch (Exception e) {
+            Extract.Article offline = SavedArticles.loadOffline(this, s.url);
+            if (offline != null && !offline.paragraphs.isEmpty()) {
+                synchronized (lock) { if (g != gen && g >= 0) return null; }
+                synchronized (bodies) { bodies.put(it, offline.paragraphs); }
+                return offline.paragraphs;
+            }
             out = new ArrayList<>();
             if (!s.summary.isEmpty()) out.add(s.summary);
             out.add(s.english ? "The full article could not be loaded." : "Chưa lấy được toàn văn bài này. " + (e.getMessage() == null ? "" : e.getMessage()));
@@ -886,7 +922,7 @@ public final class NewsService extends ContextWrapper {
     /** Giọng online cho một bài (xoay vòng theo bài); null nếu dùng giọng hệ thống. */
     private Prefs.Voice voiceFor(Program p, int it) {
         if (p.voices != null) {
-            if (!p.forceOnline && !prefs.online()) return null;
+            if (!p.forceOnline || !prefs.dailyOnline()) return null;
             return it >= 0 && it < p.voices.size() ? p.voices.get(it) : null;
         }
         if (!prefs.online()) return null;
@@ -960,6 +996,15 @@ public final class NewsService extends ContextWrapper {
                 File file = f.get();
                 return playFile(file, s.text, s.volume, g);
             } catch (Exception e) {
+                if (p.document(playingItem)) {
+                    synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
+                    if (!stale(g)) {
+                        pause();
+                        status = "Giọng trực tuyến lỗi. Hãy thử lại hoặc chọn ngoại tuyến.";
+                        changed();
+                    }
+                    return false;
+                }
                 status = "Giọng online lỗi, đọc tạm bằng giọng hệ thống: " + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
                 changed();
                 synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
@@ -1000,6 +1045,13 @@ public final class NewsService extends ContextWrapper {
         }
         if (!ttsReady) { status = "Chưa có giọng đọc hệ thống. Hãy cài đặt trong Cài đặt giọng nói hệ thống."; changed(); pause(); return false; }
         applyVoice(english && prefs.englishVoice());
+        Program current = program();
+        if (current != null && current.document(playingItem) && !DocumentRequest.offline(tts)) {
+            pause();
+            status = "Hãy chọn giọng ngoại tuyến đã cài trên máy rồi thử lại.";
+            changed();
+            return false;
+        }
         return utter(tts, text, volume, g);
     }
 

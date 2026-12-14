@@ -9,6 +9,8 @@ import com.google.android.accessibility.talkback.appstore.PluginAppHost;
 import com.google.android.accessibility.talkback.appstore.PluginCommandHost;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 
+import java.util.List;
+
 /**
  * Điểm vào chính cho ứng dụng Đọc Báo trên Cửa hàng Meridian (.mpk).
  */
@@ -45,6 +47,54 @@ public final class DocBaoPlugin implements PluginAppHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
             NewsService.command(context, NewsService.PREV);
+            return null;
+        }
+    }
+
+    public static final class PlayLatestBulletin implements PluginCommandHost {
+        @Override
+        public String execute(Context context, String focused, String clipboard) {
+            List<Daily.Bulletin> all = Daily.list(context);
+            if (all.isEmpty()) {
+                return "Chưa có bản tin tổng hợp nào.";
+            }
+            Daily.Bulletin latest = all.get(0);
+            NewsService.start(context, Daily.program(context, latest));
+            return "Đang phát " + latest.title;
+        }
+    }
+
+    public static final class ReadHotNews implements PluginCommandHost {
+        @Override
+        public String execute(Context context, String focused, String clipboard) {
+            List<Hot.Entry> hot = Hot.entries(context);
+            if (hot.isEmpty()) {
+                return "Hiện chưa có tin nóng mới.";
+            }
+            Hot.Entry latest = hot.get(hot.size() - 1);
+            if (latest == null || latest.story == null) return "Hiện chưa có tin nóng mới.";
+            return "Tin nóng mới nhất: " + latest.story.title + " (" + latest.story.source + ").";
+        }
+    }
+
+    public static final class OpenLawSearch implements PluginCommandHost {
+        @Override
+        public String execute(Context context, String focused, String clipboard) {
+            Bundle extras = new Bundle();
+            extras.putString(DocBaoHost.EXTRA_SCREEN, vn.docphapluat.LawActivity.class.getName());
+            PluginHostBridge.launchProxyActivity(
+                    context, DocBaoHost.PLUGIN_ID, DocBaoRouterActivity.class.getName(), extras, false);
+            return null;
+        }
+    }
+
+    public static final class OpenFootballScores implements PluginCommandHost {
+        @Override
+        public String execute(Context context, String focused, String clipboard) {
+            Bundle extras = new Bundle();
+            extras.putString(DocBaoHost.EXTRA_SCREEN, FootballScoresActivity.class.getName());
+            PluginHostBridge.launchProxyActivity(
+                    context, DocBaoHost.PLUGIN_ID, DocBaoRouterActivity.class.getName(), extras, false);
             return null;
         }
     }

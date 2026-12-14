@@ -42,7 +42,8 @@ final class ArticleAudio {
             else{
                 CompletableFuture<Integer> ready=new CompletableFuture<>();
                 tts=new TextToSpeech(context.getApplicationContext(),ready::complete,profile.androidEngine());
-                if(ready.get(20,TimeUnit.SECONDS)!=TextToSpeech.SUCCESS||!profile.apply(tts,language))
+                if(ready.get(20,TimeUnit.SECONDS)!=TextToSpeech.SUCCESS||!profile.apply(tts,language)
+                        || (DocumentRequest.custom(article.url) && !DocumentRequest.offline(tts)))
                     throw new IOException("Không mở được giọng đã chọn để xuất.");
             }
             File raw=new File(directory,"speech.pcm"),part=new File(directory,"section.wav");
