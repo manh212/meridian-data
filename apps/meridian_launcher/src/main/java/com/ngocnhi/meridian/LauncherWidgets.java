@@ -241,6 +241,8 @@ final class LauncherWidgets {
     private String torchCameraId = null;
     private CameraManager.TorchCallback torchCallback;
 
+    private LotteryDialog lotteryDialog;
+
     LauncherWidgets(Host host) {
         this.host = host;
         this.online = new OnlineWidgetClient(host.getUiContext(), host.getPrefs());
@@ -263,6 +265,7 @@ final class LauncherWidgets {
 
     void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (lotteryDialog != null) lotteryDialog.dismiss();
         online.shutdown();
         wellness.onDestroy();
         try {
@@ -436,7 +439,8 @@ final class LauncherWidgets {
         } else if (W_WIKI.equals(key)) {
             showWikiSearchDialog();
         } else if (W_LOTTERY.equals(key)) {
-            showScoped("Kết quả Xổ số", online::getLotteryDetail, cb -> online.refreshLottery(true, cb));
+            if (lotteryDialog == null) lotteryDialog = new LotteryDialog(host, online);
+            lotteryDialog.show();
         } else if (W_FOOTBALL.equals(key)) {
             openOnlineWidget("w_fb_sum", "Lịch & Tỷ số Bóng đá",
                     online::getFootballSummary, online::getFootballDetail, cb -> online.refreshFootball(true, cb));
@@ -1950,6 +1954,7 @@ final class LauncherWidgets {
             for (int i = 0; i < OnlineExtraFetchers.LOTTERY_FEEDS.length; i++) {
                 final int idx = i;
                 acts.add(new Action(OnlineExtraFetchers.LOTTERY_FEEDS[i][0], () -> {
+                    if (lotteryDialog != null) lotteryDialog.dismiss();
                     online.setLotteryRegion(idx);
                     host.refreshInfoViews();
                     host.say("Đang tải kết quả xổ số " + OnlineExtraFetchers.LOTTERY_FEEDS[idx][0] + "...");

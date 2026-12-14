@@ -279,4 +279,70 @@ public class LauncherLocationTest {
         assertEquals(1,results.size());
         assertArrayEquals(new String[]{"Test City","12.0","102.0"},results.get(0));
     }
+
+    @Test public void failingProviderRetriesOnceWithSameRoundedTileAndRendersBus() throws Exception {
+        client.setCity("Mẫu",21.0242,105.8576,false);
+        List<String> queries = new CopyOnWriteArrayList<>();
+        client.source = new OnlineWidgetClient.Source() {
+            @Override OnlineExtraFetchers.FetchResult nearby(double y, double x) throws Exception {
+                return NearbyMap.fetch(y,x,(url,q,timeout) -> {
+                    queries.add(q);
+                    if (url.contains("overpass-api.de")) throw new NearbyMap.Failure(502);
+                    return "{\"elements\":[{\"lat\":21.0243,\"lon\":105.8576,\"tags\":{\"amenity\":\"atm\"}},"
+                            +"{\"center\":{\"lat\":21.0299,\"lon\":105.8576},\"tags\":{\"bus\":\"yes\",\"public_transport\":\"platform\",\"name\":\"A1\"}},"
+                            +"{\"lat\":21.0302,\"lon\":105.8576,\"tags\":{\"highway\":\"bus_stop\",\"name\":\"Out\"}}]}";
+                });
+            }
+        };
+        tile("#nearby").performClick();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("A1"));
+        assertEquals(2,queries.size());
+        assertEquals(queries.get(0),queries.get(1));
+        assertFalse(queries.get(0).contains("21.0242") || queries.get(0).contains("105.8576"));
+        assertTrue(queries.get(0).contains("21.0154,105.8497,21.0346,105.8703"));
+        assertTrue(client.getNearbySummary().contains("Trạm xe buýt A1"));
+        assertTrue(client.getNearbySummary().contains("ATM"));
+        assertFalse(client.getNearbyDetail().contains("Out"));
+        dialog.dismiss();
+    }
+
+    @Test public void serverErrorsAreNotEmptyResultsOrCachedSuccesses() throws Exception {
+        client.setCity("Mẫu",21.0242,105.8576,false);
+        client.source = new OnlineWidgetClient.Source() {
+            @Override OnlineExtraFetchers.FetchResult nearby(double y, double x) throws Exception {
+                return NearbyMap.fetch(y,x,(url,q,timeout) -> {
+                    calls.add(url);
+                    throw new NearbyMap.Failure(502);
+                });
+            }
+        };
+        tile("#nearby").performClick();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        await(() -> Shadows.shadowOf(dialog).getMessage().toString().contains("HTTP 502"));
+        assertEquals(2,calls.size());
+        assertFalse(prefs.contains("w_nearby_ts"));
+        assertFalse(client.getNearbySummary().contains("Chưa thấy"));
+        dialog.dismiss();
+    }
+
+    @Test public void rejectPartialAndMalformedButDoNotRetryEmptyOrDenied() throws Exception {
+        for (String bad : Arrays.asList("{}", "<html>error</html>", "{\"elements\":[{\"tags\":{}}]}",
+                "{\"elements\":[],\"remark\":\"runtime error: timed out\"}")) {
+            try { NearbyMap.parse(21,105,bad); fail(); }
+            catch (NearbyMap.Failure expected) { assertEquals(0,expected.code); }
+        }
+        for (int code : Arrays.asList(403,429)) {
+            calls.clear();
+            try {
+                NearbyMap.fetch(21,105,(url,q,t) -> { calls.add(url); throw new NearbyMap.Failure(code); });
+                fail();
+            } catch (NearbyMap.Failure expected) { assertEquals(code,expected.code); }
+            assertEquals(1,calls.size());
+        }
+        calls.clear();
+        assertTrue(NearbyMap.fetch(21,105,(url,q,t) -> { calls.add(url); return "{\"elements\":[]}"; })
+                .summary.contains("Chưa thấy"));
+        assertEquals(1,calls.size());
+    }
 }

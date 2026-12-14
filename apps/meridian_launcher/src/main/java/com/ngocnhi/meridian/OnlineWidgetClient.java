@@ -137,6 +137,7 @@ final class OnlineWidgetClient {
         if (region < 0 || region >= OnlineExtraFetchers.LOTTERY_FEEDS.length) return;
         synchronized (prefs) {
             requests.remove(LOTTERY);
+            recentLottery = null;
             prefs.edit().putInt("w_lot_region", region).remove("w_lot_scope")
                     .remove("w_lot_ts").remove("w_lot_sum").remove("w_lot_det").apply();
         }
@@ -147,7 +148,7 @@ final class OnlineWidgetClient {
     }
 
     private String scope(String key, WidgetLocation point) {
-        if (LOTTERY.equals(key)) return "region:" + prefs.getInt("w_lot_region", 0);
+        if (LOTTERY.equals(key)) return "draws:" + lotteryRegion() + ":" + LotteryResults.today();
         return point == null ? "" : point.scope;
     }
 
@@ -161,6 +162,11 @@ final class OnlineWidgetClient {
             if (scope.isEmpty()) return ADDRESS.equals(key) ? NO_POSITION
                     : "Chưa có vị trí. Hãy chọn tỉnh/thành hoặc bật định vị.";
             if (!scope.equals(prefs.getString(key + "_scope", ""))) return fallback;
+            if (NEARBY.equals(key)) {
+                long ts = prefs.getLong("w_nearby_ts", 0);
+                long age = System.currentTimeMillis() - ts;
+                if (ts != 0 && (!prefs.getBoolean("w_nearby_v3", false) || age < 0 || age >= TTL_SHORT_MS)) return fallback;
+            }
             return prefs.getString(field, fallback);
         }
     }
@@ -191,10 +197,11 @@ final class OnlineWidgetClient {
                 WidgetLocation.remember(prefs, fix);
                 point = lottery ? null : WidgetLocation.selected(prefs, address);
                 scope = scope(key, point);
-                region = lottery ? prefs.getInt("w_lot_region", 0) : -1;
+                region = lottery ? lotteryRegion() : -1;
                 long age = System.currentTimeMillis() - prefs.getLong(key + "_ts", 0);
                 cached = !force && age >= 0 && age < ttl && scope.equals(prefs.getString(key + "_scope", ""));
             }
+            if (NEARBY.equals(key) && !prefs.getBoolean("w_nearby_v3", false)) cached = false;
             if (!scope.isEmpty() && !cached) {
                 SharedPreferences.Editor edit = prefs.edit();
                 try {
@@ -205,6 +212,11 @@ final class OnlineWidgetClient {
                             : address ? "địa chỉ " + point.label()
                             : (WEATHER.equals(key) ? "thời tiết " : AQI.equals(key) ? "AQI " : "địa điểm quanh ") + point.label();
                     String msg = "Không tải được " + reason + ". Hãy thử lại.";
+                    if (NEARBY.equals(key)) {
+                        if (unavailable instanceof NearbyMap.Failure) msg = unavailable.getMessage() + " Hãy thử lại.";
+                        else if (unavailable instanceof java.net.SocketTimeoutException) msg = "Máy chủ bản đồ phản hồi quá lâu. Hãy thử lại.";
+                        else if (unavailable instanceof java.io.IOException) msg = "Không kết nối được bản đồ. Kiểm tra mạng rồi thử lại.";
+                    }
                     edit = prefs.edit().remove(key + "_ts");
                     if (WEATHER.equals(key)) {
                         edit.putString("w_weather_summary", msg).putString("w_weather_detail", msg)
@@ -1070,13 +1082,13 @@ final class OnlineWidgetClient {
         runFetch("#stocks", "w_stocks_ts", TTL_SHORT_MS, force, cb, () -> OnlineExtraFetchers.fetchStocks(watch), "w_stocks_sum", "w_stocks_det");
     }
 
-    String getNearbySummary() { return scopedText(NEARBY, "w_nearby_sum", "Quanh đây & Xe buýt: chạm đúp để quét bán kính 500 m"); }
+    String getNearbySummary() { return scopedText(NEARBY, "w_nearby_sum", "Quanh đây: địa điểm trong 500 m, xe buýt trong 650 m. Chạm đúp để tải"); }
     String getNearbyDetail() { return scopedText(NEARBY, "w_nearby_det", getNearbySummary()); }
     void refreshNearby(boolean force, UpdateCallback cb) {
         scoped(NEARBY, force, TTL_SHORT_MS, cb, (point, region, edit) -> {
             OnlineExtraFetchers.FetchResult result = source.nearby(point.lat, point.lon);
             String center = "Tìm quanh " + resolvePlaceLabel(point) + ". ";
-            edit.putString("w_nearby_sum", center + result.summary)
+            edit.putBoolean("w_nearby_v3", true).putString("w_nearby_sum", center + result.summary)
                 .putString("w_nearby_det", center + result.detail);
         });
     }
@@ -1116,13 +1128,51 @@ final class OnlineWidgetClient {
 
     String getLotterySummary() { return scopedText(LOTTERY, "w_lot_sum", "Kết quả Xổ số 3 miền: chạm đúp để xem"); }
     String getLotteryDetail() { return scopedText(LOTTERY, "w_lot_det", getLotterySummary()); }
-    void refreshLottery(boolean force, UpdateCallback cb) {
-        scoped(LOTTERY, force, TTL_DAILY_MS, cb, (point, region, edit) -> {
-            if (regionName(region).isEmpty()) throw new IllegalArgumentException();
-            OnlineExtraFetchers.FetchResult result = source.lottery(region);
-            edit.putString("w_lot_sum", result.summary)
-                .putString("w_lot_det", regionName(region) + ". " + result.detail);
-        });
+    private static final long LOTTERY_TTL_MS = 2 * 60_000L;
+    private LotteryResults recentLottery;
+
+    int lotteryRegion() { return prefs.getInt("w_lot_region", 0); }
+
+    LotteryResults currentLottery() {
+        synchronized (prefs) {
+            long age = System.currentTimeMillis() - prefs.getLong("w_lot_ts", 0);
+            return recentLottery != null && recentLottery.region == lotteryRegion()
+                    && !requests.containsKey(LOTTERY) && age >= 0 && age < LOTTERY_TTL_MS
+                    && currentScope(LOTTERY).equals(prefs.getString("w_lot_scope", "")) ? recentLottery : null;
+        }
+    }
+
+    interface LotteryCallback { void show(LotteryResults results, String error); }
+
+    void refreshLottery(boolean force, UpdateCallback cb) { refreshLottery(force, cb, null); }
+
+    void refreshLottery(boolean force, UpdateCallback cb, LotteryCallback detail) {
+        // The same scoped token owns the tile and its dialog. Never deliver an obsolete
+        // response after a region switch, retry or widget teardown.
+        class Load implements ScopedLoader, UpdateCallback {
+            OnlineExtraFetchers.FetchResult result;
+            String error;
+            @Override public void load(WidgetLocation point, int region, SharedPreferences.Editor edit) throws Exception {
+                try {
+                    if (regionName(region).isEmpty()) throw new IllegalArgumentException();
+                    result = source.lottery(region);
+                    edit.putString("w_lot_sum", result.summary)
+                        .putString("w_lot_det", regionName(region) + ". " + result.detail);
+                } catch (Exception failure) {
+                    String status = failure.getMessage();
+                    error = status != null && status.matches("HTTP [0-9]{3}") ? " (" + status + ")" : "";
+                    throw failure;
+                }
+            }
+            @Override public void onUpdated(String key) {
+                if (error != null) recentLottery = null;
+                else if (result != null) recentLottery = result.lottery;
+                if (cb != null) cb.onUpdated(key);
+                if (detail != null) detail.show(currentLottery(), error == null ? "" : error);
+            }
+        }
+        Load request = new Load();
+        scoped(LOTTERY, force, LOTTERY_TTL_MS, request, request);
     }
 
     String getFootballSummary() { return getCached("w_fb_sum", "Bóng đá hôm nay: chạm đúp để xem tỷ số & lịch đá"); }

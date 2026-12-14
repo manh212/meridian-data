@@ -37,9 +37,12 @@ final class OnlineExtraFetchers {
     static final class FetchResult {
         final String summary;
         final String detail;
-        FetchResult(String summary, String detail) {
+        final LotteryResults lottery;
+        FetchResult(String summary, String detail) { this(summary, detail, null); }
+        FetchResult(String summary, String detail, LotteryResults lottery) {
             this.summary = summary;
             this.detail = detail;
+            this.lottery = lottery;
         }
     }
 
@@ -280,53 +283,7 @@ final class OnlineExtraFetchers {
     // =========================================================================
 
     static FetchResult fetchNearby(double lat, double lon) throws Exception {
-        String at = String.format(Locale.ROOT, "%.6f,%.6f", lat, lon);
-        String query = "[out:json][timeout:18];("
-                + "node(around:650," + at + ")[highway=bus_stop];"
-                + "nwr(around:500," + at + ")[name][~\"^(amenity|shop)$\"~\"^(pharmacy|atm|bank|restaurant|cafe|convenience|supermarket|hospital|clinic)$\"];"
-                + ");out center 25;";
-        String json = postForm("https://overpass-api.de/api/interpreter", "data=" + URLEncoder.encode(query, "UTF-8"));
-        JSONArray elements = new JSONObject(json).optJSONArray("elements");
-        if (elements == null || elements.length() == 0) {
-            return new FetchResult("Quanh đây: chưa tìm thấy trạm xe buýt hay địa điểm nổi bật trong bán kính 500 m",
-                    "Chưa có dữ liệu địa điểm trong bán kính 500 m.");
-        }
-
-        List<String> lines = new ArrayList<>();
-        List<Integer> dists = new ArrayList<>();
-        for (int i = 0; i < elements.length(); i++) {
-            JSONObject e = elements.getJSONObject(i);
-            JSONObject tags = e.optJSONObject("tags");
-            if (tags == null) continue;
-            double elat = e.has("lat") ? e.optDouble("lat", lat) : e.optJSONObject("center").optDouble("lat", lat);
-            double elon = e.has("lon") ? e.optDouble("lon", lon) : e.optJSONObject("center").optDouble("lon", lon);
-            int m = (int) Math.round(haversineMeters(lat, lon, elat, elon));
-            String name = tags.optString("name", "");
-            String type = placeTypeVi(tags);
-            if (name.isEmpty() && !type.equals("Trạm xe buýt")) continue;
-            String label = name.isEmpty() ? type : (type + " " + name);
-            lines.add(label + " (" + m + " m)");
-            dists.add(m);
-        }
-
-        List<Integer> order = new ArrayList<>();
-        for (int i = 0; i < lines.size(); i++) order.add(i);
-        order.sort((a, b) -> Integer.compare(dists.get(a), dists.get(b)));
-
-        if (order.isEmpty()) {
-            return new FetchResult("Quanh đây: chưa có địa điểm đặt tên trong bán kính 500 m", "Không tìm thấy địa điểm.");
-        }
-
-        StringBuilder sum = new StringBuilder("Quanh đây: ");
-        StringBuilder det = new StringBuilder("Địa điểm & trạm xe buýt gần bạn nhất:\n\n");
-        for (int i = 0; i < Math.min(3, order.size()); i++) {
-            if (i > 0) sum.append(", ");
-            sum.append(lines.get(order.get(i)));
-        }
-        for (int i = 0; i < Math.min(12, order.size()); i++) {
-            det.append("• ").append(lines.get(order.get(i))).append("\n");
-        }
-        return new FetchResult(sum.toString(), det.toString().trim());
+        return NearbyMap.fetch(lat, lon, NearbyMap::post);
     }
 
     // =========================================================================
@@ -614,22 +571,8 @@ final class OnlineExtraFetchers {
     };
 
     static FetchResult fetchLottery(int regionIdx) throws Exception {
-        int idx = Math.max(0, Math.min(LOTTERY_FEEDS.length - 1, regionIdx));
-        String region = LOTTERY_FEEDS[idx][0];
-        String xml = getText(LOTTERY_FEEDS[idx][1]);
-        Matcher itemM = Pattern.compile("(?is)<item>(.*?)</item>").matcher(xml);
-        if (!itemM.find()) throw new IllegalStateException("Chưa có dữ liệu xổ số.");
-        String block = itemM.group(1);
-        String title = "";
-        String desc = "";
-        Matcher tm = Pattern.compile("(?is)<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?\\s*</title>").matcher(block);
-        if (tm.find()) title = stripTags(tm.group(1));
-        Matcher dm = Pattern.compile("(?is)<description>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?\\s*</description>").matcher(block);
-        if (dm.find()) desc = stripTags(dm.group(1));
-        String cleanDesc = desc.replaceAll("\\s+", " ").trim();
-        String shortDesc = cleanDesc.length() > 140 ? cleanDesc.substring(0, 137) + "..." : cleanDesc;
-        String sum = "Xổ số " + region + ": " + title + " — " + shortDesc;
-        return new FetchResult(sum, title + "\n\n" + cleanDesc);
+        LotteryResults results = LotteryResults.parse(regionIdx, getText(LOTTERY_FEEDS[regionIdx][1]));
+        return new FetchResult(results.summary(), results.summary(), results);
     }
 
     // =========================================================================
@@ -683,7 +626,7 @@ final class OnlineExtraFetchers {
     //  GEO & PLACE HELPERS
     // =========================================================================
 
-    private static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
+    static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
         double r = 6371000.0;
         double dLat = Math.toRadians(lat2 - lat1);
         double dLon = Math.toRadians(lon2 - lon1);
@@ -693,7 +636,7 @@ final class OnlineExtraFetchers {
         return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
-    private static String placeTypeVi(JSONObject tags) {
+    static String placeTypeVi(JSONObject tags) {
         if ("bus_stop".equals(tags.optString("highway"))) return "Trạm xe buýt";
         String am = tags.optString("amenity", "");
         if ("pharmacy".equals(am)) return "Nhà thuốc";
