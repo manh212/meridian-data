@@ -290,7 +290,7 @@ final class LyricsScreen {
         page("Tùy chọn", this::home, null, null);
         LinearLayout group = body();
         option(group, "Thêm bài hát", () -> form(null));
-        option(group, "Tìm lời trên Zing MP3", () -> onlineForm(query));
+        option(group, "Tìm kiếm trực tuyến", () -> onlineForm(query));
         if (activity != null) option(group, "Nhập tệp lời bài hát", this::pickText);
         option(group, "Đóng", close);
     }
@@ -306,7 +306,7 @@ final class LyricsScreen {
         search.setText(query);
         search.setSelection(query.length());
         root.addView(search, -1, -2);
-        root.addView(button("Tìm lời trên Zing MP3", () -> onlineForm(query)), -1, -2);
+        root.addView(button("Tìm kiếm trực tuyến", () -> onlineForm(query)), -1, -2);
         makeList(false);
         filter();
         watch(search, value -> { query = value; filter(); });
@@ -619,10 +619,10 @@ final class LyricsScreen {
     private final ZingMp3 zing = new ZingMp3(source);
 
     private void onlineForm(String initial) {
-        page("Zing MP3", this::home, null, null);
+        page("Tìm kiếm trực tuyến", this::home, null, null);
         LinearLayout box = body();
         EditText value = field(box, "Tên bài hát", initial, false);
-        option(box, "Tìm lời trên Zing MP3", () -> online(value.getText().toString()));
+        option(box, "Tìm kiếm trực tuyến", () -> online(value.getText().toString()));
         value.setSelection(value.length());
         value.requestFocus();
     }
@@ -630,7 +630,7 @@ final class LyricsScreen {
     private void online(String input) {
         String name = KhoLoi.tenHopLe(input);
         if (name.isEmpty()) { notice("Hãy nhập tên bài hát"); return; }
-        page("Đang tìm trên Zing MP3", this::home, "Hủy", this::home);
+        page("Đang tìm kiếm trực tuyến", this::home, "Hủy", this::home);
         int ticket = generation;
         zing.timBai(name, new ZingMp3.KetQuaTim() {
             @Override public void coKetQua(List<ZingMp3.BaiZing> results) {
@@ -638,7 +638,7 @@ final class LyricsScreen {
                     if (disposed || ticket != generation) return;
                     if (results.isEmpty()) { thatBai("Không tìm thấy bài hát"); return; }
                     if (results.size() == 1) { fetch(results.get(0)); return; }
-                    page("Chọn bài trên Zing MP3", LyricsScreen.this::home, null, null);
+                    page("Chọn bài hát trực tuyến", LyricsScreen.this::home, null, null);
                     LinearLayout group = body();
                     for (ZingMp3.BaiZing item : results.subList(0, Math.min(results.size(), 15)))
                         option(group, item.moTa(), () -> fetch(item));

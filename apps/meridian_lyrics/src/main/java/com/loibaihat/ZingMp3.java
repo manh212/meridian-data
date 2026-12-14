@@ -98,7 +98,7 @@ public class ZingMp3 {
     public void timBai(String query, KetQuaTim callback) {
         source.search(query, data -> {
             List<BaiZing> results = parseResults(data, query);
-            if (results.isEmpty()) callback.thatBai("Không tìm thấy bài trên Zing MP3");
+            if (results.isEmpty()) callback.thatBai("Không tìm thấy bài hát trực tuyến");
             else callback.coKetQua(results);
         }, callback::thatBai);
     }
@@ -106,9 +106,9 @@ public class ZingMp3 {
     public void layLoi(BaiZing song, KetQua callback) {
         source.lyrics(song, (data, fallback, author, attribution) -> {
             List<String> lines = parseLines(data, fallback);
-            if (lines.isEmpty()) callback.thatBai("Bài hát chưa có lời trên Zing MP3");
+            if (lines.isEmpty()) callback.thatBai("Bài hát chưa có lời trực tuyến");
             else callback.thanhCong(KhoLoi.ghepTen(song.tenBai, song.caSi, author == null ? "" : author),
-                    attribution == null ? "Zing MP3" : attribution, lines);
+                    attribution == null ? "Trực tuyến" : attribution, lines);
         }, callback::thatBai);
     }
 }

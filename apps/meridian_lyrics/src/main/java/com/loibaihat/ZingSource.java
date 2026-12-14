@@ -61,9 +61,9 @@ final class ZingSource implements ZingMp3.Source {
             } catch (ApiError error) {
                 failure.accept(error.getMessage());
             } catch (IOException error) {
-                failure.accept("Không kết nối được Zing MP3. Hãy kiểm tra mạng.");
+                failure.accept("Không kết nối được máy chủ trực tuyến. Hãy kiểm tra mạng.");
             } catch (Exception error) {
-                failure.accept("Không đọc được dữ liệu Zing MP3.");
+                failure.accept("Không đọc được dữ liệu trực tuyến.");
             }
         });
     }
@@ -87,7 +87,7 @@ final class ZingSource implements ZingMp3.Source {
                 }
             }
             if (lastError != null) throw lastError;
-            throw new ApiError("Không tìm được bài hát trên Zing MP3.");
+            throw new ApiError("Không tìm thấy bài hát trực tuyến.");
         }, failure);
     }
 
@@ -117,7 +117,7 @@ final class ZingSource implements ZingMp3.Source {
                 }
             }
             if (lastError != null) throw lastError;
-            throw new ApiError("Không lấy được lời bài hát từ Zing MP3.");
+            throw new ApiError("Không lấy được lời bài hát trực tuyến.");
         }, failure);
     }
 
@@ -171,9 +171,7 @@ final class ZingSource implements ZingMp3.Source {
             }
         }
 
-        String path = song.json == null ? "" : song.json.optString("link", "");
-        String source = path.startsWith("/") && !path.startsWith("//")
-                ? "Zing MP3 - " + SITE + path : "Zing MP3";
+        String source = "Trực tuyến";
         success.accept(payload, lrc, author, source);
     }
 
@@ -217,7 +215,7 @@ final class ZingSource implements ZingMp3.Source {
         JSONObject response = new JSONObject(readText(url, cookie));
         int err = response.optInt("err", 0);
         if (err != 0) {
-            throw new ApiError("Zing MP3 báo lỗi: " + response.optString("msg", "mã " + err));
+            throw new ApiError("Máy chủ trực tuyến báo lỗi: " + response.optString("msg", "mã " + err));
         }
         return response;
     }
@@ -257,7 +255,7 @@ final class ZingSource implements ZingMp3.Source {
         conn.setUseCaches(false);
         try {
             InputStream in = conn.getResponseCode() >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (in == null) throw new IOException("Phản hồi rỗng từ Zing MP3");
+            if (in == null) throw new IOException("Phản hồi rỗng từ máy chủ trực tuyến");
             try (InputStream stream = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
                 int count;

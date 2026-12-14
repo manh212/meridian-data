@@ -7,8 +7,8 @@
   "name": "Nhắc lời Meridian",
   "minHostApi": 21,
   "entryClass": "com.loibaihat.LyricsPlugin",
-  "summary": "Lưu và chỉnh sửa lời bài hát, mở cửa sổ nhắc từng câu bằng lệnh Meridian.",
-  "description": "Dán lời bài hát hoặc nhập tệp văn bản. Khi tìm bằng giọng nói mà không có kết quả trong máy, tên bài được gửi tới Zing MP3 để tìm trực tuyến. Tìm theo tên bài, ca sĩ hoặc tác giả. Dùng các thao tác trên từng câu để sửa, gộp và xóa. Gán lệnh bật hoặc tắt cửa sổ nhắc lời trong Meridian để sử dụng ngay trên ứng dụng khác. Chuyển câu thủ công. Không cần cấp thêm quyền.",
+  "summary": "Lưu, tìm trực tuyến và chỉnh sửa lời bài hát; mở cửa sổ nhắc từng câu ngay trên ứng dụng khác bằng lệnh Meridian.",
+  "description": "Nhắc lời Meridian giúp bạn lưu trữ, tìm kiếm và theo dõi lời bài hát từng câu một cách thuận tiện khi hát hoặc phát trực tiếp.\n\nTính năng nổi bật:\n• Thư viện lời bài hát ngay trên máy: tự nhập, dán lời bài hát mới hoặc nhập nhanh từ tệp văn bản (.txt), lưu rõ tên bài, ca sĩ và tác giả.\n• Tìm kiếm thông minh & giọng nói: lọc nhanh theo tên bài hát, ca sĩ hoặc tác giả (hỗ trợ gõ không dấu). Khi tìm bằng giọng nói mà chưa có sẵn trong máy, ứng dụng tự động chuyển sang tìm kiếm trực tuyến.\n• Tìm kiếm trực tuyến & tách câu tự động: tìm lời bài hát trực tuyến, chọn đúng phiên bản muốn tải, tự động bỏ dấu chấm thừa và chia thành các câu ngắn (2–5 từ) để nghe nhắc lời đúng nhịp.\n• Cửa sổ nhắc lời nổi trên mọi ứng dụng: gán lệnh hoặc dùng khẩu lệnh Meridian để bật/tắt cửa sổ nhắc lời và chuyển câu thủ công (câu hát trước, đọc lại câu hát, câu hát tiếp theo) ngay khi đang dùng ứng dụng khác.\n• Chỉnh sửa linh hoạt từng bài và từng câu: hỗ trợ đầy đủ thao tác trợ năng để sửa thông tin bài, tách câu toàn bài, bỏ chấm thừa, sửa câu, gộp với câu dưới, xóa câu, xóa bài và chia sẻ lời bài hát.\n• Gọn nhẹ và an toàn: hoạt động trực tiếp trong Meridian, không cần cấp thêm quyền bộ nhớ ngoài.",
   "commands": [
     {
       "id": "toggle",
