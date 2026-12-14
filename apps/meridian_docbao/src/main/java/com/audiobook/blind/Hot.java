@@ -77,24 +77,9 @@ final class Hot {
     }
 
 
-    /** Tìm các bài báo từ đầu báo khác viết cùng một sự kiện với bài đang đọc. */
+    /** Topic search is independent of the stricter breaking-news clustering policy. */
     static List<Feed.Story> related(Feed.Story target, List<Feed.Story> pool) {
-        List<Feed.Story> out = new ArrayList<>();
-        if (target == null || target.title == null || pool == null) return out;
-        Set<String> targetPairs = Daily.Seen.pairs(target.title);
-        if (targetPairs.size() < 3) return out;
-        Set<String> seenUrls = new HashSet<>();
-        if (target.url != null) seenUrls.add(target.url);
-        for (Feed.Story cand : pool) {
-            if (cand == null || cand.title == null || cand.url == null) continue;
-            if (!seenUrls.add(cand.url)) continue;
-            if (target.source != null && target.source.equalsIgnoreCase(cand.source)) continue;
-            if (similar(targetPairs, Daily.Seen.pairs(cand.title))) {
-                out.add(cand);
-            }
-        }
-        Collections.sort(out, (a, b) -> Long.compare(b.time, a.time));
-        return out;
+        return RelatedStories.match(target, pool);
     }
 
     /** Hai tiêu đề cùng nói một sự việc: chung ít nhất 3 cặp từ và chiếm từ 1/4 tiêu đề ngắn hơn. */

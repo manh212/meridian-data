@@ -236,11 +236,20 @@ public class DocBaoUtilityTest {
         click(item);
         await("Mục lục");
         assertTrue(find(root(),"Phát").isEnabled());
-        tap("Tua tới");
+        View play=find(root(),"Phát");
+        ViewGroup row=(ViewGroup)play.getParent();
+        assertEquals(5,row.getChildCount());
+        assertSame(play,row.getChildAt(2));
+        int forward=0;
+        for(AccessibilityNodeInfo.AccessibilityAction a:play.createAccessibilityNodeInfo().getActionList())
+            if("Tua tới một đoạn".equals(a.getLabel()))forward=a.getId();
+        assertNotEquals(0,forward);
+        assertTrue(play.performAccessibilityAction(forward,null));
         await("Đoạn 2");
-        tap("Tốc độ");
+        assertTrue(play.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK,null));
+        select(2);
         select(1);
-        tap("Tải xuống");
+        tap("Xuất");
         assertEquals(6,dialog().getListView().getAdapter().getCount());
         dialog().dismiss();
         tap("Chia sẻ");

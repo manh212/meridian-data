@@ -1,6 +1,10 @@
 package com.audiobook.blind;
 
 import android.app.AlertDialog;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.os.Bundle;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -10,7 +14,6 @@ import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import java.util.AbstractList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /** Uses the news playback service, including its configured system and online voices. */
 public final class UtilityPlayback {
@@ -19,7 +22,7 @@ public final class UtilityPlayback {
     private final Prefs prefs;
     private final Runnable positionChanged;
     private NewsService.Program program;
-    private Button play, speed;
+    private Button play, previous, next;
     private int startAt;
     private boolean attached;
 
@@ -30,18 +33,50 @@ public final class UtilityPlayback {
     }
 
     public LinearLayout controls(Runnable share, Runnable download) {
-        LinearLayout row = new LinearLayout(activity);
-        row.setBackgroundColor(0xffe0f2f1);
-        Button back = UtilityChrome.button(row, "Lùi", () -> move(-1), 0.8f);
-        back.setContentDescription("Tua lùi một đoạn");
-        play = UtilityChrome.button(row, "Phát", this::toggle, 1.2f);
-        Button forward = UtilityChrome.button(row, "Tới", () -> move(1), 0.8f);
-        forward.setContentDescription("Tua tới một đoạn");
-        speed = UtilityChrome.button(row, "Tốc độ", this::chooseSpeed, 0.85f);
-        if (share != null) UtilityChrome.button(row, "Chia sẻ", share, 1.05f);
-        if (download != null) UtilityChrome.button(row, "Tải xuống", download, 1.15f);
+        return controls(share, download, null, null);
+    }
+
+    /** In a document the neighbors are real documents, not unrelated results. */
+    public LinearLayout controls(Runnable share, Runnable download, Runnable earlier, Runnable later) {
+        return controls(new ReadingBar(activity),share,download,earlier,later);
+    }
+
+    LinearLayout controls(ReadingBar row, Runnable share, Runnable download, Runnable earlier, Runnable later) {
+        boolean document = earlier != null && later != null;
+        if (share != null) row.slot("Chia sẻ", ReadingBar.SHARE, share);
+        previous = document ? row.slot("Văn bản trước", ReadingBar.PREV, earlier)
+                : row.slot("Tua lùi một đoạn", ReadingBar.BACK, () -> move(-1));
+        play = row.slot("Phát", ReadingBar.PLAY, this::toggle);
+        next = document ? row.slot("Văn bản sau", ReadingBar.NEXT, later)
+                : row.slot("Tua tới một đoạn", ReadingBar.FORWARD, () -> move(1));
+        if (download != null) row.slot("Xuất", ReadingBar.EXPORT, download);
+        ReadingBar.more(play, document ? () -> move(-1) : null, document ? () -> move(1) : null, this::chooseSpeed);
+        play.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            private static final int BASE = 0x7e000200;
+            @Override public void onInitializeAccessibilityNodeInfo(View v, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(v, info);
+                if (!v.isEnabled()) return;
+                if (document) {
+                    info.addAction(new AccessibilityAction(BASE, "Tua lùi một đoạn"));
+                    info.addAction(new AccessibilityAction(BASE+1, "Tua tới một đoạn"));
+                }
+                info.addAction(new AccessibilityAction(BASE+2,
+                        "Tốc độ " + String.valueOf(prefs.playSpeed()).replace('.', ',') + " lần"));
+            }
+            @Override public boolean performAccessibilityAction(View v, int action, Bundle args) {
+                if (v.isEnabled() && document && action == BASE) { move(-1); return true; }
+                if (v.isEnabled() && document && action == BASE+1) { move(1); return true; }
+                if (v.isEnabled() && action == BASE+2) { chooseSpeed(); return true; }
+                return super.performAccessibilityAction(v,action,args);
+            }
+        });
         refresh();
         return row;
+    }
+
+    public void documents(boolean before, boolean after) {
+        previous.setEnabled(before);
+        next.setEnabled(after);
     }
 
     public void load(String title, List<String> paragraphs) {
@@ -167,18 +202,8 @@ public final class UtilityPlayback {
             if (!PluginHostBridge.speak(activity, error, true)) Toast.makeText(activity, error, Toast.LENGTH_SHORT).show();
         }
         if (play != null) {
-            boolean isPlaying = playing();
-            String label = isPlaying ? "Tạm dừng" : "Phát";
-            String desc = isPlaying ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
-            if (!label.contentEquals(play.getText())) play.setText(label);
-            if (!android.text.TextUtils.equals(desc, play.getContentDescription())) play.setContentDescription(desc);
+            ReadingBar.state(play, playing());
             play.setEnabled(hasContent());
-        }
-        if (speed != null) {
-            String label = String.format(Locale.ROOT, "%s×", prefs.playSpeed());
-            String desc = "Tốc độ " + label + ", bấm để đổi";
-            if (!label.contentEquals(speed.getText())) speed.setText(label);
-            if (!android.text.TextUtils.equals(desc, speed.getContentDescription())) speed.setContentDescription(desc);
         }
         positionChanged.run();
     }

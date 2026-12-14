@@ -77,7 +77,6 @@ public class LawActivity extends DocBaoScreen {
 
     private ListView readerList;
     private TextView readerTitle, readingPosition;
-    private Button previousDocument, nextDocument;
     private boolean openingDoc;
     private final List<LawRepository.Item> results = new ArrayList<>();
     private int documentIndex = -1, openRequest;
@@ -458,13 +457,13 @@ public class LawActivity extends DocBaoScreen {
         readingPosition = label("", 13, MUTED, false);
         readingPosition.setPadding(dp(12), dp(5), dp(12), 0);
         readingPosition.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
-        root.addView(readingPosition);
-        root.addView(playback.controls(() -> export(true), () -> export(false)));
-        LinearLayout navigation = new LinearLayout(this);
-        previousDocument = UtilityChrome.button(navigation, "Văn bản trước", () -> openDoc(documentIndex - 1), 1f);
-        UtilityChrome.button(navigation, "Mục lục", this::showOutline, 1f);
-        nextDocument = UtilityChrome.button(navigation, "Văn bản sau", () -> openDoc(documentIndex + 1), 1f);
-        root.addView(navigation);
+        LinearLayout position = new LinearLayout(this);
+        position.setGravity(Gravity.CENTER_VERTICAL);
+        position.addView(readingPosition, new LinearLayout.LayoutParams(0, -2, 1f));
+        position.addView(readerButton("Mục lục", this::showOutline));
+        root.addView(position);
+        root.addView(playback.controls(() -> export(true), () -> export(false),
+                () -> openDoc(documentIndex - 1), () -> openDoc(documentIndex + 1)));
         readerScreen = root;
     }
 
@@ -486,8 +485,7 @@ public class LawActivity extends DocBaoScreen {
             @Override public String get(int index) { return doc.blocks.get(index).text; }
             @Override public int size() { return doc.blocks.size(); }
         };
-        previousDocument.setEnabled(documentIndex > 0);
-        nextDocument.setEnabled(documentIndex + 1 < results.size());
+        playback.documents(documentIndex > 0, documentIndex + 1 < results.size());
         readerList.setAdapter(new ReadingRows(doc, false));
         readerList.setSelection(0);
         updateReadingPosition();

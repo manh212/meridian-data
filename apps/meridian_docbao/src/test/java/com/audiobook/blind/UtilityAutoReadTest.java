@@ -306,7 +306,7 @@ public class UtilityAutoReadTest {
         assertNotNull(second);
         assertNotSame(first,second);
         assertTrue(second.title.contains("Đội A"));
-        click(find("Tạm dừng"));
+        click(find("Dừng"));
         assertNull(pending());
         gate.countDown();
         await(() -> find("Diễn biến") != null);

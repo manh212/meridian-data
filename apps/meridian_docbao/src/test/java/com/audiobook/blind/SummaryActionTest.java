@@ -44,7 +44,7 @@ public class SummaryActionTest {
     }
 
     @Before public void setup() {
-        fetches = PluginHostBridge.remoteCalls = PluginHostBridge.localCalls = 0;
+        fetches = PluginHostBridge.speechCalls = PluginHostBridge.remoteCalls = PluginHostBridge.localCalls = 0;
         PluginHostBridge.prompt = PluginHostBridge.answer = PluginHostBridge.error = null;
         PluginHostBridge.pending = null;
         Activity host = Robolectric.buildActivity(Activity.class).setup().get();
@@ -129,6 +129,34 @@ public class SummaryActionTest {
         assertTrue(button.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
     }
 
+    private AlertDialog result(AlertDialog original) throws Exception {
+        await(() -> !original.isShowing() && ShadowAlertDialog.getLatestAlertDialog() != original);
+        AlertDialog d = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(d.isShowing());
+        assertNotNull(find(d.getWindow().getDecorView(), "Tóm tắt"));
+        TextView text = d.findViewById(android.R.id.message);
+        assertTrue(text.isTextSelectable());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, text.getAccessibilityLiveRegion());
+        assertEquals(text.getText().toString(), text.createAccessibilityNodeInfo().getText().toString());
+        Button close = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        assertTrue(close.isShown());
+        assertTrue(close.createAccessibilityNodeInfo().isClickable());
+        assertEquals("Đóng", close.getText().toString());
+        for (int key : new int[]{AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
+            Button unused = d.getButton(key);
+            assertTrue(unused == null || !unused.isShown());
+        }
+        assertEquals(0, PluginHostBridge.speechCalls);
+        return d;
+    }
+
+    private void dismissResult(AlertDialog result) throws Exception {
+        assertTrue(result.getButton(AlertDialog.BUTTON_POSITIVE)
+                .performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
+        await(() -> !result.isShowing() && getField(screen,"summaryDialog") == null);
+        assertEquals(0, PluginHostBridge.speechCalls);
+    }
+
     @Test public void coldRowFetchesFullBodyOnlyAndStaysInList() throws Exception {
         View v = row("https://example.org/fresh");
         action(v, "Nghe ngay trong danh sách");
@@ -140,13 +168,14 @@ public class SummaryActionTest {
         assertNull(PluginHostBridge.prompt);
         assertEquals(1, fetches);
         choose(d, false);
-        await(() -> message(d).contains("Toàn văn"));
+        AlertDialog output = result(d);
+        assertTrue(message(output).contains("Toàn văn"));
         assertEquals(1, PluginHostBridge.localCalls);
         assertEquals(0, PluginHostBridge.remoteCalls);
         assertFalse(PluginHostBridge.prompt.contains("Tin ngắn khác"));
         assertNull(getStaticField(NewsService.class, "pending"));
-        d.onBackPressed();
-        assertFalse(d.isShowing());
+        output.onBackPressed();
+        assertFalse(output.isShowing());
         assertTrue(list.isShown());
         assertTrue(prefs.autoRead());
     }
@@ -160,7 +189,9 @@ public class SummaryActionTest {
         assertNull(PluginHostBridge.prompt);
         PluginHostBridge.answer = "Ý chính mẫu.";
         choose(d, true);
-        await(() -> message(d).equals("Ý chính mẫu."));
+        AlertDialog output = result(d);
+        assertEquals("Ý chính mẫu.", message(output));
+        dismissResult(output);
         assertEquals(0, fetches);
         assertEquals(1, PluginHostBridge.remoteCalls);
         assertEquals(0, PluginHostBridge.localCalls);
@@ -182,12 +213,27 @@ public class SummaryActionTest {
         action(body.getChildAt(0), "Tóm tắt");
         Button b = (Button)find(content, "Tóm tắt");
         assertEquals("Tóm tắt", b.getText().toString());
+        int before = content.getChildCount();
+        android.view.accessibility.AccessibilityManager manager = screen.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        shadowOf(manager).setEnabled(true);
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        final boolean[] focus = {false};
+        b.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public boolean performAccessibilityAction(View host, int action, android.os.Bundle arguments) {
+                if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) focus[0] = true;
+                return super.performAccessibilityAction(host, action, arguments);
+            }
+        });
         assertTrue(b.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         choose(dialog, false);
-        LinearLayout result = getField(screen,"activeSummaryBox");
-        await(() -> !dialog.isShowing() && result.getChildCount() == 1);
-        assertTrue(((TextView)result.getChildAt(0)).getText().toString().contains("Toàn văn"));
+        AlertDialog output = result(dialog);
+        assertTrue(message(output).contains("Toàn văn"));
+        assertEquals(before, content.getChildCount());
+        assertNull(find(content, "• "));
+        dismissResult(output);
+        await(() -> focus[0]);
+        assertSame(b, find(content, "Tóm tắt"));
         assertNull(getStaticField(NewsService.class, "pending"));
         assertFalse(prefs.autoRead());
     }
@@ -240,9 +286,68 @@ public class SummaryActionTest {
         callInstanceMethod(screen, "show", ClassParameter.from(Runnable.class, getField(screen, "bulletinR")));
         AlertDialog d = activate(find(content, "2. Tiêu đề mẫu"));
         choose(d, false);
-        await(() -> message(d).contains("Nội dung thứ hai."));
+        AlertDialog output = result(d);
+        assertTrue(message(output).contains("Nội dung thứ hai."));
+        dismissResult(output);
         assertEquals(0, fetches);
         assertNull(getStaticField(NewsService.class, "pending"));
+    }
+
+    @Test public void longResultAtLargestFontStaysSelectableBackDismissesOnlyResult() throws Exception {
+        prefs.textSize(34);
+        prefs.autoRead(false);
+        String url = "https://example.org/large";
+        Extract.registerCustom(url, "Bài mẫu", Collections.singletonList(BODY));
+        View v = row(url);
+        assertTrue(list.performItemClick(v, 0, 0));
+        String answer = "Dòng tóm tắt.\n".repeat(60) + "Hết.";
+        PluginHostBridge.answer = answer;
+        AlertDialog d = activate(find(content,"Tiêu đề mẫu"));
+        assertNull(PluginHostBridge.prompt);
+        choose(d, true);
+        AlertDialog output = result(d);
+        assertEquals(answer, message(output));
+        TextView full = output.findViewById(android.R.id.message);
+        assertNull(full.getEllipsize());
+        assertTrue(full.getMaxLines() > 60);
+        View parent = (View)full.getParent();
+        while (!(parent instanceof ScrollView) && parent.getParent() instanceof View)
+            parent = (View)parent.getParent();
+        assertTrue(parent instanceof ScrollView);
+        assertTrue(((ScrollView)parent).canScrollVertically(1));
+        screen.onBackPressed();
+        assertFalse(output.isShowing());
+        assertNotNull(find(content,"Tiêu đề mẫu"));
+        assertEquals(1, PluginHostBridge.remoteCalls);
+        assertEquals(0, PluginHostBridge.speechCalls);
+    }
+
+    @Test public void cancelButtonAndChangedArticleRejectLateCompletion() throws Exception {
+        prefs.autoRead(false);
+        String url = "https://example.org/original", second = "https://example.org/other";
+        Extract.registerCustom(url, "Bài mẫu", Collections.singletonList(BODY));
+        Extract.registerCustom(second, "Khác", Collections.singletonList("Bài khác."));
+        View v = row(url);
+        assertTrue(list.performItemClick(v, 0, 0));
+        AlertDialog d = activate(getField(screen,"pPlay"));
+        choose(d, true);
+        assertTrue(message(d).contains("Đang tóm tắt"));
+        assertTrue(d.getButton(AlertDialog.BUTTON_NEGATIVE).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        PluginHostBridge.pending.accept("Đã hủy", null);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertSame(d, ShadowAlertDialog.getLatestAlertDialog());
+        assertFalse(d.isShowing());
+
+        await(() -> find(content,"Toàn văn") != null);
+        AlertDialog again = activate(find(content,"Toàn văn"));
+        choose(again, true);
+        callInstanceMethod(screen, "openArticle", ClassParameter.from(java.util.List.class, Collections.singletonList(story(second))),
+                ClassParameter.from(int.class, 0));
+        PluginHostBridge.pending.accept("Kết quả cũ", null);
+        await(() -> find(content,"Bài khác.") != null);
+        assertSame(again, ShadowAlertDialog.getLatestAlertDialog());
+        assertFalse(again.isShowing());
+        assertEquals(0, PluginHostBridge.speechCalls);
     }
 
     @Test public void unavailableOrEmptyFullTextNeverSendsHeadline() throws Exception {

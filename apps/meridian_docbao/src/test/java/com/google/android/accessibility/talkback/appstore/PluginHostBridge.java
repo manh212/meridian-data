@@ -13,7 +13,8 @@ public final class PluginHostBridge {
         return true;
     }
     public static boolean isAssistantVoiceAvailable(Context c) { return false; }
-    public static boolean speak(Context c, String text, boolean interrupt) { return true; }
+    public static int speechCalls;
+    public static boolean speak(Context c, String text, boolean interrupt) { speechCalls++; return true; }
     public static boolean listenForSpeech(java.util.function.Consumer<String> result) { return false; }
     public static List<String> getInstalledPluginIds(Context c) {
         return installed ? Collections.singletonList("meridian_launcher") : Collections.emptyList();

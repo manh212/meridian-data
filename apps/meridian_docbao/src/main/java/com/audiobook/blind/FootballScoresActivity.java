@@ -47,7 +47,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private String scopedText = "";
     private boolean includeAdjacentDay;
     private String standingsQuery = "";
-    private LinearLayout browseHeader, detailHeader, browseFooter, detailFooter, matchNavigation;
+    private LinearLayout browseHeader, detailHeader, browseFooter, detailFooter;
     private boolean detailVisible;
     private UtilityPlayback detailPlayback;
     private UtilityVoice voice;
@@ -163,11 +163,11 @@ public final class FootballScoresActivity extends DocBaoScreen {
         root.addView(browseFooter);
         detailFooter = new LinearLayout(this);
         detailFooter.setOrientation(LinearLayout.VERTICAL);
-        detailFooter.addView(detailPlayback.controls(null, null));
-        matchNavigation = new LinearLayout(this);
-        previousMatch = UtilityChrome.button(matchNavigation, "Trận trước", () -> moveMatch(-1), 1f);
-        nextMatch = UtilityChrome.button(matchNavigation, "Trận sau", () -> moveMatch(1), 1f);
-        detailFooter.addView(matchNavigation);
+        ReadingBar matchBar = new ReadingBar(this);
+        previousMatch = matchBar.slot("Trận trước", ReadingBar.PREV, () -> moveMatch(-1));
+        detailPlayback.controls(matchBar, null, null, null, null);
+        nextMatch = matchBar.slot("Trận sau", ReadingBar.NEXT, () -> moveMatch(1));
+        detailFooter.addView(matchBar);
         root.addView(detailFooter);
         showDetailChrome(false);
         setContentView(root);
@@ -1066,7 +1066,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
         stopReading();
         detailPlayback.clear();
         showDetailChrome(true);
-        matchNavigation.setVisibility(View.GONE);
+        previousMatch.setVisibility(View.GONE);
+        nextMatch.setVisibility(View.GONE);
         clearBody();
         league = name;
         title.setText("Bảng xếp hạng");
@@ -1117,7 +1118,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
         stopReading();
         detailPlayback.clear();
         showDetailChrome(true);
-        matchNavigation.setVisibility(View.VISIBLE);
+        previousMatch.setVisibility(View.VISIBLE);
+        nextMatch.setVisibility(View.VISIBLE);
         int index = matchIndex(match);
         previousMatch.setEnabled(index > 0);
         nextMatch.setEnabled(index >= 0 && index + 1 < rows.size());

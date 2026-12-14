@@ -59,7 +59,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newFixedThreadPool(3);
     private LinearLayout root, top, content, nowBar, navWrap, nav, player;
-    private Button pPlay, pSpeed;
+    private Button pPlay;
     private ScrollView scroll;
     private TextView titleView;
     private Button homeTab, briefTab, utilityTab, settingsTab;
@@ -77,6 +77,7 @@ public class DocBaoActivity extends DocBaoScreen {
         final int y = scroll.getScrollY();
         final List<Feed.Story> stories = current == articleR ? articleList : null;
         final int index = articleIndex;
+        final boolean fromRelated = openingRelated, viaHeader = relatedFromHeader;
         final int item;
         Visit(int item) { this.item = item; }
     }
@@ -88,7 +89,7 @@ public class DocBaoActivity extends DocBaoScreen {
     // bài đang mở
     private List<Feed.Story> articleList;
     private int articleIndex = -1;
-    private LinearLayout activeSummaryBox;
+    private Button activeSummaryButton;
     private AlertDialog summaryDialog;
     private Button activeSaveBtn;
     private NewsService.Program articleProgram;
@@ -181,7 +182,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     @Override protected void onNewIntent(Intent intent) {
-        if (summaryDialog != null) summaryDialog.dismiss();
+        closeSummary();
         super.onNewIntent(intent);
         setIntent(intent);
         openFromNotification(intent);
@@ -276,7 +277,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     @Override protected void onPause() {
-        if (summaryDialog != null) summaryDialog.dismiss();
+        closeSummary();
         if (!settingsOnly()) { NewsService.listen(null); Daily.listen(null); }
         super.onPause();
     }
@@ -284,6 +285,7 @@ public class DocBaoActivity extends DocBaoScreen {
     @Override protected void onDestroy() {
         ++navigationVersion;
         ++feedVersion;
+        dismissRelated();
         main.removeCallbacksAndMessages(null);
         work.shutdownNow();
         feeds.shutdownNow();
@@ -296,6 +298,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     @Override public void onBackPressed() {
+        if (summaryDialog != null && summaryDialog.isShowing()) { summaryDialog.cancel(); return; }
         if (!history.isEmpty()) { back(); return; }
         if (settingsOnly()) { finish(); return; }
         if (current != homeR) { tab(false); return; }
@@ -385,6 +388,12 @@ public class DocBaoActivity extends DocBaoScreen {
         }
         if (rootScreen()) markTabs(current);
         current.run();
+        if (current == articleR && visit.fromRelated) {
+            scroll.post(() -> {
+                if (showing(version) && current == articleR && articleList == visit.stories
+                        && articleIndex == visit.index) restoreFocus(visit.viaHeader ? relatedHeading : relatedButton);
+            });
+        }
         if (current != homeR && current != articleR && current != menuR) {
             scroll.post(() -> {
                 if (!showing(version) || current != visit.page) return;
@@ -462,7 +471,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private void chrome() {
         boolean main = rootScreen();
         if (navWrap != null) navWrap.setVisibility(main ? View.VISIBLE : View.GONE);
-        if (current != articleR && current != bulletinR) { player.setVisibility(View.GONE); pPlay = null; pSpeed = null; }
+        if (current != articleR && current != bulletinR) { player.setVisibility(View.GONE); pPlay = null; }
         nowBarUpdate();
     }
 
@@ -480,7 +489,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private TextView nowLine;
-    private Button nowPrev, nowBack, nowPlay, nowFwd, nowNext, nowSpeed;
+    private Button nowPlay, pPrevious, pAfter;
 
     private void nowBarUpdate() {
         NewsService s = NewsService.get();
@@ -489,80 +498,80 @@ public class DocBaoActivity extends DocBaoScreen {
         if (nowBar.getChildCount() == 0) {
             nowBar.addView(app.divider());
             nowLine = text(nowBar, "", 14, INK);
+            nowLine.setMaxLines(2);
+            nowLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
             nowLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
-            LinearLayout r = row();
-            nowPrev = small(r, "Bài trước", () -> NewsService.command(this, NewsService.PREV));
-            nowPrev.setContentDescription("Bài trước");
-            nowBack = small(r, "Lùi", () -> NewsService.command(this, NewsService.BACK));
-            nowBack.setContentDescription("Tua lùi một đoạn");
-            nowPlay = small(r, "Phát", () -> NewsService.command(this, NewsService.TOGGLE));
+            ReadingBar row = new ReadingBar(this);
+            row.slot("Bài trước", ReadingBar.PREV, () -> NewsService.command(this, NewsService.PREV));
+            row.slot("Tua lùi một đoạn", ReadingBar.BACK, () -> NewsService.command(this, NewsService.BACK));
+            nowPlay = row.slot("Phát", ReadingBar.PLAY, () -> NewsService.command(this, NewsService.TOGGLE));
             actions(nowPlay, this::nowBarActs);
-            nowFwd = small(r, "Tới", () -> NewsService.command(this, NewsService.FORWARD));
-            nowFwd.setContentDescription("Tua tới một đoạn");
-            nowNext = small(r, "Bài sau", () -> NewsService.command(this, NewsService.NEXT));
-            nowNext.setContentDescription("Bài sau");
-            nowBar.addView(r);
-            LinearLayout r2 = row();
-            nowSpeed = small(r2, "Tốc độ " + speedText(), () -> { cycleSpeed(); nowBarUpdate(); });
-            nowBar.addView(r2);
+            ReadingBar.more(nowPlay, null, null, this::cycleSpeed);
+            row.slot("Tua tới một đoạn", ReadingBar.FORWARD, () -> NewsService.command(this, NewsService.FORWARD));
+            row.slot("Bài sau", ReadingBar.NEXT, () -> NewsService.command(this, NewsService.NEXT));
+            nowBar.addView(row);
         }
         Feed.Story st = s.story();
-        String sleep = NewsService.sleepAt > 0 ? " Hẹn tắt lúc " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(NewsService.sleepAt)) + "." : "";
-        String lineText = (st != null ? st.title + ". " : "") + NewsService.status + "." + sleep;
+        String title = st != null ? st.title : s.program().title;
+        String status = NewsService.status;
+        if (status.equals("Đang đọc") || status.equals("Tạm dừng") || status.equals("Đã dừng")
+                || status.startsWith("Đang phát ")) status = "";
+        if (status.startsWith("Đang tải bài: ")) status = "Đang tải bài";
+        if (status.startsWith("Đang dịch bài: ")) status = "Đang dịch bài";
+        if (status.startsWith("Đã phát xong ")) status = "Đã phát xong";
+        String sleep = NewsService.sleepAt > 0 ? " · Hẹn tắt lúc " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(NewsService.sleepAt)) : "";
+        String lineText = (status.isEmpty() ? "" : status + " · ") + title + sleep;
         if (!lineText.contentEquals(nowLine.getText())) nowLine.setText(lineText);
-        boolean playing = s.playing();
-        String playText = playing ? "Tạm dừng" : "Phát";
-        String playDesc = playing ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
-        if (!playText.contentEquals(nowPlay.getText())) nowPlay.setText(playText);
-        if (!android.text.TextUtils.equals(playDesc, nowPlay.getContentDescription())) nowPlay.setContentDescription(playDesc);
-        String spText = "Tốc độ " + speedText();
-        String spDesc = "Tốc độ " + times(prefs.playSpeed()) + ", bấm để đổi";
-        if (!spText.contentEquals(nowSpeed.getText())) nowSpeed.setText(spText);
-        if (!android.text.TextUtils.equals(spDesc, nowSpeed.getContentDescription())) nowSpeed.setContentDescription(spDesc);
+        ReadingBar.state(nowPlay, s.playing());
     }
 
     // ------------------------------------------------------------------ thanh trình phát (bài báo, bản tin)
 
-    /** Hai hàng nút nằm ngang ở cuối màn hình: Lùi, Phát, Tới, Tốc độ, Chia sẻ, Tải xuống; rồi mục trước, mục sau. */
     private Runnable pRewind, pToggle, pForward, pShare, pDownload, pPrev, pNext;
     private String pPrevLabel = "", pNextLabel = "";
 
     private void playerBar(Runnable rewind, Runnable play, Runnable forward, Runnable shareIt, Runnable downloadIt,
                            String prevLabel, Runnable prev, String nextLabel, Runnable next) {
-        pRewind = rewind; pToggle = play; pForward = forward; pShare = shareIt; pDownload = downloadIt;
-        pPrev = prev; pNext = next; pPrevLabel = prevLabel; pNextLabel = nextLabel;
-        player.removeAllViews();
-        player.addView(app.divider());
+        pRewind = rewind; pForward = forward; pShare = shareIt; pDownload = downloadIt;
+        pToggle = () -> {
+            NewsService.Program owner = current == articleR ? articleProgram : dailyProgram;
+            if (NewsService.pendingUtility(owner)) NewsService.releaseUtility(owner);
+            else play.run();
+            refreshPlayer();
+        };
+        boolean single = current == articleR && articleList.size() == 1;
+        pPrev = single ? rewind : prev;
+        pNext = single ? forward : next;
+        pPrevLabel = single ? "Tua lùi một đoạn" : prevLabel;
+        pNextLabel = single ? "Tua tới một đoạn" : nextLabel;
+        if (pPlay == null) {
+            player.removeAllViews();
+            player.addView(app.divider());
+            ReadingBar row = new ReadingBar(this);
+            row.slot("Chia sẻ", ReadingBar.SHARE, () -> pShare.run());
+            pPrevious = row.slot(pPrevLabel, ReadingBar.PREV, () -> pPrev.run());
+            pPlay = row.slot("Phát", ReadingBar.PLAY, () -> pToggle.run());
+            actions(pPlay, this::playerActs);
+            pAfter = row.slot(pNextLabel, ReadingBar.NEXT, () -> pNext.run());
+            row.slot("Xuất", ReadingBar.EXPORT, () -> pDownload.run());
+            player.addView(row);
+        }
+        ReadingBar.bind(pPrevious,pPrevLabel,single ? ReadingBar.BACK : ReadingBar.PREV);
+        ReadingBar.bind(pAfter,pNextLabel,single ? ReadingBar.FORWARD : ReadingBar.NEXT);
+        ReadingBar.more(pPlay, single ? null : rewind, single ? null : forward, this::cycleSpeed);
         player.setVisibility(View.VISIBLE);
-        LinearLayout r1 = row();
-        Button b = action(r1, "Lùi", rewind, 0.85f);
-        b.setContentDescription("Tua lùi một đoạn");
-        pPlay = action(r1, "Phát", play, 1.25f);
-        actions(pPlay, this::playerActs);
-        b = action(r1, "Tới", forward, 0.85f);
-        b.setContentDescription("Tua tới một đoạn");
-        pSpeed = action(r1, speedText(), this::cycleSpeed, 1f);
-        action(r1, "Chia sẻ", shareIt, 1.15f);
-        action(r1, "Xuất hoặc Sao chép", downloadIt, 1.5f);
-        for (int i = 0; i < r1.getChildCount(); i++) ((Button) r1.getChildAt(i)).setTextSize(12.5f);
-        player.addView(r1);
-        LinearLayout r2 = row();
-        action(r2, prevLabel, prev, 1).setContentDescription(prevLabel);
-        action(r2, nextLabel, next, 1).setContentDescription(nextLabel);
-        player.addView(r2);
         refreshPlayer();
     }
 
     /** Thao tác của thanh trình phát (chỉ giữ điều khiển phát và lệnh ngữ cảnh đang mở). */
     private void playerActs(List<Act> out) {
         if (pToggle == null) return;
-        out.add(new Act(playerPlaying() ? "Tạm dừng" : "Phát", pToggle));
         if (current == articleR && articleList != null && articleIndex >= 0 && articleIndex < articleList.size())
-            out.add(summaryAction(articleList.get(articleIndex), activeSummaryBox));
+            out.add(summaryAction(articleList.get(articleIndex), pPlay));
         out.add(new Act(pNextLabel, pNext));
         out.add(new Act(pPrevLabel, pPrev));
-        out.add(new Act("Tua lùi một đoạn", pRewind));
-        out.add(new Act("Tua tới một đoạn", pForward));
+        if (pPrev != pRewind) out.add(new Act("Tua lùi một đoạn", pRewind));
+        if (pNext != pForward) out.add(new Act("Tua tới một đoạn", pForward));
         out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
         out.add(new Act("Chia sẻ", pShare));
         out.add(new Act("Xuất hoặc Sao chép", pDownload));
@@ -571,7 +580,6 @@ public class DocBaoActivity extends DocBaoScreen {
     private void nowBarActs(List<Act> out) {
         NewsService s = NewsService.get();
         if (s == null || s.program() == null) return;
-        out.add(new Act(s.playing() ? "Tạm dừng" : "Phát", () -> NewsService.command(this, NewsService.TOGGLE)));
         out.add(new Act("Bài sau", () -> NewsService.command(this, NewsService.NEXT)));
         out.add(new Act("Bài trước", () -> NewsService.command(this, NewsService.PREV)));
         out.add(new Act("Tua lùi một đoạn", () -> NewsService.command(this, NewsService.BACK)));
@@ -580,6 +588,8 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private boolean playerPlaying() {
+        if (current == articleR && NewsService.pendingUtility(articleProgram)) return true;
+        if (current == bulletinR && NewsService.pendingUtility(dailyProgram)) return true;
         NewsService n = NewsService.get();
         if (n == null || !n.playing()) return false;
         if (current == articleR) return articleProgram != null && n.program() == articleProgram;
@@ -588,17 +598,8 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void refreshPlayer() {
-        if (pPlay == null || player.getVisibility() != View.VISIBLE) return;
-        boolean playing = playerPlaying();
-        String label = playing ? "Tạm dừng" : "Phát";
-        String desc = playing ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
-        if (!label.contentEquals(pPlay.getText())) pPlay.setText(label);
-        if (!android.text.TextUtils.equals(desc, pPlay.getContentDescription())) pPlay.setContentDescription(desc);
-        if (pSpeed != null) {
-            if (!speedText().contentEquals(pSpeed.getText())) pSpeed.setText(speedText());
-            String spDesc = "Tốc độ " + times(prefs.playSpeed()) + ", bấm để đổi";
-            if (!android.text.TextUtils.equals(spDesc, pSpeed.getContentDescription())) pSpeed.setContentDescription(spDesc);
-        }
+        if (pPlay != null && player.getVisibility() == View.VISIBLE)
+            ReadingBar.state(pPlay, playerPlaying());
     }
 
     // ------------------------------------------------------------------ tốc độ phát: bấm một lần lên một nấc, nấc cao nhất bấm tiếp quay về 0,75
@@ -1319,7 +1320,7 @@ public class DocBaoActivity extends DocBaoScreen {
             label.setTextColor(INK);
             String title = titleOf(x);
             label.setText(x.time > 0 ? title + "  ·  " + when(x.time) : title);
-            actions(label, out -> storyListActs(out, x, i));
+            actions(label, out -> storyListActs(out, x, i, label));
             return label;
         }
     }
@@ -1386,6 +1387,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     /** Rời màn hình bài báo: dừng đọc và bỏ thanh điều khiển trên thông báo. */
     private void leaveArticle() {
+        dismissRelated();
         if (articleIndex < 0) return;
         articleIndex = -1;
         if (NewsService.pendingUtility(articleProgram)) NewsService.releaseUtility(articleProgram);
@@ -1395,6 +1397,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     /** Rời màn hình bản tin đang nghe: dừng đọc. */
     private void leaveBulletin() {
+        if (NewsService.pendingUtility(dailyProgram)) NewsService.releaseUtility(dailyProgram);
         if (opened != null && isPlaying(opened)) NewsService.command(this, NewsService.EXIT);
     }
 
@@ -1428,7 +1431,8 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void articleScreenNow() {
-        if (summaryDialog != null) summaryDialog.dismiss();
+        dismissRelated();
+        closeSummary();
         if (articleIndex < 0 || articleList == null) return;
         Feed.Story s = articleList.get(articleIndex);
         screen(s.source);
@@ -1452,26 +1456,18 @@ public class DocBaoActivity extends DocBaoScreen {
         Button bSummary = action(artTools, "Tóm tắt", null, 1f);
         Button bSave = action(artTools, SavedArticles.isSaved(this, s.url) ? "Đã lưu" : "Lưu đọc sau", null, 1f);
         activeSaveBtn = bSave;
-        Button bRelated = action(artTools, "Các báo khác", null, 1f);
         content.addView(artTools);
-        LinearLayout summaryBox = new LinearLayout(this);
-        activeSummaryBox = summaryBox;
-        summaryBox.setOrientation(LinearLayout.VERTICAL);
-        summaryBox.setVisibility(View.GONE);
-        summaryBox.setBackground(app.cardDrawable(true));
-        summaryBox.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, -2);
-        sblp.setMargins(0, dp(4), 0, dp(8));
-        content.addView(summaryBox, sblp);
+        relatedHeading = h;
+        relatedButton = button(content, RelatedStories.LABEL, () -> showRelatedStories(s,false,false));
+        activeSummaryButton = bSummary;
         // Thân bài chia thành từng đoạn riêng: người dùng tự vuốt qua từng đoạn bằng TalkBack hoặc đọc bằng mắt.
         LinearLayout bodyBox = new LinearLayout(this);
         bodyBox.setOrientation(LinearLayout.VERTICAL);
         content.addView(bodyBox, new LinearLayout.LayoutParams(-1, -2));
         TextView wait = paragraph(bodyBox, mode == Prefs.READ_ORIGINAL ? "Đang tải bài báo…" : "Đang tải và dịch bài báo…", INK);
-        actions(h, out -> articleHeaderActs(out, s));
-        bSummary.setOnClickListener(v -> triggerAiSummary(s, summaryBox));
+        actions(h, out -> articleHeaderActs(out, s, h));
+        bSummary.setOnClickListener(v -> triggerAiSummary(s, v));
         bSave.setOnClickListener(v -> toggleSaveArticle(s, bSave));
-        bRelated.setOnClickListener(v -> showRelatedStories(s));
         int index = articleIndex;
         int restore = restoreArticleY;
         restoreArticleY = 0;
@@ -1543,7 +1539,7 @@ public class DocBaoActivity extends DocBaoScreen {
                     if (a == null) { say("Hãy chờ ứng dụng tải được toàn văn."); return; }
                     downloadMenu(new ArticleFiles(a.title.isEmpty() ? s.title : a.title, s.source, s.url, s.time > 0 ? dayClock.format(new Date(s.time)) : "", a.paragraphs), s.english);
                 },
-                "Bài trước", () -> moveArticle(-1), "Bài tiếp theo", () -> moveArticle(1));
+                "Bài trước", () -> moveArticle(-1), "Bài sau", () -> moveArticle(1));
     }
 
     /** Một đoạn văn của bài: ô riêng để TalkBack dừng ở từng đoạn; chỉ giữ thao tác đọc/nghe phù hợp. */
@@ -1552,7 +1548,7 @@ public class DocBaoActivity extends DocBaoScreen {
         t.setLineSpacing(0, 1.2f);
         t.setFocusable(true);
         t.setPadding(t.getPaddingLeft(), dp(6), t.getPaddingRight(), dp(6));
-        actions(t, this::articleParagraphActs);
+        actions(t, out -> articleParagraphActs(out, t));
         return t;
     }
 
@@ -1560,13 +1556,13 @@ public class DocBaoActivity extends DocBaoScreen {
         return prefs.continuous() ? "Nghe liên tục từ bài này" : "Nghe ngay trong danh sách";
     }
 
-    private Act summaryAction(Feed.Story story, LinearLayout result) {
-        return new Act("Tóm tắt", () -> triggerAiSummary(story, result));
+    private Act summaryAction(Feed.Story story, View source) {
+        return new Act("Tóm tắt", () -> triggerAiSummary(story, source));
     }
 
-    private void storyListActs(List<Act> out, Feed.Story x, int index) {
+    private void storyListActs(List<Act> out, Feed.Story x, int index, View source) {
         out.add(new Act("Đọc bài", () -> openArticle(filtered, index)));
-        out.add(summaryAction(x, null));
+        out.add(summaryAction(x, source));
         out.add(new Act(listenFromHere(), () -> playList(filtered, index, summary != null ? summary.getText().toString() : "Tin mới")));
         boolean saved = SavedArticles.isSaved(this, x.url);
         out.add(new Act(saved ? "Bỏ lưu đọc sau" : "Lưu đọc sau", () -> {
@@ -1650,28 +1646,28 @@ public class DocBaoActivity extends DocBaoScreen {
         });
     }
 
-    private void articleHeaderActs(List<Act> out, Feed.Story cur) {
-        out.add(summaryAction(cur, activeSummaryBox));
+    private void articleHeaderActs(List<Act> out, Feed.Story cur, View source) {
+        out.add(summaryAction(cur, source));
         out.add(new Act(SavedArticles.isSaved(this, cur.url) ? "Bỏ lưu đọc sau" : "Lưu đọc sau", () -> {
             if (activeSaveBtn != null) toggleSaveArticle(cur, activeSaveBtn);
         }));
         out.add(new Act("Xuất hoặc Sao chép", pDownload != null ? pDownload : () -> exportOrCopyStoryNow(cur)));
-        out.add(new Act("Các báo khác đưa tin", () -> showRelatedStories(cur)));
-        if (pToggle != null) out.add(new Act(playerPlaying() ? "Tạm dừng" : "Phát", pToggle));
+        out.add(new Act(RelatedStories.LABEL, () -> showRelatedStories(cur,true,false)));
+        if (pToggle != null) out.add(new Act(playerPlaying() ? "Dừng" : "Phát", pToggle));
         if (pShare != null) out.add(new Act("Chia sẻ", pShare));
         if (pNext != null) out.add(new Act(pNextLabel, pNext));
         if (pPrev != null) out.add(new Act(pPrevLabel, pPrev));
     }
 
-    private void articleParagraphActs(List<Act> out) {
-        if (pToggle != null) out.add(new Act(playerPlaying() ? "Tạm dừng" : "Phát", pToggle));
+    private void articleParagraphActs(List<Act> out, View source) {
+        if (pToggle != null) out.add(new Act(playerPlaying() ? "Dừng" : "Phát", pToggle));
         if (pRewind != null) out.add(new Act("Tua lùi một đoạn", pRewind));
         if (pForward != null) out.add(new Act("Tua tới một đoạn", pForward));
         out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
         if (articleList != null && articleIndex >= 0 && articleIndex < articleList.size()) {
             Feed.Story cur = articleList.get(articleIndex);
             out.add(new Act("Xuất hoặc Sao chép", pDownload != null ? pDownload : () -> exportOrCopyStoryNow(cur)));
-            out.add(summaryAction(cur, activeSummaryBox));
+            out.add(summaryAction(cur, source));
             out.add(new Act(SavedArticles.isSaved(this, cur.url) ? "Bỏ lưu đọc sau" : "Lưu đọc sau", () -> {
                 if (activeSaveBtn != null) toggleSaveArticle(cur, activeSaveBtn);
             }));
@@ -1705,8 +1701,12 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void shareMenu(Feed.Story s) {
-        showDialog(new AlertDialog.Builder(this).setTitle("Chia sẻ bài báo").setItems(
-                new String[]{"Chia sẻ link gốc", "Sao chép toàn bộ bài báo vào bảng nhớ tạm", "Chia sẻ nội dung", "Mở trong Trình soạn thảo Meridian"}, (d, i) -> {
+        boolean document = DocumentRequest.custom(s.url);
+        String[] items = {"Chia sẻ link gốc", "Sao chép toàn bộ bài báo vào bảng nhớ tạm", "Chia sẻ nội dung", "Mở trong Trình soạn thảo Meridian"};
+        if (document) items = java.util.Arrays.copyOfRange(items, 1, items.length);
+        showDialog(new AlertDialog.Builder(this).setTitle(document ? "Chia sẻ văn bản" : "Chia sẻ bài báo")
+                .setItems(items, (d, which) -> {
+            int i = document ? which + 1 : which;
             if (i == 0) { share(s.title, s.url); return; }
             Extract.Article a = Extract.cached(s.url);
             if (a == null) { say("Hãy chờ ứng dụng tải được toàn văn."); return; }
@@ -1730,7 +1730,7 @@ public class DocBaoActivity extends DocBaoScreen {
         try {
             startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Chia sẻ bài báo"));
-        } catch (RuntimeException e) { say("Bài báo quá dài để chia sẻ trực tiếp. Hãy dùng Tải xuống."); }
+        } catch (RuntimeException e) { say("Bài báo quá dài để chia sẻ trực tiếp. Hãy dùng Xuất."); }
     }
 
     private Future<?> exportTask;
@@ -1751,7 +1751,7 @@ public class DocBaoActivity extends DocBaoScreen {
             if (i == 0) { copyArticleToClipboard(f.title, f.plain()); return; }
             if (Build.VERSION.SDK_INT <= 28 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 9);
-                say("Hãy cho phép lưu tệp rồi chọn Tải xuống lần nữa.");
+                say("Hãy cho phép lưu tệp rồi chọn Xuất lần nữa.");
                 return;
             }
             download(f, formats[i - 1], english);
@@ -1910,7 +1910,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (current == briefR && history.isEmpty()) { int y = scroll.getScrollY(); briefScreen(); scroll.post(() -> scroll.scrollTo(0, y)); }
     }
 
-    /** Dòng phụ của thẻ bản tin: số tin, giờ tổng hợp, tình trạng giọng đọc, đang phát. */
+    /** Dòng phụ của thẻ bản tin: số tin, giờ tổng hợp, tình trạng giọng đọc. */
     private String cardLine(Daily.Bulletin b) {
         StringBuilder s = new StringBuilder(b.count() + " tin · lúc " + Daily.clockOf(b.created));
         long now = System.currentTimeMillis();
@@ -1919,7 +1919,6 @@ public class DocBaoActivity extends DocBaoScreen {
             int[] r = b.ready(Daily.audioDir(this, b.date));
             if (r[1] > 0 && r[0] < r[1]) s.append(" · giọng đọc ").append(r[0] * 100 / r[1]).append("%");
         }
-        if (isPlaying(b)) s.append(" · đang phát");
         return s.toString();
     }
 
@@ -2000,7 +1999,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 unheardList = list;
                 if (list.isEmpty()) { say("Bạn đã nghe hết các bản tin. Bản tin mới sẽ có ở khung giờ tới."); return; }
                 show(unheardR);
-                say("Có " + list.size() + " bản tin chưa nghe. Đang phát " + list.get(0).title + ".");
+                say("Có " + list.size() + " bản tin chưa nghe.");
                 openBulletin(list.get(0));
             });
         });
@@ -2079,7 +2078,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 if (isPlaying(b) && n != null) n.goTo(item); else playDaily(b, item);
             });
             t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            actions(t, out -> bulletinItemActs(out, b, item));
+            actions(t, out -> bulletinItemActs(out, b, item, t));
             storyButtons.add(t);
         }
         shownItem = -2;
@@ -2087,23 +2086,20 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void bulletinHeaderActs(List<Act> out, Daily.Bulletin b) {
-        out.add(new Act(isPlaying(b) ? "Tạm dừng bản tin" : "Phát bản tin", () -> {
-            if (isPlaying(b)) NewsService.command(this, NewsService.TOGGLE); else playDaily(b, 0);
-            main.postDelayed(this::refreshPlayer, 300);
-        }));
+        out.add(new Act(playerPlaying() ? "Dừng" : "Phát", pToggle));
         out.add(new Act("Chia sẻ bản tin MP3", () -> exportBulletin(b, true)));
         out.add(new Act("Tải bản tin MP3 về máy", () -> exportBulletin(b, false)));
     }
 
-    private void bulletinItemActs(List<Act> out, Daily.Bulletin b, int item) {
+    private void bulletinItemActs(List<Act> out, Daily.Bulletin b, int item, View source) {
         NewsService n = NewsService.get();
         boolean thisPlaying = isPlaying(b) && n != null && n.item() == item && n.playing();
-        out.add(new Act(thisPlaying ? "Tạm dừng" : "Phát tin này", () -> {
+        out.add(new Act(thisPlaying ? "Dừng" : "Phát tin này", () -> {
             if (thisPlaying) NewsService.command(this, NewsService.TOGGLE);
             else if (isPlaying(b) && n != null) n.goTo(item);
             else playDaily(b, item);
         }));
-        if (item > 0 && item <= b.stories.size()) out.add(summaryAction(b.stories.get(item - 1), null));
+        if (item > 0 && item <= b.stories.size()) out.add(summaryAction(b.stories.get(item - 1), source));
         if (pNext != null) out.add(new Act("Tin sau", pNext));
         if (pPrev != null) out.add(new Act("Tin trước", pPrev));
         if (pRewind != null) out.add(new Act("Tua lùi một đoạn", pRewind));
@@ -2113,7 +2109,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private final List<Button> storyButtons = new ArrayList<>();
 
-    /** Ghi "đang đọc" vào tin đang phát mà không dựng lại màn hình (giữ chỗ đang đứng của trình đọc màn hình). */
+    /** Đánh dấu mục hiện tại mà không viết lại tiêu đề hoặc di chuyển tiêu điểm. */
     private void markItem() {
         Daily.Bulletin b = opened;
         if (b == null) return;
@@ -2124,8 +2120,10 @@ public class DocBaoActivity extends DocBaoScreen {
         for (int i = 0; i < storyButtons.size() && i < b.stories.size(); i++) {
             Feed.Story x = b.stories.get(i);
             boolean now = i + 1 == item;
-            storyButtons.get(i).setText((i + 1) + ". " + x.title + " · " + x.source + (now ? " · đang đọc" : ""));
-            storyButtons.get(i).setTypeface(now ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            Button row = storyButtons.get(i);
+            if (row.getText().length() == 0) row.setText((i + 1) + ". " + x.title + " · " + x.source);
+            if (row.isSelected() != now) row.setSelected(now);
+            row.setTypeface(now ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
     }
 
@@ -3078,8 +3076,8 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "Khi chọn Tất cả nguồn, Chủ đề là các chủ đề chung: Tin mới, Tin Việt Nam, Tin quốc tế, Thể thao, Kinh tế, Sức khỏe, Công nghệ, "
                 + "Văn hóa và giải trí, Giáo dục, Pháp luật, Bình luận trong nước, Bình luận quốc tế. Tin mới nhất ở trên; tin hôm nay ghi giờ, tin cũ ghi cả ngày."},
             {"2. Đọc một bài báo", "Bấm vào tin để mở và nghe. Nội dung chia thành từng đoạn, vuốt qua từng đoạn để TalkBack đọc. "
-                + "Cuối màn hình là thanh trình phát: Lùi, Phát hoặc Tạm dừng, Tới, Tốc độ, Chia sẻ, Xuất hoặc Sao chép; hàng dưới là Bài trước và Bài tiếp theo. "
-                + "Nút Tốc độ mỗi lần bấm tăng một nấc (0,75x, 1x, 1,25x, 1,5x, 1,75x, 2x), ở 2x bấm tiếp thì quay về 0,75x. "
+                + "Thanh cuối màn hình: Chia sẻ, Bài trước, Phát hoặc Dừng, Bài sau, Xuất. Với một bài, hai nút bên cạnh là tua đoạn. Dừng giữ chỗ đọc. "
+                + "Nhấn giữ Phát hoặc Dừng để tua hoặc đổi tốc độ. Mỗi lần đổi tăng một nấc (0,75x, 1x, 1,25x, 1,5x, 1,75x, 2x), ở 2x bấm tiếp thì quay về 0,75x. "
                 + "Bật Đọc liên tục trong Cài đặt chung để hết bài tự đọc bài sau."},
             {"3. Vừa nghe vừa làm việc khác", "Bấm nút Trang chủ của điện thoại hoặc khóa màn hình: báo vẫn đọc tiếp. "
                 + "Điều khiển trên thanh thông báo: bài trước, lùi, tạm dừng, tới, bài sau, đóng. "
@@ -3226,21 +3224,66 @@ public class DocBaoActivity extends DocBaoScreen {
 
     // ------------------------------------------------------------------ tính năng mở rộng 3.2
 
-    private boolean acceptsSummary(AlertDialog dialog, Runnable owner, LinearLayout box) {
-        return dialog == summaryDialog && dialog.isShowing() && current == owner
-                && (box == null || box == activeSummaryBox) && !isFinishing() && !isDestroyed();
+    private void closeSummary() {
+        AlertDialog pending = summaryDialog;
+        summaryDialog = null;
+        if (pending != null) pending.dismiss();
     }
 
-    private void triggerAiSummary(Feed.Story story, LinearLayout box) {
-        if (box != null && (box != activeSummaryBox || current != articleR)) return;
-        if (isFinishing() || isDestroyed() || story == null) return;
-        if (summaryDialog != null) summaryDialog.dismiss();
-        Runnable owner = current;
+    private final class SummaryRequest {
+        final Feed.Story story;
+        final View source;
+        final Runnable owner = current;
+        final int version = navigationVersion;
+
+        SummaryRequest(Feed.Story story, View source) {
+            this.story = story;
+            this.source = source;
+        }
+
+        boolean active() {
+            return showing(version) && current == owner && (owner != articleR || articleList != null
+                    && articleIndex >= 0 && articleIndex < articleList.size() && articleList.get(articleIndex) == story);
+        }
+
+        boolean accepts(AlertDialog dialog) {
+            return summaryDialog == dialog && dialog.isShowing() && active();
+        }
+
+        void dismissed(AlertDialog dialog) {
+            if (summaryDialog != dialog) return;
+            summaryDialog = null;
+            root.post(() -> {
+                if (summaryDialog != null || !active()) return;
+                View target = source;
+                if (owner == homeR) {
+                    target = list;
+                    int first = list.getFirstVisiblePosition();
+                    for (int i = 0; i < list.getChildCount() && first + i < filtered.size(); i++) {
+                        if (story.url.equals(filtered.get(first + i).url)) {
+                            target = list.getChildAt(i);
+                            break;
+                        }
+                    }
+                } else if (target == null || !target.isAttachedToWindow() || !target.isShown()) {
+                    target = owner == articleR ? activeSummaryButton : titleView;
+                }
+                restoreFocus(target);
+            });
+        }
+    }
+
+    private void triggerAiSummary(Feed.Story story, View source) {
+        if (story == null || source == null || !source.isAttachedToWindow()) return;
+        SummaryRequest request = new SummaryRequest(story, source);
+        if (!request.active()) return;
+        closeSummary();
         AlertDialog dialog = showDialog(new AlertDialog.Builder(this).setTitle("Tóm tắt")
                 .setMessage("Đang tải bài báo…")
                 .setPositiveButton("Ngoại tuyến", null).setNeutralButton("Trực tuyến", null)
                 .setNegativeButton("Hủy", null));
         summaryDialog = dialog;
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> dialog.cancel());
         Button offline = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         Button online = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         offline.setVisibility(View.GONE);
@@ -3258,7 +3301,7 @@ public class DocBaoActivity extends DocBaoScreen {
             Extract.Article loaded = art;
             String problem = failed ? "Chưa tải được toàn văn. Hãy thử lại." : ArticleSummary.EMPTY;
             main.post(() -> {
-                if (!acceptsSummary(dialog, owner, box)) return;
+                if (!request.accepts(dialog)) return;
                 if (loaded == null || loaded.paragraphs == null || loaded.paragraphs.isEmpty()) {
                     summaryMessage(dialog, problem);
                     return;
@@ -3266,13 +3309,13 @@ public class DocBaoActivity extends DocBaoScreen {
                 dialog.setMessage("Ngoại tuyến dùng AI trên máy hoặc trích ý chính. Trực tuyến gửi tối đa 4.500 ký tự đầu đến dịch vụ AI đã chọn trong Meridian.");
                 offline.setVisibility(View.VISIBLE);
                 online.setVisibility(View.VISIBLE);
-                offline.setOnClickListener(v -> summarizeArticle(loaded, box, false, dialog, owner));
-                online.setOnClickListener(v -> summarizeArticle(loaded, box, true, dialog, owner));
+                offline.setOnClickListener(v -> summarizeArticle(loaded, false, dialog, request));
+                online.setOnClickListener(v -> summarizeArticle(loaded, true, dialog, request));
             });
         });
         dialog.setOnDismissListener(d -> {
             task.cancel(true);
-            if (summaryDialog == dialog) summaryDialog = null;
+            request.dismissed(dialog);
         });
     }
 
@@ -3281,31 +3324,33 @@ public class DocBaoActivity extends DocBaoScreen {
         dialog.setMessage(value);
     }
 
-    private void summarizeArticle(Extract.Article art, LinearLayout box, boolean online, AlertDialog dialog, Runnable owner) {
-        if (!acceptsSummary(dialog, owner, box)) return;
+    private void summarizeArticle(Extract.Article art, boolean online, AlertDialog dialog, SummaryRequest request) {
+        if (!request.accepts(dialog)) return;
         Button local = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (local.getVisibility() != View.VISIBLE) return;
         local.setVisibility(View.GONE);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(View.GONE);
         dialog.setMessage("Đang tóm tắt…");
         ArticleSummary.summarize(this, art.paragraphs, online, (res, error) -> main.post(() -> {
-            if (!acceptsSummary(dialog, owner, box)) return;
-            if (!error.isEmpty() || box == null) {
-                summaryMessage(dialog, error.isEmpty() ? res : error);
+            if (!request.accepts(dialog)) return;
+            if (!error.isEmpty() || res == null || res.trim().isEmpty()) {
+                summaryMessage(dialog, error.isEmpty() ? ArticleSummary.EMPTY : error);
                 return;
             }
-            dialog.dismiss();
-            box.removeAllViews();
-            box.setVisibility(View.VISIBLE);
-            TextView result = text(box, res, prefs.textSize(), INK);
-            result.setFocusable(true);
-            result.setTypeface(Typeface.DEFAULT_BOLD);
-            result.post(() -> {
-                if (current != articleR || box != activeSummaryBox || result.getParent() != box
-                        || isFinishing() || isDestroyed()) return;
-                result.requestRectangleOnScreen(new android.graphics.Rect(0, 0, result.getWidth(), dp(48)), true);
-                say(res);
-            });
+            closeSummary();
+            AlertDialog result = showDialog(new AlertDialog.Builder(this).setTitle("Tóm tắt")
+                    .setMessage(res).setPositiveButton("Đóng", null));
+            summaryDialog = result;
+            result.setOnDismissListener(d -> request.dismissed(result));
+            TextView summaryText = result.findViewById(android.R.id.message);
+            if (summaryText != null) {
+                summaryText.setTextSize(prefs.textSize());
+                summaryText.setTextIsSelectable(true);
+                summaryText.setMaxLines(Integer.MAX_VALUE);
+                summaryText.setEllipsize(null);
+                summaryText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+            }
+            result.getButton(AlertDialog.BUTTON_POSITIVE).setMinHeight(dp(48));
         }));
     }
 
@@ -3326,21 +3371,109 @@ public class DocBaoActivity extends DocBaoScreen {
         say("Đã lưu bài vào tủ đọc sau ngoại tuyến.");
     }
 
-    private void showRelatedStories(Feed.Story s) {
-        List<Feed.Story> pool = new ArrayList<>(gathered.values());
-        for (Hot.Entry e : Hot.entries(this)) if (e != null && e.story != null) pool.add(e.story);
-        List<Feed.Story> matches = Hot.related(s, pool);
-        if (matches.isEmpty()) {
-            say("Chưa thấy báo khác đưa cùng sự kiện trong danh sách hiện tại.");
+    private final RelatedStories relatedStories = new RelatedStories();
+    private AlertDialog relatedDialog;
+    private Future<?> relatedTask;
+    private View relatedButton, relatedHeading;
+    private boolean openingRelated, relatedFromHeader;
+
+    private void dismissRelated() {
+        if (relatedTask != null) relatedTask.cancel(true);
+        relatedTask = null;
+        if (relatedDialog != null) {
+            AlertDialog old = relatedDialog;
+            relatedDialog = null;
+            old.dismiss();
+        }
+    }
+
+    private boolean relatedOwner(Feed.Story s, int version) {
+        return current == articleR && showing(version) && articleList != null && articleIndex >= 0
+                && articleIndex < articleList.size() && articleList.get(articleIndex) == s;
+    }
+
+    private void showRelatedStories(Feed.Story story, boolean header, boolean force) {
+        int version = navigationVersion;
+        if (!relatedOwner(story,version)) return;
+        dismissRelated();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16),dp(4),dp(16),dp(4));
+        TextView status = text(box, "Đang kiểm tra các bài đã tải và một số nguồn tin gần đây…", 16, INK);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        android.widget.ListView matches = new android.widget.ListView(this);
+        matches.setVisibility(View.GONE);
+        box.addView(matches,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(RelatedStories.LABEL).setView(box)
+                .setNegativeButton("Đóng",null).setNeutralButton("Tìm lại",null).create();
+        relatedDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (dialog != relatedDialog) return;
+            relatedDialog = null;
+            if (relatedTask != null) relatedTask.cancel(true);
+            relatedTask = null;
+            if (relatedOwner(story,version)) restoreFocus(header ? relatedHeading : relatedButton);
+        });
+        showDialog(dialog);
+        Button refresh = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        refresh.setEnabled(false);
+        refresh.setOnClickListener(v -> showRelatedStories(story,header,true));
+        if (RelatedStories.key(story.url).isEmpty()) {
+            status.setText("Chỉ tìm bài cùng chủ đề cho bài báo công khai, không áp dụng cho văn bản hoặc tệp.");
+            refresh.setVisibility(View.GONE);
             return;
         }
-        String[] labels = new String[matches.size()];
-        for (int i = 0; i < matches.size(); i++) {
-            Feed.Story m = matches.get(i);
-            labels[i] = m.source + ": " + m.title;
+        String title = story.title;
+        if ("Bài báo từ liên kết".equals(title)) {
+            Extract.Article loaded = Extract.cached(story.url);
+            if (loaded == null || loaded.title == null || loaded.title.trim().isEmpty()) {
+                status.setText("Chưa đọc được tiêu đề từ liên kết. Hãy chờ tải bài xong rồi chọn Tìm lại.");
+                refresh.setEnabled(true);
+                return;
+            }
+            title = loaded.title;
         }
-        showDialog(new AlertDialog.Builder(this).setTitle("Các báo khác đưa cùng sự kiện").setItems(labels, (d, which) -> openArticle(matches, which))
-                .setNegativeButton("Đóng", null));
+        if (!RelatedStories.enough(title)) {
+            status.setText("Tiêu đề chưa có đủ từ để xác định chủ đề.");
+            refresh.setVisibility(View.GONE);
+            return;
+        }
+        Feed.Story target = new Feed.Story(title,story.url,story.summary,story.time,story.source,story.english);
+        List<Feed.Story> pool = new ArrayList<>(gathered.values());
+        pool.addAll(articleList);
+        relatedTask = work.submit(() -> {
+            try {
+                for (Hot.Entry e : Hot.entries(this)) if (e != null && e.story != null) pool.add(e.story);
+                if (Thread.interrupted()) return;
+                RelatedStories.Outcome result = relatedStories.find(target,pool,feeds,force);
+                main.post(() -> {
+                    if (dialog != relatedDialog || !dialog.isShowing() || !relatedOwner(story,version)) return;
+                    refresh.setEnabled(true);
+                    status.setText(result.message() + (pending > 0 ? " Danh sách trang chủ vẫn đang tải." : ""));
+                    if (result.rows.isEmpty()) return;
+                    List<String> labels = new ArrayList<>();
+                    for (Feed.Story row : result.rows) labels.add(row.title + ". " + row.source);
+                    matches.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_list_item_1, labels));
+                    matches.setOnItemClickListener((parent,v,which,id) -> {
+                        if (dialog != relatedDialog || !dialog.isShowing() || !relatedOwner(story,version)) return;
+                        dismissRelated();
+                        openingRelated = true;
+                        relatedFromHeader = header;
+                        try { openArticle(result.rows,which); }
+                        finally { openingRelated = false; }
+                    });
+                    matches.setVisibility(View.VISIBLE);
+                });
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException unavailable) {
+                main.post(() -> {
+                    if (dialog != relatedDialog || !dialog.isShowing() || !relatedOwner(story,version)) return;
+                    status.setText("Không thể kiểm tra bài cùng chủ đề. Hãy thử lại.");
+                    refresh.setEnabled(true);
+                });
+            }
+        });
     }
 
     private final Runnable savedR = this::savedScreen;
@@ -3366,7 +3499,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 Button b = button(content, st.title + "\n" + st.source, () -> openArticle(saved, idx));
                 actions(b, out -> {
                     out.add(new Act("Đọc bài", () -> openArticle(saved, idx)));
-                    out.add(summaryAction(st, null));
+                    out.add(summaryAction(st, b));
                     out.add(new Act(listenFromHere(), () -> playList(saved, idx, "Tủ bài đọc sau")));
                     out.add(new Act("Chia sẻ liên kết", () -> share(st.title, st.url)));
                     out.add(new Act("Xóa khỏi tủ đọc sau", () -> {
