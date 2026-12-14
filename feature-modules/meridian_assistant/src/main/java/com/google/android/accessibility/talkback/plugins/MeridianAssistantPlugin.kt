@@ -38,6 +38,7 @@ import org.json.JSONObject
  */
 class MeridianAssistantPlugin : AssistantPluginBridge {
 
+  internal var nearbyPost: (String,String,Int) -> String = AssistantNearby::post
   private val ioExecutor = Executors.newSingleThreadExecutor()
   private val mainHandler = Handler(Looper.getMainLooper())
   private val requestGeneration = AtomicLong()
@@ -532,7 +533,8 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       if (place != null) {
         runDataQuery(appCtx, launcherPrefs, host, AssistantRegions.nearbyKey(clean, "place_$place"), 5 * 60_000L, token) {
           val (lat, lon, label) = findPlace(launcherPrefs, place)
-          "$label. " + AssistantExtendedFetchers.fetchNearby(lat, lon, clean)
+          "$label. " + AssistantNearby.fetch(lat, lon, clean,
+            active = { requestGeneration.get() == token && pendingDataToken == token }, network = nearbyPost)
         }
       } else {
         val useCurrent = Regex("""\b(?:vi tri hien tai|gan toi|gan minh|cho toi|cho minh)\b""").containsMatchIn(clean)
@@ -541,8 +543,12 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
             reply(appCtx, host, token, "Chưa xác định được vị trí. Hãy chọn khu vực hoặc bật định vị.", "waiting")
           } else {
             val source = "${point.latitude}_${point.longitude}_${point.label}_${if (point.saved) point.timestamp else 0}_${point.verifiedSample}"
-            runDataQuery(appCtx, launcherPrefs, host, AssistantRegions.nearbyKey(clean, source), 5 * 60_000L, token) {
-              point.notice() + point.label + ". " + AssistantExtendedFetchers.fetchNearby(point.latitude, point.longitude, clean)
+            val selection = nearbySelection(launcherPrefs, useCurrent)
+            runDataQuery(appCtx, launcherPrefs, host, AssistantRegions.nearbyKey(clean, source), 5 * 60_000L, token,
+              valid = { selection == nearbySelection(launcherPrefs, useCurrent) }) {
+              point.notice() + point.label + ". " + AssistantNearby.fetch(point.latitude, point.longitude, clean,
+                active = { requestGeneration.get() == token && pendingDataToken == token &&
+                  selection == nearbySelection(launcherPrefs, useCurrent) }, network = nearbyPost)
             }
           }
         }
@@ -778,6 +784,13 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     return Triple(lat, lon, name)
   }
 
+  private fun nearbySelection(prefs: SharedPreferences, current: Boolean): List<String?> {
+    val gps = current || prefs.getBoolean("w_use_gps", !prefs.contains("w_city_name"))
+    val prefix = if (gps) "w_last_gps_" else "w_city_"
+    return listOf(prefix, prefs.getString(prefix + "lat",null), prefs.getString(prefix + "lon",null),
+      if (gps) null else prefs.getString("w_city_name",null))
+  }
+
   private fun runDataQuery(
     ctx: Context,
     prefs: SharedPreferences,
@@ -789,6 +802,12 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     fetch: () -> String,
   ) {
     val cacheKey = "assistant_data_$key"
+    val nearby = key.startsWith("ext_nearby_")
+    // The map path has its own single fallback. A generic automatic retry could
+    // send four requests, including after a 403/429, and delay useful feedback.
+    fun mapFailure(reason: String) {
+      if (requestEvents.complete(token, "error")) host.speak(ctx, reason)
+    }
     val cached = prefs.getString(cacheKey, null)
     val timestamp = prefs.getLong("${cacheKey}_time", 0)
     val age = System.currentTimeMillis() - timestamp
@@ -800,7 +819,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     requestEvents.processing(token)
     val timedOut = Runnable {
       if (requestGeneration.get() == token && pendingDataToken == token) {
-        reply(ctx, host, token, "Lấy dữ liệu quá lâu", "error")
+        if (nearby) {
+          pendingDataToken = 0L
+          mapFailure("Máy chủ bản đồ phản hồi quá lâu. Hãy thử lại.")
+        } else reply(ctx, host, token, "Lấy dữ liệu quá lâu", "error")
       }
     }
     dataTimeout?.let(mainHandler::removeCallbacks)
@@ -810,10 +832,14 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       if (requestGeneration.get() != token) return@execute
       activeFetchToken = token
       val result = runCatching(fetch)
-      if (requestGeneration.get() != token) return@execute
+      if (requestGeneration.get() != token || nearby && pendingDataToken != token) return@execute
       val response = result.getOrElse { failure ->
         when {
+          failure is AssistantNearby.Failure -> failure.message ?: "Không tải được bản đồ."
+          nearby && failure is java.net.SocketTimeoutException -> "Máy chủ bản đồ phản hồi quá lâu. Hãy thử lại."
+          nearby && failure is java.io.IOException -> "Không kết nối được bản đồ. Kiểm tra mạng rồi thử lại."
           failure is IllegalArgumentException -> failure.message ?: "Chưa xác định được yêu cầu"
+          nearby -> "Không tải được bản đồ. Hãy thử lại."
           !cached.isNullOrBlank() && age in 0..86_400_000L -> "Chưa cập nhật được. Bản lưu lúc ${formatTime(timestamp)}. $cached"
           else -> "Chưa lấy được dữ liệu. Hãy thử lại"
         }
@@ -831,6 +857,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
           trimCache(prefs, "assistant_data_")
           val needsPlace = result.exceptionOrNull() is AssistantQueries.LocationClarification
           if (key.startsWith("weather_") && needsPlace) awaitingWeatherPlace = true
+          if (nearby && result.isFailure && !needsPlace) {
+            mapFailure(response)
+            return@post
+          }
           reply(ctx, host, token, response, when {
             result.isSuccess -> "success"
             needsPlace -> "waiting"

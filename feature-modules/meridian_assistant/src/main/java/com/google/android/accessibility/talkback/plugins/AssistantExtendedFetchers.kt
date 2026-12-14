@@ -4,7 +4,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -106,26 +105,6 @@ internal object AssistantExtendedFetchers {
           sb.append(buf, 0, n)
         }
         return sb.toString()
-      }
-    } finally {
-      conn.disconnect()
-    }
-  }
-
-  private fun httpPostForm(urlStr: String, body: String): String {
-    val conn = URL(urlStr).openConnection() as HttpURLConnection
-    conn.requestMethod = "POST"
-    conn.doOutput = true
-    conn.connectTimeout = 10_000
-    conn.readTimeout = 15_000
-    conn.setRequestProperty("User-Agent", UA_WIKI)
-    conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-    conn.outputStream.use { os: OutputStream -> os.write(body.toByteArray(StandardCharsets.UTF_8)) }
-    try {
-      val code = conn.responseCode
-      if (code !in 200..299) throw IllegalStateException("HTTP $code")
-      BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { br ->
-        return br.readText()
       }
     } finally {
       conn.disconnect()
@@ -595,71 +574,5 @@ internal object AssistantExtendedFetchers {
       "1 Yên Nhật bằng ${vnNum(toVnd("JPY"))} đồng. " +
       "1 Won Hàn Quốc bằng ${vnNum(toVnd("KRW"))} đồng. " +
       "1 Nhân dân tệ bằng ${vnNum(toVnd("CNY"))} đồng. Nguồn ExchangeRate-API."
-  }
-
-  // ==================== 13. Nearby Places & Bus Stops (#nearby) ====================
-
-  fun fetchNearby(lat: Double, lon: Double, norm: String = ""): String {
-    val at = String.format(Locale.ROOT, "%.6f,%.6f", lat, lon)
-    val category = when {
-      norm.contains("xe buyt") || norm.contains("bus") -> "bus"
-      norm.contains("nha thuoc") || norm.contains("hieu thuoc") || norm.contains("tiem thuoc") -> "pharmacy"
-      norm.contains("atm") || norm.contains("ngan hang") -> "bank"
-      norm.contains("benh vien") || norm.contains("phong kham") -> "hospital"
-      norm.contains("quan an") || norm.contains("nha hang") || norm.contains("ca phe") || norm.contains("cafe") -> "food"
-      norm.contains("sieu thi") || norm.contains("cua hang tien loi") || norm.contains("tap hoa") -> "shop"
-      else -> "all"
-    }
-    val filterBlock = when (category) {
-      "bus" -> "node(around:900,$at)[highway=bus_stop];"
-      "pharmacy" -> "nwr(around:900,$at)[amenity=pharmacy];"
-      "bank" -> "nwr(around:900,$at)[amenity~\"^(atm|bank)$\"];"
-      "hospital" -> "nwr(around:1500,$at)[amenity~\"^(hospital|clinic)$\"];"
-      "food" -> "nwr(around:600,$at)[name][amenity~\"^(restaurant|cafe|fast_food)$\"];"
-      "shop" -> "nwr(around:700,$at)[name][shop~\"^(supermarket|convenience)$\"];"
-      else -> "node(around:650,$at)[highway=bus_stop];nwr(around:500,$at)[name][~\"^(amenity|shop)$\"~\"^(pharmacy|atm|bank|restaurant|cafe|convenience|supermarket|hospital|clinic)$\"];"
-    }
-    val query = "[out:json][timeout:16];($filterBlock);out center 20;"
-    val json = httpPostForm("https://overpass-api.de/api/interpreter", "data=" + URLEncoder.encode(query, "UTF-8"))
-    val els = JSONObject(json).optJSONArray("elements")
-      ?: return "Chưa tìm thấy địa điểm phù hợp quanh vị trí của bạn."
-    val items = mutableListOf<Pair<Int, String>>()
-    for (i in 0 until els.length()) {
-      val e = els.getJSONObject(i)
-      val tags = e.optJSONObject("tags") ?: continue
-      val elat = if (e.has("lat")) e.optDouble("lat", lat) else e.optJSONObject("center")?.optDouble("lat", lat) ?: lat
-      val elon = if (e.has("lon")) e.optDouble("lon", lon) else e.optJSONObject("center")?.optDouble("lon", lon) ?: lon
-      val m = Math.round(haversine(lat, lon, elat, elon)).toInt()
-      val name = tags.optString("name", "")
-      val type = when {
-        tags.optString("highway") == "bus_stop" -> "Trạm xe buýt"
-        tags.optString("amenity") == "pharmacy" -> "Nhà thuốc"
-        tags.optString("amenity") == "atm" -> "Cây ATM"
-        tags.optString("amenity") == "bank" -> "Ngân hàng"
-        tags.optString("amenity") == "hospital" -> "Bệnh viện"
-        tags.optString("amenity") == "clinic" -> "Phòng khám"
-        tags.optString("amenity") == "restaurant" || tags.optString("amenity") == "fast_food" -> "Quán ăn"
-        tags.optString("amenity") == "cafe" -> "Quán cà phê"
-        tags.optString("shop") == "supermarket" -> "Siêu thị"
-        tags.optString("shop") == "convenience" -> "Cửa hàng tiện lợi"
-        else -> "Địa điểm"
-      }
-      if (name.isEmpty() && type != "Trạm xe buýt" && type != "Cây ATM") continue
-      val distStr = if (m >= 1000) String.format(Locale.forLanguageTag("vi-VN"), "%.1f kilômét", m / 1000.0) else "$m mét"
-      items.add(m to (if (name.isEmpty()) "$type cách $distStr" else "$type $name cách $distStr"))
-    }
-    if (items.isEmpty()) return "Chưa tìm thấy địa điểm phù hợp quanh bạn."
-    items.sortBy { it.first }
-    return "Gần bạn nhất có: ${items.take(4).joinToString(". ") { it.second }}."
-  }
-
-  private fun haversine(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-    val r = 6371000.0
-    val dLat = Math.toRadians(lat2 - lat1)
-    val dLon = Math.toRadians(lon2 - lon1)
-    val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
-      Math.sin(dLon / 2) * Math.sin(dLon / 2)
-    return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
   }
 }
