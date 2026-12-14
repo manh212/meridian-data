@@ -15,6 +15,7 @@ public final class AssistantTools implements PluginToolProvider {
     static final String ACTION = "com.ngocnhi.meridian.ASSISTANT_TOOL";
     private volatile long generation;
     @Override public String catalog(Context context) {
+        if (!ReaderAccess.enabled(context)) return "[]";
         JSONArray tools = new JSONArray();
         tools.put(PluginToolProvider.tool("state", "Đọc toàn bộ bố cục Launcher", "{} -> apps(key,label,package), home/dock pages(index,name,items), folders(id,name,items), widgets and settings. Read IDs before changing.", false));
         tools.put(PluginToolProvider.tool("page", "Thêm, đổi tên, chuyển trang Launcher", "area:home|dock; operation:add|rename|select; page?:1-based integer; name?:string", false));
@@ -27,6 +28,7 @@ public final class AssistantTools implements PluginToolProvider {
         return tools.toString();
     }
     @Override public void execute(Context context, String tool, String arguments, Consumer<String> completion) {
+        if (!ReaderAccess.enabled(context)) { completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null)); return; }
         long token = ++generation;
         Intent intent = new Intent(ACTION).setClassName(context.getPackageName(), "com.google.android.accessibility.talkback.appstore.MeridianLauncherActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)

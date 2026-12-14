@@ -87,7 +87,7 @@ public class LauncherActivity extends ContextWrapper {
     private final Runnable refreshRuntime = this::requestRuntimeState;
     private final BroadcastReceiver unreadReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (!resumed || destroyed) return;
+            if (!resumed || destroyed || !ReaderAccess.enabled(LauncherActivity.this)) return;
             shortcutCache.clear();
             runtimeRefresh.request();
             runtimeHandler.removeCallbacks(announceUnread);
@@ -100,6 +100,7 @@ public class LauncherActivity extends ContextWrapper {
     private final LauncherSettingsNavigation<SettingsMenu> settingsNavigation = new LauncherSettingsNavigation<>();
 
     private void requestRuntimeState() {
+        if (!ReaderAccess.enabled(this)) return;
         if (!resumed || destroyed) return;
         int request = runtimeRefresh.begin();
         if (request == 0) return;
@@ -113,12 +114,13 @@ public class LauncherActivity extends ContextWrapper {
                     try {
                         if (code != 1 || data == null) return;
                         successful = true;
+                        if (!ReaderAccess.enabled(LauncherActivity.this)) return;
                         String recording = data.getString(MeridianLauncherRuntimeHost.RECORDING);
                         if (recording != null) {
                             prefs.edit().putString("rec_pending", recording).apply();
                             if (resumed && layoutImportResult == 0) reviewPendingRecording();
                         }
-                        if (!resumed) return;
+                        if (!resumed || !ReaderAccess.enabled(LauncherActivity.this)) return;
                         Bundle layout = data.getBundle("launcher_voice_layout");
                         if (layout != null) applyVoiceLayout(layout);
                         String ts = data.getString("timer_status", "");
@@ -154,7 +156,7 @@ public class LauncherActivity extends ContextWrapper {
         if (delay < 0) return;
         if (runtimeTimeout != null) runtimeHandler.removeCallbacks(runtimeTimeout);
         runtimeHandler.removeCallbacks(refreshRuntime);
-        if (resumed && !destroyed) runtimeHandler.postDelayed(refreshRuntime, delay);
+        if (resumed && !destroyed && ReaderAccess.enabled(this)) runtimeHandler.postDelayed(refreshRuntime, delay);
     }
 
     private boolean canAnnounceUnread(View view) {
@@ -162,7 +164,7 @@ public class LauncherActivity extends ContextWrapper {
                 && host.hasWindowFocus() && view.isShown() && view.isAccessibilityFocused()
                 && drawer != null && drawer.getVisibility() != View.VISIBLE
                 && !restorePending && !selectMode && !isMoving()
-                && prefs.getBoolean("show_unread_count", true);
+                && prefs.getBoolean("show_unread_count", true) && ReaderAccess.enabled(this);
     }
 
     private int focusedUnreadCount(View view) {
@@ -173,6 +175,7 @@ public class LauncherActivity extends ContextWrapper {
             return f != null ? folderNotifCount(f) : -1;
         }
         if (INFO_STATUS.equals(key) || LauncherWidgets.W_RECENT_NOTIF.equals(key)) {
+            if (!ReaderAccess.enabled(this)) return -1;
             return totalUnreadNotifications();
         }
         AppItem item = appsByKey.get(key);
@@ -810,7 +813,7 @@ public class LauncherActivity extends ContextWrapper {
             @Override public SharedPreferences getPrefs() { return prefs; }
             @Override public void say(String text) { LauncherActivity.this.say(text); }
             @Override public void refreshInfoViews() { LauncherActivity.this.refreshInfoViews(); }
-            @Override public boolean addWidgetToScreen(String key, String title) { return addToScreen(key, title); }
+            @Override public boolean addWidgetToScreen(String key, String title) { return ReaderAccess.allow(LauncherActivity.this) && addToScreen(key, title); }
             @Override public void removeWidgetFromScreen(String key) {
                 for (List<String> p : screens.pages) removeFromScreenPage(p, key);
                 screens.save();
@@ -833,7 +836,7 @@ public class LauncherActivity extends ContextWrapper {
                 Supplier<List<QuickAction>> provider = () -> {
                     List<QuickAction> qa = new ArrayList<>();
                     for (LauncherWidgets.Action action : actions.get()) {
-                        qa.add(new QuickAction(action.label, action.run, action.behavior));
+                        qa.add(new QuickAction(action.label, () -> { if (ReaderAccess.allow(LauncherActivity.this)) action.run.run(); }, action.behavior));
                     }
                     return qa;
                 };
@@ -845,6 +848,7 @@ public class LauncherActivity extends ContextWrapper {
             }
             @Override public void showSearchPinCommand() { showSearchPinCommandDialog(); }
             @Override public void startActivitySafe(Intent intent, String failMsg) {
+                if (!ReaderAccess.allow(LauncherActivity.this)) return;
                 try {
                     startActivity(intent);
                 } catch (Exception e) {
@@ -1201,19 +1205,7 @@ public class LauncherActivity extends ContextWrapper {
         addPinnedShortcutItems(); // lối tắt nằm trong thư mục
         addPinnedCommandItems();
         syncMacrosToMeridian();
-        MeridianNotificationService.attach(runtime, getSharedPreferences(LauncherBadgeSeen.STORE, MODE_PRIVATE));
-        MeridianNotificationService.listener = new MeridianNotificationService.Listener() {
-            public void onCountsChanged() {
-                runOnUiThread(new Runnable() {
-                    public void run() {
-                        shortcutCache.clear(); // thứ tự "chưa đọc" của lối tắt thay đổi theo thông báo
-                        updateSelectionTexts();
-                        refreshInfoViews();
-                        updateUnreadAnnouncement();
-                    }
-                });
-            }
-        };
+        attachNotificationBridge();
         lastFocus = prefs.getString(KEY_LAST_FOCUS, null);
         if (autoAddEnabled() && LauncherHomeAutoAdd.fresh(prefs.contains("screen"),
                 prefs.contains("dock"), prefs.contains("folders"), prefs.contains(HOME_SINCE))) {
@@ -1246,10 +1238,52 @@ public class LauncherActivity extends ContextWrapper {
 
     }
 
+    private Runnable stopRuntimeWatch;
+
+    private void attachNotificationBridge() {
+        if (stopRuntimeWatch != null || !ReaderAccess.enabled(this)) return;
+        stopRuntimeWatch = ReaderAccess.watch(this, this::suspendRuntime);
+        MeridianNotificationService.attach(runtime, getSharedPreferences(LauncherBadgeSeen.STORE, MODE_PRIVATE));
+        MeridianNotificationService.listener = new MeridianNotificationService.Listener() {
+            public void onCountsChanged() {
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        shortcutCache.clear(); // thứ tự "chưa đọc" của lối tắt thay đổi theo thông báo
+                        updateSelectionTexts();
+                        refreshInfoViews();
+                        updateUnreadAnnouncement();
+                    }
+                });
+            }
+        };
+    }
+
+    private void suspendRuntime() {
+        if (stopRuntimeWatch != null) stopRuntimeWatch.run();
+        stopRuntimeWatch = null;
+        runtimeRefresh.cancel();
+        runtimeHandler.removeCallbacks(announceUnread);
+        runtimeHandler.removeCallbacks(refreshRuntime);
+        if (runtimeTimeout != null) runtimeHandler.removeCallbacks(runtimeTimeout);
+        MeridianNotificationService.detach(); // drop only the in-memory snapshot, never dismiss notices
+        shortcutCache.clear();
+        unreadAnnouncement.focus(null, 0);
+        timerStatus = "";
+        commandSearchGeneration++;
+        commandSearchResults = Collections.emptyList();
+        runtimeHandler.removeCallbacks(searchCommands);
+        if (destroyed || home == null) return;
+        updateSelectionTexts();
+        refreshInfoViews();
+        if (drawer != null && drawer.getVisibility() == View.VISIBLE) applyFilter();
+    }
+
     void onResume() {
         resumed = true;
         consumeAssistantTool(host.getIntent());
         if (home == null || screens == null) return;
+        if (ReaderAccess.enabled(this)) attachNotificationBridge();
+        else if (stopRuntimeWatch != null) suspendRuntime();
         unreadAnnouncement.returnedHome(android.os.SystemClock.uptimeMillis());
         showLayoutImportResult();
         runtimeRefresh.request();
@@ -1535,6 +1569,7 @@ public class LauncherActivity extends ContextWrapper {
         closeSettingsMenus();
         runtimeHandler.removeCallbacksAndMessages(null);
         if (widgets != null) widgets.onDestroy();
+        if (stopRuntimeWatch != null) stopRuntimeWatch.run();
         MeridianNotificationService.detach();
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(timeReceiver); } catch (Exception ignored) {}
@@ -1635,6 +1670,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private int totalUnreadNotifications() {
+        if (!ReaderAccess.enabled(this)) return 0;
         int sum = 0;
         for (Integer c : MeridianNotificationService.counts.values()) {
             if (c != null && c > 0) sum += c;
@@ -1892,14 +1928,14 @@ public class LauncherActivity extends ContextWrapper {
                 shown.add(a);
             }
         }
-        if (!q.isEmpty() && prefs.getBoolean("universal_search", true) && !commandSearchResults.isEmpty()) {
+        if (!q.isEmpty() && prefs.getBoolean("universal_search", true) && !commandSearchResults.isEmpty() && ReaderAccess.enabled(this)) {
             AppItem heading = new AppItem();
             heading.isSectionHeader = true;
             heading.label = "Lệnh Meridian";
             shown.add(heading);
             shown.addAll(commandSearchResults);
         }
-        if (q.length() >= 2 && prefs.getBoolean("universal_search", true)) {
+        if (q.length() >= 2 && prefs.getBoolean("universal_search", true) && ReaderAccess.enabled(this)) {
             List<AppItem> fileHits = searchFilesAndPinned(q);
             if (!fileHits.isEmpty()) {
                 AppItem heading = new AppItem();
@@ -2179,6 +2215,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Call only after Android accepted the launch. A counter refresh must never retry a launch. */
     private void appOpened(AppItem app) {
+        if (!ReaderAccess.enabled(this)) return;
         if (!LauncherShortcutProfile.personal(app.userHandle)) return;
         runtimeRefresh.request(); // Discard a snapshot that was already in flight.
         try {
@@ -2224,6 +2261,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (a.meridianCommand != null) {
             try {
+                if (!ReaderAccess.allow(this)) return;
                 runtime.runMeridianCommand(a.meridianCommand);
                 if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
             } catch (RuntimeException | LinkageError e) {
@@ -3270,7 +3308,8 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     /** Số thông báo chưa đọc của một ứng dụng (cần bật quyền Truy cập thông báo). */
-    private static int notifCount(AppItem item) {
+    private int notifCount(AppItem item) {
+        if (!ReaderAccess.enabled(this)) return 0;
         // Aggregate counts have no profile identifier. Never copy them to another profile.
         if (!LauncherShortcutProfile.personal(item.userHandle)) return 0;
         String pkg = item.packageName;
@@ -3419,6 +3458,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void applyVoiceLayout(Bundle request) {
+        if (!ReaderAccess.enabled(this)) return;
         if (!resumed || layoutLocked()) { say("Bố cục đang khóa. Hãy mở khóa bố cục trước"); return; }
         String label = normalize(request.getString("label", ""));
         if (label.isEmpty()) return;
@@ -4368,6 +4408,7 @@ public class LauncherActivity extends ContextWrapper {
     // =====================================================================
 
     private void openNotifications() {
+        if (!ReaderAccess.allow(this)) return;
         closeDrawer(false);
         if (!((MeridianLauncherImportHost) host).openMeridianNotifications()) {
             say("Chưa mở được danh sách thông báo của Meridian.");
@@ -4880,7 +4921,7 @@ public class LauncherActivity extends ContextWrapper {
 
         if (isInfo && widgets != null) {
             for (LauncherWidgets.Action wa : widgets.getWidgetActions(key)) {
-                acts.add(new QuickAction(wa.label, wa.run));
+                acts.add(new QuickAction(wa.label, () -> { if (ReaderAccess.allow(this)) wa.run.run(); }));
             }
         }
         if (a != null) acts.addAll(quickActionsForApp(a));
@@ -5013,9 +5054,11 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showMeridianAppSettings(final AppItem a) {
+        if (!ReaderAccess.allow(this)) return;
         final List<QuickAction> acts = new ArrayList<>();
         acts.add(new QuickAction("Chạm trực tiếp (Meridian)", () -> {
             try {
+                if (!ReaderAccess.allow(this)) return;
                 runtime.toggleAppDirectTouch(a.packageName, new ResultReceiver(runtimeHandler) {
                     @Override protected void onReceiveResult(int code, Bundle data) {
                         if (code == 1 && data != null) {
@@ -5032,6 +5075,7 @@ public class LauncherActivity extends ContextWrapper {
         }));
         acts.add(new QuickAction("Cử chỉ riêng (Meridian)", () -> {
             try {
+                if (!ReaderAccess.allow(this)) return;
                 runtime.openAppAccessibilitySettings(a.packageName, "app_gestures");
             } catch (RuntimeException | LinkageError e) {
                 say("Chưa mở được cài đặt cử chỉ riêng");
@@ -5039,6 +5083,7 @@ public class LauncherActivity extends ContextWrapper {
         }));
         acts.add(new QuickAction("Nhãn tùy chỉnh (Meridian)", () -> {
             try {
+                if (!ReaderAccess.allow(this)) return;
                 runtime.openAppAccessibilitySettings(a.packageName, "custom_labels");
             } catch (RuntimeException | LinkageError e) {
                 say("Chưa mở được cài đặt nhãn tùy chỉnh");
@@ -5069,6 +5114,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Lối tắt riêng của ứng dụng (Telegram: đoạn chat gần nhất...). Cần là launcher mặc định. */
     private List<QuickAction> appShortcuts(final AppItem a) {
+        if (!ReaderAccess.enabled(this)) return Collections.emptyList();
         if (a == null || a.shortcutId != null || a.meridianCommand != null
                 || a.packageName == null || a.packageName.isEmpty()) {
             return new ArrayList<>();
@@ -5172,6 +5218,7 @@ public class LauncherActivity extends ContextWrapper {
             for (final UnreadNotifChat chat : fallbackList) {
                 final android.app.PendingIntent pi = chat.intent;
                 acts.add(new QuickAction(formatUnreadChatSpoken(chat.title, chat.isGroup, chat.unread, false), () -> {
+                    if (!ReaderAccess.allow(this)) return;
                     if (!checkShortcutProfile(a)) return;
                     if (pi != null) {
                         try {
@@ -5252,6 +5299,7 @@ public class LauncherActivity extends ContextWrapper {
      * Menu "Tuỳ chỉnh thao tác nhanh": chia thành các mục rõ ràng, mỗi mục mở một menu con.
      */
     private void showAppActionSettings(final AppItem a) {
+        if (!ReaderAccess.allow(this)) return;
         final String pkg = a.packageName;
         List<QuickAction> acts = new ArrayList<>();
         if (LauncherShortcutProfile.personal(a.userHandle)) {
@@ -5462,6 +5510,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void addCustomAction(String pkg, String type, String name, String payload) {
+        if (!ReaderAccess.allow(this)) return;
         List<String[]> list = loadCustomActions(pkg);
         list.add(new String[]{type, name.replace(CA_SEP, " ").replace(CA_FIELD, " "),
                 payload, java.util.UUID.randomUUID().toString()});
@@ -5486,6 +5535,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void runCustomAction(AppItem a, String[] c) {
+        if (!ReaderAccess.allow(this)) return;
         if (isLockedKey("app:" + a.packageName)) {
             say("Hãy bỏ khóa trong Launcher để chạy thao tác này");
             return;
@@ -5511,6 +5561,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void editCustomAction(final AppItem a, final int idx) {
+        if (!ReaderAccess.allow(this)) return;
         final List<String[]> list = loadCustomActions(a.packageName);
         if (idx >= list.size()) return;
         final String[] c = list.get(idx);
@@ -5573,6 +5624,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Tạo thao tác mới: 3 bước, mỗi bước một hộp thoại giải thích rõ. */
     private void startRecordFlow(final AppItem a) {
+        if (!ReaderAccess.allow(this)) return;
         new AlertDialog.Builder(this)
                 .setTitle("Tạo thao tác mới, bước 1 trên 3")
                 .setMessage("Thao tác là một chuỗi nút bạn hay bấm trong " + a.label + ". "
@@ -5630,6 +5682,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Dịch vụ phím nổi ghi xong thì để lại kết quả; về màn hình chính thì hỏi lưu. */
     private boolean reviewPendingRecording() {
+        if (!ReaderAccess.enabled(this)) return false;
         String raw = prefs.getString("rec_pending", "");
         if (raw.length() == 0) return false;
         prefs.edit().remove("rec_pending").apply();
@@ -5694,6 +5747,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void beginRecording(AppItem a, String name) {
+        if (!ReaderAccess.allow(this)) return;
         runtime.recordLauncherAction(a.packageName, name, new ResultReceiver(runtimeHandler) {
             @Override protected void onReceiveResult(int result, Bundle data) {
                 if (destroyed) return;
@@ -5720,6 +5774,7 @@ public class LauncherActivity extends ContextWrapper {
         if (!checkShortcutProfile(a)
                 || !LauncherShortcutProfile.matches(e.info, a.packageName, a.userHandle)) return;
         if (e.notifIntent != null) {
+            if (!ReaderAccess.allow(this)) return;
             try {
                 sendPending(e.notifIntent, null);
                 if (Build.VERSION.SDK_INT < 31 || e.notifIntent.isActivity()) appOpened(a);
@@ -6101,6 +6156,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Lọc danh sách thông báo tin nhắn đang có của một ứng dụng (bỏ ongoing, non-clearable và summary dư). */
     private List<android.service.notification.StatusBarNotification> activePackageChatNotifications(AppItem item) {
+        if (!ReaderAccess.enabled(this)) return Collections.emptyList();
         String pkg = item.packageName;
         List<android.service.notification.StatusBarNotification> raw = new ArrayList<>();
         if (pkg == null || pkg.isEmpty()) return raw;
@@ -6926,11 +6982,16 @@ public class LauncherActivity extends ContextWrapper {
         lastFocus = "q|" + screens.current + "|" + id;
         renderScreen();
         if (isNew) {
+            if (!ReaderAccess.enabled(this)) {
+                say("Đã thêm mã QR. Nhận diện không khả dụng khi Meridian đang tắt.");
+                showQrNameDialog(id, "");
+                return;
+            }
             say("Đã thêm mã QR vào " + screens.title() + ", đang nhận diện nội dung");
             try {
                 runtime.recognizeQrImage(qrFile(id).getAbsolutePath(), new ResultReceiver(runtimeHandler) {
                     @Override protected void onReceiveResult(int code, Bundle data) {
-                        String suggested = (code == 1 && data != null)
+                        String suggested = (ReaderAccess.enabled(LauncherActivity.this) && code == 1 && data != null)
                                 ? data.getString("qr_suggestion", "") : "";
                         showQrNameDialog(id, suggested);
                     }
@@ -7250,6 +7311,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showAddHomeWidgetMenu() {
+        if (!ReaderAccess.allow(this)) return;
         final List<QuickAction> acts = new ArrayList<>();
         if (!screens.page().contains(INFO_TIME)) {
             acts.add(new QuickAction("Thêm giờ và ngày", () -> {
@@ -7366,6 +7428,7 @@ public class LauncherActivity extends ContextWrapper {
         final List<QuickAction> acts = new ArrayList<>();
         final boolean showUnread = prefs.getBoolean("show_unread_count", true);
         acts.add(new QuickAction("Đọc số thông báo chưa đọc: " + (showUnread ? "Bật" : "Tắt"), () -> {
+            if (!ReaderAccess.allow(this)) return;
             prefs.edit().putBoolean("show_unread_count", !showUnread).apply();
             renderScreen();
             renderDock();
@@ -7379,6 +7442,7 @@ public class LauncherActivity extends ContextWrapper {
         }));
         final boolean univSearch = prefs.getBoolean("universal_search", true);
         acts.add(new QuickAction("Tìm kiếm toàn cục: " + (univSearch ? "Bật" : "Tắt"), () -> {
+            if (!ReaderAccess.allow(this)) return;
             prefs.edit().putBoolean("universal_search", !univSearch).apply();
             scheduleMeridianCommandSearch();
             say(univSearch ? "Đã tắt tìm kiếm toàn cục" : "Đã bật tìm kiếm toàn cục");
@@ -7569,13 +7633,14 @@ public class LauncherActivity extends ContextWrapper {
         commandSearchGeneration++;
         commandSearchResults = Collections.emptyList();
         runtimeHandler.removeCallbacks(searchCommands);
-        if (resumed && search != null && openFolderId == null && prefs.getBoolean("universal_search", true)
+        if (resumed && search != null && openFolderId == null && ReaderAccess.enabled(this) && prefs.getBoolean("universal_search", true)
                 && search.getText().toString().trim().length() > 0) {
             runtimeHandler.postDelayed(searchCommands, 220);
         }
     }
 
     private void searchMeridianCommands() {
+        if (!ReaderAccess.enabled(this)) return;
         if (destroyed || !resumed || openFolderId != null || drawer.getVisibility() != View.VISIBLE) return;
         final int generation = commandSearchGeneration;
         String query = search.getText().toString().trim();
@@ -7583,7 +7648,7 @@ public class LauncherActivity extends ContextWrapper {
         try {
             runtime.searchMeridianCommands(query, new ResultReceiver(runtimeHandler) {
                 @Override protected void onReceiveResult(int code, Bundle data) {
-                    if (destroyed || !resumed || generation != commandSearchGeneration
+                    if (destroyed || !resumed || !ReaderAccess.enabled(LauncherActivity.this) || generation != commandSearchGeneration
                             || openFolderId != null || drawer.getVisibility() != View.VISIBLE
                             || code != 1 || data == null) return;
                     try {
@@ -7648,6 +7713,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void showSearchPinCommandDialog() {
+        if (!ReaderAccess.allow(this)) return;
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setHint("Nhập tên lệnh Meridian cần tìm");
@@ -7667,10 +7733,12 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void searchAndPinMeridianCommand(final String query) {
+        if (!ReaderAccess.allow(this)) return;
         try {
             runtime.searchMeridianCommands(query, new ResultReceiver(runtimeHandler) {
                 @Override protected void onReceiveResult(int code, Bundle data) {
-                    if (destroyed || code != 1 || data == null) {
+                    if (destroyed || !ReaderAccess.enabled(LauncherActivity.this)) return;
+                    if (code != 1 || data == null) {
                         say("Không tìm thấy lệnh phù hợp");
                         return;
                     }
@@ -7695,6 +7763,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void pinSearchedMeridianCommand(final String cmdVal, final String cmdLbl) {
+        if (!ReaderAccess.allow(this)) return;
         prefs.edit().putString("mcmd_label_" + cmdVal, cmdLbl).apply();
         addPinnedCommandItems();
         final AppItem ci = appsByKey.get(CMD_PREFIX + cmdVal);
@@ -7706,6 +7775,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void syncMacrosToMeridian() {
+        if (!ReaderAccess.enabled(this)) return;
         try {
             org.json.JSONArray arr = new org.json.JSONArray();
             Set<String> packages = new HashSet<>();
@@ -7868,6 +7938,7 @@ public class LauncherActivity extends ContextWrapper {
         ResultReceiver receiver = intent.getParcelableExtra("assistant_receiver");
         String result;
         try {
+            if (!ReaderAccess.enabled(this)) throw new IllegalStateException(ReaderAccess.MESSAGE);
             result = assistantCommand(intent.getStringExtra("assistant_tool"), new org.json.JSONObject(intent.getStringExtra("assistant_arguments")));
         } catch (Exception error) {
             result = com.google.android.accessibility.talkback.appstore.PluginToolProvider.result("error", error.getMessage() == null ? "Không thay đổi được Launcher" : error.getMessage(), null);

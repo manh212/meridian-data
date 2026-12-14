@@ -128,6 +128,23 @@ final class OnlineWidgetClient {
             NEARBY = "w_nearby", LOTTERY = "w_lot";
     private final java.util.Map<String, Object> requests = new java.util.HashMap<>();
     private volatile boolean closed;
+
+    boolean isClosed() { return closed; }
+
+    private boolean active() { return !closed && ReaderAccess.enabled(context); }
+
+    private void enqueue(Runnable task) {
+        if (!active()) return;
+        try {
+            executor.execute(() -> { if (active()) task.run(); });
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {
+            // OFF or the Launcher was closed between the check and submission.
+        }
+    }
+
+    private void postUi(Runnable callback) {
+        mainHandler.post(() -> { if (active()) callback.run(); });
+    }
     private static final String NO_POSITION = "Chưa xác định được vị trí. Hãy bật định vị và cấp quyền vị trí.";
 
     String getSelectedCityName() {
@@ -139,6 +156,7 @@ final class OnlineWidgetClient {
     }
 
     void setCity(String name, double lat, double lon, boolean useGps) {
+        if (!active()) return;
         synchronized (prefs) {
             SharedPreferences.Editor edit = prefs.edit().putBoolean("w_use_gps", useGps);
             if (!useGps) {
@@ -160,6 +178,7 @@ final class OnlineWidgetClient {
     }
 
     void setLotteryRegion(int region) {
+        if (!active()) return;
         if (region < 0 || region >= OnlineExtraFetchers.LOTTERY_FEEDS.length) return;
         synchronized (prefs) {
             requests.remove(LOTTERY);
@@ -205,10 +224,10 @@ final class OnlineWidgetClient {
     private void scoped(String key, boolean force, long ttl, UpdateCallback cb, ScopedLoader loader, boolean retry) {
         final Object token = new Object();
         synchronized (prefs) {
-            if (closed || (!force && requests.containsKey(key))) return;
+            if (!active() || (!force && requests.containsKey(key))) return;
             requests.put(key, token);
         }
-        executor.execute(() -> {
+        enqueue(() -> {
             boolean address = ADDRESS.equals(key), lottery = LOTTERY.equals(key);
             WidgetLocation point;
             final String scope;
@@ -216,7 +235,7 @@ final class OnlineWidgetClient {
             boolean cached;
             Location fix = !lottery && (address || isUseGps()) ? sample(force && retry) : null;
             synchronized (prefs) {
-                if (closed || token != requests.get(key)) return;
+                if (!active() || token != requests.get(key)) return;
                 WidgetLocation.remember(prefs, fix);
                 point = lottery ? null : WidgetLocation.selected(prefs, address);
                 scope = scope(key, point);
@@ -228,6 +247,7 @@ final class OnlineWidgetClient {
             if (!scope.isEmpty() && !cached) {
                 SharedPreferences.Editor edit = prefs.edit();
                 try {
+                    if (!active()) return;
                     loader.load(point, region, edit);
                     edit.putLong(key + "_ts", System.currentTimeMillis());
                 } catch (Exception unavailable) {
@@ -252,13 +272,13 @@ final class OnlineWidgetClient {
                     }
                 }
                 synchronized (prefs) {
-                    if (closed || token != requests.get(key)) return;
+                    if (!active() || token != requests.get(key)) return;
                     if (scope.equals(currentScope(key))) edit.putString(key + "_scope", scope).apply();
                 }
             }
-            mainHandler.post(() -> {
+            postUi(() -> {
                 synchronized (prefs) {
-                    if (closed || token != requests.get(key)) return;
+                    if (!active() || token != requests.get(key)) return;
                     requests.remove(key);
                     if (retry && !scope.equals(currentScope(key))) {
                         // A different reader moved our shared location while this request was running.
@@ -281,7 +301,7 @@ final class OnlineWidgetClient {
         String label = reverseGeocodeShort(point.lat, point.lon);
         if (label != null && !label.trim().isEmpty()) {
             synchronized (prefs) {
-                if (point.scope.equals(currentScope(ADDRESS))) {
+                if (active() && point.scope.equals(currentScope(ADDRESS))) {
                     prefs.edit().putString("w_last_gps_place", label.trim()).apply();
                 }
             }
@@ -559,7 +579,7 @@ final class OnlineWidgetClient {
     void refreshFx(boolean force, final UpdateCallback cb) {
         long now = System.currentTimeMillis();
         if (!force && now - prefs.getLong("w_fx_ts", 0L) < TTL_FX_MS) return;
-        executor.execute(() -> {
+        enqueue(() -> {
             try {
                 JSONObject root = new JSONObject(httpGet("https://open.er-api.com/v6/latest/USD"));
                 JSONObject rates = root.getJSONObject("rates");
@@ -574,6 +594,7 @@ final class OnlineWidgetClient {
                         + "đ, JPY " + df.format(Math.round(jpy))
                         + "đ, KRW " + String.format(Locale.US, "%.1fđ", krw)
                         + ", CNY " + df.format(Math.round(cny)) + "đ";
+                if (!active()) return;
                 prefs.edit()
                         .putString("w_fx_summary", summary)
                         .putString("w_fx_rate_USD", String.valueOf(vnd))
@@ -603,12 +624,13 @@ final class OnlineWidgetClient {
     void refreshGold(boolean force, final UpdateCallback cb) {
         long now = System.currentTimeMillis();
         if (!force && now - prefs.getLong("w_gold_ts", 0L) < TTL_GOLD_MS) return;
-        executor.execute(() -> {
+        enqueue(() -> {
             try {
                 double usdVnd = getRateToVnd("USD");
                 if (usdVnd <= 0) {
                     JSONObject fxRoot = new JSONObject(httpGet("https://open.er-api.com/v6/latest/USD"));
                     usdVnd = fxRoot.getJSONObject("rates").getDouble("VND");
+                    if (!active()) return;
                     prefs.edit().putString("w_fx_rate_USD", String.valueOf(usdVnd)).apply();
                 }
                 double xauUsd = 0;
@@ -639,6 +661,7 @@ final class OnlineWidgetClient {
                             + "\nTỷ giá quy đổi: 1 USD = " + new DecimalFormat("#,###").format(Math.round(usdVnd)) + " đ"
                             + "\nCập nhật lúc " + nowHm()
                             + "\n(Giá vàng trong nước SJC/nhẫn thường chênh lệch tùy thương hiệu.)";
+                    if (!active()) return;
                     prefs.edit()
                             .putString("w_gold_summary", summary)
                             .putString("w_gold_detail", detail)
@@ -679,7 +702,7 @@ final class OnlineWidgetClient {
                 && now - prefs.getLong("w_otd_ts", 0L) < TTL_OTD_MS) {
             return;
         }
-        executor.execute(() -> {
+        enqueue(() -> {
             try {
                 // Wikimedia REST feed/onthisday does not support Vietnamese (returns HTTP 404).
                 // Fetch the Vietnamese Wikipedia date page via the MediaWiki Action API instead.
@@ -696,6 +719,7 @@ final class OnlineWidgetClient {
                     for (String item : items) {
                         all.append(item).append("\n");
                     }
+                    if (!active()) return;
                     prefs.edit()
                             .putString("w_otd_summary", "Ngày này năm xưa: " + items.get(0))
                             .putString("w_otd_list", all.toString().trim())
@@ -802,7 +826,7 @@ final class OnlineWidgetClient {
 
     void searchCity(final String query, final java.util.function.Consumer<List<String[]>> onResult) {
         final int request = ++citySearch;
-        executor.execute(() -> {
+        enqueue(() -> {
             List<String[]> found = new ArrayList<>();
             try {
                 String url = "https://geocoding-api.open-meteo.com/v1/search?name="
@@ -824,7 +848,7 @@ final class OnlineWidgetClient {
                     }
                 }
             } catch (Throwable ignored) {}
-            mainHandler.post(() -> {
+            postUi(() -> {
                 if (!closed && request == citySearch) onResult.accept(found);
             });
         });
@@ -835,7 +859,7 @@ final class OnlineWidgetClient {
     // =========================================================================
 
     private void notifyUi(UpdateCallback cb, String key) {
-        if (cb != null) mainHandler.post(() -> cb.onUpdated(key));
+        if (cb != null) postUi(() -> cb.onUpdated(key));
     }
 
     private static String httpGet(String urlStr) throws Exception {
@@ -928,9 +952,10 @@ final class OnlineWidgetClient {
         if (!force && now - prefs.getLong(tsKey, 0L) < ttlMs && hasCachedKey(sumKey)) {
             return;
         }
-        executor.execute(() -> {
+        enqueue(() -> {
             try {
                 OnlineExtraFetchers.FetchResult res = task.call();
+                if (!active()) return;
                 if (res != null && res.summary != null && !res.summary.isEmpty()) {
                     prefs.edit()
                             .putString(sumKey, res.summary)
@@ -940,7 +965,7 @@ final class OnlineWidgetClient {
                     notifyUi(cb, widgetKey);
                 }
             } catch (Throwable err) {
-                if (force && !hasCachedKey(sumKey)) {
+                if (active() && force && !hasCachedKey(sumKey)) {
                     String msg = err.getMessage() != null ? err.getMessage() : "lỗi kết nối mạng";
                     prefs.edit()
                             .putString(sumKey, "Không tải được dữ liệu (" + msg + ")")
@@ -966,6 +991,7 @@ final class OnlineWidgetClient {
     String outageMode() { return prefs.getString(OUTAGE_MODE,OUTAGE_FOLLOW); }
 
     void selectOutage(String mode) {
+        if (!active()) return;
         if (!OUTAGE_FOLLOW.equals(mode) && !OUTAGE_GPS.equals(mode)
                 && !OutageProvince.NAMES.containsKey(mode)) return;
         outageRequest++;
@@ -1055,11 +1081,11 @@ final class OnlineWidgetClient {
 
     void refreshOutage(boolean force, UpdateCallback cb) {
         String target = outageTarget();
-        if (executor.isShutdown() || (!force && target.equals(outagePending))) return;
+        if (!active() || (!force && target.equals(outagePending))) return;
         final int request = ++outageRequest;
         outagePending = target;
         String mode = outageMode();
-        executor.execute(() -> {
+        enqueue(() -> {
             boolean gps = OUTAGE_GPS.equals(target);
             String slug = gps ? locateOutage() : target;
             String day = OutageProvince.today();
@@ -1070,6 +1096,7 @@ final class OnlineWidgetClient {
                 error = "Lịch cắt điện: chưa xác định được tỉnh/thành hỗ trợ. Hãy chọn tỉnh/thành theo dõi.";
             } else if (force || !hasSchedule(slug) || age < 0 || age >= 30*60_000L) {
                 try {
+                    if (!active()) return;
                     result = scheduleLoader.fetch(slug);
                 } catch (Exception unavailable) {
                     error = "Không tải được lịch cắt điện "+OutageProvince.NAMES.get(slug)+". Vui lòng thử lại.";
@@ -1077,7 +1104,7 @@ final class OnlineWidgetClient {
             }
             OnlineExtraFetchers.FetchResult response = result;
             String problem = error;
-            mainHandler.post(() -> {
+            postUi(() -> {
                 if (executor.isShutdown() || request != outageRequest) return;
                 outagePending = null;
                 if (!mode.equals(outageMode()) || !target.equals(outageTarget())) return;
@@ -1147,6 +1174,7 @@ final class OnlineWidgetClient {
     // Opening is not another explicit refresh. Join a Home load, or display the
     // same fresh page (including a legitimate empty result) until a refresh.
     void openNearby(UpdateCallback cb, Results results) {
+        if (!active()) return;
         synchronized (prefs) {
             if (closed) return;
             if (pendingNearby != null) {
@@ -1171,7 +1199,7 @@ final class OnlineWidgetClient {
     void refreshNearby(boolean force, UpdateCallback cb, Results results) {
         NearbyLoad load = new NearbyLoad(force, results);
         synchronized (prefs) {
-            if (closed || (!force && requests.containsKey(NEARBY))) return;
+            if (!active() || (!force && requests.containsKey(NEARBY))) return;
             pendingNearby = load;
             if (force) recentNearby = null;
         }
@@ -1217,7 +1245,7 @@ final class OnlineWidgetClient {
     // the normal 500/650 m tile with out-of-range results.
     void expandNearby(WidgetLocation point, Results results) {
         if (closed) return;
-        executor.execute(() -> {
+        enqueue(() -> {
             NearbyMap.Page page = null;
             String status = "Tìm quanh " + point.label() + ". ";
             try {
@@ -1228,7 +1256,7 @@ final class OnlineWidgetClient {
             }
             final NearbyMap.Page snapshot = page;
             final String text = status;
-            mainHandler.post(() -> {
+            postUi(() -> {
                 if (closed) return;
                 if (point.scope.equals(currentScope(NEARBY))) results.show(point, text, snapshot);
                 else results.show(null, "Khu vực đã thay đổi. Hãy làm mới.", null);

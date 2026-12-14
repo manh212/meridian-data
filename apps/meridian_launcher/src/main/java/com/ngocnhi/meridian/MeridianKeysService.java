@@ -91,14 +91,25 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
         }
     }
 
+    private Runnable stopRecordingWatch;
+
+    private void clearRecording() {
+        if (stopRecordingWatch != null) stopRecordingWatch.run();
+        stopRecordingWatch = null;
+        handler.removeCallbacks(recTimeout);
+        recPkg = null;
+        recSteps.clear();
+    }
+
     @Override
     public boolean isRecording() {
-        return recPkg != null;
+        return recPkg != null && ReaderAccess.enabled(this);
     }
 
     @Override
     public void onUserClick(AccessibilityNodeInfo node) {
         if (recPkg == null || node == null) return;
+        if (!ReaderAccess.enabled(this)) { clearRecording(); return; }
         String pkg = String.valueOf(node.getPackageName());
         if (!recPkg.equals(pkg)) return;
         if (node.isPassword() || node.isEditable()) return;
@@ -110,6 +121,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event != null && recPkg != null) {
+            if (!ReaderAccess.enabled(this)) { clearRecording(); return; }
             onRecordEvent(event);
         }
     }
@@ -117,7 +129,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     @Override
     public void disconnect() {
         playToken++;
-        recPkg = null;
+        clearRecording();
         stopWaitTicks();
         notifyFeedbackSuppressed(false);
         handler.removeCallbacksAndMessages(null);
@@ -132,6 +144,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     }
 
     private void speak(String text) {
+        if (!ReaderAccess.enabled(this)) return;
         if (text == null || text.isEmpty()) return;
         try {
             AccessibilityManager am = (AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
@@ -219,10 +232,11 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
 
     @Override
     public void startRecording(String pkg, String name) {
-        handler.removeCallbacks(recTimeout);
+        if (!ReaderAccess.allow(this)) return;
+        clearRecording();
+        stopRecordingWatch = ReaderAccess.watch(this, this::clearRecording);
         recPkg = pkg;
         recName = name;
-        recSteps.clear();
         recStart = SystemClock.uptimeMillis();
         lastStepKey = "";
         lastStepAt = 0;
@@ -301,6 +315,9 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     }
 
     private void finishRecording() {
+        if (!ReaderAccess.enabled(this)) { clearRecording(); return; }
+        if (stopRecordingWatch != null) stopRecordingWatch.run();
+        stopRecordingWatch = null;
         handler.removeCallbacks(recTimeout);
         String pkg = recPkg;
         String name = recName;
@@ -337,6 +354,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
 
     @Override
     public void playMacro(final String pkg, final String cls, final String name, String payload) {
+        if (!ReaderAccess.allow(this)) return;
         final String[] steps = payload.split("\u001E");
         final int token = ++playToken;
         notifyFeedbackSuppressed(true);
@@ -359,6 +377,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
             @Override
             public void run() {
                 if (token != playToken) return;
+                if (!ReaderAccess.enabled(MeridianKeysService.this)) { cancelMacro(); return; }
                 if (i >= steps.length) {
                     finishSuccess();
                     return;
@@ -449,6 +468,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
     }
 
     private boolean activateNode(AccessibilityNodeInfo target) {
+        if (!ReaderAccess.enabled(this)) return false;
         AccessibilityNodeInfo c = target;
         int up = 0;
         while (c != null && up++ < 12) {
@@ -508,6 +528,7 @@ public class MeridianKeysService extends ContextWrapper implements MeridianLaunc
             @Override
             public void run() {
                 if (token != playToken) return;
+                if (!ReaderAccess.enabled(MeridianKeysService.this)) { cancelMacro(); return; }
                 try {
                     if (!LauncherThemeSounds.play("launcher_macro_wait") && waitTone != null) {
                         waitTone.startTone(ToneGenerator.TONE_PROP_BEEP, 40);

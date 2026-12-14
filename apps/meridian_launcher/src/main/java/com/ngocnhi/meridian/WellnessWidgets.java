@@ -82,6 +82,7 @@ final class WellnessWidgets {
     // =========================================================================
 
     void startStepSensor() {
+        if (!ReaderAccess.enabled(context)) return;
         try {
             if (stepListener != null) return;
             sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
@@ -90,6 +91,7 @@ final class WellnessWidgets {
             if (stepSensor == null) return;
             stepListener = new SensorEventListener() {
                 @Override public void onSensorChanged(SensorEvent event) {
+                    if (!ReaderAccess.enabled(context)) { stopStepSensor(); return; }
                     if (event.values == null || event.values.length == 0) return;
                     long total = (long) event.values[0];
                     String today = todayKey();
@@ -140,7 +142,7 @@ final class WellnessWidgets {
             EditText et = new EditText(uiCtx);
             et.setInputType(InputType.TYPE_CLASS_NUMBER);
             et.setText(String.valueOf(prefs.getInt("w_steps_goal", 6000)));
-            new AlertDialog.Builder(uiCtx)
+            new LauncherWidgets.WidgetDialog(uiCtx)
                     .setTitle("Mục tiêu bước chân mỗi ngày")
                     .setView(et)
                     .setPositiveButton("Lưu", (d, w) -> {
@@ -179,6 +181,7 @@ final class WellnessWidgets {
     }
 
     void toggleBreathing() {
+        if (!ReaderAccess.enabled(context)) return;
         if (breathingActive) {
             stopBreathing(true);
         } else {
@@ -198,6 +201,7 @@ final class WellnessWidgets {
     private final Runnable breatheRunnable = this::runBreatheStep;
 
     private void runBreatheStep() {
+        if (!ReaderAccess.enabled(context)) return;
         if (!breathingActive) return;
         if (breatheCycle >= 4) {
             stopBreathing(false);
@@ -252,6 +256,7 @@ final class WellnessWidgets {
     }
 
     void showRecentNotifsDialog(Context uiCtx) {
+        if (!ReaderAccess.allow(uiCtx)) return;
         List<String> list = collectRecentNotifs();
         if (list.isEmpty()) {
             cb.say("Hiện không có thông báo mới nào");
@@ -262,16 +267,17 @@ final class WellnessWidgets {
             sb.append(i + 1).append(". ").append(list.get(i)).append("\n\n");
         }
         cb.say(list.get(0));
-        new AlertDialog.Builder(uiCtx)
+        new LauncherWidgets.WidgetDialog(uiCtx)
                 .setTitle("Thông báo quan trọng mới nhất (" + list.size() + ")")
                 .setMessage(sb.toString().trim())
-                .setPositiveButton("Đọc tất cả", (d, w) -> cb.say(sb.toString().replace("\n\n", ". ")))
+                .setPositiveButton("Đọc tất cả", (d, w) -> { if (ReaderAccess.allow(uiCtx)) cb.say(sb.toString().replace("\n\n", ". ")); })
                 .setNegativeButton("Đóng", null)
                 .show();
     }
 
     private List<String> collectRecentNotifs() {
         List<String> out = new ArrayList<>();
+        if (!ReaderAccess.enabled(context)) return out;
         try {
             List<StatusBarNotification> copy = new ArrayList<>(MeridianNotificationService.active);
             copy.sort((a, b) -> Long.compare(b.getPostTime(), a.getPostTime()));
@@ -348,7 +354,7 @@ final class WellnessWidgets {
         box.addView(nameEt);
         box.addView(dateEt);
 
-        new AlertDialog.Builder(uiCtx)
+        new LauncherWidgets.WidgetDialog(uiCtx)
                 .setTitle("Thêm Sinh nhật / Kỷ niệm")
                 .setView(box)
                 .setPositiveButton("Lưu theo Dương lịch", (d, w) -> saveAnniversary(nameEt.getText().toString(), dateEt.getText().toString(), false))
@@ -467,7 +473,7 @@ final class WellnessWidgets {
         EditText et = new EditText(uiCtx);
         et.setInputType(InputType.TYPE_CLASS_NUMBER);
         et.setHint("Nhập số kWh tiêu thụ trong tháng (vd: 250)");
-        new AlertDialog.Builder(uiCtx)
+        new LauncherWidgets.WidgetDialog(uiCtx)
                 .setTitle("Tính tiền điện sinh hoạt 5 bậc")
                 .setView(et)
                 .setPositiveButton("Tính tiền", (d, w) -> {
@@ -476,7 +482,7 @@ final class WellnessWidgets {
                         if (kwh <= 0) return;
                         String res = calculateEvn5Tier(kwh);
                         cb.say(res);
-                        new AlertDialog.Builder(uiCtx)
+                        new LauncherWidgets.WidgetDialog(uiCtx)
                                 .setTitle("Ước tính tiền điện " + kwh + " kWh")
                                 .setMessage(res)
                                 .setPositiveButton("Đóng", null)
@@ -534,7 +540,7 @@ final class WellnessWidgets {
     private static void showActionsDialog(Context uiCtx, String title, List<LauncherWidgets.Action> actions) {
         String[] labels = new String[actions.size()];
         for (int i = 0; i < actions.size(); i++) labels[i] = actions.get(i).label;
-        new AlertDialog.Builder(uiCtx)
+        new LauncherWidgets.WidgetDialog(uiCtx)
                 .setTitle(title)
                 .setItems(labels, (d, which) -> actions.get(which).run.run())
                 .setNegativeButton("Đóng", null)

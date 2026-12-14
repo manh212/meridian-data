@@ -85,6 +85,17 @@ final class LauncherWidgets {
     static final String W_FOOTBALL = "#football";
     static final String W_ANNIVERSARY = "#anniversary";
 
+    /** A visible widget editor / result must not survive disabling the reader. */
+    static final class WidgetDialog extends AlertDialog.Builder {
+        WidgetDialog(Context context) { super(context); }
+        @Override public AlertDialog show() {
+            AlertDialog dialog = super.show();
+            Runnable stopWatch = ReaderAccess.watch(dialog.getContext(), dialog::dismiss);
+            dialog.setOnDismissListener(ignored -> stopWatch.run());
+            return dialog;
+        }
+    }
+
     static final class Action {
         final String label;
         final Runnable run;
@@ -195,7 +206,8 @@ final class LauncherWidgets {
     }
 
     private final Host host;
-    private final OnlineWidgetClient online;
+    private OnlineWidgetClient online;
+    private Runnable stopReaderWatch;
     private final WellnessWidgets wellness;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -210,7 +222,7 @@ final class LauncherWidgets {
     private String timerLabel = "";
     private final Runnable timerDoneRunnable = new Runnable() {
         @Override public void run() {
-            if (timerEndElapsed == 0L) return;
+            if (!enabled() || timerEndElapsed == 0L) return;
             long rem = timerEndElapsed - SystemClock.elapsedRealtime();
             if (rem > 200) {
                 handler.postDelayed(this, Math.min(rem, 1000L));
@@ -229,6 +241,7 @@ final class LauncherWidgets {
     // Periodic tick for stopwatch/seconds/timer
     private final Runnable tickRunnable = new Runnable() {
         @Override public void run() {
+            if (!enabled()) return;
             if (swRunning || timerEndElapsed > 0L || host.getPrefs().getBoolean("w_time_seconds", false)) {
                 host.refreshInfoViews();
                 handler.postDelayed(this, 1000L);
@@ -251,10 +264,24 @@ final class LauncherWidgets {
             @Override public void say(String text) { host.say(text); }
             @Override public void refresh() { host.refreshInfoViews(); }
         });
+        if (enabled()) activate();
+    }
+
+    private boolean enabled() { return ReaderAccess.enabled(host.getUiContext()); }
+
+    private void activate() {
+        if (stopReaderWatch != null) return;
+        if (online.isClosed()) online = new OnlineWidgetClient(host.getUiContext(), host.getPrefs());
         initFlashlight();
+        stopReaderWatch = ReaderAccess.watch(host.getUiContext(), () -> {
+            suspend();
+            host.refreshInfoViews();
+        });
     }
 
     void onResume() {
+        if (!enabled()) { suspend(); return; }
+        activate();
         refreshOnlineIfPinned(false);
         scheduleTickIfNeeded();
         wellness.onResume(host.getAllPinnedWidgetKeys().contains(W_STEPS));
@@ -264,8 +291,13 @@ final class LauncherWidgets {
         wellness.onPause();
     }
 
-    void onDestroy() {
+    void onDestroy() { suspend(); }
+
+    private void suspend() {
+        if (stopReaderWatch != null) { stopReaderWatch.run(); stopReaderWatch = null; }
         handler.removeCallbacksAndMessages(null);
+        timerEndElapsed = 0;
+        if (swRunning) { swAccumMs = currentStopwatchMs(); swRunning = false; }
         if (lotteryDialog != null) lotteryDialog.dismiss();
         if (nearbyDialog != null) nearbyDialog.dismiss();
         online.shutdown();
@@ -276,6 +308,7 @@ final class LauncherWidgets {
                 if (cm != null) cm.unregisterTorchCallback(torchCallback);
             }
         } catch (Throwable ignored) {}
+        torchCallback = null;
     }
 
     private void scheduleTickIfNeeded() {
@@ -315,6 +348,11 @@ final class LauncherWidgets {
     // =========================================================================
 
     String getDisplayText(String key) {
+        if (!enabled()) {
+            String label = key != null && key.startsWith(W_NOTE_PREFIX) ? "Ghi chú nhanh"
+                    : key != null && key.startsWith(W_CONTACT_PREFIX) ? "Gọi nhanh người thân" : getTitle(key);
+            return label + ". " + ReaderAccess.MESSAGE;
+        }
         if (W_TIME.equals(key)) return timeText();
         if (W_BATTERY.equals(key)) return host.getBatteryText();
         if (W_STATUS.equals(key)) return host.getCombinedStatusText();
@@ -360,6 +398,7 @@ final class LauncherWidgets {
     // =========================================================================
 
     void onWidgetClick(String key) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         if (W_TIME.equals(key)) {
             host.refreshInfoViews();
             host.say(timeText());
@@ -464,6 +503,7 @@ final class LauncherWidgets {
     // =========================================================================
 
     List<Action> getWidgetActions(final String key) {
+        if (!enabled()) return java.util.Collections.emptyList();
         List<Action> acts = new ArrayList<>();
         if (W_TIME.equals(key)) {
             acts.add(new Action("Cài đặt đọc giây và tuần", this::showTimeSettingsDialog));
@@ -590,6 +630,7 @@ final class LauncherWidgets {
     // =========================================================================
 
     void showWidgetManager() {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         host.showActions("Quản lý tiện ích màn hình chính", () -> {
             List<Action> acts = new ArrayList<>();
             List<String> pinned = host.getAllPinnedWidgetKeys();
@@ -670,6 +711,7 @@ final class LauncherWidgets {
     }
 
     void refreshOnlineIfPinned(boolean force) {
+        if (!enabled()) return;
         List<String> pinned = host.getAllPinnedWidgetKeys();
         boolean needWeather = pinned.contains(W_WEATHER) || pinned.contains(W_RAIN);
         if (needWeather) online.refreshWeather(force, k -> host.refreshInfoViews());
@@ -691,6 +733,7 @@ final class LauncherWidgets {
     }
 
     private void refreshSingleOnline(String key, boolean force) {
+        if (!enabled()) return;
         if (W_WEATHER.equals(key) || W_RAIN.equals(key)) online.refreshWeather(force, k -> host.refreshInfoViews());
         else if (W_AQI.equals(key)) online.refreshAqi(force, k -> host.refreshInfoViews());
         else if (W_FX.equals(key)) online.refreshFx(force, k -> host.refreshInfoViews());
@@ -817,7 +860,7 @@ final class LauncherWidgets {
         final EditText input = new EditText(host.getUiContext());
         input.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
         input.setHint("Nhập 8 số (vd: 20011999) hoặc 20/01/1999");
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle(solarToLunar ? "Đổi ngày Dương sang Âm" : "Đổi ngày Âm sang Dương")
                 .setView(input)
                 .setPositiveButton("Tra cứu", (dlg, which) -> {
@@ -909,7 +952,7 @@ final class LauncherWidgets {
         etDate.setText(host.getPrefs().getString("w_cd_date", ""));
         box.addView(etTitle);
         box.addView(etDate);
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Đặt sự kiện đếm ngược")
                 .setView(box)
                 .setPositiveButton("Lưu", (d, w) -> {
@@ -1027,7 +1070,7 @@ final class LauncherWidgets {
                 final EditText et = new EditText(host.getUiContext());
                 et.setInputType(InputType.TYPE_CLASS_NUMBER);
                 et.setHint("Nhập số phút");
-                new AlertDialog.Builder(host.getUiContext())
+                new WidgetDialog(host.getUiContext())
                         .setTitle("Hẹn giờ tùy chỉnh")
                         .setView(et)
                         .setPositiveButton("Bắt đầu", (d, w) -> {
@@ -1053,6 +1096,7 @@ final class LauncherWidgets {
     }
 
     private void startTimerMinutes(int minutes) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         timerLabel = minutes + " phút";
         timerEndElapsed = SystemClock.elapsedRealtime() + minutes * 60_000L;
         handler.removeCallbacks(timerDoneRunnable);
@@ -1070,7 +1114,7 @@ final class LauncherWidgets {
         host.say("Đang kiểm tra lịch cắt điện...");
         online.refreshOutage(true,k -> {
             host.refreshInfoViews();
-            new AlertDialog.Builder(host.getUiContext())
+            new WidgetDialog(host.getUiContext())
                     .setTitle(online.outageTitle())
                     .setMessage(online.getOutageDetail())
                     .setPositiveButton("Đóng",null)
@@ -1106,7 +1150,7 @@ final class LauncherWidgets {
         EditText input = new EditText(host.getUiContext());
         input.setHint("Tên tỉnh/thành hoặc địa danh");
         input.setText(initial);
-        new AlertDialog.Builder(host.getUiContext()).setTitle("Tìm nơi xem lịch cắt điện")
+        new WidgetDialog(host.getUiContext()).setTitle("Tìm nơi xem lịch cắt điện")
                 .setView(input).setNegativeButton("Hủy",null)
                 .setPositiveButton("Tìm",(d,w) -> {
                     String query = input.getText().toString().trim();
@@ -1132,6 +1176,7 @@ final class LauncherWidgets {
     }
 
     private void showCityPickerDialog(String key) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         List<Action> modes = new ArrayList<>(), provinces = new ArrayList<>(), extras = new ArrayList<>();
         modes.add(new Action("Tự động theo GPS" + (online.isUseGps() ? " (đang chọn)" : ""), () -> {
             online.setCity(null, 0, 0, true);
@@ -1167,6 +1212,7 @@ final class LauncherWidgets {
     }
 
     private void cityChanged(String key) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         host.refreshInfoViews();
         online.refreshWeather(true, k -> {
             host.refreshInfoViews();
@@ -1190,7 +1236,7 @@ final class LauncherWidgets {
         final EditText et = new EditText(host.getUiContext());
         et.setHint("Nhập tên thành phố (ví dụ: Biên Hòa, Bắc Ninh)");
         et.setText(initial);
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Tìm địa điểm")
                 .setView(et)
                 .setPositiveButton("Tìm", (d, w) -> {
@@ -1247,6 +1293,7 @@ final class LauncherWidgets {
     }
 
     private void toggleFlashlight() {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         try {
             CameraManager cm = (CameraManager) host.getUiContext().getSystemService(Context.CAMERA_SERVICE);
             if (cm == null || torchCameraId == null) {
@@ -1286,6 +1333,7 @@ final class LauncherWidgets {
     }
 
     private void cycleRingerMode() {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         try {
             AudioManager am = (AudioManager) host.getUiContext().getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return;
@@ -1396,7 +1444,7 @@ final class LauncherWidgets {
         etBody.setText(host.getPrefs().getString("w_note_body_" + key, ""));
         box.addView(etTitle);
         box.addView(etBody);
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Ghi chú nhanh")
                 .setView(box)
                 .setPositiveButton("Lưu", (d, w) -> {
@@ -1486,7 +1534,7 @@ final class LauncherWidgets {
     private void showAddChecklistItemDialog() {
         final EditText et = new EditText(host.getUiContext());
         et.setHint("Nhập việc cần làm");
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Thêm việc cần làm")
                 .setView(et)
                 .setPositiveButton("Thêm", (d, w) -> {
@@ -1581,7 +1629,7 @@ final class LauncherWidgets {
         final EditText et = new EditText(host.getUiContext());
         et.setInputType(InputType.TYPE_CLASS_NUMBER);
         et.setText(String.valueOf(host.getPrefs().getInt("w_water_goal", 8)));
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Mục tiêu số cốc nước mỗi ngày")
                 .setView(et)
                 .setPositiveButton("Lưu", (d, w) -> {
@@ -1619,6 +1667,7 @@ final class LauncherWidgets {
     }
 
     private void callContact(String key) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         String phone = host.getPrefs().getString("w_contact_phone_" + key, "").trim();
         if (phone.isEmpty()) {
             showEditContactDialog(key, false);
@@ -1632,6 +1681,7 @@ final class LauncherWidgets {
     }
 
     private void smsContact(String key) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         String phone = host.getPrefs().getString("w_contact_phone_" + key, "").trim();
         if (phone.isEmpty()) return;
         Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + phone));
@@ -1640,6 +1690,7 @@ final class LauncherWidgets {
     }
 
     private void openZaloForContact(String key) {
+        if (!ReaderAccess.allow(host.getUiContext())) return;
         String phone = host.getPrefs().getString("w_contact_phone_" + key, "").replaceAll("[^0-9+]", "");
         if (phone.isEmpty()) return;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://zalo.me/" + phone));
@@ -1660,7 +1711,7 @@ final class LauncherWidgets {
         etPhone.setText(host.getPrefs().getString("w_contact_phone_" + key, ""));
         box.addView(etName);
         box.addView(etPhone);
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Nút gọi nhanh người thân")
                 .setView(box)
                 .setPositiveButton("Lưu", (d, w) -> {
@@ -1737,7 +1788,7 @@ final class LauncherWidgets {
         final EditText et = new EditText(host.getUiContext());
         et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         et.setHint("Nhập số tiền " + code + " cần đổi");
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Đổi " + code + " sang VND")
                 .setView(et)
                 .setPositiveButton("Tính", (d, w) -> {
@@ -1791,7 +1842,7 @@ final class LauncherWidgets {
 
     private void showScoped(String title, Supplier<String> detail,
                             java.util.function.Consumer<OnlineWidgetClient.UpdateCallback> refresh) {
-        AlertDialog dialog = new AlertDialog.Builder(host.getUiContext()).setTitle(title)
+        AlertDialog dialog = new WidgetDialog(host.getUiContext()).setTitle(title)
                 .setMessage("Đang cập nhật…").setPositiveButton("Đóng", null)
                 .setNeutralButton("Làm mới", null).show();
         Runnable update = () -> {
@@ -1806,7 +1857,7 @@ final class LauncherWidgets {
     }
 
     private void showTextDialog(String title, String message, final Runnable onRefresh) {
-        AlertDialog.Builder b = new AlertDialog.Builder(host.getUiContext())
+        AlertDialog.Builder b = new WidgetDialog(host.getUiContext())
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton("Đóng", null);
@@ -1850,6 +1901,7 @@ final class LauncherWidgets {
     }
 
     String assistantAction(String key, String title) throws org.json.JSONException {
+        if (!enabled()) throw new IllegalStateException(ReaderAccess.MESSAGE);
         if (!isWidgetKey(key)) throw new IllegalArgumentException("Không có tiện ích này");
         for (Action action : getWidgetActions(key)) {
             if (action.label.equals(title)) {
@@ -1900,7 +1952,7 @@ final class LauncherWidgets {
     private void showWikiSearchDialog() {
         final EditText et = new EditText(host.getUiContext());
         et.setHint("Nhập từ khóa cần tra Wikipedia (vd: Hà Nội, Trái Đất)");
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Tra cứu Wikipedia tiếng Việt")
                 .setView(et)
                 .setPositiveButton("Tra cứu", (d, w) -> {
@@ -1921,7 +1973,7 @@ final class LauncherWidgets {
         final EditText et = new EditText(host.getUiContext());
         et.setText(host.getPrefs().getString("w_stocks_watch", "FPT,VNM,VCB"));
         et.setHint("Nhập mã cổ phiếu cách nhau bởi dấu phẩy (vd: FPT,VNM,VCB)");
-        new AlertDialog.Builder(host.getUiContext())
+        new WidgetDialog(host.getUiContext())
                 .setTitle("Mã cổ phiếu theo dõi")
                 .setView(et)
                 .setPositiveButton("Lưu", (d, w) -> {

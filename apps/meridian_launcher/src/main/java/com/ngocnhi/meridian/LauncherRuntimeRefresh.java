@@ -20,6 +20,11 @@ public final class LauncherRuntimeRefresh {
         requested = true;
     }
 
+    public void cancel() {
+        pending = 0;
+        requested = false;
+    }
+
     public int begin() {
         if (pending != 0) {
             request();

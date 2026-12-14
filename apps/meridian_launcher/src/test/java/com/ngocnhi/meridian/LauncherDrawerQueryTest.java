@@ -135,6 +135,10 @@ public class LauncherDrawerQueryTest {
         settings=null;
         unavailable=false;
         host=Robolectric.buildActivity(Host.class).setup().get();
+        // These existing fixtures exercise enabled-reader widget and action behavior.
+        android.provider.Settings.Secure.putString(host.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                host.getPackageName() + "/com.google.android.marvin.talkback.TalkBackService");
         prefs=host.getSharedPreferences(LauncherActivity.PREFS,0);
         prefs.edit().clear().putBoolean("auto_add_new",false).putBoolean("universal_search",false).commit();
         launcher=new LauncherActivity(host);

@@ -249,13 +249,15 @@ public final class MeridianNotificationService {
     }
 
     public static boolean dismiss(String key) {
-        if (!connected || host == null) return false;
+        if (!connected || !(host instanceof android.content.Context)
+                || !ReaderAccess.enabled((android.content.Context)host)) return false;
         host.dismissLauncherNotification(key);
         return true;
     }
 
     public static boolean dismissAll() {
-        if (!connected || host == null) return false;
+        if (!connected || !(host instanceof android.content.Context)
+                || !ReaderAccess.enabled((android.content.Context)host)) return false;
         host.dismissLauncherNotification(null);
         return true;
     }
