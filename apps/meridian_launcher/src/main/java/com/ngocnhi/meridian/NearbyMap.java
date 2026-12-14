@@ -88,6 +88,7 @@ final class NearbyMap {
     // destination coordinates is added to persistent widget preferences.
     static final class Page {
         final List<Item> stops, places;
+        final long receivedAt = System.currentTimeMillis();
         final String status;
         Page(List<Item> stops, List<Item> places, String status) {
             this.stops = stops;
@@ -152,8 +153,11 @@ final class NearbyMap {
             else if (rows.length() == 0) summary = "Chưa thấy dữ liệu phù hợp trên bản đồ khu vực này. Bản đồ có thể còn thiếu.";
             else summary = "Chưa thấy điểm phù hợp trong bán kính tìm kiếm. Bản đồ có thể còn thiếu.";
         } else {
-            summary = (stops.isEmpty() ? "Chưa thấy trạm xe buýt trong " + busRadius + " m" : stops.get(0).text)
-                    + ". " + (places.isEmpty() ? "Chưa thấy địa điểm khác trong " + placeRadius + " m" : places.get(0).text) + ".";
+            // A short grid cell or interrupted speech should start with a hit,
+            // not with a missing category when the other category has results.
+            if (stops.isEmpty()) summary = places.get(0).text + ". Chưa thấy trạm xe buýt trong " + busRadius + " m.";
+            else summary = stops.get(0).text + ". " + (places.isEmpty()
+                    ? "Chưa thấy địa điểm khác trong " + placeRadius + " m" : places.get(0).text) + ".";
         }
         String radius = wide ? "Bán kính 1,5 km." : "Xe buýt trong 650 m, địa điểm khác trong 500 m.";
         String status = stops.isEmpty() && places.isEmpty() ? summary

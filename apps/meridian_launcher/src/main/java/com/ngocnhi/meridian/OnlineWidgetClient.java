@@ -153,6 +153,7 @@ final class OnlineWidgetClient {
             }
             citySearch++;
             for (String key : new String[]{WEATHER, AQI, NEARBY}) requests.remove(key);
+            pendingNearby = recentNearby = null;
             WidgetLocation.clearForecast(edit);
             edit.apply();
         }
@@ -187,11 +188,8 @@ final class OnlineWidgetClient {
             if (scope.isEmpty()) return ADDRESS.equals(key) ? NO_POSITION
                     : "Chưa có vị trí. Hãy chọn tỉnh/thành hoặc bật định vị.";
             if (!scope.equals(prefs.getString(key + "_scope", ""))) return fallback;
-            if (NEARBY.equals(key)) {
-                long ts = prefs.getLong("w_nearby_ts", 0);
-                long age = System.currentTimeMillis() - ts;
-                if (ts != 0 && (!prefs.getBoolean("w_nearby_v3", false) || age < 0 || age >= TTL_SHORT_MS)) return fallback;
-            }
+            if (NEARBY.equals(key) && !nearbyFresh()
+                    && !prefs.getBoolean("w_nearby_error", false)) return fallback;
             return prefs.getString(field, fallback);
         }
     }
@@ -226,7 +224,7 @@ final class OnlineWidgetClient {
                 long age = System.currentTimeMillis() - prefs.getLong(key + "_ts", 0);
                 cached = !force && age >= 0 && age < ttl && scope.equals(prefs.getString(key + "_scope", ""));
             }
-            if (NEARBY.equals(key) && !prefs.getBoolean("w_nearby_v3", false)) cached = false;
+            if (NEARBY.equals(key) && !nearbyFresh()) cached = false;
             if (!scope.isEmpty() && !cached) {
                 SharedPreferences.Editor edit = prefs.edit();
                 try {
@@ -243,6 +241,7 @@ final class OnlineWidgetClient {
                         else if (unavailable instanceof java.io.IOException) msg = "Không kết nối được bản đồ. Kiểm tra mạng rồi thử lại.";
                     }
                     edit = prefs.edit().remove(key + "_ts");
+                    if (NEARBY.equals(key)) edit.putBoolean("w_nearby_error", true);
                     if (WEATHER.equals(key)) {
                         edit.putString("w_weather_summary", msg).putString("w_weather_detail", msg)
                             .putString("w_rain_summary", msg).putString("w_rain_detail", msg);
@@ -1115,36 +1114,101 @@ final class OnlineWidgetClient {
         runFetch("#stocks", "w_stocks_ts", TTL_SHORT_MS, force, cb, () -> OnlineExtraFetchers.fetchStocks(watch), "w_stocks_sum", "w_stocks_det");
     }
 
-    String getNearbySummary() { return scopedText(NEARBY, "w_nearby_sum", "Quanh đây: địa điểm trong 500 m, xe buýt trong 650 m. Chạm đúp để tải"); }
+    // One normal-radius snapshot for the tile and the dialog. Coordinates stay
+    // in memory; the stored summary is not enough to recreate route controls.
+    private static final class NearbyLoad {
+        final boolean forced;
+        String scope, notice;
+        long timestamp;
+        NearbyMap.Page page;
+        Results dialog;
+        NearbyLoad(boolean force, Results results) { forced = force; dialog = results; }
+    }
+    private NearbyLoad pendingNearby, recentNearby;
+
+    private boolean nearbyFresh() {
+        long ts = prefs.getLong("w_nearby_ts", 0);
+        long age = System.currentTimeMillis() - ts;
+        return ts > 0 && age >= 0 && age < TTL_SHORT_MS && prefs.getBoolean("w_nearby_v4", false)
+                && !prefs.getString("w_nearby_sum", "").trim().isEmpty()
+                && !prefs.getString("w_nearby_det", "").trim().isEmpty();
+    }
+
+    String getNearbySummary() {
+        synchronized (prefs) {
+            if (pendingNearby != null && (pendingNearby.forced || !nearbyFresh()))
+                return "Đang tải địa điểm và trạm xe buýt…";
+            return scopedText(NEARBY, "w_nearby_sum", "Quanh đây: địa điểm trong 500 m, xe buýt trong 650 m. Chạm đúp để tải");
+        }
+    }
     String getNearbyDetail() { return scopedText(NEARBY, "w_nearby_det", getNearbySummary()); }
     interface Results { void show(WidgetLocation center, String status, NearbyMap.Page page); }
+
+    // Opening is not another explicit refresh. Join a Home load, or display the
+    // same fresh page (including a legitimate empty result) until a refresh.
+    void openNearby(UpdateCallback cb, Results results) {
+        synchronized (prefs) {
+            if (closed) return;
+            if (pendingNearby != null) {
+                pendingNearby.dialog = results;
+                return;
+            }
+            WidgetLocation point = WidgetLocation.selected(prefs, false);
+            if (point != null && recentNearby != null && point.scope.equals(recentNearby.scope)
+                    && point.scope.equals(prefs.getString("w_nearby_scope", ""))
+                    && nearbyFresh() && recentNearby.timestamp == prefs.getLong("w_nearby_ts", 0)) {
+                results.show(point, recentNearby.notice, recentNearby.page);
+                return;
+            }
+        }
+        refreshNearby(true, cb, results);
+    }
 
     void refreshNearby(boolean force, UpdateCallback cb) {
         refreshNearby(force, cb, null);
     }
 
     void refreshNearby(boolean force, UpdateCallback cb, Results results) {
-        // Keep the structured result request-local. The existing generation and
-        // location checks run before anything becomes actionable in the dialog.
-        final NearbyMap.Page[] request = new NearbyMap.Page[1];
-        final String[] notice = new String[1];
-        final String[] fetchedScope = new String[1];
+        NearbyLoad load = new NearbyLoad(force, results);
+        synchronized (prefs) {
+            if (closed || (!force && requests.containsKey(NEARBY))) return;
+            pendingNearby = load;
+            if (force) recentNearby = null;
+        }
         scoped(NEARBY, force, TTL_SHORT_MS, k -> {
+            WidgetLocation point;
+            boolean valid;
+            synchronized (prefs) {
+                if (pendingNearby != load) return;
+                pendingNearby = null;
+                point = WidgetLocation.selected(prefs, false);
+                valid = load.page != null && point != null && point.scope.equals(load.scope)
+                        && point.scope.equals(prefs.getString("w_nearby_scope", "")) && nearbyFresh();
+                if (valid) {
+                    load.timestamp = prefs.getLong("w_nearby_ts", 0);
+                    recentNearby = load;
+                } else if (!nearbyFresh()) recentNearby = null;
+            }
+            Results dialog = load.dialog;
+            load.dialog = null;
             if (cb != null) cb.onUpdated(k);
-            if (results == null) return;
-            WidgetLocation point = WidgetLocation.selected(prefs,false);
-            boolean valid = request[0] != null && point != null && point.scope.equals(fetchedScope[0])
-                    && point.scope.equals(prefs.getString("w_nearby_scope",""))
-                    && prefs.contains("w_nearby_ts");
-            results.show(point, valid ? notice[0] : getNearbyDetail(), valid ? request[0] : null);
+            if (dialog == null) return;
+            if (!load.forced && load.scope == null && (point == null || nearbyFresh())) {
+                // An automatic request may have used only the persisted text.
+                // Reuse the matching page, or recover route controls after restart.
+                openNearby(cb, dialog);
+                return;
+            }
+            dialog.show(point, valid ? load.notice : getNearbyDetail(), valid ? load.page : null);
         }, (point, region, edit) -> {
-            request[0] = null;
+            load.page = null;
             OnlineExtraFetchers.FetchResult result = source.nearby(point.lat, point.lon);
             String center = "Tìm quanh " + resolvePlaceLabel(point) + ". ";
-            notice[0] = center;
-            fetchedScope[0] = point.scope;
-            request[0] = result.nearby;
-            edit.putBoolean("w_nearby_v3", true).putString("w_nearby_sum", center + result.summary)
+            load.notice = center;
+            load.scope = point.scope;
+            load.page = result.nearby;
+            edit.putBoolean("w_nearby_v4", true).remove("w_nearby_error")
+                .putString("w_nearby_sum", result.summary + " " + center.trim())
                 .putString("w_nearby_det", center + result.detail);
         });
     }

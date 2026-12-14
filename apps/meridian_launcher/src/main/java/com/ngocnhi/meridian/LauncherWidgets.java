@@ -500,7 +500,11 @@ final class LauncherWidgets {
             acts.add(new Action("Làm mới dữ liệu ngay", () -> {
                 host.say("Đang tải dữ liệu mới...");
                 if (W_NEARBY.equals(key)) {
-                    online.refreshNearby(true, k -> { host.refreshInfoViews(); host.say(online.getNearbySummary()); });
+                    online.refreshNearby(true, k -> {
+                        host.refreshInfoViews();
+                        if (host.isWidgetOnCurrentPage(key)) host.say(online.getNearbySummary());
+                    });
+                    host.refreshInfoViews();
                 } else if (W_AQI.equals(key)) {
                     online.refreshAqi(true, k -> { host.refreshInfoViews(); host.say(online.getAqiSummary()); });
                 } else {

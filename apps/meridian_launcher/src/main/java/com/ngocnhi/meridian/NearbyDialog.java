@@ -77,12 +77,14 @@ final class NearbyDialog {
     void show() {
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> load(null));
-        load(null);
+        load(null, true);
     }
 
     void dismiss() { dialog.dismiss(); }
 
-    private void load(WidgetLocation expandAt) {
+    private void load(WidgetLocation expandAt) { load(expandAt, false); }
+
+    private void load(WidgetLocation expandAt, boolean opening) {
         int request = ++generation;
         actions.removeAllViews();
         scroll.scrollTo(0,0);
@@ -100,7 +102,8 @@ final class NearbyDialog {
         }, 30000);
         OnlineWidgetClient.Results results = (center, notice, page) -> {
             if (!dialog.isShowing() || request != generation) return;
-            loadedAt = SystemClock.elapsedRealtime();
+            long age = page == null ? 0 : Math.max(0L, System.currentTimeMillis() - page.receivedAt);
+            loadedAt = SystemClock.elapsedRealtime() - age;
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
             status.setText(page == null ? notice : notice + page.status);
             if (center == null) return;
@@ -123,7 +126,11 @@ final class NearbyDialog {
             }
         };
         if (wide) client.expandNearby(expandAt,results);
-        else client.refreshNearby(true, k -> host.refreshInfoViews(), results);
+        else {
+            if (opening) client.openNearby(k -> host.refreshInfoViews(), results);
+            else client.refreshNearby(true, k -> host.refreshInfoViews(), results);
+            host.refreshInfoViews();
+        }
     }
 
     private void group(String title, List<NearbyMap.Item> rows, WidgetLocation point, int request) {

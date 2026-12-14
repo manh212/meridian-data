@@ -1671,7 +1671,15 @@ public class LauncherActivity extends ContextWrapper {
     private void refreshInfoViews() {
         for (TextView tv : infoViews) {
             Object k = tv.getTag();
-            if (k instanceof String) tv.setText(infoText((String) k));
+            if (!(k instanceof String)) continue;
+            String text = infoText((String) k);
+            // The spoken page greeting can temporarily override the actual
+            // TextView. Don't leave its old "no hits" label over a new result.
+            if (LauncherWidgets.W_NEARBY.equals(k) && !text.contentEquals(tv.getText())
+                    && phraseOriginal.containsKey(tv)) {
+                tv.setContentDescription(phraseOriginal.remove(tv));
+            }
+            tv.setText(text);
         }
     }
 
