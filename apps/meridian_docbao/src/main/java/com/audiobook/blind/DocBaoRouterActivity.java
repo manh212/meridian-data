@@ -28,6 +28,12 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
         DocBaoHost.ensureBootReceiverRegistered(host);
         Intent intent = host.getIntent();
         String target = resolveTarget(intent);
+        if (intent != null && DocBaoActivity.class.getName().equals(target)
+                && intent.getIntExtra(UtilityChrome.TAB, -1) == 2
+                && !intent.hasExtra(DocBaoHost.EXTRA_CUSTOM_TEXT) && !intent.hasExtra(DocBaoHost.EXTRA_SHARED_URL)) {
+            target = UtilityChrome.target(UtilityChrome.selected(host)).getName();
+            intent.removeExtra(UtilityChrome.TAB);
+        }
         DocBaoScreen screen = instantiate(target);
         screen.attach(host, this, intent);
         stack.add(screen);

@@ -81,7 +81,7 @@ public final class DocBaoPlugin implements PluginAppHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
             Bundle extras = new Bundle();
-            extras.putString(DocBaoHost.EXTRA_SCREEN, vn.docphapluat.LawActivity.class.getName());
+            extras.putString(DocBaoHost.EXTRA_SCREEN, UtilityChrome.target(UtilityChrome.LAW).getName());
             PluginHostBridge.launchProxyActivity(
                     context, DocBaoHost.PLUGIN_ID, DocBaoRouterActivity.class.getName(), extras, false);
             return null;
@@ -92,7 +92,7 @@ public final class DocBaoPlugin implements PluginAppHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
             Bundle extras = new Bundle();
-            extras.putString(DocBaoHost.EXTRA_SCREEN, FootballScoresActivity.class.getName());
+            extras.putString(DocBaoHost.EXTRA_SCREEN, UtilityChrome.target(UtilityChrome.FOOTBALL).getName());
             PluginHostBridge.launchProxyActivity(
                     context, DocBaoHost.PLUGIN_ID, DocBaoRouterActivity.class.getName(), extras, false);
             return null;

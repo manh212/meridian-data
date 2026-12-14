@@ -165,7 +165,9 @@ final class LawRepository {
     }
 
     private static String today() {
-        return new java.text.SimpleDateFormat("MM/dd/yyyy", Locale.US).format(new java.util.Date());
+        java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("MM/dd/yyyy", Locale.US);
+        date.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        return date.format(new java.util.Date());
     }
 
     static Page parseSearch(String json) throws IOException {

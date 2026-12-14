@@ -1,11 +1,9 @@
 package com.audiobook.blind;
-import com.audiobook.blind.features.PlaybackSessions;
 
 
 import android.app.*;
 import android.content.Intent;
 import android.os.*;
-import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
@@ -30,7 +28,16 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private final LinkedHashSet<String> favorites = new LinkedHashSet<>();
     private final LinkedHashSet<String> favoriteLeagues = new LinkedHashSet<>();
     private final LinkedHashSet<String> favoriteMatches = new LinkedHashSet<>();
-    private final Map<LocalDate, List<Match>> boardCache = new HashMap<>();
+    private EditText queryInput;
+    private String todayFilter; // null = explicit section, otherwise an optional filter on the current daily board
+    private Future<?> pendingLoad;
+    // Only unfiltered day pages for multi-day lookups. Never cache typed text or filtered results.
+    private static final class DayPage {
+        final List<Match> matches;
+        final long time = SystemClock.elapsedRealtime();
+        DayPage(List<Match> matches) { this.matches = matches; }
+    }
+    private final Map<LocalDate, DayPage> boardCache = new ConcurrentHashMap<>();
     private LinearLayout body;
     private ScrollView scroll;
     private TextView title, status;
@@ -51,15 +58,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private DigitalFootballData.Detail detail;
     private List<Match> rows = Collections.emptyList();
     private List<Match> lastBoard = Collections.emptyList();
-    private List<String> spokenLines = Collections.emptyList();
-    private int line;
-    private TextToSpeech speech;
-    private boolean speechReady;
-    private boolean reading;
-    private String speechTicket = "";
-    private String queuedSpeech;
+    private UtilityPlayback boardPlayback, cuePlayback;
     private LinearLayout player;
-    private Button play, updated, tracked;
+    private Button updated, tracked;
     private String refreshTime = "";
     private Match trackedMatch;
     private DocBaoAppearance app;
@@ -75,15 +76,20 @@ public final class FootballScoresActivity extends DocBaoScreen {
         favorites.addAll(getPreferences(MODE_PRIVATE).getStringSet("teams", Collections.emptySet()));
         favoriteLeagues.addAll(getPreferences(MODE_PRIVATE).getStringSet("favorite_leagues", Collections.emptySet()));
         favoriteMatches.addAll(getPreferences(MODE_PRIVATE).getStringSet("favorite_matches", Collections.emptySet()));
-        detailPlayback = new UtilityPlayback(this, () -> {});
+        boardPlayback = new UtilityPlayback(this, () -> {});
+        cuePlayback = new UtilityPlayback(this, () -> {});
+        detailPlayback = new UtilityPlayback(this, () -> { boardPlayback.refresh(); cuePlayback.refresh(); });
         build();
-        voice = new UtilityVoice(this, status, SPEAK_REQUEST, "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội", this::handleVoice);
+        voice = new UtilityVoice(this, status, SPEAK_REQUEST, "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội", text -> {
+            queryInput.setText(text);
+            submitSearch(text);
+        });
         if (Build.VERSION.SDK_INT >= 33) {
             systemBack = this::back;
         }
-        open(LIVE, null, "");
+        openToday("");
         consume(getIntent());
-        if (getIntent().getBooleanExtra("open_search", false)) handler.post(this::assistant);
+        if (getIntent().getBooleanExtra("open_search", false)) queryInput.requestFocus();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -107,12 +113,13 @@ public final class FootballScoresActivity extends DocBaoScreen {
         root.setFitsSystemWindows(true);
         browseHeader = new LinearLayout(this);
         browseHeader.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout top = UtilityChrome.toolbar(this, UtilityChrome.FOOTBALL, () -> UtilityChrome.settings(this),
-                this::assistant, "", this::chooseSection);
-        sectionButton = (Button) top.getChildAt(2);
-        browseHeader.addView(top);
+        Spinner picker = UtilityChrome.picker(this, UtilityChrome.FOOTBALL);
+        browseHeader.addView(picker, new LinearLayout.LayoutParams(-1, -2));
+        queryInput = new EditText(this);
+        browseHeader.addView(UtilityChrome.searchBar(this, queryInput, "Đội, giải hoặc trận",
+                this::submitSearch, () -> { stopReading(); voice.start(); }));
         LinearLayout filters = new LinearLayout(this);
-        filters.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 2.15f));
+        sectionButton = UtilityChrome.button(filters, "Chọn mục", this::chooseSection, 1f);
         UtilityChrome.button(filters, "Làm mới", this::reload, 1f);
         options = UtilityChrome.button(filters, "Tùy chọn khác", this::showOptions, 1f);
         browseHeader.addView(filters);
@@ -144,17 +151,14 @@ public final class FootballScoresActivity extends DocBaoScreen {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         browseFooter = new LinearLayout(this);
         browseFooter.setOrientation(LinearLayout.VERTICAL);
-        player = new LinearLayout(this);
-        UtilityChrome.button(player, "Lùi", () -> jump(-1), 1f);
-        play = UtilityChrome.button(player, "Phát", this::toggleReading, 1f);
-        UtilityChrome.button(player, "Tới", () -> jump(1), 1f);
+        player = boardPlayback.controls(null, null);
         browseFooter.addView(player);
         LinearLayout paging = new LinearLayout(this);
         UtilityChrome.button(paging, "Trang trước", () -> pageBy(-1), 1f);
         UtilityChrome.button(paging, "Trang sau", () -> pageBy(1), 1f);
         tracked = UtilityChrome.button(paging, "Trận theo dõi", this::showTrackedMatch, 1f);
         browseFooter.addView(paging);
-        browseFooter.addView(UtilityChrome.navigation(this));
+        browseFooter.addView(UtilityChrome.navigation(this, picker));
         root.addView(browseFooter);
         detailFooter = new LinearLayout(this);
         detailFooter.setOrientation(LinearLayout.VERTICAL);
@@ -193,11 +197,15 @@ public final class FootballScoresActivity extends DocBaoScreen {
 
     private void showDetailChrome(boolean show) {
         detailVisible = show;
+        title.setVisibility(show ? View.VISIBLE : View.GONE);
         detailHeader.setVisibility(show ? View.VISIBLE : View.GONE);
         detailFooter.setVisibility(show ? View.VISIBLE : View.GONE);
         browseHeader.setVisibility(show ? View.GONE : View.VISIBLE);
         browseFooter.setVisibility(show ? View.GONE : View.VISIBLE);
-        if (!show) detailPlayback.clear();
+        if (!show) {
+            detailPlayback.clear();
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        }
         readerMode();
     }
 
@@ -219,14 +227,27 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void open(int target, LocalDate date, String query, DigitalFootballVoice command) {
+        open(target, date, query, command, null);
+    }
+
+    private void openToday(String filter) {
+        open(LIVE, null, "", null, filter);
+    }
+
+    private void open(int target, LocalDate date, String query, DigitalFootballVoice command, String filter) {
+        voice.cancelPending();
+        todayFilter = filter;
         stopReading();
         showDetailChrome(false);
         handler.removeCallbacks(liveRefresh);
-        if (target != mode) boardHistory.clear();
+        boardHistory.clear();
+        leagues.clear();
+        scroll.scrollTo(0, 0);
+        if (filter == null && query.isEmpty()) queryInput.setText("");
         mode = target;
         if (target == LIVE) refreshTime = "";
         readerMode();
-        spokenLines = Collections.emptyList();
+        boardPlayback.clear();
         page = 0;
         detail = null;
         exactDay = date != null || query.isEmpty();
@@ -250,19 +271,22 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void setModeHeading() {
-        title.setText(mode == SCHEDULE ? "Các trận đấu tiếp theo" : SECTIONS[mode]);
-        sectionButton.setContentDescription("Chọn mục bóng đá, đang xem " + SECTIONS[mode]);
+        title.setText(todayFilter != null ? "Bóng đá hôm nay"
+                : mode == SCHEDULE ? "Các trận đấu tiếp theo" : SECTIONS[mode]);
+        String name = todayFilter == null ? SECTIONS[mode] : "Hôm nay";
+        sectionButton.setText(name);
+        sectionButton.setContentDescription("Chọn mục bóng đá, đang xem " + name);
     }
 
     private void reload() {
         if (mode == DigitalFootballVoice.HOME) return;
-        if (detail != null) { showDetail(detail.match); return; }
+        if (detail != null) { showDetail(detail.match, false); return; }
         if (mode == TABLE) {
             if (league.isEmpty()) requestLeagues("", true);
             else showStandings(league);
             return;
         }
-        synchronized (boardCache) { boardCache.clear(); }
+        boardCache.clear();
         loadBoard(true);
     }
 
@@ -274,9 +298,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (target == LIVE) liveRequestStarted = SystemClock.elapsedRealtime();
         if (manual && visibleButtons.isEmpty()) status.setText("Đang tải dữ liệu bóng đá…");
         final LocalDate requestedDay = day, requestedEnd = through;
+        final boolean dailyBoard = todayFilter != null;
         boolean allDays = !exactDay && target != LIVE;
         execute(() -> {
-            if (target == LIVE) return board(today(), 2);
+            if (target == LIVE) return board(today(), dailyBoard ? 1 : 2);
             if (!allDays) {
                 List<Match> list = new ArrayList<>(board(requestedDay, 1));
                 if (requestedEnd != null && requestedEnd.isAfter(requestedDay))
@@ -309,11 +334,14 @@ public final class FootballScoresActivity extends DocBaoScreen {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             LocalDate d = now.plusDays((long) direction * i);
             List<Match> found;
-            synchronized (boardCache) { found = boardCache.get(d); }
-            if (found == null) {
+            DayPage cached = boardCache.get(d);
+            if (cached != null && SystemClock.elapsedRealtime() - cached.time < 30000) found = cached.matches;
+            else {
                 try {
                     found = board(d, 1);
-                    synchronized (boardCache) { boardCache.put(d, found); }
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                    if (boardCache.size() >= 16) boardCache.clear();
+                    boardCache.put(d, new DayPage(found));
                 } catch (java.io.IOException error) {
                     failure = error;
                     continue;
@@ -336,7 +364,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
         for (Match m : data) {
             if (mode == SCHEDULE && !remaining(m, cutoff)) continue;
             if (mode == RESULTS && m.phase != RESULTS) continue;
-            if (mode == LIVE && m.phase != LIVE) continue;
+            if (todayFilter != null) {
+                if (m.phase != LIVE && m.phase != RESULTS && !remaining(m, cutoff)) continue;
+                if (!todayFilter.isEmpty() && !inTodaySearch(m, todayFilter)) continue;
+            } else if (mode == LIVE && m.phase != LIVE) continue;
             if (!league.isEmpty() && !league.equals(m.league)) continue;
             if (!region.isEmpty() && !region.equals(regionName(m.league))) continue;
             if (!team.isEmpty() && !plays(m, team)) continue;
@@ -350,16 +381,26 @@ public final class FootballScoresActivity extends DocBaoScreen {
                 .thenComparing(m -> m.league);
         if (mode == RESULTS) order = order.reversed();
         if (mode == LIVE) order = Comparator.comparing((Match m) -> m.league).thenComparing(m -> m.time);
+        if (todayFilter != null) order = Comparator.comparingInt((Match m) ->
+                m.phase == LIVE ? 0 : m.phase == SCHEDULE ? 1 : 2)
+                .thenComparing(m -> m.phase == SCHEDULE ? m.time : "");
         rows.sort(order);
         renderRows();
-        if (!reading) {
-            spokenLines = new ArrayList<>();
+        if (!boardPlayback.playing()) {
+            List<String> spokenLines = new ArrayList<>();
             for (Match row : rows) spokenLines.add(cardLabel(row, " "));
-            line = Math.min(line, Math.max(0, spokenLines.size() - 1));
+            boardPlayback.load(title.getText().toString(), spokenLines);
         }
         String scope = !league.isEmpty() ? league : !team.isEmpty() ? team : !fixture.isEmpty() ? "Kết quả tìm trận" : showFavorites ? "Đội yêu thích"
                 : showFavoriteMatches ? "Trận yêu thích" : !region.isEmpty() ? region : mode == LIVE ? "Tất cả trận đang đá" : day.format(DATE);
-        if (!rows.isEmpty()) {
+        if (todayFilter != null) {
+            int live = 0;
+            for (Match m : rows) if (m.phase == LIVE) live++;
+            if (rows.isEmpty()) status.setText(todayFilter.isEmpty()
+                    ? "Nguồn chưa có trận nào hôm nay." : "Không có trận phù hợp trong dữ liệu hôm nay.");
+            else status.setText((todayFilter.isEmpty() ? "Hôm nay" : "Kết quả hôm nay")
+                    + ": " + rows.size() + " trận, " + live + " đang đá.");
+        } else if (!rows.isEmpty()) {
             status.setText(scope + ". " + rows.size() + " trận.");
         } else if (mode == LIVE) status.setText(scope + ". Hiện không có trận nào đang diễn ra.");
         else if (mode == SCHEDULE && exactDay && day.equals(today())) status.setText(scope + ". Hôm nay không còn trận nào sắp diễn ra.");
@@ -550,6 +591,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void rememberBoard() {
+        String previousFilter = todayFilter;
+        todayFilter = null;
+        setModeHeading();
         List<Match> matches = lastBoard;
         if (matches.isEmpty()) return;
         String previousTeam = team, previousLeague = league, previousRegion = region, previousFixture = fixture;
@@ -562,6 +606,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
             stopReading();
             ticket++;
             loading = false;
+            todayFilter = previousFilter;
+            setModeHeading();
             team = previousTeam;
             league = previousLeague;
             region = previousRegion;
@@ -964,7 +1010,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void moveMatch(int step) {
-        if (detail == null || loading) return;
+        if (detail == null) return;
         int index = matchIndex(detail.match);
         int target = index + step;
         if (index >= 0 && target >= 0 && target < rows.size()) showDetail(rows.get(target));
@@ -1040,7 +1086,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
         }, error -> {});
     }
 
-    private void showDetail(Match match) {
+    private void showDetail(Match match) { showDetail(match, true); }
+
+    private void showDetail(Match match, boolean selected) {
         stopReading();
         detailPlayback.clear();
         showDetailChrome(true);
@@ -1048,32 +1096,37 @@ public final class FootballScoresActivity extends DocBaoScreen {
         int index = matchIndex(match);
         previousMatch.setEnabled(index > 0);
         nextMatch.setEnabled(index >= 0 && index + 1 < rows.size());
-        detail = null;
+        String summary = match.label(true);
+        detail = new DigitalFootballData.Detail(match, summary, "");
         detailSection = "";
         handler.removeCallbacks(liveRefresh);
         clearBody();
         scroll.scrollTo(0, 0);
         title.setText("Chi tiết trận đấu");
-        status.setText(match.spokenScore());
-        status.announceForAccessibility("Chi tiết trận đấu.");
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+        status.setText(summary);
+        detailPlayback.beginMatch(match.teams(), summary, selected);
         execute(() -> DigitalFootballData.detail(match), result -> {
             detail = result;
-            loadDetailTab("Chi tiết trận đấu");
+            loadDetailTab("Chi tiết trận đấu", true);
         }, error -> {
-            detail = new DigitalFootballData.Detail(match, match.spokenScore()
-                    + " Chưa tải được chi tiết. Quay lại và thử lại.", "");
-            loadDetailTab("Chi tiết trận đấu");
+            status.setText(summary);
+            body.addView(text("Chưa tải được chi tiết. Quay lại và thử lại.", 15));
+            detailPlayback.finishMatch(Collections.singletonList(summary));
         });
     }
 
-    private void loadDetailTab(String label) {
+    private void loadDetailTab(String label) { loadDetailTab(label, false); }
+
+    private void loadDetailTab(String label, boolean opening) {
         boolean complete = label.equals("Chi tiết trận đấu");
         if (detail == null || (!complete && !detail.tabs.containsKey(label))) return;
-        detailPlayback.clear();
+        if (!opening) detailPlayback.clear();
         clearBody();
         detailSection = complete ? "" : label;
         DigitalFootballData.Detail shown = detail;
-        status.setText(shown.header);
+        String summary = shown.match.label(true);
+        status.setText(summary);
         TextView pending = text("Đang tải " + label.toLowerCase(Locale.ROOT) + "…", 15);
         body.addView(pending);
         execute(() -> {
@@ -1094,11 +1147,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
         }, details -> {
             body.removeView(pending);
             List<String> detailLines = new ArrayList<>();
-            if (complete) detailLines.add("Chi tiết trận đấu.");
-            detailLines.add(shown.header);
-            if (details.isEmpty()) detailLines.add("Nguồn chưa có dữ liệu " + label.toLowerCase(Locale.ROOT) + " cho trận này.");
-            else detailLines.addAll(details);
-            for (String item : detailLines) {
+            if (complete) detailLines.add(summary);
+            if (details.isEmpty()) body.addView(text("Nguồn chưa có dữ liệu " + label.toLowerCase(Locale.ROOT) + " cho trận này.", 15));
+            for (String item : details) {
+                if (!item.startsWith("Chưa tải được ") && !item.trim().isEmpty()) detailLines.add(item);
                 TextView row = text(item, 15);
                 row.setFocusable(true);
                 row.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -1107,102 +1159,29 @@ public final class FootballScoresActivity extends DocBaoScreen {
             for (String tab : shown.tabs.keySet()) {
                 if (!tab.equals(label)) body.addView(button(tab, () -> loadDetailTab(tab)));
             }
-            detailPlayback.load(shown.match.teams(), detailLines);
-        }, error -> pending.setText("Chưa tải được " + label.toLowerCase(Locale.ROOT) + "."));
-    }
-
-    private void jump(int step) {
-        if (spokenLines.isEmpty()) return;
-        line = Math.max(0, Math.min(spokenLines.size() - 1, line + step));
-        reading = true;
-        play.setText("Tạm dừng");
-        speakLine();
-    }
-
-    private void toggleReading() {
-        if (reading) { stopReading(); return; }
-        if (spokenLines.isEmpty()) return;
-        if (line >= spokenLines.size()) line = 0;
-        reading = true;
-        play.setText("Tạm dừng");
-        speakLine();
-    }
-
-    private void speakLine() {
-        if (!reading || line >= spokenLines.size()) { stopReading(); return; }
-        speak(spokenLines.get(line));
+            if (opening) detailPlayback.finishMatch(detailLines);
+            else detailPlayback.load(shown.match.teams(), detailLines);
+        }, error -> {
+            status.setText(summary);
+            if (opening) detailPlayback.finishMatch(Collections.singletonList(summary));
+            pending.setText("Chưa tải được " + label.toLowerCase(Locale.ROOT) + ".");
+        });
     }
 
     private void stopReading() {
-        PlaybackSessions.release(this);
-        reading = false;
-        if (play != null) play.setText("Phát");
-        queuedSpeech = null;
-        NewsService news = NewsService.get();
-        if (news != null && news.playing()) news.pause();
-        speechTicket = "";
-        if (speech != null) speech.stop();
+        boardPlayback.pause();
+        cuePlayback.clear();
+        detailPlayback.pause();
     }
 
     private void announce(String message) {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setText(message);
-        if (!isTouchExplorationEnabled()) speak(message);
-    }
-
-    private boolean isTouchExplorationEnabled() {
-        android.view.accessibility.AccessibilityManager manager = getSystemService(android.view.accessibility.AccessibilityManager.class);
-        return manager != null && manager.isTouchExplorationEnabled();
     }
 
     private void speak(String message) {
-        if (!reading && !PlaybackSessions.canAnnounce(this)) return;
-        NewsService news = NewsService.get();
-        if (news != null && news.playing()) news.pause();
-        speechTicket = "";
-        if (speech != null) speech.stop();
-        PlaybackSessions.begin(this, PlaybackSessions.Kind.READING, this::stopReading);
-        speakDevice(message);
-    }
-
-    private void speakDevice(String message) {
-        queuedSpeech = message;
-        if (speech == null) {
-            speech = FootballSpeech.create(this, result -> handler.post(() -> {
-                if (speech == null) return;
-                speechReady = result == TextToSpeech.SUCCESS && FootballSpeech.apply(this, speech);
-                if (!speechReady) {
-                    stopReading();
-                    speech.shutdown();
-                    speech = null;
-                    status.setText("Điện thoại chưa có giọng đọc tiếng Việt.");
-                    return;
-                }
-                speech.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
-                    @Override public void onStart(String id) { }
-                    @Override public void onError(String id) {
-                        handler.post(() -> { if (id.equals(speechTicket)) stopReading(); });
-                    }
-                    @Override public void onDone(String id) {
-                        handler.post(() -> {
-                            if (id.equals(speechTicket) && reading) { line++; speakLine(); }
-                            else if (id.equals(speechTicket)) PlaybackSessions.release(FootballScoresActivity.this);
-                        });
-                    }
-                });
-                if (queuedSpeech != null) speakDevice(queuedSpeech);
-            }));
-            return;
-        }
-        if (speechReady) {
-            String id = UUID.randomUUID().toString();
-            speechTicket = id;
-            queuedSpeech = null;
-            if (speech.speak(message, TextToSpeech.QUEUE_FLUSH, FootballSpeech.audio(this), id) == TextToSpeech.ERROR) {
-                stopReading();
-                status.setText("Chưa phát được giọng đọc. Hãy kiểm tra giọng tiếng Việt.");
-            }
-        }
+        cuePlayback.load("Bóng đá", Collections.singletonList(message));
+        cuePlayback.toggle();
     }
 
     private void back() {
@@ -1218,8 +1197,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
             showDetailChrome(false);
             setModeHeading();
             clearBody();
-            spokenLines = Collections.emptyList();
-            line = 0;
+            boardPlayback.clear();
             renderBoard(lastBoard);
             scheduleRefresh();
         } else if (!boardHistory.isEmpty()) {
@@ -1234,9 +1212,20 @@ public final class FootballScoresActivity extends DocBaoScreen {
 
     @Override public void onBackPressed() { back(); }
 
-    private void assistant() {
-        stopReading();
-        UtilityChrome.search(this, "Đội bóng, giải đấu hoặc trận đấu", "", this::handleVoice, voice::start);
+    private void submitSearch(String text) {
+        voice.cancelPending();
+        String query = text.trim();
+        DigitalFootballVoice command = DigitalFootballVoice.parse(query);
+        if (query.isEmpty()) openToday("");
+        else if (fold(query).isEmpty()) status.setText("Hãy nhập tên đội hoặc giải đấu.");
+        else if (command == null && !fold(query).equals("ket qua") && !fold(query).equals("lich"))
+            openToday(fold(query));
+        else handleVoice(query);
+    }
+
+    private static boolean inTodaySearch(Match m, String key) {
+        return fold(m.home + " " + m.away + " " + m.league).contains(key)
+                || leagueMatches(m.league, key) || matchesFixture(m, key);
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
@@ -1286,6 +1275,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
 
     @Override protected void onResume() {
         super.onResume();
+        boardPlayback.attach();
+        cuePlayback.attach();
         detailPlayback.attach();
         if (Build.VERSION.SDK_INT >= 33 && systemBack != null) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -1297,6 +1288,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
         }
         voice.pause();
+        boardPlayback.detach();
+        cuePlayback.detach();
         detailPlayback.detach();
         super.onPause();
     }
@@ -1305,20 +1298,21 @@ public final class FootballScoresActivity extends DocBaoScreen {
     @Override protected void onStop() { stopReading(); active = false; handler.removeCallbacks(liveRefresh); super.onStop(); }
 
     @Override protected void onDestroy() {
-        PlaybackSessions.release(this);
+        boardPlayback.clear();
+        cuePlayback.clear();
         detailPlayback.clear();
 
         ticket++;
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
-        if (speech != null) { speech.stop(); speech.shutdown(); speech = null; }
         super.onDestroy();
     }
 
     private <T> void execute(Callable<T> load, Consumer<T> render, Consumer<Exception> failed) {
         final int request = ++ticket;
+        if (pendingLoad != null) pendingLoad.cancel(true);
         loading = true;
-        worker.execute(() -> {
+        pendingLoad = worker.submit(() -> {
             try {
                 T value = load.call();
                 handler.post(() -> {
@@ -1332,7 +1326,12 @@ public final class FootballScoresActivity extends DocBaoScreen {
                     loading = false;
                     String previous = status.getText().toString();
                     String warning = " Chưa nhận được bản cập nhật mới.";
-                    if (visibleButtons.isEmpty()) status.setText("Chưa tải được dữ liệu bóng đá. Bấm Làm mới.");
+                    if (visibleButtons.isEmpty()) status.setText(error instanceof java.net.UnknownHostException
+                            || error instanceof java.net.ConnectException
+                            ? "Không kết nối được nguồn bóng đá. Kiểm tra mạng rồi bấm Làm mới."
+                            : error instanceof java.net.SocketTimeoutException
+                            ? "Nguồn bóng đá phản hồi quá chậm. Bấm Làm mới."
+                            : "Chưa tải được dữ liệu bóng đá. Bấm Làm mới.");
                     else if (!previous.endsWith(warning)) status.setText(previous + warning);
                     failed.accept(error);
                 });

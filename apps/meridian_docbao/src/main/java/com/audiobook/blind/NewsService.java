@@ -85,7 +85,9 @@ public final class NewsService extends ContextWrapper {
             Feed.Story selected = story(index);
             return selected != null && DocumentRequest.custom(selected.url);
         }
-        List<Seg> utilitySegments;
+        volatile List<Seg> utilitySegments;
+        volatile boolean utilityLoading;
+        volatile String utilityError;
         Class<?> utilityScreen;
         int startSegment;
         /** Bộ hiệu ứng của bản tin; intro/chime/outro: "" mặc định, "theme:TÊN" hoặc địa chỉ âm thanh trên máy. */
@@ -153,6 +155,12 @@ public final class NewsService extends ContextWrapper {
         c.startService(DocBaoHost.serviceIntent(c, DocBaoHost.SVC_NEWS).setAction(action));
     }
 
+    static boolean pendingUtility(Program owner) { return owner != null && pending == owner; }
+
+    void utilityReady(Program owner) {
+        synchronized (lock) { if (program == owner) lock.notifyAll(); }
+    }
+
     static void releaseUtility(Program owner) {
         if (pending == owner) pending = null;
         NewsService running = get();
@@ -164,6 +172,7 @@ public final class NewsService extends ContextWrapper {
                 running.segs = null;
             }
         }
+        if (running.wake != null && running.wake.isHeld()) running.wake.release();
         running.changed();
     }
 
@@ -275,7 +284,11 @@ public final class NewsService extends ContextWrapper {
         if (!closing) foreground();
         if (a == null) return Service.START_NOT_STICKY;
         switch (a) {
-            case PLAY: closing = false; if (pending != null) { Program p = pending; pending = null; play(p); } break;
+            case PLAY:
+                closing = false;
+                if (pending != null) { Program p = pending; pending = null; play(p); }
+                else if (program() == null) stopSelf();
+                break;
             case TOGGLE: toggle(); break;
             case BACK: back(); break;
             case FORWARD: forward(); break;
@@ -409,6 +422,13 @@ public final class NewsService extends ContextWrapper {
     // ---------- lệnh ----------
 
     void play(Program p) {
+        if (p.utilitySegments != null) {
+            synchronized (lock) { playing = false; gen++; lock.notifyAll(); }
+            cancelSynth();
+            stopAudio();
+            requestFocus();
+            status = "Đang đọc";
+        }
         synchronized (lock) {
             program = p;
             restoredUrl = null;
@@ -425,10 +445,12 @@ public final class NewsService extends ContextWrapper {
             gen++;
             lock.notifyAll();
         }
-        cancelSynth();
-        stopAudio();
-        requestFocus();
-        status = p.brief ? "Đang phát " + p.title : "Đang đọc";
+        if (p.utilitySegments == null) {
+            cancelSynth();
+            stopAudio();
+            requestFocus();
+            status = p.brief ? "Đang phát " + p.title : "Đang đọc";
+        }
         changed();
     }
 
@@ -640,6 +662,13 @@ public final class NewsService extends ContextWrapper {
                     }
                 }
                 if (sg >= list.size()) {
+                    if (p.utilitySegments != null) {
+                        if (p.utilityLoading) {
+                            try { lock.wait(250); } catch (InterruptedException e) { return; }
+                            continue;
+                        }
+                        if (list != p.utilitySegments) continue;
+                    }
                     if (trackPos) prefs.articlePosition(curStory.url, 0);
                     boolean more = it + 1 < p.count() && (p.brief || prefs.continuous());
                     if (more) { item = it + 1; seg = 0; Haptics.nextStory(this); }
@@ -656,7 +685,8 @@ public final class NewsService extends ContextWrapper {
             playingItem = it;
             if (currentSeg.pairTr != null) pairJob(currentSeg, p, it, g);
             if (currentSeg.pairTr != null) for (int k = sg + 1; k < list.size(); k++) if (list.get(k).pairTr != null) { pairJob(list.get(k), p, it, g); break; }
-            boolean ok = playSeg(currentSeg, segVoice(p, it, currentSeg), p, g);
+            boolean ok = p.utilitySegments == null ? playSeg(currentSeg, segVoice(p, it, currentSeg), p, g)
+                    : playUtility(p, currentSeg, it, g);
             synchronized (lock) {
                 if (ok && g == gen && seg == sg && item == it) {
                     seg = sg + 1;
@@ -665,6 +695,32 @@ public final class NewsService extends ContextWrapper {
                 if (p.utilitySegments != null && g == gen) changed();
             }
         }
+    }
+
+    private boolean playUtility(Program owner, Seg segment, int itemIndex, int g) {
+        for (String text : chunks(segment.text, 400)) {
+            if (stale(g) || pausedNow()) return false;
+            Prefs.Voice choice = segVoice(owner, itemIndex, segment);
+            if (prefs.online() && choice == null) {
+                utilityFailed(owner, g, "Hãy chọn giọng trực tuyến trong Cài đặt, Giọng đọc.");
+                return false;
+            }
+            if (!playSeg(new Seg(text, false), choice, owner, g)) {
+                utilityFailed(owner, g, "Không phát được giọng đã chọn. Hãy thử lại hoặc đổi giọng.");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void utilityFailed(Program owner, int g, String message) {
+        synchronized (lock) {
+            if (owner != program || gen != g || !alive || paused) return;
+            paused = true;
+            owner.utilityError = status = message;
+            if (wake.isHeld()) wake.release();
+        }
+        changed();
     }
 
     /** Các đoạn của một mục; null nếu đã có lệnh khác. */
@@ -822,7 +878,7 @@ public final class NewsService extends ContextWrapper {
     private Prefs.Voice segVoice(Program p, int it, Seg s) {
         if (s.english || s.text == null) return null;
         Feed.Story entry = p.story(it);
-        if (entry != null && DocumentRequest.custom(entry.url)) {
+        if (p.utilitySegments != null || entry != null && DocumentRequest.custom(entry.url)) {
             // Use the current setting even for prefetch and playback from the saved list.
             return DocumentRequest.selected(prefs, "", "");
         }
@@ -934,6 +990,7 @@ public final class NewsService extends ContextWrapper {
     }
 
     private void prefetch(Program p, int it, List<Seg> list, int from, int g) {
+        if (p.utilitySegments != null) return;
         int ahead = 0;
         for (int i = from; i < list.size() && ahead < 3; i++) {
             Seg s = list.get(i);
@@ -997,6 +1054,10 @@ public final class NewsService extends ContextWrapper {
                 File file = f.get();
                 return playFile(file, s.text, s.volume, g);
             } catch (Exception e) {
+                if (p.utilitySegments != null) {
+                    synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
+                    return false;
+                }
                 if (p.document(playingItem)) {
                     synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
                     if (!stale(g)) {
@@ -1044,9 +1105,19 @@ public final class NewsService extends ContextWrapper {
             long wait = System.currentTimeMillis() + 8000;
             while (!ttsReady && System.currentTimeMillis() < wait && !stale(g)) { try { lock.wait(200); } catch (InterruptedException e) { return false; } }
         }
+        if (stale(g) || pausedNow()) return false;
+        Program selected = program();
+        if (selected != null && selected.utilitySegments != null && !ttsReady) return false;
         if (!ttsReady) { status = "Chưa có giọng đọc hệ thống. Hãy cài đặt trong Cài đặt giọng nói hệ thống."; changed(); pause(); return false; }
         applyVoice(english && prefs.englishVoice());
         Program current = program();
+        if (current != null && current.utilitySegments != null) {
+            try {
+                if (prefs.online() || !DocumentRequest.offline(tts)) return false;
+                String wanted = prefs.voiceVi();
+                if (!wanted.isEmpty() && !wanted.equals(tts.getVoice().getName())) return false;
+            } catch (RuntimeException unavailable) { return false; }
+        }
         if (current != null && current.document(playingItem) && !DocumentRequest.offline(tts)) {
             pause();
             status = "Hãy chọn giọng ngoại tuyến đã cài trên máy rồi thử lại.";
@@ -1075,14 +1146,19 @@ public final class NewsService extends ContextWrapper {
         Bundle params = new Bundle();
         params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
         if (volume < 0.999f) params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Math.max(0f, volume));
-        if (t.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) return true;
+        boolean utility;
         synchronized (lock) {
+            if (g != gen || !alive || paused) return false;
+            utility = program != null && program.utilitySegments != null;
+            try {
+                if (t.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) return !utility;
+            } catch (RuntimeException unavailable) { return !utility; }
             while (!utteranceDone) {
                 if (g != gen || paused || !alive) { t.stop(); return false; }
                 try { lock.wait(200); } catch (InterruptedException e) { t.stop(); return false; }
             }
         }
-        return !stale(g);
+        return !stale(g) && !pausedNow() && !(utility && synthBad.remove(id));
     }
 
     // ---------- hiệu ứng ----------
@@ -1178,10 +1254,13 @@ public final class NewsService extends ContextWrapper {
             mp.prepare();
             float even = prefs.evenVoices() && text != null ? evenFactor(text.length(), mp.getDuration()) : 1f;
             mediaBase = prefs.onlineSpeed() * even;
-            try { mp.setPlaybackParams(new PlaybackParams().setSpeed(mediaBase * prefs.playSpeed())); } catch (Exception ignored) { }
             if (volume < 0.999f) mp.setVolume(Math.max(0f, volume), Math.max(0f, volume));
-            synchronized (lock) { media = mp; }
-            mp.start();
+            synchronized (lock) {
+                if (gen != g || !alive || paused) return false;
+                try { mp.setPlaybackParams(new PlaybackParams().setSpeed(mediaBase * prefs.playSpeed())); } catch (Exception ignored) { }
+                media = mp;
+                mp.start();
+            }
             boolean wasPaused = false;
             synchronized (lock) {
                 while (!end[0]) {

@@ -3,7 +3,8 @@ package vn.docphapluat;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.widget.EditText;
+import android.widget.Spinner;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -57,7 +58,7 @@ public class LawActivity extends DocBaoScreen {
     private int CARD = Color.parseColor("#FFFFFF");
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newSingleThreadExecutor();
+    private final ExecutorService pool = Executors.newFixedThreadPool(2);
 
     private FrameLayout container;
     private View listScreen;
@@ -74,7 +75,7 @@ public class LawActivity extends DocBaoScreen {
 
     private String lastKeyword = "";
     private int page = 1;
-    private boolean loading, searched;
+    private boolean loading;
     private int searchGeneration;
     private int total;
 
@@ -93,7 +94,9 @@ public class LawActivity extends DocBaoScreen {
 
     private com.audiobook.blind.UtilityVoice voice;
 
-    private SharedPreferences prefs;
+    private EditText input;
+    private java.util.concurrent.Future<?> pendingSearch;
+    private ScrollView listScroll;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,17 +104,19 @@ public class LawActivity extends DocBaoScreen {
         com.audiobook.blind.DocBaoAppearance app = new com.audiobook.blind.DocBaoAppearance(this);
         BG = app.background; INK = app.ink; MUTED = app.secondary; ACCENT = app.green; LINE = app.line; CARD = app.surface;
         app.applyWindowBars(hostActivity());
-        prefs = getSharedPreferences("phapluat", MODE_PRIVATE);
         container = new FrameLayout(this);
         container.setBackgroundColor(BG);
         setContentView(container);
         playback = new UtilityPlayback(this, this::updateReadingPosition);
         exporter = new UtilityExport(this, pool);
-        lastKeyword = prefs.getString("keyword", "");
         buildListScreen();
-        voice = new com.audiobook.blind.UtilityVoice(this, status, REQ_MIC, "Nói từ khóa cần tìm", this::startSearch);
+        voice = new com.audiobook.blind.UtilityVoice(this, status, REQ_MIC, "Nói từ khóa cần tìm", text -> {
+            input.setText(text);
+            startSearch(text);
+        });
         showList();
-        if (getIntent().getBooleanExtra("open_search", false)) ui.post(this::search);
+        startSearch("");
+        if (getIntent().getBooleanExtra("open_search", false)) input.requestFocus();
     }
 
     // ------------------------------------------------------------- tiện ích
@@ -153,8 +158,11 @@ public class LawActivity extends DocBaoScreen {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        root.addView(UtilityChrome.toolbar(this, UtilityChrome.LAW, () -> UtilityChrome.settings(this),
-                this::search, "", null));
+        Spinner picker = UtilityChrome.picker(this, UtilityChrome.LAW);
+        root.addView(picker, new LinearLayout.LayoutParams(-1, -2));
+        input = new EditText(this);
+        root.addView(UtilityChrome.searchBar(this, input, "Tên, số hiệu hoặc từ khóa",
+                this::startSearch, () -> { if (!openingDoc) voice.start(); }));
 
         // hàng lọc
         LinearLayout chipRow = new LinearLayout(this);
@@ -174,8 +182,7 @@ public class LawActivity extends DocBaoScreen {
                 if (openingDoc) return;
                 activeChip = idx;
                 paintChips();
-                if (searched) startSearch(lastKeyword);
-                else search();
+                startSearch(lastKeyword);
             });
             chips[i] = b;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -192,7 +199,7 @@ public class LawActivity extends DocBaoScreen {
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusRow.setPadding(dp(18), dp(2), dp(18), dp(2));
 
-        status = label("Tra cứu văn bản pháp luật", 15, INK, true);
+        status = label("", 15, INK, true);
         if (Build.VERSION.SDK_INT >= 28) status.setAccessibilityHeading(true);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         statusRow.addView(status, new LinearLayout.LayoutParams(0,
@@ -204,7 +211,7 @@ public class LawActivity extends DocBaoScreen {
         statusRow.addView(spinner, spLp);
         root.addView(statusRow);
 
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = listScroll = new ScrollView(this);
         scroll.setFillViewport(true);
         resultsBox = new LinearLayout(this);
         resultsBox.setOrientation(LinearLayout.VERTICAL);
@@ -214,7 +221,7 @@ public class LawActivity extends DocBaoScreen {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        root.addView(UtilityChrome.navigation(this));
+        root.addView(UtilityChrome.navigation(this, picker));
         listScreen = root;
     }
 
@@ -238,20 +245,11 @@ public class LawActivity extends DocBaoScreen {
 
     // ------------------------------------------------------------ tìm kiếm
 
-    private void search() {
-        UtilityChrome.search(this, "Tên, số hiệu hoặc từ khóa của văn bản", lastKeyword, this::startSearch, voice::start);
-    }
-
     private void startSearch(String keyword) {
-        String k = keyword == null ? "" : keyword.trim();
-        if (k.isEmpty()) {
-            toast("Nhập hoặc nói từ khóa cần tìm.");
-            return;
-        }
         if (openingDoc) return;
-        searched = true;
-        lastKeyword = k;
-        prefs.edit().putString("keyword", k).apply();
+        voice.cancelPending();
+        lastKeyword = keyword == null ? "" : keyword.trim();
+        listScroll.scrollTo(0,0);
         page = 1;
         total = 0;
         results.clear();
@@ -269,7 +267,9 @@ public class LawActivity extends DocBaoScreen {
     private void runQuery(final int wanted, final boolean first) {
         loading = true;
         spinner.setVisibility(View.VISIBLE);
-        if (first) {
+        if (first && lastKeyword.isEmpty()) {
+            status.setText("Đang tải văn bản gần đây…");
+        } else if (first) {
             status.setText("Đang tìm \"" + kshort(lastKeyword) + "\"…");
         } else {
             status.setText("Đang tải thêm…");
@@ -278,13 +278,17 @@ public class LawActivity extends DocBaoScreen {
         final String keyword = lastKeyword;
         final int type = chipType[activeChip];
         final int statusFilter = (activeChip == 1 || activeChip == 3) ? 0 : -1;
-        pool.execute(() -> {
+        if (pendingSearch != null) pendingSearch.cancel(true);
+        pendingSearch = pool.submit(() -> {
             LawRepository.Page result = null;
             String error = null;
             try {
                 result = LawRepository.search(keyword, wanted, type, statusFilter);
             } catch (Exception e) {
-                error = e.getMessage();
+                error = e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException
+                        ? "Không kết nối được nguồn văn bản. Kiểm tra mạng."
+                        : e instanceof java.net.SocketTimeoutException ? "Nguồn văn bản phản hồi quá chậm."
+                        : "Chưa lấy được: " + (e.getMessage() == null ? "lỗi mạng" : e.getMessage());
             }
             final LawRepository.Page got = result;
             final String err = error;
@@ -293,11 +297,13 @@ public class LawActivity extends DocBaoScreen {
                 loading = false;
                 spinner.setVisibility(View.GONE);
                 if (got == null) {
-                    status.setText("Chưa lấy được: " + (err == null ? "lỗi mạng" : err));
-                    if (first) {
-                        resultsBox.removeAllViews();
-                        resultsBox.addView(errorCard(err));
-                    }
+                    status.setText(err);
+                    if (first) resultsBox.removeAllViews();
+                    if (moreButton != null) resultsBox.removeView(moreButton);
+                    moreButton = new Button(this);
+                    moreButton.setText("Thử lại");
+                    moreButton.setOnClickListener(v -> { if (!loading && !openingDoc) runQuery(wanted, first); });
+                    resultsBox.addView(moreButton, new LinearLayout.LayoutParams(-1, -2));
                     return;
                 }
                 page = wanted;
@@ -315,15 +321,17 @@ public class LawActivity extends DocBaoScreen {
             resultsBox.removeAllViews();
         }
         if (got.items.isEmpty()) {
-            status.setText(first ? "Không tìm thấy văn bản nào" : "Đã hết");
-            if (first) {
+            status.setText(!first ? "Đã hết" : lastKeyword.isEmpty()
+                    ? "Chưa có văn bản gần đây trong mục này." : "Không tìm thấy văn bản nào");
+            if (first && !lastKeyword.isEmpty()) {
                 resultsBox.addView(errorCard("Không có kết quả cho từ khoá này. "
                         + "Thử từ ngắn hơn, hoặc đổi bộ lọc ở trên."));
             }
             return;
         }
         int shown = results.size() + got.items.size();
-        status.setText("Tìm thấy " + Math.max(total, shown) + " văn bản · đang hiện " + shown);
+        status.setText(lastKeyword.isEmpty() ? "Văn bản gần đây · " + shown + " mục"
+                : "Tìm thấy " + Math.max(total, shown) + " văn bản · đang hiện " + shown);
         for (final LawRepository.Item it : got.items) {
             int index = results.size();
             results.add(it);
@@ -423,13 +431,18 @@ public class LawActivity extends DocBaoScreen {
                 .show();
     }
 
+    private int openingIndex = -1;
+
     private void openDoc(int index) {
-        if (openingDoc || loading || index < 0 || index >= results.size()) return;
+        if ((openingDoc && index == openingIndex) || loading || index < 0 || index >= results.size()) return;
+        openingIndex = index;
         LawRepository.Item it = results.get(index);
+        playback.clear();
         int request = ++openRequest;
         openingDoc = true;
         if (readingPosition != null && readerScreen.getParent() != null) readingPosition.setText("Đang mở văn bản…");
         spinner.setVisibility(View.VISIBLE);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
         status.setText("Đang mở văn bản…");
         pool.execute(() -> {
             LawRepository.Doc doc = null;
@@ -446,7 +459,9 @@ public class LawActivity extends DocBaoScreen {
                 openingDoc = false;
                 spinner.setVisibility(View.GONE);
                 status.setText("");
+                status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 if (got == null) {
+                    if (currentDoc != null && readerRows != null) playback.load(currentDoc.title, readerRows);
                     updateReadingPosition();
                     openFallbackDialog(it, err);
                     return;
@@ -514,7 +529,6 @@ public class LawActivity extends DocBaoScreen {
             @Override public String get(int index) { return doc.blocks.get(index).text; }
             @Override public int size() { return doc.blocks.size(); }
         };
-        playback.load(doc.title, readerRows);
         previousDocument.setEnabled(documentIndex > 0);
         nextDocument.setEnabled(documentIndex + 1 < results.size());
         readerList.setAdapter(new ReadingRows(doc, false));
@@ -522,6 +536,7 @@ public class LawActivity extends DocBaoScreen {
         updateReadingPosition();
         container.removeAllViews();
         container.addView(readerScreen, new FrameLayout.LayoutParams(-1, -1));
+        playback.open(doc.title, readerRows);
     }
 
     private void showOutline() {
@@ -643,11 +658,14 @@ public class LawActivity extends DocBaoScreen {
                 openingDoc = false;
                 spinner.setVisibility(View.GONE);
                 status.setText("Tra cứu văn bản pháp luật");
+                status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             }
             playback.clear();
             readerList.setAdapter(null);
             currentDoc = null;
             readerRows = null;
+            status.setText(lastKeyword.isEmpty() ? "Văn bản gần đây · " + results.size() + " mục"
+                    : "Kết quả tìm kiếm · " + results.size() + " mục");
             showList();
             return;
         }
@@ -660,6 +678,14 @@ public class LawActivity extends DocBaoScreen {
     }
 
     @Override protected void onPause() {
+        if (openingDoc) {
+            openRequest++;
+            openingDoc = false;
+            spinner.setVisibility(View.GONE);
+            status.setText("");
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            if (currentDoc != null && readerRows != null) playback.load(currentDoc.title, readerRows);
+        }
         voice.pause();
         playback.detach();
         super.onPause();
@@ -667,6 +693,7 @@ public class LawActivity extends DocBaoScreen {
 
     @Override protected void onDestroy() {
         searchGeneration++;
+        if (pendingSearch != null) pendingSearch.cancel(true);
         openRequest++;
         playback.clear();
         exporter.cancel();

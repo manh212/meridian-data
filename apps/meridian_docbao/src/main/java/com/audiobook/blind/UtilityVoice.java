@@ -31,7 +31,11 @@ public final class UtilityVoice {
         if (waitingPermission || waitingResult || listening) return;
         if (screen.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             waitingPermission = true;
-            screen.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, request);
+            try { screen.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, request); }
+            catch (RuntimeException denied) {
+                waitingPermission = false;
+                status.setText("Chưa có quyền micro. Bạn vẫn có thể tìm bằng văn bản.");
+            }
             return;
         }
         final int attempt = ++generation;
@@ -81,6 +85,12 @@ public final class UtilityVoice {
     private void result(String text) {
         if (text == null || text.trim().isEmpty()) status.setText("Chưa nghe rõ. Mở Tìm kiếm để thử lại.");
         else submit.accept(text.trim());
+    }
+
+    public void cancelPending() {
+        waitingPermission = false;
+        waitingResult = false;
+        pause();
     }
 
     public void pause() {

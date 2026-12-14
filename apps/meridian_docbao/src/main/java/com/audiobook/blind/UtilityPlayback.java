@@ -21,6 +21,7 @@ public final class UtilityPlayback {
     private NewsService.Program program;
     private Button play, speed;
     private int startAt;
+    private boolean attached;
 
     public UtilityPlayback(DocBaoScreen activity, Runnable positionChanged) {
         this.activity = activity;
@@ -47,21 +48,57 @@ public final class UtilityPlayback {
         clear();
         program = new NewsService.Program(title, Collections.emptyList(), false, 0);
         program.utilityScreen = activity.getClass();
-        program.utilitySegments = new AbstractList<NewsService.Seg>() {
+        program.utilitySegments = segments(paragraphs);
+        refresh();
+    }
+
+    private static List<NewsService.Seg> segments(List<String> paragraphs) {
+        return new AbstractList<NewsService.Seg>() {
             @Override public int size() { return paragraphs.size(); }
             @Override public NewsService.Seg get(int index) {
                 return new NewsService.Seg(paragraphs.get(index), false);
             }
         };
+    }
+
+    public void open(String title, List<String> paragraphs) {
+        load(title, paragraphs);
+        if (attached && prefs.autoRead() && hasContent()) toggle();
+    }
+
+    void beginMatch(String title, String summary, boolean selected) {
+        load(title, Collections.singletonList(summary));
+        program.utilityLoading = true;
+        if (attached && selected && prefs.autoRead()) toggle();
+    }
+
+    void finishMatch(List<String> paragraphs) {
+        if (program == null || !program.utilityLoading) return;
+        program.utilitySegments = segments(paragraphs);
+        program.utilityLoading = false;
+        NewsService service = activeService();
+        if (service != null) service.utilityReady(program);
         refresh();
     }
 
     public void attach() {
+        attached = true;
         NewsService.listen(this::refresh);
         refresh();
     }
 
-    public void detach() { NewsService.listen(null); }
+    public void detach() {
+        attached = false;
+        NewsService.listen(null);
+        pause();
+    }
+
+    void pause() {
+        if (NewsService.pendingUtility(program)) NewsService.releaseUtility(program);
+        NewsService service = activeService();
+        if (service != null && service.playing()) service.pause();
+        refresh();
+    }
 
     public void clear() {
         if (program != null) NewsService.releaseUtility(program);
@@ -77,10 +114,10 @@ public final class UtilityPlayback {
 
     public boolean playing() {
         NewsService service = activeService();
-        return service != null && service.playing();
+        return NewsService.pendingUtility(program) || service != null && service.playing();
     }
 
-    public boolean ended() { return hasContent() && position() >= program.utilitySegments.size(); }
+    public boolean ended() { return hasContent() && !program.utilityLoading && position() >= program.utilitySegments.size(); }
 
     public int position() {
         NewsService service = activeService();
@@ -103,13 +140,17 @@ public final class UtilityPlayback {
 
     public void toggle() {
         if (!hasContent()) return;
+        if (NewsService.pendingUtility(program)) { pause(); return; }
         NewsService service = activeService();
         if (service != null) {
             if (ended()) service.seekUtility(program, 0, true);
             else service.toggle();
         } else {
             program.startSegment = startAt;
-            try { NewsService.start(activity, program); }
+            try {
+                com.audiobook.blind.features.PlaybackSessions.interruptReading();
+                NewsService.start(activity, program);
+            }
             catch (RuntimeException error) { if (!PluginHostBridge.speak(activity, "Chưa mở được trình phát.", true)) Toast.makeText(activity, "Chưa mở được trình phát.", Toast.LENGTH_SHORT).show(); }
         }
         refresh();
@@ -117,7 +158,12 @@ public final class UtilityPlayback {
 
     private boolean hasContent() { return program != null && !program.utilitySegments.isEmpty(); }
 
-    private void refresh() {
+    void refresh() {
+        if (program != null && program.utilityError != null && activeService() != null && attached) {
+            String error = program.utilityError;
+            program.utilityError = null;
+            if (!PluginHostBridge.speak(activity, error, true)) Toast.makeText(activity, error, Toast.LENGTH_SHORT).show();
+        }
         if (play != null) {
             boolean isPlaying = playing();
             String label = isPlaying ? "Tạm dừng" : "Phát";

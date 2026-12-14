@@ -66,7 +66,6 @@ public class DocBaoActivity extends DocBaoScreen {
     private final ArrayDeque<Runnable> history = new ArrayDeque<>();
     private final Runnable homeR = this::homeScreen, briefR = this::briefScreen, articleR = this::articleScreenNow;
     private Runnable current;
-    private final Runnable utilityR = this::utilityScreen;
     private long backAt;
 
     // trang chủ
@@ -131,7 +130,7 @@ public class DocBaoActivity extends DocBaoScreen {
         settingsTab = new Button(this);
         homeTab.setOnClickListener(v -> tab(false));
         briefTab.setOnClickListener(v -> tab(true));
-        utilityTab.setOnClickListener(v -> selectMain(utilityR));
+        utilityTab.setOnClickListener(v -> openUtility(UtilityChrome.selected(this)));
         settingsTab.setOnClickListener(v -> selectMain(menuR));
         actions(settingsTab, this::menuActs);
         for (Button item : new Button[]{homeTab, briefTab, utilityTab, settingsTab}) {
@@ -144,10 +143,6 @@ public class DocBaoActivity extends DocBaoScreen {
         setContentView(root);
         if (settingsOnly()) { current = menuR; menuScreen(); return; }
         Intent incoming = getIntent();
-        if (incoming != null && incoming.getIntExtra(UtilityChrome.TAB, -1) == 2) {
-            openFromNotification(incoming);
-            return;
-        }
         if (incoming != null && (incoming.hasExtra(DocBaoHost.EXTRA_CUSTOM_TEXT)
                 || incoming.hasExtra(DocBaoHost.EXTRA_SHARED_URL))) {
             current = homeR;
@@ -207,7 +202,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (intent != null && intent.hasExtra(UtilityChrome.TAB)) {
             int tab = intent.getIntExtra(UtilityChrome.TAB, 0);
             intent.removeExtra(UtilityChrome.TAB);
-            if (tab == 2) selectMain(utilityR);
+            if (tab == 2) openUtility(UtilityChrome.selected(this));
             else if (tab == 3) selectMain(menuR);
             else tab(tab == 1);
             return;
@@ -280,7 +275,6 @@ public class DocBaoActivity extends DocBaoScreen {
     @Override public void onBackPressed() {
         if (!history.isEmpty()) { back(); return; }
         if (settingsOnly()) { finish(); return; }
-        if (current == utilityR) { tab(false); return; }
         long now = System.currentTimeMillis();
         if (now - backAt < 2500) {
             NewsService.command(this, NewsService.EXIT);
@@ -305,7 +299,7 @@ public class DocBaoActivity extends DocBaoScreen {
         leaveArticle();
         selectTab(homeTab, "Trang chủ", destination == homeR);
         selectTab(briefTab, "Điểm tin nhanh", destination == briefR);
-        selectTab(utilityTab, "Tiện ích", destination == utilityR);
+        selectTab(utilityTab, "Tiện ích", false);
         selectTab(settingsTab, "Cài đặt", destination == menuR);
         current = destination;
         current.run();
@@ -313,12 +307,6 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void selectTab(Button tab, String label, boolean selected) {
         app.styleTab(tab, label, selected);
-    }
-
-    private void utilityScreen() {
-        screen("Tiện ích");
-        button(content, "Tra cứu văn bản pháp luật", () -> openUtility(UtilityChrome.LAW));
-        button(content, "Bóng đá trực tiếp", () -> openUtility(UtilityChrome.FOOTBALL));
     }
 
     private void openUtility(int kind) {
@@ -356,7 +344,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     /** Các màn hình chính có thanh chọn trang và thanh đang phát; bài báo và bản tin có thanh trình phát riêng. */
-    private boolean rootScreen() { return history.isEmpty() && (current == homeR || current == briefR || current == utilityR || (current == menuR && !settingsOnly())); }
+    private boolean rootScreen() { return history.isEmpty() && (current == homeR || current == briefR || (current == menuR && !settingsOnly())); }
 
     private void chrome() {
         boolean main = rootScreen();
@@ -2950,7 +2938,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private void helpScreen() {
         settingsPage("Hướng dẫn");
         String[][] parts = {
-            {"1. Màn hình chính", "Thanh dưới có Trang chủ, Điểm tin nhanh, Tiện ích và Cài đặt. Trong Tiện ích, chọn Tra cứu văn bản pháp luật hoặc Bóng đá trực tiếp. "
+            {"1. Màn hình chính", "Thanh dưới có Trang chủ, Điểm tin nhanh, Tiện ích và Cài đặt. Chọn tiện ích ở đầu trang để xem văn bản gần đây hoặc bóng đá hôm nay. Nhập từ khóa hoặc bấm Nói để tìm. "
                 + "Trang chủ có Tìm kiếm, Nguồn báo và Chủ đề. "
                 + "Bấm Tìm kiếm sẽ hiện ô nhập từ cần tìm và nút Tìm bằng giọng nói (nói từ cần tìm, ứng dụng tự lọc); nút Xóa tìm kiếm để hiện lại mọi tin. "
                 + "Nguồn báo có Tất cả nguồn và bốn nhóm: trong nước (có cả Báo Mới baomoi.com), quốc tế (bấm vào là danh sách quốc gia, khu vực kèm số báo; "
