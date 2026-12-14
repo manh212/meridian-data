@@ -42,7 +42,9 @@ public class TnNotify {
 
     private static Notification.Builder builder(Context c, String ch) {
         channels(c);
-        return Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, ch) : new Notification.Builder(c);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, ch) : new Notification.Builder(c);
+        // The host declares icons on components, so ApplicationInfo.icon may be zero.
+        return b.setSmallIcon(android.R.drawable.stat_notify_chat);
     }
 
     private static int immutable() {
@@ -60,7 +62,6 @@ public class TnNotify {
         String code = TnSmart.otp(body);
         int tone = Tn.toneOf(c, address);
         Notification.Builder b = builder(c, tone >= 0 ? CH_QUIET : CH_MSG)
-                .setSmallIcon(c.getApplicationInfo().icon)
                 .setContentTitle(name)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
@@ -121,7 +122,6 @@ public class TnNotify {
     static void info(Context c, String text) {
         Intent open = TnComponents.conversationsIntent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Notification.Builder b = builder(c, CH_INFO)
-                .setSmallIcon(c.getApplicationInfo().icon)
                 .setContentTitle("Tin nhắn")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))

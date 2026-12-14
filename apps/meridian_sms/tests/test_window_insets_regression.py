@@ -24,6 +24,15 @@ class SmsWindowInsetsRegressionTest(unittest.TestCase):
 
 
 class CommunicationRegressionTest(unittest.TestCase):
+    def test_sms_notifications_do_not_require_a_host_application_icon(self):
+        source = SOURCE.with_name("TnNotify.java").read_text(encoding="utf-8")
+        builder = source.split("Notification.Builder builder(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn(".setSmallIcon(android.R.drawable.stat_notify_chat)", builder)
+        self.assertNotIn("getApplicationInfo().icon", source)
+        for method in ("newMessage", "info"):
+            body = source.split("static void " + method + "(", 1)[1].split("\n    }", 1)[0]
+            self.assertIn("builder(c,", body)
+
     def test_contact_and_typed_recipients(self):
         test = Path(__file__).resolve().parents[1] / "src/test/java/com/ngocnhi/tinnhan/SmsRecipientsTest.java"
         with tempfile.TemporaryDirectory() as out:
