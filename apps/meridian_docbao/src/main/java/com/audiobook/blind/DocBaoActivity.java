@@ -19,7 +19,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -132,10 +131,7 @@ public class DocBaoActivity extends DocBaoScreen {
         settingsTab = new Button(this);
         homeTab.setOnClickListener(v -> tab(false));
         briefTab.setOnClickListener(v -> tab(true));
-        utilityTab.setOnClickListener(v -> {
-            selectMain(utilityR);
-            openUtility(UtilityChrome.selected(this));
-        });
+        utilityTab.setOnClickListener(v -> selectMain(utilityR));
         settingsTab.setOnClickListener(v -> selectMain(menuR));
         actions(settingsTab, this::menuActs);
         for (Button item : new Button[]{homeTab, briefTab, utilityTab, settingsTab}) {
@@ -148,6 +144,10 @@ public class DocBaoActivity extends DocBaoScreen {
         setContentView(root);
         if (settingsOnly()) { current = menuR; menuScreen(); return; }
         Intent incoming = getIntent();
+        if (incoming != null && incoming.getIntExtra(UtilityChrome.TAB, -1) == 2) {
+            openFromNotification(incoming);
+            return;
+        }
         if (incoming != null && (incoming.hasExtra(DocBaoHost.EXTRA_CUSTOM_TEXT)
                 || incoming.hasExtra(DocBaoHost.EXTRA_SHARED_URL))) {
             current = homeR;
@@ -207,7 +207,8 @@ public class DocBaoActivity extends DocBaoScreen {
         if (intent != null && intent.hasExtra(UtilityChrome.TAB)) {
             int tab = intent.getIntExtra(UtilityChrome.TAB, 0);
             intent.removeExtra(UtilityChrome.TAB);
-            if (tab == 3) selectMain(menuR);
+            if (tab == 2) selectMain(utilityR);
+            else if (tab == 3) selectMain(menuR);
             else tab(tab == 1);
             return;
         }
@@ -279,6 +280,7 @@ public class DocBaoActivity extends DocBaoScreen {
     @Override public void onBackPressed() {
         if (!history.isEmpty()) { back(); return; }
         if (settingsOnly()) { finish(); return; }
+        if (current == utilityR) { tab(false); return; }
         long now = System.currentTimeMillis();
         if (now - backAt < 2500) {
             NewsService.command(this, NewsService.EXIT);
@@ -315,18 +317,15 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void utilityScreen() {
         screen("Tiện ích");
-        top.setVisibility(View.GONE);
-        int kind = UtilityChrome.selected(this);
-        content.addView(UtilityChrome.toolbar(this, -1, this::menu, () -> openUtility(kind, true), "", null));
+        button(content, "Tra cứu văn bản pháp luật", () -> openUtility(UtilityChrome.LAW));
+        button(content, "Bóng đá trực tiếp", () -> openUtility(UtilityChrome.FOOTBALL));
     }
 
-    private void openUtility(int kind) { openUtility(kind, false); }
-
-    private void openUtility(int kind, boolean search) {
+    private void openUtility(int kind) {
         NewsService news = NewsService.get();
         if (news != null && news.playing()) news.pause();
         stopPreview();
-        startActivity(UtilityChrome.intent(this, kind).putExtra("open_search", search));
+        startActivity(UtilityChrome.intent(this, kind));
     }
 
     private void show(Runnable screen) {
@@ -525,26 +524,119 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void menu() { if (current != menuR) show(menuR); }
 
-    /** Trình đơn Cài đặt sắp xếp thông minh: Cài đặt chính ở trên, Công cụ đọc nhanh và Hướng dẫn ở dưới. */
+    private int menuItem = -1;
+    private int settingItem = -1;
+    private int settingsGeneration;
+
+    private void settingsPage(String title) {
+        boolean refresh = title.contentEquals(titleView.getText());
+        int restore = refresh ? settingItem : current == menuR ? menuItem : -1;
+        int offset = refresh ? scroll.getScrollY() : 0;
+        int generation = ++settingsGeneration;
+        settingItem = -1;
+        if (current == menuR) menuItem = -1;
+        screen(title);
+        if (restore < 0 && offset == 0) return;
+        content.post(() -> {
+            if (generation != settingsGeneration || !title.contentEquals(titleView.getText())) return;
+            scroll.scrollTo(0, offset);
+            if (restore < 0) return;
+            View target = content.getChildAt(restore);
+            if (target == null || !target.isShown() || !target.isEnabled()) return;
+            if (!target.isInTouchMode()) target.requestFocus();
+            target.requestRectangleOnScreen(new android.graphics.Rect(0, 0, target.getWidth(), target.getHeight()), true);
+            android.view.accessibility.AccessibilityManager manager =
+                    (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+            if (manager != null && manager.isTouchExplorationEnabled())
+                target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+        });
+    }
+
+    private Button setting(String label, Runnable action) {
+        Button b = new Button(this);
+        app.styleCardButton(b);
+        b.setText(label);
+        b.setOnClickListener(v -> {
+            settingItem = content.indexOfChild(v);
+            if (current == menuR) menuItem = settingItem;
+            action.run();
+        });
+        addSetting(b);
+        return b;
+    }
+
+    private void addSetting(TextView item) {
+        item.setSingleLine(false);
+        item.setEllipsize(null);
+        item.setMinHeight(dp(48));
+        item.setMinimumHeight(dp(48));
+        item.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(2), 0, dp(2));
+        content.addView(item, lp);
+    }
+
+    private void settingSwitch(String label, boolean checked, Change change) {
+        Switch item = new Switch(this);
+        app.styleSwitch(item);
+        item.setText(label);
+        item.setChecked(checked);
+        item.setSwitchPadding(dp(10));
+        item.setOnCheckedChangeListener((button, value) -> {
+            settingItem = content.indexOfChild(button);
+            change.on(value);
+        });
+        addSetting(item);
+    }
+
+    private interface ValueLabel { String format(int value); }
+
+    private void slider(String name, int min, int max, int value, ValueLabel format, IntChange change) {
+        TextView label = text(content, "", 16, INK);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        label.setPadding(dp(12), dp(8), dp(12), 0);
+        SeekBar bar = new SeekBar(this);
+        int base = Build.VERSION.SDK_INT >= 26 ? 0 : min;
+        if (Build.VERSION.SDK_INT >= 26) bar.setMin(min);
+        bar.setMax(max - base);
+        bar.setProgress(value - base);
+        bar.setMinimumHeight(dp(48));
+        IntChange display = n -> {
+            String state = format.format(n);
+            label.setText(name + ": " + state);
+            if (Build.VERSION.SDK_INT >= 30) {
+                bar.setContentDescription(name);
+                bar.setStateDescription(state);
+            } else bar.setContentDescription(label.getText());
+        };
+        display.on(bar.getProgress() + base);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                change.on(p + base);
+                display.on(p + base);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        content.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+    }
+
     private void menuScreen() {
-        screen("Cài đặt");
-        if (settingsOnly() && history.isEmpty()) button(content, "Quay lại", this::finish);
-        heading("Cài đặt");
+        settingsPage("Cài đặt");
+        if (settingsOnly() && history.isEmpty()) setting("Quay lại", this::finish);
         String voiceMode = prefs.online() ? "Trực tuyến" : "Ngoại tuyến";
-        actions(button(content, "Giọng đọc (" + voiceMode + ")", () -> show(this::voiceScreen)),
+        actions(setting("Giọng đọc (" + voiceMode + ")", () -> show(this::voiceScreen)),
                 prefs.online() ? this::onlineActs : this::systemActs);
-        actions(button(content, "Bản tin tự động", () -> show(dailySettingsR)), this::dailyActs);
-        actions(button(content, "Báo quốc tế & Dịch thuật", () -> { dTool = -1; show(intlR); }), this::intlActs);
-        actions(button(content, "Cài đặt chung", () -> show(generalR)), this::generalActs);
+        actions(setting("Bản tin tự động", () -> show(dailySettingsR)), this::dailyActs);
+        actions(setting("Báo quốc tế và dịch thuật", () -> { dTool = -1; show(intlR); }), this::intlActs);
+        actions(setting("Cài đặt chung", () -> show(generalR)), this::generalActs);
         if (!settingsOnly()) {
-            heading("Đọc & Nhập văn bản");
             int savedCnt = SavedArticles.count(this);
-            button(content, "Tủ bài đọc sau (" + savedCnt + ")", this::openSavedScreen);
-            button(content, "Đọc từ liên kết (URL)", this::promptOpenUrl);
-            button(content, "Đọc từ Bảng nhớ tạm / Ảnh OCR", this::promptClipboardOrOcr);
+            setting("Tủ bài đọc sau (" + savedCnt + ")", this::openSavedScreen);
+            setting("Đọc từ liên kết", this::promptOpenUrl);
+            setting("Đọc từ bảng nhớ tạm hoặc ảnh", this::promptClipboardOrOcr);
         }
-        heading("Trợ giúp");
-        button(content, "Hướng dẫn", () -> show(this::helpScreen));
+        setting("Hướng dẫn", () -> show(this::helpScreen));
     }
 
     // ------------------------------------------------------------------ thao tác nhanh (hành động tùy chỉnh của TalkBack)
@@ -593,7 +685,7 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(new Act("Đọc từ liên kết", this::promptOpenUrl));
         out.add(new Act("Làm mới tin", () -> { tab(false); loadFeed(); }));
         out.add(new Act("Giọng đọc (" + (prefs.online() ? "Trực tuyến" : "Ngoại tuyến") + ")", () -> { menu(); show(this::voiceScreen); }));
-        out.add(new Act("Báo quốc tế & Dịch thuật", () -> { menu(); dTool = -1; show(intlR); }));
+        out.add(new Act("Báo quốc tế và dịch thuật", () -> { menu(); dTool = -1; show(intlR); }));
         out.add(new Act("Bản tin tự động", () -> { menu(); show(dailySettingsR); }));
         out.add(new Act("Cài đặt chung", () -> { menu(); show(generalR); }));
     }
@@ -2024,50 +2116,51 @@ public class DocBaoActivity extends DocBaoScreen {
                 }).setNegativeButton("Để sau", null));
     }
 
-    /** Mục Chạy nền trong Cài đặt chung: trạng thái quyền và các nút sửa, để tin nóng và bản tin chạy đúng giờ khi không mở ứng dụng. */
-    private void backgroundSection() {
-        heading("Chạy nền: tin nóng và bản tin đúng giờ");
-        Hot.schedule(this);
-        Daily.schedule(this);
-        SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.ROOT);
+    private boolean needsNotificationPermission() {
+        return Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void backgroundLog() {
+        StringBuilder details = new StringBuilder();
+        SimpleDateFormat f = new SimpleDateFormat("HH:mm dd/MM", Locale.ROOT);
         f.setTimeZone(ZONE);
-        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-        boolean battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-        boolean notes = Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
-        boolean exact = Build.VERSION.SDK_INT < 31 || (am != null && am.canScheduleExactAlarms());
-        StringBuilder st = new StringBuilder();
+        long now = System.currentTimeMillis();
         long hot = Hot.nextAlarm(this);
-        if (hot > System.currentTimeMillis()) st.append("Lần kiểm tra tin nóng kế tiếp: ").append(f.format(new Date(hot))).append(". ");
-        if (Daily.nextAlarm > System.currentTimeMillis()) st.append("Lần tổng hợp bản tin kế tiếp: ").append(f.format(new Date(Daily.nextAlarm))).append(". ");
-        st.append(battery ? "Đã bỏ giới hạn pin. " : "Chưa bỏ giới hạn pin. ");
-        st.append(exact ? "Báo thức đúng giờ: được phép. " : "Báo thức đúng giờ: chưa được phép. ");
-        st.append(notes ? "Thông báo: được phép." : "Thông báo: chưa được phép.");
-        text(content, st.toString(), 15, battery && exact && notes ? ACCENT : INK);
-        if (!battery) button(content, "Bỏ giới hạn pin cho Đọc Báo", () -> {
-            try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
-            catch (Exception e) {
-                try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { say("Máy chưa mở được phần cài đặt này."); }
+        if (prefs.hotOn() && hot > now) details.append("Tin nóng: ").append(f.format(new Date(hot))).append("\n");
+        long next = Daily.next(now, prefs.dailyAuto() ? Daily.enabledSlots(prefs) : Collections.emptySet(), Daily.customs(prefs), prefs.weekOn());
+        if (next > now) details.append("Bản tin kế tiếp: ").append(f.format(new Date(next))).append("\n");
+        details.append("Bản tin và âm thanh: ").append(String.format(Locale.ROOT, "%.1f", Daily.size(Daily.root(this)) / 1048576.0).replace('.', ',')).append(" MB\n");
+        String log = prefs.bgLog();
+        details.append(log.isEmpty() ? "Chưa có lần chạy nền nào." : log);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Nhật ký chạy nền")
+                .setMessage(details).setPositiveButton("Đóng", null);
+        android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        android.app.AlarmManager alarm = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        List<Act> fixes = new ArrayList<>();
+        if (needsNotificationPermission())
+            fixes.add(new Act("Cho phép thông báo", () -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6)));
+        if (Build.VERSION.SDK_INT >= 31 && alarm != null && !alarm.canScheduleExactAlarms())
+            fixes.add(new Act("Cho phép báo thức đúng giờ", () -> openBackgroundSetting(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)));
+        if (power != null && !power.isIgnoringBatteryOptimizations(getPackageName()))
+            fixes.add(new Act("Bỏ giới hạn pin", () -> openBackgroundSetting(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)));
+        if (!fixes.isEmpty()) dialog.setNeutralButton("Thiết lập chạy nền", (d, w) -> {
+            String[] labels = new String[fixes.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = fixes.get(i).label;
+            showDialog(new AlertDialog.Builder(this).setTitle("Thiết lập chạy nền")
+                    .setItems(labels, (choice, index) -> fixes.get(index).run.run()).setNegativeButton("Hủy", null));
+        });
+        showDialog(dialog);
+    }
+
+    private void openBackgroundSetting(String action) {
+        try { startActivity(new Intent(action, Uri.parse("package:" + getPackageName()))); }
+        catch (Exception e) {
+            if (android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.equals(action)) {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); return; }
+                catch (Exception ignored) {}
             }
-        });
-        if (!exact) button(content, "Cho phép báo thức đúng giờ", () -> {
-            try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()))); }
-            catch (Exception e) { say("Máy chưa mở được phần cài đặt này."); }
-        });
-        if (!notes) button(content, "Cho phép gửi thông báo", () -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6));
-        button(content, "Mở thông tin ứng dụng (pin, tự khởi chạy)", () -> {
-            try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
-            catch (Exception e) { say("Máy chưa mở được phần cài đặt này."); }
-        });
-        button(content, "Kiểm tra tin nóng ngay", () -> {
-            if (DailyService.start(this, true)) say("Đang kiểm tra tin nóng ở chế độ chạy nền. Có tin nóng sẽ có thông báo.");
-            else { Hot.expedited(this); say("Đã giao việc kiểm tra tin nóng cho hệ thống."); }
-        });
-        text(content, "Đọc Báo tự kiểm tra tin nóng mỗi 30 phút và tự tổng hợp bản tin trước giờ lên sóng 5 phút bằng báo thức của hệ thống, "
-                + "kể cả khi bạn không mở ứng dụng, đã thoát hẳn hay đã vuốt bỏ ứng dụng khỏi danh sách gần đây; mỗi lần chạy có thông báo nhỏ "
-                + "\"Đọc Báo đang chạy nền\" trong chốc lát. Khi máy khởi động lại, ứng dụng tự đặt lại báo thức. "
-                + "Lưu ý: nếu bấm Buộc dừng trong cài đặt của máy, Android xóa hết báo thức của ứng dụng cho tới khi bạn mở lại Đọc Báo một lần. "
-                + "Một số máy (Xiaomi, Oppo, Vivo, Samsung…) còn có mục Tự khởi chạy hoặc Giới hạn pin riêng: hãy bật Tự khởi chạy và chọn Không giới hạn pin cho Đọc Báo.", 14, MUTED);
+            say("Không mở được cài đặt chạy nền.");
+        }
     }
 
     // ------------------------------------------------------------------ chia sẻ và tải bản tin MP3
@@ -2369,31 +2462,13 @@ public class DocBaoActivity extends DocBaoScreen {
     private final Runnable dailySettingsR = this::dailySettings;
 
     private void dailySettings() {
-        screen("Cài đặt bản tin");
-        Daily.schedule(this);
-        if (Daily.nextAlarm > 0) {
-            SimpleDateFormat f = new SimpleDateFormat("HH:mm 'ngày' dd/MM", Locale.ROOT);
-            f.setTimeZone(ZONE);
-            text(content, "Lần tổng hợp kế tiếp: " + f.format(new Date(Daily.nextAlarm)) + " (trước giờ lên sóng 5 phút).", 15, ACCENT);
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
-            if (am != null && !am.canScheduleExactAlarms()) button(content, "Cho phép báo thức chính xác (để tổng hợp đúng giờ)", () -> {
-                try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()))); }
-                catch (Exception e) { say("Máy chưa mở được phần cài đặt này."); }
-            });
-        }
-        button(content, "Nhật ký chạy nền (giờ tổng hợp chính xác)", () -> {
-            String log = prefs.bgLog();
-            showDialog(new AlertDialog.Builder(this).setTitle("Nhật ký chạy nền").setMessage(log.isEmpty() ? "Chưa có lần chạy nền nào." : log)
-                    .setPositiveButton("Đóng", null));
-        });
-        toggle(content, "Tự động tổng hợp bản tin khi tới giờ", prefs.dailyAuto(), v -> { prefs.dailyAuto(v); Daily.schedule(this); if (v) Daily.kick(this); });
+        settingsPage("Cài đặt bản tin");
+        settingSwitch("Tự tổng hợp bản tin", prefs.dailyAuto(), v -> { prefs.dailyAuto(v); Daily.schedule(this); if (v) Daily.kick(this); });
         Daily.Slot[] slots = Daily.Slot.values();
         Set<String> enabled = prefs.dailySlots();
         List<String> on = new ArrayList<>();
         for (Daily.Slot s : slots) if (enabled.contains(s.name())) on.add(s.clock());
-        button(content, "Khung giờ: " + (on.isEmpty() ? "chưa chọn" : String.join(", ", on)), () -> {
+        setting("Khung giờ: " + (on.isEmpty() ? "chưa chọn" : String.join(", ", on)), () -> {
             String[] names = new String[slots.length];
             boolean[] c = new boolean[slots.length];
             for (int i = 0; i < slots.length; i++) { names[i] = slots[i].clock() + " · " + slots[i].title; c[i] = enabled.contains(slots[i].name()); }
@@ -2406,12 +2481,10 @@ public class DocBaoActivity extends DocBaoScreen {
                         dailySettings();
                     }).setNegativeButton("Hủy", null));
         });
-        TextView count = text(content, "Số tin mỗi bản tin: " + prefs.dailyCount(), 16, INK);
-        seek(content, 12, 20, prefs.dailyCount(), v -> { prefs.dailyCount(v); count.setText("Số tin mỗi bản tin: " + v); }, "Số tin mỗi bản tin");
-        Button[] sp = new Button[1];
-        sp[0] = button(content, "Tốc độ phát: " + speedText() + " (bấm để đổi)", () -> { cycleSpeed(); sp[0].setText("Tốc độ phát: " + speedText() + " (bấm để đổi)"); });
+        slider("Số tin mỗi bản tin", 12, 20, prefs.dailyCount(), String::valueOf, prefs::dailyCount);
+        setting("Tốc độ phát: " + speedText(), () -> { cycleSpeed(); dailySettings(); });
         String[] dailySources = {"Ngoại tuyến (theo cài đặt giọng đọc)", "Trực tuyến: gửi nội dung bản tin đến AI Dancing hoặc ZeroTTS theo bộ giọng đã chọn"};
-        button(content, "Nguồn giọng bản tin: " + (prefs.dailyOnline() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
+        setting("Nguồn giọng bản tin: " + (prefs.dailyOnline() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
             showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng bản tin")
                     .setSingleChoiceItems(dailySources, prefs.dailyOnline() ? 1 : 0, (d, w) -> {
                         d.dismiss();
@@ -2421,43 +2494,37 @@ public class DocBaoActivity extends DocBaoScreen {
         });
         if (prefs.dailyOnline()) {
             String[] pools = {"AI Dancing, 51 giọng", "ZeroTTS, 8 giọng", "Cả hai trang", "Danh sách giọng trực tuyến của tôi"};
-            button(content, "Bộ giọng trực tuyến: " + pools[Math.max(0, Math.min(3, prefs.dailyPool()))], () -> showDialog(new AlertDialog.Builder(this).setTitle("Bộ giọng cho bản tin")
+            setting("Bộ giọng trực tuyến: " + pools[Math.max(0, Math.min(3, prefs.dailyPool()))], () -> showDialog(new AlertDialog.Builder(this).setTitle("Bộ giọng cho bản tin")
                     .setItems(pools, (d, w) -> { prefs.dailyPool(w); say("Áp dụng cho các bản tin tổng hợp từ giờ."); dailySettings(); })));
-            toggle(content, "Gửi bản tin cho dịch vụ giọng đã chọn để tạo sẵn âm thanh ngay sau khi tổng hợp", prefs.dailyPrepare(), v -> { prefs.dailyPrepare(v); if (v) Daily.kick(this); });
-            toggle(content, "Tự tăng tốc các giọng trực tuyến đọc chậm cho đều nhau", prefs.evenVoices(), v -> prefs.evenVoices(v));
+            settingSwitch("Tự tạo âm thanh bằng dịch vụ đã chọn", prefs.dailyPrepare(), v -> { prefs.dailyPrepare(v); if (v) Daily.kick(this); });
+            settingSwitch("Tăng tốc giọng trực tuyến đọc chậm", prefs.evenVoices(), v -> prefs.evenVoices(v));
         }
-        toggle(content, "Báo trên thanh thông báo khi có bản tin mới", prefs.dailyNotify(), v -> prefs.dailyNotify(v));
-        heading("Thời tiết và bản tin tuần");
-        boolean launcherInstalled = Weather.isLauncherInstalled(this);
-        toggle(content, "Đọc dự báo thời tiết sau lời giới thiệu bản tin", prefs.weather(), v -> {
-            prefs.weather(v);
-            if (v && !Weather.isLauncherInstalled(this)) {
-                say("Không lấy được thông tin thời tiết vì Meridian Launcher chưa được cài đặt.");
-            }
+        settingSwitch("Thông báo bản tin mới", prefs.dailyNotify(), v -> {
+            prefs.dailyNotify(v);
+            if (v && needsNotificationPermission()) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6);
+        });
+        String weather = prefs.weather() ? Weather.sentenceFromLauncher(this) : "";
+        String weatherLabel = "Đọc dự báo thời tiết";
+        if (!weather.isEmpty() && weather.length() <= 52) weatherLabel += " · " + weather;
+        settingSwitch(weatherLabel, prefs.weather(), active -> {
+            prefs.weather(active);
+            if (active && Weather.sentenceFromLauncher(this).isEmpty()) say(Weather.isLauncherInstalled(this)
+                    ? "Mở Thời tiết trong Meridian Launcher để cập nhật." : "Cần cài Meridian Launcher để lấy dự báo.");
             dailySettings();
         });
-        if (launcherInstalled) {
-            String summary = Weather.sentenceFromLauncher(this);
-            text(content, summary.isEmpty()
-                    ? "Chưa có dự báo mới cho vị trí đã chọn. Mở Thời tiết trong Meridian Launcher để cập nhật."
-                    : "Thời tiết từ Meridian Launcher: " + summary, 14, MUTED);
-        } else {
-            text(content, "Cảnh báo: Không lấy được thông tin thời tiết vì Meridian Launcher chưa được cài đặt.", 14, ACCENT);
-        }
-        toggle(content, "Bản tin đặc biệt \"" + Daily.WEEK_TITLE + "\" lúc 20 giờ tối Chủ nhật", prefs.weekOn(), v -> { prefs.weekOn(v); Daily.schedule(this); Hot.schedule(this); });
-        button(content, "Tổng hợp bản tin " + Daily.WEEK_TITLE + " ngay", this::buildWeekNow);
-        heading("Âm thanh và lời chào");
+        settingSwitch(Daily.WEEK_TITLE + " lúc 20 giờ Chủ nhật", prefs.weekOn(), v -> { prefs.weekOn(v); Daily.schedule(this); Hot.schedule(this); });
+        setting("Tổng hợp bản tin " + Daily.WEEK_TITLE + " ngay", this::buildWeekNow);
         boolean[] fx = {prefs.briefMusic(), prefs.briefGreeting(), prefs.briefTransition(), prefs.briefEnding()};
         String[] fxName = {"Nhạc mở đầu", "Lời chào (buổi, ngày giờ)", "Hiệu ứng chuyển tin", "Lời kết, lời chúc và nhạc kết thúc"};
         for (int i = 0; i < 4; i++) {
             int k = i;
-            toggle(content, fxName[i], fx[i], v -> { fx[k] = v; prefs.briefEffects(fx[0], fx[1], fx[2], fx[3], prefs.briefName()); });
+            settingSwitch(fxName[i], fx[i], v -> { fx[k] = v; prefs.briefEffects(fx[0], fx[1], fx[2], fx[3], prefs.briefName()); });
         }
-        button(content, "Tên trong lời chào: " + (prefs.briefName().isEmpty() ? "không có" : prefs.briefName()), () -> ask("Tên của bạn (để trống nếu không cần)", prefs.briefName(), n -> {
+        setting("Tên trong lời chào: " + (prefs.briefName().isEmpty() ? "không có" : prefs.briefName()), () -> ask("Tên của bạn (để trống nếu không cần)", prefs.briefName(), n -> {
             prefs.briefEffects(prefs.briefMusic(), prefs.briefGreeting(), prefs.briefTransition(), prefs.briefEnding(), n.trim());
             dailySettings();
         }));
-        button(content, "Nghe thử các bộ hiệu ứng", () -> {
+        setting("Nghe thử các bộ hiệu ứng", () -> {
             Sfx.Theme[] themes = Sfx.Theme.values();
             String[] names = new String[themes.length];
             for (int i = 0; i < names.length; i++) names[i] = themes[i].label;
@@ -2465,15 +2532,13 @@ public class DocBaoActivity extends DocBaoScreen {
                     .setItems(new String[]{"Nghe nhạc mở đầu", "Nghe tiếng chuyển tin", "Nghe nhạc kết thúc"}, (d2, k) -> sfx(themes[w], kindOf(k)))
                     .setNegativeButton("Đóng", null))).setNegativeButton("Đóng", null));
         });
-        text(content, "Mỗi khung giờ và mỗi sở thích có bộ nhạc mở đầu, tiếng chuyển tin và lời chúc riêng.", 14, MUTED);
-        heading("Bộ nhớ và quyền");
-        button(content, "Tạo sẵn giọng đọc ngay bây giờ", () -> { Daily.kick(this); say("Đang tạo sẵn giọng đọc ở nền."); });
-        text(content, "Bản tin và giọng đọc đã tạo sẵn đang dùng " + String.format(Locale.ROOT, "%.1f", Daily.size(Daily.root(this)) / 1048576.0).replace('.', ',')
-                + " MB. Giọng đọc chỉ giữ của hôm nay và hôm qua; nội dung bản tin giữ 8 ngày để làm bản tin tuần.", 15, MUTED);
-        button(content, "Xóa giọng đọc đã tạo sẵn", () -> { Daily.deleteAudio(this); say("Đã xóa."); dailySettings(); });
-        button(content, "Cho phép chạy nền, báo thức đúng giờ và thông báo", this::askBackground);
-        text(content, "Bản tin chỉ tổng hợp khi tới giờ (sớm hơn khoảng " + Daily.LEAD_MINUTES + " phút). Nếu điện thoại tắt hoặc mất mạng đúng lúc đó, "
-                + "bản tin được tổng hợp bù khi có mạng trở lại, nếu chưa quá 3 tiếng; quá giờ thì chờ khung giờ kế tiếp.", 14, MUTED);
+        if (prefs.dailyOnline()) setting("Tạo sẵn âm thanh ngay", () -> {
+            if (!prefs.dailyPrepare()) { say("Hãy bật tự tạo âm thanh trước."); return; }
+            Daily.kick(this);
+            say("Đã yêu cầu tạo âm thanh.");
+        });
+        setting("Xóa giọng đọc đã tạo sẵn", () -> { Daily.deleteAudio(this); say("Đã xóa."); });
+        setting("Nhật ký chạy nền", this::backgroundLog);
     }
 
     private void sfx(Sfx.Kind k) { sfx(Sfx.Theme.DEFAULT, k); }
@@ -2502,10 +2567,9 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void voiceScreen() {
-        screen("Giọng đọc");
-        heading("Nguồn giọng đọc");
+        settingsPage("Giọng đọc");
         String[] sources = {"Ngoại tuyến (giọng hệ thống / Trợ lý Meridian)", "Trực tuyến: gửi bài báo và văn bản đến AI Dancing hoặc ZeroTTS theo giọng đã chọn khi phát, tự đọc hoặc xuất âm thanh"};
-        button(content, "Nguồn đang dùng: " + (prefs.online() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
+        setting("Nguồn đang dùng: " + (prefs.online() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
             showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc")
                     .setSingleChoiceItems(sources, prefs.online() ? 1 : 0, (d, w) -> {
                         d.dismiss();
@@ -2523,12 +2587,10 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void systemVoiceSection() {
-        heading("Bộ đọc ngoại tuyến");
         if (vEngine == null) { vEngine = prefs.engine(); vVi = prefs.voiceVi(); vEn = prefs.voiceEn(); vRate = prefs.rate(); vPitch = prefs.pitch(); vEnglish = prefs.englishVoice(); }
         boolean isAssistant = Online.ASSISTANT.equals(vEngine);
         String targetEngine = isAssistant ? "" : vEngine;
         if (tts == null || !targetEngine.equals(ttsFor)) {
-            text(content, "Đang mở bộ đọc giọng nói…", 16, MUTED);
             if (tts != null) tts.shutdown();
             ttsFor = targetEngine;
             TextToSpeech.OnInitListener ready = s -> main.post(() -> { if (titleView.getText().toString().equals("Giọng đọc") && !prefs.online()) voiceScreen(); });
@@ -2536,9 +2598,9 @@ public class DocBaoActivity extends DocBaoScreen {
             return;
         }
         List<TextToSpeech.EngineInfo> engines = tts.getEngines();
-        String engineName = isAssistant ? "Giọng Trợ lý Meridian" : "mặc định của máy";
+        String engineName = isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy";
         if (!isAssistant) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(vEngine)) engineName = e.label;
-        button(content, "Công cụ: " + engineName, () -> {
+        setting("Công cụ: " + engineName, () -> {
             String[] names = new String[engines.size() + 2];
             names[0] = "Mặc định của máy";
             names[1] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
@@ -2549,35 +2611,27 @@ public class DocBaoActivity extends DocBaoScreen {
                 voiceScreen();
             }));
         });
-        if (isAssistant) {
-            text(content, Online.isAssistantAvailable(this)
-                    ? "Giọng Trợ lý Meridian chỉ có một giọng duy nhất nên không cần chọn giọng con."
-                    : "Chưa tải gói Giọng Trợ lý trong cài đặt Meridian.", 14, Online.isAssistantAvailable(this) ? MUTED : ACCENT);
-        } else {
+        if (!isAssistant) {
             if (!voicesForLang(tts, true).isEmpty()) {
-                button(content, "Giọng tiếng Việt: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
+                setting("Giọng tiếng Việt: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
             }
             if (!voicesForLang(tts, false).isEmpty()) {
-                button(content, "Giọng tiếng Anh (báo quốc tế): " + (vEn.isEmpty() ? "mặc định" : vEn), () -> pickVoice(false));
+                setting("Giọng tiếng Anh (báo quốc tế): " + (vEn.isEmpty() ? "mặc định" : vEn), () -> pickVoice(false));
             }
         }
-        TextView rateLabel = text(content, "Tốc độ đọc: " + fmt(vRate), 16, INK);
-        seek(content, 25, 300, (int) (vRate * 100), v -> { vRate = v / 100f; rateLabel.setText("Tốc độ đọc: " + fmt(vRate)); }, "Tốc độ đọc");
-        TextView pitchLabel = text(content, "Cao độ giọng: " + fmt(vPitch), 16, INK);
-        seek(content, 50, 200, (int) (vPitch * 100), v -> { vPitch = v / 100f; pitchLabel.setText("Cao độ giọng: " + fmt(vPitch)); }, "Cao độ giọng");
-        toggle(content, "Đọc báo quốc tế bằng giọng tiếng Anh", vEnglish, on -> vEnglish = on);
-        LinearLayout r = row();
-        small(r, "Nghe thử tiếng Việt", () -> preview(false));
-        small(r, "Nghe thử tiếng Anh", () -> preview(true));
-        content.addView(r);
-        Button save = button(content, "Lưu", () -> {
+        slider("Tốc độ đọc", 25, 300, Math.round(vRate * 100), v -> times(v / 100f), v -> vRate = v / 100f);
+        slider("Cao độ giọng", 50, 200, Math.round(vPitch * 100), v -> times(v / 100f), v -> vPitch = v / 100f);
+        settingSwitch("Đọc báo quốc tế bằng giọng tiếng Anh", vEnglish, on -> vEnglish = on);
+        setting("Nghe thử tiếng Việt", () -> preview(false));
+        setting("Nghe thử tiếng Anh", () -> preview(true));
+        Button save = setting("Lưu giọng đọc", () -> {
             prefs.system(vEngine, vVi, vEn, vRate, vPitch, vEnglish);
             NewsService n = NewsService.get();
             if (n != null) n.reloadVoice();
             say("Đã lưu giọng nói hệ thống.");
         });
         save.setTypeface(Typeface.DEFAULT_BOLD);
-        button(content, "Cài thêm giọng đọc cho máy", () -> {
+        setting("Cài thêm giọng đọc cho máy", () -> {
             try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch (Exception e) { say("Máy chưa mở được phần cài đặt giọng đọc."); }
         });
     }
@@ -2627,9 +2681,8 @@ public class DocBaoActivity extends DocBaoScreen {
     private String onlineService;
 
     private void onlineVoiceSection() {
-        heading("Bộ đọc trực tuyến");
         if (onlineService == null) onlineService = prefs.service();
-        button(content, "Trang giọng trực tuyến: " + Online.serviceName(onlineService), () -> {
+        setting("Trang giọng trực tuyến: " + Online.serviceName(onlineService), () -> {
             String[] names = new String[Online.SERVICES.length];
             for (int i = 0; i < names.length; i++) names[i] = Online.serviceName(Online.SERVICES[i]) + " · " + Online.voices(Online.SERVICES[i]).size() + " giọng";
             showDialog(new AlertDialog.Builder(this).setTitle("Chọn trang giọng trực tuyến").setItems(names, (d, w) -> {
@@ -2638,39 +2691,28 @@ public class DocBaoActivity extends DocBaoScreen {
                 voiceScreen();
             }));
         });
-        button(content, "Chọn giọng của " + Online.serviceName(onlineService) + ", nghe thử và thêm", this::pickOnlineVoice);
         List<Prefs.Voice> mine = prefs.voices();
-        heading("Danh sách giọng đã chọn (" + mine.size() + ")");
-        if (mine.isEmpty()) text(content, "Chưa có giọng nào. Chọn giọng ở nút phía trên.", 15, MUTED);
+        Button addVoice = setting("Thêm giọng " + Online.serviceName(onlineService) + " (" + mine.size() + " đã lưu)", this::pickOnlineVoice);
         for (Prefs.Voice v : mine) {
-            CheckBox c = new CheckBox(this);
-            c.setText(v.label());
-            c.setTextSize(16);
-            c.setTextColor(INK);
-            c.setChecked(v.on);
-            c.setMinHeight(dp(48));
-            c.setOnCheckedChangeListener((b, on) -> {
+            settingSwitch(v.label(), v.on, on -> {
                 List<Prefs.Voice> all = prefs.voices();
                 for (Prefs.Voice x : all) if (x.key().equals(v.key())) x.on = on;
                 prefs.voices(all);
             });
-            content.addView(c);
-            LinearLayout r = row();
-            small(r, "Nghe thử " + v.name, () -> previewOnline(v.service, v.id));
-            small(r, "Xóa", () -> {
-                List<Prefs.Voice> all = prefs.voices();
-                for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equals(v.key())) all.remove(i);
-                prefs.voices(all);
-                voiceScreen();
-            });
-            content.addView(r);
+            setting("Nghe thử hoặc xóa " + v.label(), () ->
+                showDialog(new AlertDialog.Builder(this).setTitle(v.label())
+                        .setItems(new String[]{"Nghe thử", "Xóa giọng"}, (d, w) -> {
+                            if (w == 0) { previewOnline(v.service, v.id); return; }
+                            List<Prefs.Voice> all = prefs.voices();
+                            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equals(v.key())) all.remove(i);
+                            prefs.voices(all);
+                            settingItem = content.indexOfChild(addVoice);
+                            voiceScreen();
+                        }).setNegativeButton("Hủy", null)));
         }
-        toggle(content, "Xoay vòng các giọng đã đánh dấu: mỗi bài một giọng", prefs.rotate(), on -> prefs.rotate(on));
-        toggle(content, "Tự tăng tốc các giọng trực tuyến đọc chậm cho đều nhau", prefs.evenVoices(), on -> prefs.evenVoices(on));
-        TextView sp = text(content, "Tốc độ giọng trực tuyến: " + fmt(prefs.onlineSpeed()), 16, INK);
-        seek(content, 50, 200, (int) (prefs.onlineSpeed() * 100), v -> { prefs.onlineSpeed(v / 100f); sp.setText("Tốc độ giọng trực tuyến: " + fmt(v / 100f)); }, "Tốc độ giọng trực tuyến");
-        text(content, "Giọng trực tuyến được tạo trước vài đoạn kế tiếp khi đọc liên tục. Bài báo quốc tế (tiếng Anh) dùng giọng ngoại tuyến; "
-                + "khi trang trực tuyến lỗi hoặc mất mạng, ứng dụng tự đọc tạm bằng giọng ngoại tuyến.", 14, MUTED);
+        settingSwitch("Đổi giọng sau mỗi bài", prefs.rotate(), on -> prefs.rotate(on));
+        settingSwitch("Tăng tốc giọng trực tuyến đọc chậm", prefs.evenVoices(), on -> prefs.evenVoices(on));
+        slider("Tốc độ giọng trực tuyến", 50, 200, Math.round(prefs.onlineSpeed() * 100), v -> times(v / 100f), v -> prefs.onlineSpeed(v / 100f));
     }
 
     private void pickOnlineVoice() {
@@ -2718,49 +2760,40 @@ public class DocBaoActivity extends DocBaoScreen {
     // ------------------------------------------------------------------ cài đặt chung, hẹn giờ
 
     private void generalScreen() {
-        screen("Cài đặt chung");
-        heading("Phát & Đọc bài");
-        toggle(content, "Tự động đọc khi mở bài báo (trở về thì dừng đọc)", prefs.autoRead(), on -> prefs.autoRead(on));
-        toggle(content, "Đọc liên tục: hết bài tự đọc bài tiếp theo, kể cả khi tắt màn hình hay đang dùng ứng dụng khác", prefs.continuous(), on -> prefs.continuous(on));
-        toggle(content, "Hiệu ứng chuyển bài khi đọc liên tục", prefs.chime(), on -> prefs.chime(on));
-        TextView size = text(content, "Cỡ chữ bài báo: " + prefs.textSize(), 16, INK);
-        seek(content, 14, 34, prefs.textSize(), v -> { prefs.textSize(v); size.setText("Cỡ chữ bài báo: " + v); }, "Cỡ chữ bài báo");
-        heading("Âm thanh hiệu ứng");
-        TextView fx = text(content, "Âm lượng hiệu ứng âm thanh: " + prefs.sfxVolume() + "%", 16, INK);
-        seek(content, 0, 10, prefs.sfxVolume() / 10, v -> { prefs.sfxVolume(v * 10); fx.setText("Âm lượng hiệu ứng âm thanh: " + (v * 10) + "%"); },
-                "Âm lượng hiệu ứng âm thanh, mỗi nấc 10 phần trăm");
-        text(content, "Áp dụng cho nhạc mở đầu, nhạc chuyển bài, nhạc kết thúc của bản tin và hiệu ứng chuyển bài khi đọc liên tục; "
-                + "cả khi phát trong ứng dụng lẫn khi xuất tệp MP3. Đặt 0% để tắt hẳn hiệu ứng.", 14, MUTED);
-        LinearLayout r = row();
-        small(r, "Nghe hiệu ứng chuyển bài", () -> sfx(Sfx.Theme.CONTINUOUS, Sfx.Kind.CHIME));
-        small(r, "Nghe nhạc mở đầu", () -> sfx(Sfx.Theme.DEFAULT, Sfx.Kind.INTRO));
-        content.addView(r);
-        heading("Thông báo tin nóng");
-        toggle(content, "Gửi thông báo tin nóng (sự việc được từ 3 báo lớn cùng đưa tin), có âm thanh thông báo", prefs.hotOn(), on -> {
+        settingsPage("Cài đặt chung");
+        settingSwitch("Tự đọc khi mở bài", prefs.autoRead(), prefs::autoRead);
+        settingSwitch("Đọc liên tục", prefs.continuous(), prefs::continuous);
+        settingSwitch("Hiệu ứng chuyển bài", prefs.chime(), prefs::chime);
+        slider("Cỡ chữ bài báo", 14, 34, prefs.textSize(), String::valueOf, prefs::textSize);
+        slider("Âm lượng hiệu ứng", 0, 10, prefs.sfxVolume() / 10, v -> (v * 10) + "%", v -> prefs.sfxVolume(v * 10));
+        setting("Nghe hiệu ứng chuyển bài", () -> sfx(Sfx.Theme.CONTINUOUS, Sfx.Kind.CHIME));
+        setting("Nghe nhạc mở đầu", () -> sfx(Sfx.Theme.DEFAULT, Sfx.Kind.INTRO));
+        settingSwitch("Thông báo tin nóng", prefs.hotOn(), on -> {
             prefs.hotOn(on); Hot.schedule(this);
-            if (on && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            if (on && needsNotificationPermission())
                 requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6);
             generalScreen();
         });
         if (prefs.hotOn()) {
             int[] maxes = {1, 3, 5, 10, 20};
-            button(content, "Số tin nóng mỗi ngày: tối đa " + prefs.hotMax() + " tin", () -> {
+            setting("Số tin nóng mỗi ngày: tối đa " + prefs.hotMax() + " tin", () -> {
                 String[] n = new String[maxes.length];
                 for (int i = 0; i < n.length; i++) n[i] = "Tối đa " + maxes[i] + " tin mỗi ngày";
                 showDialog(new AlertDialog.Builder(this).setTitle("Số tin nóng mỗi ngày").setItems(n, (d, w) -> { prefs.hotMax(maxes[w]); generalScreen(); }));
             });
             int[] gaps = {15, 30, 60, 120, 240};
-            button(content, "Khoảng cách giữa hai tin nóng: " + gapName(prefs.hotGap()), () -> {
+            setting("Khoảng cách giữa hai tin nóng: " + gapName(prefs.hotGap()), () -> {
                 String[] n = new String[gaps.length];
                 for (int i = 0; i < n.length; i++) n[i] = "Ít nhất " + gapName(gaps[i]);
                 showDialog(new AlertDialog.Builder(this).setTitle("Khoảng cách giữa hai thông báo").setItems(n, (d, w) -> { prefs.hotGap(gaps[w]); generalScreen(); }));
             });
-            toggle(content, "Không báo tin nóng ban đêm (22 giờ đến 6 giờ sáng)", prefs.hotQuiet(), on -> prefs.hotQuiet(on));
+            settingSwitch("Tắt tin nóng từ 22 giờ đến 6 giờ", prefs.hotQuiet(), on -> prefs.hotQuiet(on));
         }
-        heading("Hẹn giờ tắt");
-        actions(button(content, "Hẹn giờ tắt" + (NewsService.sleepAt > 0 ? " (đang hẹn lúc " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(NewsService.sleepAt)) + ")" : " (chưa hẹn)"), this::sleepDialog), this::sleepActs);
-        text(content, "Tạm dừng đọc sau 15, 30, 60, 90, 120 phút hoặc tới một giờ cụ thể trong ngày. Cần đang nghe báo thì mới hẹn được.", 14, MUTED);
-        backgroundSection();
+        actions(setting("Hẹn giờ tắt" + (NewsService.sleepAt > 0 ? " (đang hẹn lúc " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(NewsService.sleepAt)) + ")" : " (chưa hẹn)"), this::sleepDialog), this::sleepActs);
+        setting("Kiểm tra tin nóng ngay", () -> {
+            if (DailyService.start(this, true)) say("Đang kiểm tra tin nóng.");
+            else { Hot.expedited(this); say("Đã yêu cầu kiểm tra tin nóng."); }
+        });
     }
 
     // ------------------------------------------------------------------ báo quốc tế: dịch và giọng đọc bản dịch
@@ -2775,16 +2808,15 @@ public class DocBaoActivity extends DocBaoScreen {
     private static final int[] GAPS = {2, 3, 4, 5, 7, 10};
 
     private void intlScreen() {
-        screen("Báo quốc tế");
+        settingsPage("Báo quốc tế");
         if (dTool < 0) { dTool = prefs.trTool(); dEngine = prefs.trEngine(); dVoice = prefs.trVoiceName(); dRate = prefs.trRate(); dOnline = prefs.trOnline(); }
-        text(content, "Báo quốc tế sử dụng công cụ dịch được chọn trong Cài đặt dịch thuật của Trình đọc màn hình Meridian (Google Dịch, Trên thiết bị, AI…).", 14, MUTED);
-        toggle(content, "Dịch tiêu đề bài báo", prefs.trTitle(), on -> { prefs.trTitle(on); if (adapter != null) adapter.notifyDataSetChanged(); });
-        toggle(content, "Dịch nội dung bài báo", prefs.trContent(), on -> prefs.trContent(on));
-        button(content, "Chế độ đọc: " + READ_MODES[prefs.readMode()], () -> showDialog(new AlertDialog.Builder(this).setTitle("Chế độ đọc báo quốc tế")
+        settingSwitch("Dịch tiêu đề bài báo", prefs.trTitle(), on -> { prefs.trTitle(on); if (adapter != null) adapter.notifyDataSetChanged(); });
+        settingSwitch("Dịch nội dung bài báo", prefs.trContent(), on -> prefs.trContent(on));
+        setting("Chế độ đọc: " + READ_MODES[prefs.readMode()], () -> showDialog(new AlertDialog.Builder(this).setTitle("Chế độ đọc báo quốc tế")
                 .setSingleChoiceItems(READ_MODES, prefs.readMode(), (d, w) -> { d.dismiss(); prefs.readMode(w); intlScreen(); })
                 .setNegativeButton("Đóng", null)));
         if (prefs.readMode() == Prefs.READ_BOTH) {
-            button(content, "Giọng dịch vào sau giọng gốc: " + prefs.trGap() + " giây", () -> {
+            setting("Giọng dịch vào sau giọng gốc: " + prefs.trGap() + " giây", () -> {
                 String[] names = new String[GAPS.length];
                 int at = 0;
                 for (int i = 0; i < GAPS.length; i++) { names[i] = GAPS[i] + " giây"; if (GAPS[i] == prefs.trGap()) at = i; }
@@ -2792,30 +2824,26 @@ public class DocBaoActivity extends DocBaoScreen {
                     d.dismiss(); prefs.trGap(GAPS[w]); intlScreen();
                 }).setNegativeButton("Đóng", null));
             });
-            TextView vo = text(content, "Âm lượng giọng gốc: " + prefs.volOriginal() + "%", 16, INK);
-            seek(content, 0, 100, prefs.volOriginal(), v -> { prefs.volOriginal(v); vo.setText("Âm lượng giọng gốc: " + v + "%"); }, "Âm lượng giọng gốc");
-            TextView vt = text(content, "Âm lượng giọng dịch: " + prefs.volTranslated() + "%", 16, INK);
-            seek(content, 0, 100, prefs.volTranslated(), v -> { prefs.volTranslated(v); vt.setText("Âm lượng giọng dịch: " + v + "%"); }, "Âm lượng giọng dịch");
+            slider("Âm lượng giọng gốc", 0, 100, prefs.volOriginal(), v -> v + "%", prefs::volOriginal);
+            slider("Âm lượng giọng dịch", 0, 100, prefs.volTranslated(), v -> v + "%", prefs::volTranslated);
         }
         if (prefs.readMode() == Prefs.READ_ORIGINAL) return;
-        heading("Giọng đọc nội dung dịch");
         String[] tools = {"Ngoại tuyến (giọng hệ thống / Trợ lý Meridian)", "Trực tuyến: gửi văn bản đến giọng đã chọn ở AI Dancing hoặc ZeroTTS"};
-        button(content, "Nguồn giọng đọc bản dịch: " + (dTool == 1 ? "Trực tuyến" : "Ngoại tuyến"), () -> showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc bản dịch")
+        setting("Nguồn giọng đọc bản dịch: " + (dTool == 1 ? "Trực tuyến" : "Ngoại tuyến"), () -> showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc bản dịch")
                 .setSingleChoiceItems(tools, dTool == 1 ? 1 : 0, (d, w) -> { d.dismiss(); dTool = w; intlScreen(); }).setNegativeButton("Đóng", null)));
         if (dTool != 1) {
             boolean isAssistant = Online.ASSISTANT.equals(dEngine);
             String targetEngine = isAssistant ? "" : dEngine;
             if (trPreview == null || !targetEngine.equals(trPreviewFor)) {
-                text(content, "Đang mở công cụ giọng nói…", 16, MUTED);
                 if (trPreview != null) trPreview.shutdown();
                 trPreviewFor = targetEngine;
                 TextToSpeech.OnInitListener ready = st -> main.post(() -> { if (current == intlR) intlScreen(); });
                 trPreview = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
             } else {
                 List<TextToSpeech.EngineInfo> engines = trPreview.getEngines();
-                String engineName = isAssistant ? "Giọng Trợ lý Meridian" : "mặc định của máy";
+                String engineName = isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy";
                 if (!isAssistant) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
-                button(content, "Công cụ giọng nói: " + engineName, () -> {
+                setting("Công cụ giọng nói: " + engineName, () -> {
                     String[] names = new String[engines.size() + 2];
                     names[0] = "Mặc định của máy";
                     names[1] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
@@ -2826,31 +2854,22 @@ public class DocBaoActivity extends DocBaoScreen {
                         intlScreen();
                     }));
                 });
-                if (isAssistant) {
-                    text(content, Online.isAssistantAvailable(this)
-                            ? "Giọng Trợ lý Meridian chỉ có một giọng duy nhất nên không cần chọn giọng con."
-                            : "Chưa tải gói Giọng Trợ lý trong cài đặt Meridian.", 14, Online.isAssistantAvailable(this) ? MUTED : ACCENT);
-                } else if (!voicesForLang(trPreview, true).isEmpty()) {
-                    button(content, "Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
+                if (!isAssistant && !voicesForLang(trPreview, true).isEmpty()) {
+                    setting("Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
                 }
-                TextView rate = text(content, "Tốc độ giọng dịch: " + fmt(dRate), 16, INK);
-                seek(content, 25, 300, (int) (dRate * 100), v -> { dRate = v / 100f; rate.setText("Tốc độ giọng dịch: " + fmt(dRate)); }, "Tốc độ giọng dịch");
+                slider("Tốc độ giọng dịch", 25, 300, Math.round(dRate * 100), v -> times(v / 100f), v -> dRate = v / 100f);
             }
         } else {
-            button(content, "Giọng online đọc bản dịch: " + (dOnline == null ? "chưa chọn" : dOnline.label()), this::pickTrOnline);
+            setting("Giọng online đọc bản dịch: " + (dOnline == null ? "chưa chọn" : dOnline.label()), this::pickTrOnline);
         }
-        LinearLayout r = row();
-        small(r, "Nghe thử", this::previewTr);
-        small(r, "Lưu", () -> {
+        setting("Nghe thử bản dịch", this::previewTr);
+        setting("Lưu giọng dịch", () -> {
             if (dTool == 1 && dOnline == null) { say("Hãy chọn một giọng online trước."); return; }
             prefs.trVoice(dTool == 1 ? 1 : 0, dEngine, dVoice, dRate, dOnline);
             NewsService n = NewsService.get();
             if (n != null) n.reloadVoice();
             say("Đã lưu giọng đọc bản dịch.");
         });
-        content.addView(r);
-        text(content, "Bản tin quốc tế: chọn sở thích \"Báo quốc tế (dịch song ngữ)\" khi tạo bản tin theo sở thích. Bản tin dùng chế độ đọc, khoảng cách và âm lượng ở trên; "
-                + "giọng gốc là giọng tiếng Anh của giọng nói hệ thống, bản dịch đọc bằng các giọng online của bản tin.", 14, MUTED);
     }
 
     private void pickTrVoice() {
@@ -2929,10 +2948,10 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void helpScreen() {
-        screen("Hướng dẫn");
+        settingsPage("Hướng dẫn");
         String[][] parts = {
-            {"1. Màn hình chính", "Cuối màn hình có ba ô: Trang chủ, Điểm tin nhanh và Tiện ích. Dùng Chọn tiện ích để chuyển giữa Tra cứu văn bản pháp luật và Bóng đá trực tiếp. "
-                + "Hàng trên cùng của Trang chủ có nút Cài đặt, nút Tìm kiếm, nút Nguồn báo và nút Chủ đề. "
+            {"1. Màn hình chính", "Thanh dưới có Trang chủ, Điểm tin nhanh, Tiện ích và Cài đặt. Trong Tiện ích, chọn Tra cứu văn bản pháp luật hoặc Bóng đá trực tiếp. "
+                + "Trang chủ có Tìm kiếm, Nguồn báo và Chủ đề. "
                 + "Bấm Tìm kiếm sẽ hiện ô nhập từ cần tìm và nút Tìm bằng giọng nói (nói từ cần tìm, ứng dụng tự lọc); nút Xóa tìm kiếm để hiện lại mọi tin. "
                 + "Nguồn báo có Tất cả nguồn và bốn nhóm: trong nước (có cả Báo Mới baomoi.com), quốc tế (bấm vào là danh sách quốc gia, khu vực kèm số báo; "
                 + "chọn một nước rồi chọn báo của nước đó, mục đầu Chọn quốc gia khác để quay lại), địa phương và Thể thao (mục đầu là tin thể thao của tất cả nguồn, sau đó là các báo thể thao "
@@ -2959,18 +2978,18 @@ public class DocBaoActivity extends DocBaoScreen {
             {"6. Tin nóng và chạy nền", "Khi một sự việc được từ ba báo lớn cùng đưa tin, Đọc Báo gửi thông báo có âm thanh; chạm để nghe. "
                 + "Đọc Báo tự kiểm tra tin nóng mỗi 30 phút và tự tổng hợp bản tin trước giờ lên sóng 5 phút bằng báo thức của hệ thống, "
                 + "kể cả khi bạn không mở ứng dụng, đã thoát hẳn hoặc vuốt bỏ ứng dụng; khi máy khởi động lại cũng tự chạy lại. "
-                + "Để chắc chắn, vào Cài đặt chung, mục Chạy nền: bỏ giới hạn pin, cho phép báo thức đúng giờ và thông báo; máy Xiaomi, Oppo, Vivo, Samsung nên bật thêm Tự khởi chạy. "
+                + "Trong Bản tin tự động, mở Nhật ký chạy nền để xem lịch và cấp quyền còn thiếu trong Thiết lập chạy nền. "
                 + "Nếu bấm Buộc dừng trong cài đặt của máy, Android xóa báo thức cho tới khi bạn mở lại Đọc Báo một lần."},
             {"7. Cài đặt", "Chọn tab Cài đặt ở thanh điều hướng dưới cùng. Trong đó có: "
                 + "Giọng đọc (chọn nguồn Ngoại tuyến hoặc Trực tuyến, chỉ hiện bộ đọc và tùy chọn tương ứng); "
                 + "Bản tin tự động (khung giờ, số tin, nguồn giọng, thời tiết từ Meridian Launcher, bản tin tuần, âm thanh, nhật ký chạy nền); "
-                + "Báo quốc tế & Dịch thuật; Cài đặt chung; cùng Tủ bài đọc sau, Đọc từ liên kết (URL), Bảng nhớ tạm / Ảnh OCR và Hướng dẫn."},
-            {"8. Cài đặt chung", "Tự động đọc khi mở bài; Đọc liên tục; Hiệu ứng chuyển bài; Tự tăng tốc giọng online đọc chậm; "
+                + "Báo quốc tế và dịch thuật; Cài đặt chung; cùng Tủ bài đọc sau, Đọc từ liên kết, Bảng nhớ tạm / Ảnh OCR và Hướng dẫn."},
+            {"8. Cài đặt chung", "Tự động đọc khi mở bài; Đọc liên tục; Hiệu ứng chuyển bài; "
                 + "Âm lượng hiệu ứng âm thanh (0 đến 100 phần trăm, mỗi nấc 10, áp dụng cho nhạc mở đầu, tiếng chuyển tin, nhạc kết thúc và hiệu ứng chuyển bài, cả trong tệp MP3; 0 là tắt); "
-                + "Cỡ chữ; Báo quốc tế; Thông báo tin nóng (số tin mỗi ngày, khoảng cách, không báo ban đêm); "
-                + "Hẹn giờ tắt (tạm dừng sau 15, 30, 60, 90, 120 phút hoặc tới một giờ cụ thể, cần đang nghe báo); Chạy nền."},
+                + "Cỡ chữ; Thông báo tin nóng (số tin mỗi ngày, khoảng cách, không báo ban đêm); "
+                + "Hẹn giờ tắt (tạm dừng sau 15, 30, 60, 90, 120 phút hoặc tới một giờ cụ thể, cần đang nghe báo); Kiểm tra tin nóng ngay."},
             {"9. Báo quốc tế và dịch", "Nguồn báo, nhóm Báo quốc tế xếp báo theo quốc gia và khu vực, có cả 10 trang thể thao – bóng đá lớn nhất: 11 nước Đông Nam Á (Việt Nam, Lào, Campuchia, Thái Lan, Myanmar, Malaysia, Singapore, Indonesia, Philippines, Brunei, Timor-Leste), Nhật Bản, Hồng Kông, Đài Loan, Trung Quốc, Canada, Mỹ, Mexico, Brazil, Cuba, Israel, Qatar, Ả Rập Xê Út, UAE, Yemen, Iran, Hà Lan, Ý, Bỉ, Nga, Pháp, Tây Ban Nha, Anh, Nam Phi, Ethiopia, New Zealand. Chọn báo rồi mở Chủ đề để lấy đúng chuyên mục của báo đó (Thời sự, Kinh tế, Thế giới, Thể thao, Công nghệ…). Bài mở ra là toàn văn, đọc và tải về như báo trong nước. "
-                + "Cài đặt chung, mục Báo quốc tế: bật dịch tiêu đề, dịch nội dung; chọn chế độ đọc chỉ bản gốc, song ngữ "
+                + "Báo quốc tế và dịch thuật dùng công cụ dịch của Meridian. Bạn có thể bật dịch tiêu đề, dịch nội dung; chọn chế độ đọc chỉ bản gốc, song ngữ "
                 + "(giọng gốc đọc trước, sau 2 đến 10 giây giọng dịch đọc chồng lên) hoặc chỉ bản dịch; chỉnh âm lượng hai giọng; chọn giọng đọc bản dịch. "
                 + "Chế độ đọc này áp dụng cho mọi nơi có tin báo nước ngoài: khi nghe một bài, bản tin Điểm tin nhanh, bản tin theo sở thích, "
                 + "bản tin bạn tự tạo, và cả tệp MP3 tải về. "
@@ -2984,8 +3003,8 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "Ở màn hình chính, bấm Trở về hai lần để đóng hẳn ứng dụng. Đóng ứng dụng không làm mất tin nóng và bản tin tự động."},
         };
         for (String[] p : parts) {
-            heading(p[0]);
-            text(content, p[1], prefs.textSize() - 2, INK);
+            setting(p[0], () -> showDialog(new AlertDialog.Builder(this)
+                    .setTitle(p[0]).setMessage(p[1]).setPositiveButton("Đóng", null)));
         }
     }
 
@@ -3039,17 +3058,6 @@ public class DocBaoActivity extends DocBaoScreen {
         lp.setMargins(dp(3), dp(2), dp(3), dp(2));
         parent.addView(b, lp);
         return b;
-    }
-
-    private void toggle(ViewGroup parent, String label, boolean on, Change change) {
-        Switch s = new Switch(this);
-        s.setText(label);
-        app.styleSwitch(s);
-        s.setChecked(on);
-        s.setOnCheckedChangeListener((b, v) -> change.on(v));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(4), 0, dp(4));
-        parent.addView(s, lp);
     }
 
     private void seek(ViewGroup parent, int min, int max, int value, IntChange change, String description) {

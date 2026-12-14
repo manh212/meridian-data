@@ -1,6 +1,5 @@
 package vn.docphapluat;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -75,7 +74,8 @@ public class LawActivity extends DocBaoScreen {
 
     private String lastKeyword = "";
     private int page = 1;
-    private boolean loading;
+    private boolean loading, searched;
+    private int searchGeneration;
     private int total;
 
     private ListView readerList;
@@ -91,7 +91,7 @@ public class LawActivity extends DocBaoScreen {
     private LawRepository.Doc currentDoc;
     private String currentUrl = "";
 
-    private boolean waitingMic;
+    private com.audiobook.blind.UtilityVoice voice;
 
     private SharedPreferences prefs;
 
@@ -109,6 +109,7 @@ public class LawActivity extends DocBaoScreen {
         exporter = new UtilityExport(this, pool);
         lastKeyword = prefs.getString("keyword", "");
         buildListScreen();
+        voice = new com.audiobook.blind.UtilityVoice(this, status, REQ_MIC, "Nói từ khóa cần tìm", this::startSearch);
         showList();
         if (getIntent().getBooleanExtra("open_search", false)) ui.post(this::search);
     }
@@ -170,11 +171,11 @@ public class LawActivity extends DocBaoScreen {
             b.setMinWidth(0);
             b.setMinimumWidth(0);
             b.setOnClickListener(v -> {
+                if (openingDoc) return;
                 activeChip = idx;
                 paintChips();
-                if (!lastKeyword.isEmpty()) {
-                    startSearch(lastKeyword);
-                }
+                if (searched) startSearch(lastKeyword);
+                else search();
             });
             chips[i] = b;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -193,6 +194,7 @@ public class LawActivity extends DocBaoScreen {
 
         status = label("Tra cứu văn bản pháp luật", 15, INK, true);
         if (Build.VERSION.SDK_INT >= 28) status.setAccessibilityHeading(true);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         statusRow.addView(status, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -222,6 +224,7 @@ public class LawActivity extends DocBaoScreen {
         }
         for (int i = 0; i < chips.length; i++) {
             boolean on = i == activeChip;
+            chips[i].setSelected(on);
             chips[i].setTextColor(on ? Color.WHITE : MUTED);
             chips[i].setBackground(round(on ? ACCENT : CARD, on ? 0 : LINE, 16));
         }
@@ -236,7 +239,7 @@ public class LawActivity extends DocBaoScreen {
     // ------------------------------------------------------------ tìm kiếm
 
     private void search() {
-        UtilityChrome.search(this, "Tên, số hiệu hoặc từ khóa của văn bản", lastKeyword, this::startSearch, this::startVoice);
+        UtilityChrome.search(this, "Tên, số hiệu hoặc từ khóa của văn bản", lastKeyword, this::startSearch, voice::start);
     }
 
     private void startSearch(String keyword) {
@@ -245,9 +248,8 @@ public class LawActivity extends DocBaoScreen {
             toast("Nhập hoặc nói từ khóa cần tìm.");
             return;
         }
-        if (loading || openingDoc) {
-            return;
-        }
+        if (openingDoc) return;
+        searched = true;
         lastKeyword = k;
         prefs.edit().putString("keyword", k).apply();
         page = 1;
@@ -272,20 +274,22 @@ public class LawActivity extends DocBaoScreen {
         } else {
             status.setText("Đang tải thêm…");
         }
+        final int request = ++searchGeneration;
+        final String keyword = lastKeyword;
         final int type = chipType[activeChip];
         final int statusFilter = (activeChip == 1 || activeChip == 3) ? 0 : -1;
         pool.execute(() -> {
             LawRepository.Page result = null;
             String error = null;
             try {
-                result = LawRepository.search(lastKeyword, wanted, type, statusFilter);
+                result = LawRepository.search(keyword, wanted, type, statusFilter);
             } catch (Exception e) {
                 error = e.getMessage();
             }
             final LawRepository.Page got = result;
             final String err = error;
             ui.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || searchGeneration != request) return;
                 loading = false;
                 spinner.setVisibility(View.GONE);
                 if (got == null) {
@@ -318,13 +322,14 @@ public class LawActivity extends DocBaoScreen {
             }
             return;
         }
-        status.setText("Tìm thấy " + total + " văn bản · đang hiện " + got.items.size());
+        int shown = results.size() + got.items.size();
+        status.setText("Tìm thấy " + Math.max(total, shown) + " văn bản · đang hiện " + shown);
         for (final LawRepository.Item it : got.items) {
             int index = results.size();
             results.add(it);
             resultsBox.addView(cardFor(it, index));
         }
-        if (got.items.size() >= 20) {
+        if (got.items.size() >= 20 && (total <= 0 || shown < total)) {
             moreButton = new Button(this);
             moreButton.setText("Tải thêm");
             moreButton.setAllCaps(false);
@@ -369,6 +374,12 @@ public class LawActivity extends DocBaoScreen {
             m.setPadding(0, dp(6), 0, 0);
             card.addView(m);
         }
+        // One labeled, clickable result, not several static labels under a blank node.
+        card.setContentDescription(it.title + (meta.isEmpty() ? "" : ". " + meta));
+        card.setFocusable(true);
+        card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        for (int i = 0; i < card.getChildCount(); i++)
+            card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         card.setOnClickListener(v -> openDoc(index));
         return card;
     }
@@ -610,46 +621,16 @@ public class LawActivity extends DocBaoScreen {
 
     // -------------------------------------------------- tìm bằng giọng nói
 
-    private void startVoice() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            waitingMic = true;
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-            return;
-        }
-        stopSpeech();
-        status.setText("Đang nghe… nói từ khoá cần tìm");
-        com.audiobook.blind.MeridianSpeech.listen(hostActivity(), "Nói từ khoá cần tìm", 0, said -> {
-            if (said == null || said.trim().isEmpty()) {
-                status.setText("Chưa nghe rõ — mở Tìm kiếm để nói lại");
-                return;
-            }
-            startSearch(said.trim());
-        });
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        voice.activityResult(request, result, data);
     }
 
-    private void stopSpeech() {
-        try {
-            com.google.android.accessibility.talkback.appstore.PluginHostBridge.cancelSpeechListening();
-        } catch (Exception ignored) {
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == UtilityExport.REQUEST_STORAGE) {
-            exporter.storagePermission(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
-        } else if (requestCode == REQ_MIC) {
-            boolean ok = grantResults != null && grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (ok && waitingMic) {
-                waitingMic = false;
-                startVoice();
-            } else if (!ok) {
-                waitingMic = false;
-                toast("Cần quyền micro để tìm bằng giọng nói.");
-            }
-        }
+        if (requestCode == UtilityExport.REQUEST_STORAGE)
+            exporter.storagePermission(grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+        else voice.permission(requestCode, grantResults);
     }
 
     // --------------------------------------------------------------- vòng đời
@@ -679,12 +660,14 @@ public class LawActivity extends DocBaoScreen {
     }
 
     @Override protected void onPause() {
-        stopSpeech();
+        voice.pause();
         playback.detach();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        searchGeneration++;
+        openRequest++;
         playback.clear();
         exporter.cancel();
         pool.shutdownNow();

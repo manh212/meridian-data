@@ -183,6 +183,7 @@ final class LawRepository {
             throw new IOException("Dữ liệu trả về không đúng định dạng.");
         }
         JSONArray arr = root.optJSONArray("Documents");
+        if (arr == null) throw new IOException("Nguồn chưa trả danh sách văn bản.");
         int total = root.optInt("TotalItems", 0);
         List<Item> items = new ArrayList<>();
         if (arr != null) {

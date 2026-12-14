@@ -123,14 +123,14 @@ public final class UtilityPlayback {
             String label = isPlaying ? "Tạm dừng" : "Phát";
             String desc = isPlaying ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
             if (!label.contentEquals(play.getText())) play.setText(label);
-            if (!desc.contentEquals(play.getContentDescription())) play.setContentDescription(desc);
+            if (!android.text.TextUtils.equals(desc, play.getContentDescription())) play.setContentDescription(desc);
             play.setEnabled(hasContent());
         }
         if (speed != null) {
             String label = String.format(Locale.ROOT, "%s×", prefs.playSpeed());
             String desc = "Tốc độ " + label + ", bấm để đổi";
             if (!label.contentEquals(speed.getText())) speed.setText(label);
-            if (!desc.contentEquals(speed.getContentDescription())) speed.setContentDescription(desc);
+            if (!android.text.TextUtils.equals(desc, speed.getContentDescription())) speed.setContentDescription(desc);
         }
         positionChanged.run();
     }

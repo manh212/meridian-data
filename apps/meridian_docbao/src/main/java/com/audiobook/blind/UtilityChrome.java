@@ -72,7 +72,7 @@ public final class UtilityChrome {
         row.setPadding(app.dp(6), app.dp(6), app.dp(6), app.dp(6));
         tabButton(row, app, "Trang chủ", false, () -> go(activity, 0));
         tabButton(row, app, "Điểm tin nhanh", false, () -> go(activity, 1));
-        tabButton(row, app, "Tiện ích", true, () -> {});
+        tabButton(row, app, "Tiện ích", true, () -> go(activity, 2));
         tabButton(row, app, "Cài đặt", false, () -> {
             if (activity instanceof DocBaoActivity) go(activity, 3);
             else settings(activity);
@@ -94,6 +94,8 @@ public final class UtilityChrome {
     private static void go(DocBaoScreen activity, int tab) {
         activity.startActivity(DocBaoHost.activityIntent(activity, DocBaoActivity.class).putExtra(TAB, tab)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        // A shortcut may have opened the utility without a previous main screen.
+        if (!(activity instanceof DocBaoActivity)) activity.finish();
     }
 
     public static void search(DocBaoScreen activity, String hint, String current, Consumer<String> submit, Runnable voice) {
@@ -101,11 +103,15 @@ public final class UtilityChrome {
         input.setSingleLine(true);
         input.setText(current);
         input.setSelectAllOnFocus(true);
-        input.setHint(hint);
+        input.setId(android.view.View.generateViewId());
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         LinearLayout form = new LinearLayout(activity);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(activity, 16), dp(activity, 6), dp(activity, 16), 0);
+        android.widget.TextView label = new android.widget.TextView(activity);
+        label.setText(hint);
+        label.setLabelFor(input.getId());
+        form.addView(label);
         form.addView(input, new LinearLayout.LayoutParams(-1, -2));
         Button microphone = new Button(activity);
         microphone.setAllCaps(false);
@@ -123,6 +129,7 @@ public final class UtilityChrome {
             return true;
         });
         dialog.show();
+        input.requestFocus();
         new DocBaoAppearance(activity).styleDialog(dialog);
     }
 

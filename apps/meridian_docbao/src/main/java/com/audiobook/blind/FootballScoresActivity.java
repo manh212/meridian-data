@@ -5,7 +5,6 @@ import com.audiobook.blind.features.PlaybackSessions;
 import android.app.*;
 import android.content.Intent;
 import android.os.*;
-import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -40,6 +39,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private LinearLayout browseHeader, detailHeader, browseFooter, detailFooter, matchNavigation;
     private boolean detailVisible;
     private UtilityPlayback detailPlayback;
+    private UtilityVoice voice;
     private LocalDate day, through;
     private boolean exactDay, active, loading, showFavorites, showFavoriteMatches;
     private int mode = DigitalFootballVoice.HOME, page, ticket;
@@ -77,6 +77,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
         favoriteMatches.addAll(getPreferences(MODE_PRIVATE).getStringSet("favorite_matches", Collections.emptySet()));
         detailPlayback = new UtilityPlayback(this, () -> {});
         build();
+        voice = new UtilityVoice(this, status, SPEAK_REQUEST, "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội", this::handleVoice);
         if (Build.VERSION.SDK_INT >= 33) {
             systemBack = this::back;
         }
@@ -271,6 +272,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
                 : View.ACCESSIBILITY_LIVE_REGION_NONE);
         final int target = mode;
         if (target == LIVE) liveRequestStarted = SystemClock.elapsedRealtime();
+        if (manual && visibleButtons.isEmpty()) status.setText("Đang tải dữ liệu bóng đá…");
         final LocalDate requestedDay = day, requestedEnd = through;
         boolean allDays = !exactDay && target != LIVE;
         execute(() -> {
@@ -1058,7 +1060,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
             detail = result;
             loadDetailTab("Chi tiết trận đấu");
         }, error -> {
-            detail = new DigitalFootballData.Detail(match, match.spokenScore(), "");
+            detail = new DigitalFootballData.Detail(match, match.spokenScore()
+                    + " Chưa tải được chi tiết. Quay lại và thử lại.", "");
             loadDetailTab("Chi tiết trận đấu");
         });
     }
@@ -1195,7 +1198,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
             String id = UUID.randomUUID().toString();
             speechTicket = id;
             queuedSpeech = null;
-            speech.speak(message, TextToSpeech.QUEUE_FLUSH, FootballSpeech.audio(this), id);
+            if (speech.speak(message, TextToSpeech.QUEUE_FLUSH, FootballSpeech.audio(this), id) == TextToSpeech.ERROR) {
+                stopReading();
+                status.setText("Chưa phát được giọng đọc. Hãy kiểm tra giọng tiếng Việt.");
+            }
         }
     }
 
@@ -1230,22 +1236,17 @@ public final class FootballScoresActivity extends DocBaoScreen {
 
     private void assistant() {
         stopReading();
-        UtilityChrome.search(this, "Đội bóng, giải đấu hoặc trận đấu", "", this::handleVoice, this::assistantWithMicrophone);
+        UtilityChrome.search(this, "Đội bóng, giải đấu hoặc trận đấu", "", this::handleVoice, voice::start);
     }
 
-    private void assistantWithMicrophone() {
-        MeridianSpeech.listen(hostActivity(), "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội", SPEAK_REQUEST, text -> {
-            if (text != null && !text.trim().isEmpty()) handleVoice(text.trim());
-            else announce("Chưa nghe rõ lệnh. Vui lòng thử lại.");
-        });
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(request, permissions, grants);
+        voice.permission(request, grants);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
-        if (request != SPEAK_REQUEST || result != RESULT_OK || intent == null) return;
-        List<String> heard = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (heard != null && !heard.isEmpty()) handleVoice(heard.get(0));
-        else announce("Chưa nghe rõ lệnh. Vui lòng thử lại.");
+        voice.activityResult(request, result, intent);
     }
 
     private void handleVoice(String spoken) {
@@ -1253,7 +1254,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (literal.equals("ket qua")) spoken = "Kết quả bóng đá";
         else if (literal.equals("lich")) spoken = "Lịch thi đấu";
         DigitalFootballVoice command = DigitalFootballVoice.parse(spoken);
-        if (literal.isEmpty()) return;
+        if (literal.isEmpty()) { status.setText("Nhập hoặc nói tên đội, giải hoặc trận cần tìm."); return; }
         if (command == null) {
             open(mode < 0 ? LIVE : mode, null, spoken);
             return;
@@ -1295,6 +1296,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (Build.VERSION.SDK_INT >= 33 && systemBack != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
         }
+        voice.pause();
         detailPlayback.detach();
         super.onPause();
     }
