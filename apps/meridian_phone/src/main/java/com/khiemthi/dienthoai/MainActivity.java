@@ -1135,6 +1135,7 @@ public class MainActivity extends Activity {
             List<CallEntry> calls;
             try { contacts = contactsOk ? readContacts() : new ArrayList<>(); } catch (Throwable ignored) { contacts = new ArrayList<>(); }
             try { calls = callsOk ? readCalls() : new ArrayList<>(); } catch (Throwable ignored) { calls = new ArrayList<>(); }
+            resolveCallNames(contacts, calls);
             final List<Contact> finalContacts = contacts;
             final List<CallEntry> finalCalls = calls;
             main.post(() -> {
@@ -1145,7 +1146,6 @@ public class MainActivity extends Activity {
                 contactByNumber.clear();
                 for (Contact c : finalContacts) for (String n : c.numbers) { nameByNumber.put(PhoneNumbers.key(n), c.name); contactByNumber.put(PhoneNumbers.key(n), c); }
                 for (CallEntry c : allCalls) {
-                    if (c.name.isEmpty()) { String n = nameByNumber.get(PhoneNumbers.key(c.number)); if (n != null) c.name = n; }
                     c.note = CallerNotes.get(this, c.number);
                 }
                 callsEmpty.setTag(callsOk ? null : "no-permission");
@@ -1301,12 +1301,55 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean matches(String query, String name, String number) {
-        if (query.isEmpty()) return true;
-        String q = fold(query);
-        if (fold(name).contains(q)) return true;
-        String digits = PhoneNumbers.clean(query).replace("+", "");
-        return !digits.isEmpty() && (PhoneNumbers.clean(number).contains(digits) || PhoneNumbers.national(number).contains(digits));
+    /** Compare full numbers when attaching a name; matching only a suffix can label an unrelated call. */
+    private static String searchNumber(String raw) {
+        if (raw == null || raw.trim().startsWith("-")) return "";
+        String n = PhoneNumbers.clean(raw);
+        if (n.length() == 12 && n.startsWith("842")) return "0" + n.substring(2);
+        return PhoneNumbers.national(n);
+    }
+
+    /** The provider's cached name may be old, blank or just a number. Only enrich
+     * existing history rows; never add a contact without a call or vice versa. */
+    private static void resolveCallNames(List<Contact> contacts, List<CallEntry> calls) {
+        Map<String, Set<String>> names = new HashMap<>();
+        for (Contact contact : contacts) {
+            for (String number : contact.numbers) {
+                String key = searchNumber(number);
+                if (key.isEmpty() || contact.name.isEmpty()
+                        || contact.name.equals(PhoneNumbers.pretty(number))) continue;
+                names.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(contact.name);
+            }
+        }
+        for (CallEntry call : calls) {
+            Set<String> current = names.get(searchNumber(call.number));
+            if (current != null) call.name = String.join(" / ", current);
+        }
+    }
+
+    /** Parse the edit once per change, not once per call or contact number. */
+    private static final class Search {
+        final String text;
+        final String digits;
+        final String local;
+
+        Search(String query) {
+            text = fold(query).trim().replaceAll("\\s+", " ");
+            // A name like "Anh 2" is not a request for every number containing 2.
+            digits = query.matches(".*\\p{L}.*") ? "" : PhoneNumbers.clean(query).replace("+", "");
+            local = digits.isEmpty() ? "" : searchNumber(query);
+        }
+
+        boolean name(String value) {
+            return text.isEmpty() || fold(value).trim().replaceAll("\\s+", " ").contains(text);
+        }
+
+        boolean number(String value) {
+            if (digits.isEmpty()) return false;
+            String n = searchNumber(value);
+            return PhoneNumbers.clean(value).contains(digits) || n.contains(digits)
+                    || (local.length() > 1 && !local.equals(digits) && n.startsWith(local));
+        }
     }
 
     /** Lower case without Vietnamese marks, so "nguyen" finds "Nguyễn". */
@@ -1317,6 +1360,7 @@ public class MainActivity extends Activity {
 
     private void applyFilters() {
         String query = search == null ? "" : search.getText().toString().trim();
+        Search match = new Search(query);
         List<CallEntry> filtered = new ArrayList<>();
         for (CallEntry c : allCalls) {
             boolean type;
@@ -1327,7 +1371,7 @@ public class MainActivity extends Activity {
                 case FILTER_REJECTED: type = c.type == CallLog.Calls.REJECTED_TYPE || c.type == CallLog.Calls.BLOCKED_TYPE; break;
                 default: type = true;
             }
-            if (type && (matches(query, c.name, c.number) || (!c.note.isEmpty() && matches(query, c.note, "")))) {
+            if (type && (match.name(c.name) || match.number(c.number) || (!c.note.isEmpty() && match.name(c.note)))) {
                 filtered.add(c);
             }
         }
@@ -1363,8 +1407,8 @@ public class MainActivity extends Activity {
         int show = prefs.getInt("contacts_show", 0);
         for (Contact c : allContacts) {
             if (!shownFor(show, c.sources)) continue;
-            boolean hit = matches(query, c.name, "");
-            for (String n : c.numbers) if (!hit && matches(query, "", n)) hit = true;
+            boolean hit = match.name(c.name);
+            for (String n : c.numbers) if (!hit && match.number(n)) hit = true;
             if (hit) shownContacts.add(c);
         }
         callsAdapter.notifyDataSetChanged();
