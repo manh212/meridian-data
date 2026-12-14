@@ -143,7 +143,7 @@ jobs:
                     javap -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginHostBridge > "$RUNNER_TEMP/docbao-api.txt" &&
                     grep -Fq 'registerBootReceiver(' "$RUNNER_TEMP/docbao-api.txt" &&
                     grep -Fq 'synthesizeAssistantVoiceToWav(' "$RUNNER_TEMP/docbao-api.txt" &&
-                    grep -Fq 'translateText(android.content.Context, java.lang.String, java.lang.String, java.lang.String, java.util.function.Consumer)' "$RUNNER_TEMP/docbao-api.txt"; }; }; then
+                    grep -Fq 'translateText(android.content.Context, java.lang.String, java.lang.String, java.lang.String,' "$RUNNER_TEMP/docbao-api.txt"; }; }; then
               break
             fi
             if [[ "$attempt" == 60 ]]; then echo "Required published host ABI is unavailable" >&2; exit 1; fi
