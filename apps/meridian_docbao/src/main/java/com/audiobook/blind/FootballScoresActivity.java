@@ -42,7 +42,11 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private ScrollView scroll;
     private TextView title, status;
     private static final String[] SECTIONS = {"Lịch thi đấu", "Tỷ số trực tiếp", "Kết quả bóng đá", "Bảng xếp hạng"};
-    private Button options, sectionButton, previousMatch, nextMatch;
+    private Button options, previousMatch, nextMatch;
+    private Spinner picker;
+    private String scopedText = "";
+    private boolean includeAdjacentDay;
+    private String standingsQuery = "";
     private LinearLayout browseHeader, detailHeader, browseFooter, detailFooter, matchNavigation;
     private boolean detailVisible;
     private UtilityPlayback detailPlayback;
@@ -87,7 +91,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (Build.VERSION.SDK_INT >= 33) {
             systemBack = this::back;
         }
-        openToday("");
+        int kind = UtilityChrome.requested(this, UtilityChrome.FOOTBALL);
+        if (kind == UtilityChrome.FOOTBALL) openToday("");
+        else open(kind - UtilityChrome.FOOTBALL - 1, null, "");
         consume(getIntent());
         if (getIntent().getBooleanExtra("open_search", false)) queryInput.requestFocus();
     }
@@ -113,13 +119,12 @@ public final class FootballScoresActivity extends DocBaoScreen {
         root.setFitsSystemWindows(true);
         browseHeader = new LinearLayout(this);
         browseHeader.setOrientation(LinearLayout.VERTICAL);
-        Spinner picker = UtilityChrome.picker(this, UtilityChrome.FOOTBALL);
+        picker = UtilityChrome.picker(this, UtilityChrome.requested(this, UtilityChrome.FOOTBALL));
         browseHeader.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         queryInput = new EditText(this);
         browseHeader.addView(UtilityChrome.searchBar(this, queryInput, "Đội, giải hoặc trận",
                 this::submitSearch, () -> { stopReading(); voice.start(); }));
         LinearLayout filters = new LinearLayout(this);
-        sectionButton = UtilityChrome.button(filters, "Chọn mục", this::chooseSection, 1f);
         UtilityChrome.button(filters, "Làm mới", this::reload, 1f);
         options = UtilityChrome.button(filters, "Tùy chọn khác", this::showOptions, 1f);
         browseHeader.addView(filters);
@@ -189,12 +194,6 @@ public final class FootballScoresActivity extends DocBaoScreen {
         return button;
     }
 
-    private void chooseSection() {
-        new AlertDialog.Builder(this).setTitle("Chọn mục bóng đá")
-                .setItems(SECTIONS, (dialog, index) -> open(index, null, ""))
-                .setNegativeButton("Đóng", null).show();
-    }
-
     private void showDetailChrome(boolean show) {
         detailVisible = show;
         title.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -237,6 +236,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private void open(int target, LocalDate date, String query, DigitalFootballVoice command, String filter) {
         voice.cancelPending();
         todayFilter = filter;
+        scopedText = filter == null && command == null && target != TABLE ? fold(query) : "";
+        includeAdjacentDay = (target == SCHEDULE || target == RESULTS) && command == null && date == null;
+        standingsQuery = target == TABLE ? query : "";
         stopReading();
         showDetailChrome(false);
         handler.removeCallbacks(liveRefresh);
@@ -250,7 +252,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
         boardPlayback.clear();
         page = 0;
         detail = null;
-        exactDay = date != null || query.isEmpty();
+        exactDay = date != null || query.isEmpty() || !scopedText.isEmpty();
         day = date == null ? today() : date;
         through = command == null ? null : command.through;
         league = "";
@@ -266,24 +268,22 @@ public final class FootballScoresActivity extends DocBaoScreen {
         options.setVisibility(View.VISIBLE);
         setModeHeading();
         if (target == TABLE) requestLeagues(query, true);
-        else if (!query.isEmpty()) findTeamsOrLeagues(query, false, command);
+        else if (command != null && !query.isEmpty()) findTeamsOrLeagues(query, false, command);
         else loadBoard(true);
     }
 
     private void setModeHeading() {
         title.setText(todayFilter != null ? "Bóng đá hôm nay"
                 : mode == SCHEDULE ? "Các trận đấu tiếp theo" : SECTIONS[mode]);
-        String name = todayFilter == null ? SECTIONS[mode] : "Hôm nay";
-        sectionButton.setText(name);
-        sectionButton.setContentDescription("Chọn mục bóng đá, đang xem " + name);
+        UtilityChrome.reflect(picker, todayFilter != null ? UtilityChrome.FOOTBALL : UtilityChrome.FOOTBALL + 1 + mode);
     }
 
     private void reload() {
         if (mode == DigitalFootballVoice.HOME) return;
         if (detail != null) { showDetail(detail.match, false); return; }
         if (mode == TABLE) {
-            if (league.isEmpty()) requestLeagues("", true);
-            else showStandings(league);
+            if (league.isEmpty()) open(TABLE, null, standingsQuery);
+            else showStandings(league, false);
             return;
         }
         boardCache.clear();
@@ -299,6 +299,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (manual && visibleButtons.isEmpty()) status.setText("Đang tải dữ liệu bóng đá…");
         final LocalDate requestedDay = day, requestedEnd = through;
         final boolean dailyBoard = todayFilter != null;
+        final boolean adjacent = includeAdjacentDay;
+        final String filter = scopedText;
         boolean allDays = !exactDay && target != LIVE;
         execute(() -> {
             if (target == LIVE) return board(today(), dailyBoard ? 1 : 2);
@@ -306,6 +308,12 @@ public final class FootballScoresActivity extends DocBaoScreen {
                 List<Match> list = new ArrayList<>(board(requestedDay, 1));
                 if (requestedEnd != null && requestedEnd.isAfter(requestedDay))
                     list.addAll(board(requestedEnd, 1));
+                else if (adjacent && requestedDay.equals(today()) && list.stream().noneMatch(m ->
+                        (target == RESULTS ? m.phase == RESULTS : remaining(m, ZonedDateTime.now(ZONE)))
+                        && (filter.isEmpty() || inTodaySearch(m, filter)))) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                    list.addAll(board(requestedDay.plusDays(target == RESULTS ? -1 : 1), 1));
+                }
                 return list;
             }
             return range(target);
@@ -355,13 +363,14 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void remember(List<Match> data) {
-        for (Match match : data) if (!match.table.isEmpty()) leagues.put(match.league, match.table);
+        for (Match match : data) if (!match.table.isEmpty()) leagues.putIfAbsent(match.league, match.table);
     }
 
     private void renderBoard(List<Match> data) {
         ZonedDateTime cutoff = ZonedDateTime.now(ZONE);
         Map<String, Match> visible = new LinkedHashMap<>();
         for (Match m : data) {
+            if (!scopedText.isEmpty() && !inTodaySearch(m, scopedText)) continue;
             if (mode == SCHEDULE && !remaining(m, cutoff)) continue;
             if (mode == RESULTS && m.phase != RESULTS) continue;
             if (todayFilter != null) {
@@ -392,7 +401,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
             boardPlayback.load(title.getText().toString(), spokenLines);
         }
         String scope = !league.isEmpty() ? league : !team.isEmpty() ? team : !fixture.isEmpty() ? "Kết quả tìm trận" : showFavorites ? "Đội yêu thích"
-                : showFavoriteMatches ? "Trận yêu thích" : !region.isEmpty() ? region : mode == LIVE ? "Tất cả trận đang đá" : day.format(DATE);
+                : showFavoriteMatches ? "Trận yêu thích" : !region.isEmpty() ? region : mode == LIVE ? "Tất cả trận đang đá" : (rows.isEmpty() ? day : rows.get(0).date).format(DATE);
+        if (!scopedText.isEmpty()) scope = "Kết quả tìm kiếm: " + (mode == LIVE ? "đang đá" : scope);
         if (todayFilter != null) {
             int live = 0;
             for (Match m : rows) if (m.phase == LIVE) live++;
@@ -402,7 +412,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
                     + ": " + rows.size() + " trận, " + live + " đang đá.");
         } else if (!rows.isEmpty()) {
             status.setText(scope + ". " + rows.size() + " trận.");
-        } else if (mode == LIVE) status.setText(scope + ". Hiện không có trận nào đang diễn ra.");
+        } else if (!scopedText.isEmpty()) status.setText("Không có trận phù hợp trong mục đang xem.");
+        else if (mode == LIVE) status.setText(scope + ". Hiện không có trận nào đang diễn ra.");
         else if (mode == SCHEDULE && exactDay && day.equals(today())) status.setText(scope + ". Hôm nay không còn trận nào sắp diễn ra.");
         else status.setText(scope + ". Chưa có trận phù hợp trong dữ liệu đã tải.");
     }
@@ -591,7 +602,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void rememberBoard() {
-        String previousFilter = todayFilter;
+        String previousFilter = todayFilter, previousScoped = scopedText;
+        boolean previousAdjacent = includeAdjacentDay;
+        scopedText = "";
+        includeAdjacentDay = false;
         todayFilter = null;
         setModeHeading();
         List<Match> matches = lastBoard;
@@ -607,6 +621,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
             ticket++;
             loading = false;
             todayFilter = previousFilter;
+            scopedText = previousScoped;
+            includeAdjacentDay = previousAdjacent;
             setModeHeading();
             team = previousTeam;
             league = previousLeague;
@@ -680,9 +696,19 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void requestLeagues(String query, boolean standingsOnly) {
+        if (standingsOnly) {
+            standingsQuery = query;
+            status.setText("Đang tải giải có bảng xếp hạng…");
+        }
         execute(() -> {
             List<Match> available = new ArrayList<>(board(today(), 1));
-            if (query.isEmpty()) available.addAll(board(today().minusDays(1), 1));
+            if (query.isEmpty()) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                try { available.addAll(board(today().minusDays(1), 1)); }
+                catch (java.io.IOException failure) {
+                    if (available.stream().noneMatch(m -> !standingsOnly || !m.table.isEmpty())) throw failure;
+                }
+            }
             if (!query.isEmpty()) {
                 if (available.stream().noneMatch(m -> leagueMatches(m.league, query) || plays(m, query)))
                     available.addAll(range(SCHEDULE));
@@ -1038,7 +1064,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (!detailVisible) handler.postDelayed(() -> { if (mode == LIVE && !detailVisible) renderRows(); }, 250);
     }
 
-    private void showStandings(String name) {
+    private void showStandings(String name) { showStandings(name, true); }
+
+    private void showStandings(String name, boolean selected) {
         stopReading();
         detailPlayback.clear();
         showDetailChrome(true);
@@ -1082,8 +1110,9 @@ public final class FootballScoresActivity extends DocBaoScreen {
                     body.addView(lineView);
                 }
             }
-            detailPlayback.load("Bảng xếp hạng " + name, readingItems);
-        }, error -> {});
+            if (selected) detailPlayback.open("Bảng xếp hạng " + name, readingItems);
+            else detailPlayback.load("Bảng xếp hạng " + name, readingItems);
+        }, error -> body.addView(button("Làm mới", () -> showStandings(name, false))));
     }
 
     private void showDetail(Match match) { showDetail(match, true); }
@@ -1216,11 +1245,15 @@ public final class FootballScoresActivity extends DocBaoScreen {
         voice.cancelPending();
         String query = text.trim();
         DigitalFootballVoice command = DigitalFootballVoice.parse(query);
-        if (query.isEmpty()) openToday("");
+        if (query.isEmpty()) {
+            if (todayFilter != null) openToday("");
+            else open(mode, null, "");
+        }
         else if (fold(query).isEmpty()) status.setText("Hãy nhập tên đội hoặc giải đấu.");
-        else if (command == null && !fold(query).equals("ket qua") && !fold(query).equals("lich"))
-            openToday(fold(query));
-        else handleVoice(query);
+        else if (command == null && !fold(query).equals("ket qua") && !fold(query).equals("lich")) {
+            if (todayFilter != null) openToday(fold(query));
+            else open(mode, null, query);
+        } else handleVoice(query);
     }
 
     private static boolean inTodaySearch(Match m, String key) {
@@ -1253,7 +1286,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
             return;
         }
         if (command.mode == DigitalFootballVoice.HOME) {
-            chooseSection();
+            picker.performClick();
         } else if (command.mode == DigitalFootballVoice.FAVORITE
                 || command.mode == DigitalFootballVoice.FAVORITE_LEAGUE
                 || command.mode == DigitalFootballVoice.FAVORITE_MATCH) {

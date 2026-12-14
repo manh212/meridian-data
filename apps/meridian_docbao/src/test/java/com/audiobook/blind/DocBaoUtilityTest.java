@@ -44,6 +44,17 @@ public class DocBaoUtilityTest {
             if (empty) return "{\"Documents\":[],\"TotalItems\":0}";
             if (wrong) return "{}";
             if (url.contains("Detail")) return "{\"ContentVN\":\"<p>Bài đọc thử.</p><p>Điều 1. Mẫu.</p>\"}";
+            if (url.contains("type=1000&")) {
+                if (url.contains("page=1&"))
+                    return "{\"TotalItems\":21,\"Documents\":[{\"News_Subject\":null},{\"News_Subject\":\"Không phải dự thảo\"}]}";
+                return "{\"TotalItems\":21,\"Documents\":[{\"News_Subject\":\"Dự thảo mới\",\"LawID\":56789}]}";
+            }
+            if (url.contains("type=3&"))
+                return "{\"TotalItems\":1,\"Documents\":[{\"News_Subject\":\"Công văn mới\",\"LawType_ID\":3,\"LawID\":45678}]}";
+            if (url.contains("type=36&"))
+                return "{\"TotalItems\":2,\"Documents\":[{\"News_Subject\":\"TCVN mới\",\"LawType_ID\":36,\"LawID\":34567},{\"News_Subject\":\"QCVN sai mục\",\"LawType_ID\":35,\"LawID\":12349}]}";
+            if (url.contains("field=17&"))
+                return "{\"TotalItems\":2,\"Documents\":[{\"News_Subject\":\"Luật mẫu\",\"FieldIDs\":\"[15][17]\",\"LawID\":23456},{\"News_Subject\":\"Sai lĩnh vực\",\"FieldIDs\":\"[117]\",\"LawID\":12349}]}";
             return "{\"TotalItems\":1,\"Documents\":[{\"News_Subject\":\"Văn bản mẫu\",\"News_Code\":\"VB 123\",\"LawID\":12345}]}";
         }
     }
@@ -52,6 +63,15 @@ public class DocBaoUtilityTest {
         @Implementation protected static Document fetch(String url) throws IOException {
             if (url.equals("test")) return Jsoup.parse("<title>ok</title>");
             if (offline) throw new java.net.UnknownHostException();
+            lastBall = url;
+            if (matrix) {
+                if (url.contains("/bang-xep-hang/")) return Jsoup.parse("<table class=standings><tbody><tr><td>1</td><td>Sông Hồng</td><td>3</td><td>2</td><td>1</td><td>0</td><td>5:2</td><td>7</td></tr></tbody></table>");
+                String rows = "<h4>Giải mẫu <a href='/bang-xep-hang/11111111/22222222/'>BXH</a></h4>"
+                        + "<span>12'</span>Đội X - Đội Y <a class=live href='/trandau/12345678/'>1:1</a><br>"
+                        + "<span>00:00</span>Hải Phòng - Bắc Ninh <a class=sched href='/trandau/12345679/'>-:-</a><br>"
+                        + "<span>FT</span>Hà Tĩnh - Nam Định <a class=fin href='/trandau/12345670/'>1:0</a><br>";
+                return Jsoup.parse("<h2>Bóng đá</h2><div id=score-data>"+rows+"</div>");
+            }
             if (noLive) return Jsoup.parse("<h2>Bóng đá</h2><div id=score-data><h4>Giải mẫu</h4><span>FT</span>Huế - Hưng Yên <a href='/trandau/01234567/' class=fin>2:1</a><br></div>");
             if (fail) throw new java.net.SocketTimeoutException();
             if (empty) return Jsoup.parse("<h2>Bóng đá</h2><div id=score-data></div>");
@@ -61,7 +81,8 @@ public class DocBaoUtilityTest {
     }
 
     static volatile boolean fail, empty, wrong, offline, noLive;
-    static volatile String lastLaw;
+    static volatile String lastLaw, lastBall;
+    static volatile boolean matrix;
     static java.util.concurrent.CountDownLatch slowStarted, releaseSlow, slowReturned;
     static volatile int lawQueries;
     private Activity host;
@@ -72,7 +93,7 @@ public class DocBaoUtilityTest {
         slowStarted = new java.util.concurrent.CountDownLatch(1);
         releaseSlow = new java.util.concurrent.CountDownLatch(1);
         slowReturned = new java.util.concurrent.CountDownLatch(1);
-        fail = empty = wrong = offline = noLive = false;
+        fail = empty = wrong = offline = noLive = matrix = false;
         lawQueries = 0;
         host = Robolectric.buildActivity(Activity.class).setup().get();
         host.getSharedPreferences("docbao",0).edit().clear().putBoolean("auto_read",false).commit();
@@ -167,9 +188,9 @@ public class DocBaoUtilityTest {
     private void chooseUtility(int kind) {
         Spinner spinner=control(root(),Spinner.class);
         assertNotNull(spinner);
-        assertEquals(2,spinner.getAdapter().getCount());
-        assertEquals("Tra cứu văn bản pháp luật",spinner.getItemAtPosition(0));
-        assertEquals("Bóng đá trực tiếp",spinner.getItemAtPosition(1));
+        assertEquals(10,spinner.getAdapter().getCount());
+        assertEquals("Pháp luật: Tất cả văn bản",spinner.getItemAtPosition(0));
+        assertEquals("Bóng đá: Hôm nay",spinner.getItemAtPosition(UtilityChrome.FOOTBALL));
         assertTrue(spinner.createAccessibilityNodeInfo().isClickable());
         spinner.setSelection(kind);
         int spec=View.MeasureSpec.makeMeasureSpec(800,View.MeasureSpec.EXACTLY);
@@ -235,17 +256,16 @@ public class DocBaoUtilityTest {
         tools();
         chooseUtility(UtilityChrome.FOOTBALL);
         await("Đội X");
-        tap("Chọn mục bóng đá");
-        assertEquals(4,dialog().getListView().getAdapter().getCount());
-        select(2);
-        await("Kết quả bóng đá");
+        assertNull(find(root(),"Chọn mục bóng đá"));
+        chooseUtility(UtilityChrome.FOOTBALL+3);
+        await("Bóng đá: Kết quả");
         chooseUtility(UtilityChrome.LAW);
         await("Văn bản gần đây");
         assertEquals(2,depth());
         chooseUtility(UtilityChrome.FOOTBALL);
         await("Đội X");
         search("kết quả");
-        await("Kết quả bóng đá");
+        await("Bóng đá: Kết quả");
         router.onBackPressed();
         assertEquals(1,depth());
     }
@@ -367,13 +387,22 @@ public class DocBaoUtilityTest {
         input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         await("Tìm thấy 1");
         assertTrue(lastLaw.contains("keyword=abc&"));
-        String[] groups={"Dự thảo","Công văn","TCVN","Tất cả"};
-        int[] ids={1000,3,39,0};
-        for(int i=0;i<groups.length;i++) {
-            tap(groups[i]);
-            await("VB 123");
-            assertTrue(lastLaw.contains("type="+ids[i]+"&"));
-            assertTrue(lastLaw.contains("keyword=abc&"));
+        int[] ids={1000,3,36,0,0};
+        String[] names={"Dự thảo mới","Công văn mới","TCVN mới","Luật mẫu","VB 123"};
+        for(int i=0;i<names.length;i++) {
+            chooseUtility((i+1)%5);
+            await(names[i]);
+            assertTrue(lastLaw,lastLaw.contains("type="+ids[i]+"&"));
+            assertTrue(lastLaw,lastLaw.contains("status=-1"));
+            assertTrue(lastLaw,lastLaw.contains("keyword=&"));
+            assertTrue(lastLaw,lastLaw.contains(i==3?"field=17&":"field=&"));
+            assertNull(find(root(),"QCVN sai mục"));
+            assertNull(find(root(),"Sai lĩnh vực"));
+            if(i==0)assertTrue(lastLaw.contains("page=2&"));
+            search("abc");
+            await(names[i]);
+            assertTrue(lastLaw,lastLaw.contains("keyword=abc&"));
+            assertTrue(lastLaw,lastLaw.contains(i==3?"field=17&":"field=&"));
         }
         search("");
         await("Văn bản gần đây");
@@ -385,12 +414,120 @@ public class DocBaoUtilityTest {
         chooseUtility(UtilityChrome.FOOTBALL);
         await("Nguồn chưa có trận");
         for(int i : new int[]{0,2,3,1}) {
-            tap("Chọn mục bóng đá");
-            select(i);
+            chooseUtility(UtilityChrome.FOOTBALL+1+i);
             await(new String[]{"Hôm nay không còn trận","Hiện không có trận","Chưa có trận phù hợp","Không tìm thấy giải phù hợp"}[i]);
         }
         empty=false;
         search("doi x");
         await("Đội X");
+    }
+
+    @Test public void allTenRealPopupEntriesStayScopedAndRestore() throws Exception {
+        matrix=true;
+        tools();
+        await("VB 123");
+        String[] expected={"VB 123","Dự thảo mới","Công văn mới","TCVN mới","Luật mẫu",
+                "Hôm nay:","Hải Phòng","Đội X","Hà Tĩnh","Chọn giải đấu"};
+        Set<String> names=new HashSet<>();
+        for (int n=1;n<=10;n++) {
+            int kind=n%10;
+            Spinner picker=control(root(),Spinner.class);
+            assertNotNull(picker);
+            assertTrue(names.add(String.valueOf(picker.getItemAtPosition(kind))));
+            assertTrue(picker.getMinimumHeight()>=UtilityChrome.dp(host,48));
+            assertFalse(picker.getSelectedItemPosition()==kind);
+            click(picker);
+            ListPopupWindow popup=getField(picker,"mPopup");
+            assertTrue(popup.isShowing());
+            // Layout the requested row in the popup, including rows below the viewport.
+            ListView menu=popup.getListView();
+            menu.setSelection(kind);
+            int spec=View.MeasureSpec.makeMeasureSpec(800,View.MeasureSpec.EXACTLY);
+            menu.measure(spec,View.MeasureSpec.makeMeasureSpec(1450,View.MeasureSpec.EXACTLY));
+            menu.layout(0,0,800,1450);
+            assertTrue(popup.performItemClick(kind));
+            picker.measure(spec,View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            picker.layout(0,0,800,picker.getMeasuredHeight());
+            await(expected[kind]);
+            assertEquals(kind,UtilityChrome.selected(host));
+            assertEquals(kind,control(root(),Spinner.class).getSelectedItemPosition());
+            assertEquals(2,depth());
+            assertNull(shadowOf(host).getNextStartedActivityForResult());
+            if(kind==6) assertNull(find(root(),"Đội X"));
+            if(kind==7) assertTrue(lastBall.contains("s=2"));
+            if(kind==8) {
+                assertNull(find(root(),"Đội X"));
+                search("nam dinh");
+                await("Hà Tĩnh");
+                assertEquals(kind,UtilityChrome.selected(host));
+                assertNull(find(root(),"Đội X"));
+            }
+            if(kind==9) {
+                tap("Giải mẫu");
+                await("Sông Hồng");
+                assertTrue(lastBall.contains("/bang-xep-hang/"));
+                router.onBackPressed();
+                await("Chọn giải đấu");
+            }
+            router.onBackPressed();
+            assertEquals(1,depth());
+            tap("Tiện ích");
+            await(expected[kind]);
+            assertEquals(kind,control(root(),Spinner.class).getSelectedItemPosition());
+        }
+        assertEquals(10,names.size());
+    }
+
+    @Test public void changingCategoryDiscardsSlowSearchAndRetainsSelectedFieldOnRetry() throws Exception {
+        tools();
+        await("VB 123");
+        search("slow");
+        try {
+            assertTrue(slowStarted.await(2,java.util.concurrent.TimeUnit.SECONDS));
+            offline=true;
+            chooseUtility(UtilityChrome.CRIMINAL);
+            await("Không kết nối");
+            offline=false;
+            tap("Thử lại");
+            await("Luật mẫu");
+        } finally { releaseSlow.countDown(); }
+        assertTrue(slowReturned.await(2,java.util.concurrent.TimeUnit.SECONDS));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(lastLaw.contains("keyword=&field=17&"));
+        assertNull(find(root(),"Stale title"));
+        assertEquals(2,depth());
+        router.onBackPressed();
+        tap("Tiện ích");
+        await("Luật mẫu");
+    }
+
+    @Test public void savedCategorySurvivesColdTabRecreationAndVoiceSearch() throws Exception {
+        matrix=true;
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        Intent tab=DocBaoHost.activityIntent(host,DocBaoActivity.class).putExtra(UtilityChrome.TAB,2);
+        launch(tab);
+        await("VB 123");
+        chooseUtility(UtilityChrome.CRIMINAL);
+        await("Luật mẫu");
+        router.onDestroy();
+        router=new DocBaoRouterActivity();
+        launch(tab);
+        await("Luật mẫu");
+        assertTrue(lastLaw.contains("field=17&"));
+        assertEquals(1,depth());
+        chooseUtility(UtilityChrome.FOOTBALL+3);
+        await("Hà Tĩnh");
+        assertNull(shadowOf(host).getNextStartedActivityForResult());
+        tap("Tìm bằng giọng nói");
+        org.robolectric.shadows.ShadowActivity.IntentForResult request=shadowOf(host).getNextStartedActivityForResult();
+        assertNotNull(request);
+        assertEquals(6616,request.requestCode);
+        Intent answer=new Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,
+                new ArrayList<>(Collections.singletonList("nam định")));
+        router.onActivityResult(request.requestCode,Activity.RESULT_OK,answer);
+        await("Hà Tĩnh");
+        assertNull(find(root(),"Đội X"));
+        assertEquals(UtilityChrome.FOOTBALL+3,UtilityChrome.selected(host));
+        assertEquals(1,depth());
     }
 }

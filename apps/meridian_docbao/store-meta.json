@@ -5,7 +5,7 @@
   "showOnHome": true,
   "showInTools": true,
   "name": "Đọc Báo",
-  "versionName": "3.2.3",
+  "versionName": "3.2.4",
   "minHostApi": 23,
   "entryClass": "com.audiobook.blind.DocBaoPlugin",
   "summary": "Nghe tin tức, tóm tắt AI, đọc hộ liên kết, tủ đọc sau ngoại tuyến, báo quốc tế song ngữ, tra cứu pháp luật, bóng đá trực tiếp và xuất âm thanh MP3 ngay trong Meridian.",

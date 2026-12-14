@@ -31,7 +31,11 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
         if (intent != null && DocBaoActivity.class.getName().equals(target)
                 && intent.getIntExtra(UtilityChrome.TAB, -1) == 2
                 && !intent.hasExtra(DocBaoHost.EXTRA_CUSTOM_TEXT) && !intent.hasExtra(DocBaoHost.EXTRA_SHARED_URL)) {
-            target = UtilityChrome.target(UtilityChrome.selected(host)).getName();
+            int kind = UtilityChrome.selected(host);
+            target = UtilityChrome.target(kind).getName();
+            // Keep the host launch intent unchanged so a recreated proxy restores
+            // the current selection instead of the original shortcut destination.
+            intent = new Intent(intent).putExtra(UtilityChrome.EXTRA_KIND, kind);
             intent.removeExtra(UtilityChrome.TAB);
         }
         DocBaoScreen screen = instantiate(target);

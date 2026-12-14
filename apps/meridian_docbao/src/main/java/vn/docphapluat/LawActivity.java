@@ -68,11 +68,7 @@ public class LawActivity extends DocBaoScreen {
     private ProgressBar spinner;
     private LinearLayout resultsBox;
     private Button moreButton;
-    private Button[] chips;
-    private int[] chipType = {0, 1000, 3, 39};
-    private String[] chipName = {"Tất cả", "Dự thảo", "Công văn", "TCVN"};
-    private int activeChip = 0;
-
+    private int category;
     private String lastKeyword = "";
     private int page = 1;
     private boolean loading;
@@ -158,40 +154,12 @@ public class LawActivity extends DocBaoScreen {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        Spinner picker = UtilityChrome.picker(this, UtilityChrome.LAW);
+        category = UtilityChrome.requested(this, UtilityChrome.LAW);
+        Spinner picker = UtilityChrome.picker(this, category);
         root.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         input = new EditText(this);
         root.addView(UtilityChrome.searchBar(this, input, "Tên, số hiệu hoặc từ khóa",
                 this::startSearch, () -> { if (!openingDoc) voice.start(); }));
-
-        // hàng lọc
-        LinearLayout chipRow = new LinearLayout(this);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        chipRow.setPadding(dp(14), 0, dp(14), dp(4));
-        chips = new Button[chipName.length];
-        for (int i = 0; i < chipName.length; i++) {
-            final int idx = i;
-            Button b = new Button(this);
-            b.setText(chipName[i]);
-            b.setAllCaps(false);
-            b.setTextSize(12);
-            b.setPadding(dp(5), dp(6), dp(5), dp(6));
-            b.setMinWidth(0);
-            b.setMinimumWidth(0);
-            b.setOnClickListener(v -> {
-                if (openingDoc) return;
-                activeChip = idx;
-                paintChips();
-                startSearch(lastKeyword);
-            });
-            chips[i] = b;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(0, 0, dp(4), 0);
-            chipRow.addView(b, lp);
-        }
-        root.addView(chipRow);
-        paintChips();
 
         // trạng thái
         LinearLayout statusRow = new LinearLayout(this);
@@ -223,18 +191,6 @@ public class LawActivity extends DocBaoScreen {
 
         root.addView(UtilityChrome.navigation(this, picker));
         listScreen = root;
-    }
-
-    private void paintChips() {
-        if (chips == null) {
-            return;
-        }
-        for (int i = 0; i < chips.length; i++) {
-            boolean on = i == activeChip;
-            chips[i].setSelected(on);
-            chips[i].setTextColor(on ? Color.WHITE : MUTED);
-            chips[i].setBackground(round(on ? ACCENT : CARD, on ? 0 : LINE, 16));
-        }
     }
 
     private void showList() {
@@ -276,14 +232,15 @@ public class LawActivity extends DocBaoScreen {
         }
         final int request = ++searchGeneration;
         final String keyword = lastKeyword;
-        final int type = chipType[activeChip];
-        final int statusFilter = (activeChip == 1 || activeChip == 3) ? 0 : -1;
+        final int type = category == UtilityChrome.DRAFT ? 1000 : category == UtilityChrome.LETTER ? 3
+                : category == UtilityChrome.TCVN ? 36 : 0;
+        final int field = category == UtilityChrome.CRIMINAL ? 17 : 0;
         if (pendingSearch != null) pendingSearch.cancel(true);
         pendingSearch = pool.submit(() -> {
             LawRepository.Page result = null;
             String error = null;
             try {
-                result = LawRepository.search(keyword, wanted, type, statusFilter);
+                result = LawRepository.search(keyword, wanted, type, field);
             } catch (Exception e) {
                 error = e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException
                         ? "Không kết nối được nguồn văn bản. Kiểm tra mạng."
@@ -306,8 +263,8 @@ public class LawActivity extends DocBaoScreen {
                     resultsBox.addView(moreButton, new LinearLayout.LayoutParams(-1, -2));
                     return;
                 }
-                page = wanted;
-                total = got.total;
+                page = got.page;
+                total = type == 1000 ? 0 : got.total;
                 renderPage(got, first);
             });
         });
@@ -325,19 +282,19 @@ public class LawActivity extends DocBaoScreen {
                     ? "Chưa có văn bản gần đây trong mục này." : "Không tìm thấy văn bản nào");
             if (first && !lastKeyword.isEmpty()) {
                 resultsBox.addView(errorCard("Không có kết quả cho từ khoá này. "
-                        + "Thử từ ngắn hơn, hoặc đổi bộ lọc ở trên."));
+                        + "Thử từ ngắn hơn, hoặc đổi mục trong danh sách tiện ích."));
             }
             return;
         }
         int shown = results.size() + got.items.size();
         status.setText(lastKeyword.isEmpty() ? "Văn bản gần đây · " + shown + " mục"
-                : "Tìm thấy " + Math.max(total, shown) + " văn bản · đang hiện " + shown);
+                : total > shown ? "Tìm thấy " + total + " văn bản · đang hiện " + shown : "Tìm thấy " + shown + " văn bản");
         for (final LawRepository.Item it : got.items) {
             int index = results.size();
             results.add(it);
             resultsBox.addView(cardFor(it, index));
         }
-        if (got.items.size() >= 20 && (total <= 0 || shown < total)) {
+        if (got.more) {
             moreButton = new Button(this);
             moreButton.setText("Tải thêm");
             moreButton.setAllCaps(false);

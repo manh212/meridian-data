@@ -17,7 +17,9 @@ import java.util.function.Consumer;
 
 public final class UtilityChrome {
     public static final int BG = 0xfff7faf9, INK = 0xff1b2a2e, ACCENT = 0xff00695c;
-    public static final int LAW = 0, FOOTBALL = 1;
+    public static final int LAW = 0, DRAFT = 1, LETTER = 2, TCVN = 3, CRIMINAL = 4, FOOTBALL = 5;
+    static final String EXTRA_KIND = "docbao.utility.kind";
+    private static final String CHOICE = "selected_utility_v2";
     static final String TAB = "vn.docbao.tab";
     private static final String PREF = "selected_utility";
 
@@ -30,23 +32,49 @@ public final class UtilityChrome {
         Tool(String name, Class<? extends DocBaoScreen> screen) { this.name = name; this.screen = screen; }
     }
     private static final Tool[] TOOLS = {
-            new Tool("Tra cứu văn bản pháp luật", vn.docphapluat.LawActivity.class),
-            new Tool("Bóng đá trực tiếp", FootballScoresActivity.class)
+            new Tool("Pháp luật: Tất cả văn bản", vn.docphapluat.LawActivity.class),
+            new Tool("Pháp luật: Dự thảo", vn.docphapluat.LawActivity.class),
+            new Tool("Pháp luật: Công văn", vn.docphapluat.LawActivity.class),
+            new Tool("Pháp luật: Tiêu chuẩn Việt Nam (TCVN)", vn.docphapluat.LawActivity.class),
+            new Tool("Pháp luật: Trách nhiệm hình sự", vn.docphapluat.LawActivity.class),
+            new Tool("Bóng đá: Hôm nay", FootballScoresActivity.class),
+            // Follow DigitalFootballData.SCHEDULE, LIVE, RESULTS, TABLE.
+            new Tool("Bóng đá: Lịch thi đấu", FootballScoresActivity.class),
+            new Tool("Bóng đá: Tỷ số trực tiếp", FootballScoresActivity.class),
+            new Tool("Bóng đá: Kết quả", FootballScoresActivity.class),
+            new Tool("Bóng đá: Bảng xếp hạng", FootballScoresActivity.class)
     };
 
     static int selected(Context activity) {
-        int kind = activity.getSharedPreferences("docbao", 0).getInt(PREF, LAW);
-        return kind >= 0 && kind < TOOLS.length ? kind : LAW;
+        android.content.SharedPreferences prefs = activity.getSharedPreferences("docbao", 0);
+        int legacy = prefs.getInt(PREF, 0) == 1 ? FOOTBALL : LAW;
+        int kind = prefs.getInt(CHOICE, legacy);
+        return kind >= 0 && kind < TOOLS.length ? kind : legacy;
+    }
+
+    public static int requested(DocBaoScreen screen, int fallback) {
+        int kind = screen.getIntent().getIntExtra(EXTRA_KIND, selected(screen));
+        return kind >= 0 && kind < TOOLS.length && target(kind) == target(fallback) ? kind : fallback;
+    }
+
+    // Also reflect an explicit voice command changing the football section. A programmatic
+    // change must not trigger a second load or replace this screen.
+    static void reflect(Spinner picker, int kind) {
+        if (Integer.valueOf(kind).equals(picker.getTag())) return;
+        picker.setTag(kind);
+        picker.getContext().getSharedPreferences("docbao", 0).edit()
+                .putInt(PREF, kind < FOOTBALL ? 0 : 1).putInt(CHOICE, kind).apply();
+        picker.setContentDescription("Chọn tiện ích, " + TOOLS[kind].name);
+        picker.setSelection(kind, false);
     }
 
     static Class<? extends DocBaoScreen> target(int kind) { return TOOLS[kind].screen; }
 
     public static Intent intent(DocBaoScreen activity, int kind) {
-        return DocBaoHost.activityIntent(activity, target(kind));
+        return DocBaoHost.activityIntent(activity, target(kind)).putExtra(EXTRA_KIND, kind);
     }
 
     public static Spinner picker(DocBaoScreen activity, int selected) {
-        activity.getSharedPreferences("docbao", 0).edit().putInt(PREF, selected).apply();
         DocBaoAppearance app = new DocBaoAppearance(activity);
         String[] names = new String[TOOLS.length];
         for (int i = 0; i < TOOLS.length; i++) names[i] = TOOLS[i].name;
@@ -55,7 +83,6 @@ public final class UtilityChrome {
         picker.setFocusableInTouchMode(true);
         picker.setMinimumHeight(app.dp(48));
         picker.setPrompt("Chọn tiện ích");
-        picker.setContentDescription("Chọn tiện ích, " + names[selected]);
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(activity, android.R.layout.simple_spinner_item, names) {
             @Override public View getView(int position, View old, ViewGroup parent) {
                 TextView label = (TextView) super.getView(position, old, parent);
@@ -65,14 +92,21 @@ public final class UtilityChrome {
                 label.setSingleLine(false);
                 return label;
             }
+            @Override public View getDropDownView(int position, View old, ViewGroup parent) {
+                TextView label = (TextView) super.getDropDownView(position, old, parent);
+                label.setSingleLine(false);
+                label.setMinimumHeight(app.dp(48));
+                label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                return label;
+            }
         };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         picker.setAdapter(adapter);
-        picker.setSelection(selected, false);
+        reflect(picker, selected);
         picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onNothingSelected(AdapterView<?> parent) {}
             @Override public void onItemSelected(AdapterView<?> parent, View child, int pos, long id) {
-                if (pos == selected || pos < 0 || pos >= TOOLS.length || !picker.isAttachedToWindow()
+                if (Integer.valueOf(pos).equals(picker.getTag()) || pos != picker.getSelectedItemPosition() || pos < 0 || pos >= TOOLS.length || !picker.isAttachedToWindow()
                         || activity.isFinishing() || activity.isDestroyed()) return;
                 picker.setOnItemSelectedListener(null);
                 activity.startActivity(intent(activity, pos));

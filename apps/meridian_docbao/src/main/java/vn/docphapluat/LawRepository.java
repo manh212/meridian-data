@@ -55,9 +55,12 @@ final class LawRepository {
 
     static final class Page {
         final List<Item> items;
-        final int total;
+        final int total, page;
+        final boolean more;
 
-        Page(List<Item> items, int total) {
+        Page(List<Item> items, int total, int page, boolean more) {
+            this.page = page;
+            this.more = more;
             this.items = items == null ? new ArrayList<Item>() : items;
             this.total = total;
         }
@@ -148,20 +151,26 @@ final class LawRepository {
 
     // ---------------------------------------------------------------- search
 
-    /**
-     * Danh sách kết quả — đúng bộ tham số mà trang của họ gửi lên.
-     *
-     * @param type   0 = tất cả văn bản, 1000 = dự thảo, 3 = công văn, 39 = TCVN
-     * @param status -1 = tất cả tình trạng hiệu lực
-     */
-    static Page search(String keyword, int page, int type, int status) throws IOException {
+    // TVPL: 1000 drafts, 3 official letters, 36 TCVN (39 also includes QCVN).
+    // Field 17 is Trách nhiệm hình sự, including documents with multiple fields.
+    static Page search(String keyword, int page, int type, int field) throws IOException {
+        String end = enc(today());
         String host = API + "/Document/Search?type=" + type + "&area=0&match=false&keyword="
-                + enc(keyword) + "&field=&lan=0&page=" + Math.max(1, page)
-                + "&bday=01/01/1940&eday=" + enc(today())
-                + "&bdayConHL=01/01/1940&edayConHL=" + enc(today())
-                + "&token=&status=" + status;
-        String body = http(host);
-        return parseSearch(body);
+                + enc(keyword) + "&field=" + (field == 0 ? "" : Integer.toString(field)) + "&lan=0&page=";
+        String dates = "&bday=01/01/1940&eday=" + end
+                + "&bdayConHL=01/01/1940&edayConHL=" + end + "&token=&status=-1";
+        // Draft pages can contain null placeholders. Skip only a bounded number of
+        // pages and keep the source cursor, not the visible row count, for pagination.
+        List<Item> drafts = new ArrayList<>();
+        for (int next = page; next < page + 3; next++) {
+            if (Thread.currentThread().isInterrupted()) throw new IOException("Đã hủy.");
+            Page found = parseSearch(http(host + next + dates), next, type, field);
+            if (type != 1000) return found;
+            drafts.addAll(found.items);
+            if (!found.more || drafts.size() >= 5 || (next == page + 2 && !drafts.isEmpty()))
+                return new Page(drafts, found.total, next, found.more);
+        }
+        throw new IOException("Nguồn chưa trả văn bản phù hợp cho mục này.");
     }
 
     private static String today() {
@@ -170,7 +179,7 @@ final class LawRepository {
         return date.format(new java.util.Date());
     }
 
-    static Page parseSearch(String json) throws IOException {
+    static Page parseSearch(String json, int page, int type, int field) throws IOException {
         if (json == null || json.trim().isEmpty()) {
             throw new IOException("Máy chủ không trả dữ liệu.");
         }
@@ -194,10 +203,12 @@ final class LawRepository {
                 if (o == null) {
                     continue;
                 }
+                if (o.isNull("News_Subject")) continue;
                 String title = plain(o.optString("News_Subject", ""));
-                if (title.isEmpty()) {
-                    continue;
-                }
+                if (title.isEmpty()) continue;
+                if (type == 1000 && !title.toLowerCase(Locale.ROOT).startsWith("dự thảo")) continue;
+                if ((type == 3 || type == 36) && o.optInt("LawType_ID") != type) continue;
+                if (field != 0 && !o.optString("FieldIDs").contains("[" + field + "]")) continue;
                 String rel = o.optString("DocumentUrlTVPL_2", "");
                 String abs = o.optString("DocumentUrlTVPL", "");
                 String url = "";
@@ -217,7 +228,10 @@ final class LawRepository {
                         url, lawId));
             }
         }
-        return new Page(items, total);
+        boolean more = arr.length() > 0 && (total > 0 ? page * 20 < total : arr.length() >= 20);
+        if (arr.length() > 0 && items.isEmpty() && type != 1000)
+            throw new IOException("Nguồn trả dữ liệu không đúng mục đã chọn.");
+        return new Page(items, total, page, more);
     }
 
     /** Mã văn bản lấy từ địa chỉ (…-716280.aspx). */
@@ -256,14 +270,14 @@ final class LawRepository {
         } catch (Exception e) {
             throw new IOException("Dữ liệu không đúng định dạng.");
         }
-        String content = root.optString("ContentVN", "");
+        String content = root.isNull("ContentVN") ? "" : root.optString("ContentVN", "");
         if (content.trim().isEmpty()) {
-            content = root.optString("ContentEN", "");
+            content = root.isNull("ContentEN") ? "" : root.optString("ContentEN", "");
         }
         if (content.trim().isEmpty()) {
             // một số văn bản để nội dung trong Document
             JSONObject d0 = root.optJSONObject("Document");
-            if (d0 != null) {
+            if (d0 != null && !d0.isNull("ContentVN")) {
                 content = d0.optString("ContentVN", "");
             }
         }
