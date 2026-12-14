@@ -1,0 +1,14 @@
+package com.audiobook.blind;
+import java.io.*;import java.nio.*;import java.nio.charset.StandardCharsets;import java.util.*;
+public final class WavAudio {
+ public static final class Info {public int format,channels,rate,bits,offset,size;public long duration(){return (long)size*1000/(channels*(bits/8))/rate;}}
+ static int u16(byte[] b,int p){return (b[p]&255)|((b[p+1]&255)<<8);}static long u32(byte[] b,int p){return ((long)u16(b,p))|((long)u16(b,p+2)<<16);}
+ public static Info inspect(byte[] b)throws IOException{if(b.length<44||!tag(b,0).equals("RIFF")||!tag(b,8).equals("WAVE"))throw new IOException("AI Dancing: âm thanh không phải WAV hợp lệ.");Info i=new Info();
+  for(int pos=12;pos+8<=b.length;){String t=tag(b,pos);long n=u32(b,pos+4);int s=pos+8;if(n>b.length-s)throw new IOException("AI Dancing: tệp WAV chưa tải đủ.");if(t.equals("fmt ")){if(n<16)throw new IOException("WAV thiếu định dạng.");i.format=u16(b,s);i.channels=u16(b,s+2);i.rate=(int)u32(b,s+4);i.bits=u16(b,s+14);}if(t.equals("data")&&i.offset==0){i.offset=s;i.size=(int)n;}pos=s+(int)n+((int)n&1);}
+  if((i.format!=1&&i.format!=3)||i.channels<1||i.channels>8||i.rate<8000||i.rate>96000||!Arrays.asList(8,16,24,32).contains(i.bits)||(i.format==3&&i.bits!=32)||i.offset==0||i.size<=0||i.size%(i.channels*(i.bits/8))!=0)throw new IOException("AI Dancing: định dạng WAV chưa hỗ trợ.");return i;
+ }
+ static String tag(byte[] b,int p){return new String(b,p,4,StandardCharsets.US_ASCII);}
+ public static byte[] header(long size,int rate)throws IOException{if(size<0||size>0xffffffffL-36)throw new IOException("Tệp WAV quá lớn.");ByteBuffer b=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt((int)size+36).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1).putInt(rate).putInt(rate*2).putShort((short)2).putShort((short)16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt((int)size);return b.array();}
+ public static byte[] normalize(byte[] b)throws IOException{Info i=inspect(b);int frames=i.size/(i.channels*(i.bits/8));int count=(int)((long)frames*24000/i.rate);byte[] pcm=new byte[count*2];for(int n=0;n<count;n++){double x=(double)n*i.rate/24000;int a=Math.min((int)x,frames-1);double f=x-a;double v=sample(b,i,a)*(1-f)+sample(b,i,Math.min(a+1,frames-1))*f;int s=(int)Math.round(Math.max(-1,Math.min(1,v))*32767);pcm[2*n]=(byte)s;pcm[2*n+1]=(byte)(s>>8);}return pcm;}
+ static double sample(byte[] b,Info i,int f){double sum=0;for(int c=0;c<i.channels;c++){int p=i.offset+(f*i.channels+c)*(i.bits/8);double v;if(i.format==3)v=Float.intBitsToFloat((int)u32(b,p));else if(i.bits==8)v=((b[p]&255)-128)/128.0;else if(i.bits==16)v=(short)u16(b,p)/32768.0;else if(i.bits==24)v=((b[p]&255)|((b[p+1]&255)<<8)|(b[p+2]<<16))/8388608.0;else v=(int)u32(b,p)/2147483648.0;if(Double.isNaN(v)||Double.isInfinite(v))v=0;sum+=Math.max(-1,Math.min(1,v));}return sum/i.channels;}
+}

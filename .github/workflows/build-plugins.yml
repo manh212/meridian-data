@@ -135,7 +135,13 @@ jobs:
                   { javap -constants -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginManager |
                     grep -Eq 'HOST_API_VERSION = (2[0-9]|[3-9][0-9]|[1-9][0-9]{2,});' &&
                     unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fx 'com/google/android/accessibility/talkback/appstore/MeridianSmsHost.class' > /dev/null &&
-                    unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fx 'com/google/android/accessibility/talkback/appstore/MeridianSmsHost$Delegate.class' > /dev/null; }; }; then
+                    unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fx 'com/google/android/accessibility/talkback/appstore/MeridianSmsHost$Delegate.class' > /dev/null; }; } &&
+                { [[ " $TARGETS " != *" meridian_docbao "* ]] ||
+                  { javap -constants -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginManager |
+                    grep -Eq 'HOST_API_VERSION = (2[2-9]|[3-9][0-9]|[1-9][0-9]{2,});' &&
+                    unzip -Z1 sdk/meridian-host-stubs.jar | grep -Fx 'com/google/android/accessibility/talkback/appstore/PluginJobHost.class' > /dev/null &&
+                    javap -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginHostBridge |
+                    grep -Fq 'registerBootReceiver('; }; }; then
               break
             fi
             if [[ "$attempt" == 60 ]]; then echo "Required published host ABI is unavailable" >&2; exit 1; fi
@@ -547,6 +553,12 @@ jobs:
                   stub_cp="$work/zip4j/zip4j.jar:$stub_cp"
                 fi
               fi
+              if [ -d "$src_root/libs" ]; then
+                for lib_jar in "$src_root/libs"/*.jar; do
+                  [ -f "$lib_jar" ] || continue
+                  stub_cp="$lib_jar:$stub_cp"
+                done
+              fi
               if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
                 if [ "$id" = "meridian_file_manager" ]; then
                   mkdir -p "$work/junit" "$work/test-classes"
@@ -568,6 +580,13 @@ jobs:
                 fi
                 if [ "$id" = "meridian_file_manager" ] && [ -f "$work/zip4j/zip4j.jar" ]; then
                   (cd "$work/classes" && jar xf "$work/zip4j/zip4j.jar" net)
+                fi
+                if [ -d "$src_root/libs" ]; then
+                  for lib_jar in "$src_root/libs"/*.jar; do
+                    [ -f "$lib_jar" ] || continue
+                    echo "Bundling local library jar: $(basename "$lib_jar")"
+                    unzip -qo "$lib_jar" -x 'META-INF/*' 'module-info.class' -d "$work/classes"
+                  done
                 fi
                 jar cf "$work/direct-mod/build/classes.jar" -C "$work/classes" .
                 if [ -d "$src_root/app/src/main/assets" ]; then
