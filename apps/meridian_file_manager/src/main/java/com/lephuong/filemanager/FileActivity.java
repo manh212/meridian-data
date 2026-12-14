@@ -197,10 +197,41 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private static final int ACTION_BASE = 0x7E7E0000;
 
+    private static final int ACTION_LOCATION = ACTION_BASE + 96;
+
+    private static void addLocationAction(AccessibilityNodeInfo info) {
+        info.addAction(new AccessibilityNodeInfo.AccessibilityAction(ACTION_LOCATION, "Đến vị trí"));
+    }
+
     static class Act {
         final String label;
         final Runnable run;
-        Act(String l, Runnable r) { label = l; run = r; }
+        final Runnable location;
+        Act(String l, Runnable r) { this(l, r, null); }
+        private Act(String l, Runnable r, Runnable location) {
+            label = l;
+            run = r;
+            this.location = location;
+        }
+
+        // Recheck the original local file at activation: a recent download can disappear or
+        // be replaced by a directory while the card or the quick-access list is visible.
+        static Act recent(String label, File file, java.util.function.Consumer<File> openFile,
+                          java.util.function.BiConsumer<File, String> reveal, Runnable unavailable) {
+            return new Act(label, () -> {
+                if (readable(file)) openFile.accept(file);
+                else unavailable.run();
+            }, () -> {
+                File parent = file == null ? null : file.getParentFile();
+                if (readable(file) && parent != null && parent.isDirectory()) {
+                    reveal.accept(parent, file.getName());
+                } else unavailable.run();
+            });
+        }
+
+        private static boolean readable(File file) {
+            return file != null && file.isAbsolute() && file.isFile() && file.canRead();
+        }
     }
 
     static class Undo {
@@ -904,6 +935,31 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         parent.addView(card, lp);
     }
 
+    private Act recentAction(String label, File file) {
+        return Act.recent(label, file, this::openFile,
+                (dir, name) -> open(dir, true, name, true),
+                () -> say("Tệp không còn tồn tại hoặc không thể đọc"));
+    }
+
+    private LinearLayout recentCard(File file, String subtitle) {
+        final Act recent = recentAction(file.getName(), file);
+        LinearLayout card = appStyle.makeActionCard(recent.label, subtitle, true, v -> recent.run.run());
+        card.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                addLocationAction(info);
+            }
+
+            @Override public boolean performAccessibilityAction(View view, int action, Bundle args) {
+                if (action != ACTION_LOCATION) return super.performAccessibilityAction(view, action, args);
+                rememberCard(view);
+                recent.location.run();
+                return true;
+            }
+        });
+        return card;
+    }
+
     private void renderHomeTab() {
         if (homeBody == null) return;
         homeBody.removeAllViews();
@@ -979,15 +1035,9 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             long nowMs = System.currentTimeMillis();
             for (final File rf : arrivals) {
                 long mins = Math.max(1, (nowMs - rf.lastModified()) / 60000L);
-                addSpacedCard(homeBody, appStyle.makeActionCard(
-                        rf.getName(),
-                        mins + " phút trước • " + Fm.size(rf.length()) + " • trong " + (rf.getParentFile() != null ? rf.getParentFile().getName() : ""),
-                        true,
-                        new View.OnClickListener() {
-                            public void onClick(View v) {
-                                if (rf.getParentFile() != null) open(rf.getParentFile(), true, rf.getName(), true);
-                            }
-                        }));
+                addSpacedCard(homeBody, recentCard(rf,
+                        mins + " phút trước • " + Fm.size(rf.length()) + " • trong "
+                                + (rf.getParentFile() != null ? rf.getParentFile().getName() : "")));
             }
         }
 
@@ -2079,19 +2129,10 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void install(final File f) {
-        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            say("Hãy bật Cho phép cài ứng dụng từ nguồn này, rồi nhấn Quay lại và mở lại tệp");
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-            } catch (Exception ignored) {
-            }
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 21) {
-            installSplit(list(f));
-            return;
-        }
-        openExternal(f, false);
+        // A single APK goes straight to Android. Only split packages need an install session.
+        String message = FmApkLauncher.open(host, f);
+        resumeFocusPath = message == null ? f.getAbsolutePath() : null;
+        if (message != null) say(message);
     }
 
     // =====================================================================
@@ -2334,6 +2375,23 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         return l;
     }
 
+    // Preserve ListView's own accessibility delegate for normal clicks and selection.
+    private static final class ActionRow extends TextView {
+        Runnable location;
+        ActionRow(Context context) { super(context); }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            if (location != null) addLocationAction(info);
+        }
+
+        @Override public boolean performAccessibilityAction(int action, Bundle args) {
+            if (action != ACTION_LOCATION || location == null) return super.performAccessibilityAction(action, args);
+            location.run();
+            return true;
+        }
+    }
+
     void showActs(String title, final List<Act> acts) {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -2351,13 +2409,25 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         ListView lv = new ListView(this);
         lv.setDivider(null);
         lv.setDividerHeight(dp(6));
+        wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (isHostDead()) return;
+        final AlertDialog d = new AlertDialog.Builder(this)
+                .setView(wrap)
+                .setNegativeButton("Đóng", null)
+                .create();
         lv.setAdapter(new BaseAdapter() {
             public int getCount() { return acts.size(); }
             public Object getItem(int p) { return acts.get(p); }
             public long getItemId(int p) { return p; }
             public View getView(int pos, View cv, ViewGroup parent) {
-                TextView tv = cv instanceof TextView ? (TextView) cv : new TextView(FileActivity.this);
-                tv.setText(acts.get(pos).label);
+                ActionRow tv = cv instanceof ActionRow ? (ActionRow) cv : new ActionRow(FileActivity.this);
+                final Act act = acts.get(pos);
+                tv.location = act.location == null ? null : () -> {
+                    d.dismiss();
+                    act.location.run();
+                };
+                tv.setText(act.label);
                 tv.setTextSize(15);
                 tv.setTextColor(appStyle.ink);
                 tv.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -2367,13 +2437,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 return tv;
             }
         });
-        wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        if (isHostDead()) return;
-        final AlertDialog d = new AlertDialog.Builder(this)
-                .setView(wrap)
-                .setNegativeButton("Đóng", null)
-                .create();
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int w, long id) {
                 d.dismiss();
@@ -3573,11 +3636,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         long nowMs = System.currentTimeMillis();
         for (final File rf : arrivals) {
             long mins = Math.max(1, (nowMs - rf.lastModified()) / 60000L);
-            a.add(new Act("Vừa xuất hiện (" + mins + " phút trước): " + rf.getName(), new Runnable() {
-                public void run() {
-                    if (rf.getParentFile() != null) open(rf.getParentFile(), true, rf.getName(), true);
-                }
-            }));
+            a.add(recentAction("Vừa xuất hiện (" + mins + " phút trước): " + rf.getName(), rf));
         }
         final List<String> pinned = pins();
         for (final String p : pinned) {
@@ -5174,7 +5233,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
         final String name = e.name.substring(e.name.lastIndexOf('/') + 1);
         final File dest = open ? new File(new File(getCacheDir(), "xem_zip"), name) : Fm.unique(cur, name);
-        say(open ? "Đang mở " + name : "Đang giải nén " + name);
+        say(open && !"apk".equals(Fm.ext(name)) ? "Đang mở " + name : "Đang giải nén " + name);
         background(new Runnable() {
             public void run() {
                 String err = null;

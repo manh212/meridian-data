@@ -21,6 +21,40 @@ import org.junit.Test;
 
 public class FmUpgradeTest {
 
+    @Test
+    public void recentTapOpensOriginalFileOnlyLocationRevealsIt() throws Exception {
+        File dir = Files.createTempDirectory("fm_recent").toFile();
+        try {
+            for (String name : Arrays.asList("document.txt", "update.apk")) {
+                File file = new File(dir, name);
+                assertTrue(file.createNewFile());
+                List<String> events = new java.util.ArrayList<>();
+                FileActivity.Act recent = FileActivity.Act.recent(name, file,
+                        target -> { assertEquals(file, target); events.add("open"); },
+                        (folder, focus) -> {
+                            assertEquals(dir, folder);
+                            assertEquals(name, focus);
+                            events.add("location");
+                        }, () -> events.add("unavailable"));
+
+                recent.run.run();
+                assertEquals(Collections.singletonList("open"), events);
+                recent.location.run();
+                assertEquals(Arrays.asList("open", "location"), events);
+                assertTrue(file.delete());
+                recent.run.run();
+                assertTrue(file.mkdir());
+                recent.location.run();
+                assertEquals(Arrays.asList("open", "location", "unavailable", "unavailable"), events);
+                assertTrue(file.delete());
+            }
+            assertNull(new FileActivity.Act("Folder", () -> {}).location);
+        } finally {
+            for (File child : dir.listFiles()) child.delete();
+            dir.delete();
+        }
+    }
+
     private static final class MemPrefs implements SharedPreferences {
         final Map<String, Object> map = new HashMap<>();
         @Override public Map<String, ?> getAll() { return map; }
