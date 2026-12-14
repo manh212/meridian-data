@@ -48,8 +48,17 @@ public class RecorderNotificationTest {
         controller=Robolectric.buildService(RecordService.class).create();
         service=controller.get();
     }
+    private void reader(boolean enabled) {
+        android.provider.Settings.Secure.putString(app.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                (enabled ? app.getPackageName() : "different.app") + "/com.google.android.marvin.talkback.TalkBackService");
+        app.getContentResolver().notifyChange(android.provider.Settings.Secure.getUriFor(
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), null);
+        idle();
+    }
     @Before public void init() {
         app=RuntimeEnvironment.getApplication();
+        reader(true);
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS,android.Manifest.permission.RECORD_AUDIO,
                 android.Manifest.permission.CAMERA);
         prefs=app.getSharedPreferences("recorder",0);
@@ -58,6 +67,59 @@ public class RecorderNotificationTest {
         notices=app.getSystemService(NotificationManager.class);
         create();
     }
+    @Test public void anotherReaderCannotStartOrArmButDoesNotClearAutoChoice() {
+        prefs.edit().putBoolean("auto_requested",true).putBoolean("schedule_enabled",true).apply();
+        reader(false);
+        assertFalse(ReaderAccess.enabled(app));
+        for (String action : new String[]{ RecordService.START,RecordService.VIDEO,RecordService.INTERNAL,
+                RecordService.QUICK_START, RecordService.CALL_CONSENT, RecordService.ARM }) {
+            send(action);
+            assertFalse(RecordService.starting);
+            assertFalse(RecordService.recording);
+        }
+        send(new Intent(app,RecordService.class).setAction(RecordService.START).putExtra("automatic",true));
+        new ScheduleReceiver().onReceive(app, new Intent("schedule_tick"));
+        assertTrue(prefs.getBoolean("auto_requested",false));
+        assertTrue(prefs.getBoolean("schedule_enabled",false));
+        assertEquals(ReaderAccess.MESSAGE, RecorderCommands.executeAndDescribe(app,"quick_start"));
+        assertEquals(ReaderAccess.MESSAGE, RecorderCommands.executeAndDescribe(app,"trim_keep_ab"));
+        assertNull(shadowOf(app).getNextStartedActivity());
+        assertNull(shadowOf(app).getNextStartedService());
+        reader(true);
+        assertFalse(RecordService.starting);
+        assertFalse(RecordService.recording);
+    }
+
+    @Test public void disablingCancelsCountdownWithoutStartingCapture() {
+        prefs.edit().putInt("audio_countdown",10).apply();
+        send(new Intent(app,RecordService.class).setAction(RecordService.START).putExtra("kind","audio"));
+        assertTrue(RecordService.starting);
+        reader(false);
+        assertFalse(RecordService.starting);
+        assertFalse(RecordService.recording);
+        assertNull(getField(service,"capture"));
+        gone();
+    }
+
+    @Test public void disablingKeepsPausedCaptureAndStopSaveNotification() throws Exception {
+        send(enter());
+        send(new Intent(app,RecordService.class).setAction(RecordService.START).putExtra("kind","audio"));
+        for(int i=0;i<200&&!RecordService.recording;i++){idle();Thread.sleep(10);}
+        assertTrue(RecordService.recording);
+        send(RecordService.PAUSE);
+        reader(false);
+        send(RecordService.QUICK_START);
+        shown("Đã tạm dừng");
+        assertTrue(RecordService.paused);
+        Capture c=getField(service,"capture");
+        assertTrue(c.running);
+        send(RecordService.STOP);
+        assertFalse(c.running);
+        Capture.Listener callback=getField(c,"listener");
+        callback.ended(c,"Saved");
+        idle();gone();
+    }
+
     @After public void end() {
         if(ui!=null)ui.pause().stop().destroy();
         if(controller!=null)controller.destroy();

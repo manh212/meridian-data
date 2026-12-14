@@ -132,7 +132,7 @@ public final class FmQuickPeek {
                 text = FmTableReader.readTableText(f, 0, null, 200);
             } else if (Fm.CAT_IMAGE.equals(Fm.category(f)) && c != null) {
                 String noteText = FmNotesStore.getCombinedText(c, f.getAbsolutePath());
-                String ocr = PluginHostBridge.recognizeImageText(c, f);
+                String ocr = ReaderAccess.enabled(c) ? PluginHostBridge.recognizeImageText(c, f) : null;
                 if (noteText != null && !noteText.isEmpty() && ocr != null && !ocr.trim().isEmpty()) {
                     text = noteText + "\n" + ocr.trim();
                 } else if (noteText != null && !noteText.isEmpty()) {

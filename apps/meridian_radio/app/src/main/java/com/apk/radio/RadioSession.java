@@ -81,6 +81,7 @@ final class RadioSession {
 
     /** Seek inside a replay; live streams ignore it. */
     void seekBy(long ms) {
+        if (!ReaderAccess.enabled(context)) return;
         if (!isReplay() || !ready) return;
         long d = player.getDuration();
         long to = Math.max(0, player.getCurrentPosition() + ms);
@@ -141,6 +142,7 @@ final class RadioSession {
     // ---------- playback ----------
 
     void play(ChannelCatalog.Channel c, int startIndex) {
+        if (!ReaderAccess.enabled(context)) return;
         if (c == null || c.sources.isEmpty()) return;
         // Không tự động ngắt và ghi âm ngầm sang kênh mới; việc giữ ghi âm nền hay dừng ghi âm đã được người dùng xác nhận trước.
         if (recorder != null && (channel == null || !c.key.equals(channel.key))) {
@@ -192,6 +194,7 @@ final class RadioSession {
     void pause() { player.pause(); status = "Đã tạm dừng"; owner.changed(this); }
 
     void resume() {
+        if (!ReaderAccess.enabled(context)) return;
         if (ended) { ended = false; player.seekTo(0); player.play(); owner.changed(this); return; }
         if (player.getPlaybackState() == Player.STATE_IDLE && channel != null) { switchTo(index); return; }
         player.play(); owner.changed(this);
@@ -417,6 +420,7 @@ final class RadioSession {
     long recordingMs() { return recorder == null ? 0 : recorder.elapsedMs(); }
 
     void startRecording(String title) {
+        if (!ReaderAccess.enabled(context)) return;
         if (recorder != null || channel == null) return;
         String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(new java.util.Date());
         String base = safe(channel.name) + " " + stamp + (title == null || title.isEmpty() ? "" : " - " + safe(title));

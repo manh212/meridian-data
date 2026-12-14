@@ -227,8 +227,9 @@ public class CallActivity extends Activity implements CallManager.Listener {
         java.util.function.Consumer<Integer> onPick = idx -> {
             if (idx == null || idx < 0 || idx >= QUICK_REJECT_MESSAGES.size()) return;
             if (idx == QUICK_REJECT_MESSAGES.size() - 1) {
+                if (!ReaderAccess.allow(this)) return;
                 say("Hãy đọc nội dung tin nhắn muốn gửi");
-                boolean listening = PhoneHost.listenForSpeech(spoken -> {
+                boolean listening = PhoneHost.listenForSpeech(this, spoken -> {
                     String msg = spoken == null ? "" : spoken.trim();
                     if (msg.isEmpty()) {
                         say("Chưa nghe rõ nội dung tin nhắn");

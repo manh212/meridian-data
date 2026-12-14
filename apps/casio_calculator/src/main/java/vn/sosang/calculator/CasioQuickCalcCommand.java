@@ -8,6 +8,7 @@ import com.google.android.accessibility.talkback.appstore.PluginCommandHost;
 public final class CasioQuickCalcCommand implements PluginCommandHost {
     @Override
     public String execute(Context context, String focusedText, String clipboardText) {
+        if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
         String candidate = evaluateCandidate(context, focusedText);
         if (candidate != null) {
             return candidate;

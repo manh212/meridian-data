@@ -166,8 +166,6 @@ final class Prefs {
     /** Tự tăng tốc các giọng online đọc chậm cho đều nhau. */
     boolean evenVoices() { return p.getBoolean("even_voices", true); }
     void evenVoices(boolean v) { p.edit().putBoolean("even_voices", v).apply(); }
-    boolean askedBackground() { return p.getBoolean("asked_background", false); }
-    void askedBackground(boolean v) { p.edit().putBoolean("asked_background", v).apply(); }
 
     // ---------- bản 2.3: thời tiết, tin nóng, bản tin tuần ----------
     boolean weather() { return p.getBoolean("weather", true); }

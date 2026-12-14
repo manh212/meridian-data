@@ -15,6 +15,7 @@ import com.google.android.accessibility.talkback.appstore.PluginAppHost;
 public final class RadioPlugin implements PluginAppHost {
     @Override
     public View onCreateView(Activity host, Bundle savedInstanceState) {
+        if (!ReaderAccess.allow(host)) { host.finish(); return new View(host); }
         RadioHost.openMainScreen(host);
         host.finish();
         return new View(host);

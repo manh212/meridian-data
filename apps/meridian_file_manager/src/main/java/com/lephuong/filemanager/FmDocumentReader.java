@@ -194,6 +194,7 @@ public final class FmDocumentReader {
     }
 
     private static String ocrPdfPage(Context ctx, File f, int pageIndex) {
+        if (!ReaderAccess.enabled(ctx)) return "";
         if (Build.VERSION.SDK_INT < 21) return "";
         ParcelFileDescriptor pfd = null;
         PdfRenderer renderer = null;

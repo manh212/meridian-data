@@ -18,6 +18,7 @@ import com.google.android.accessibility.talkback.appstore.PluginServiceHost;
 public final class DocBaoServiceHost implements PluginServiceHost {
     private static volatile DocBaoServiceHost instance;
     private Service host;
+    private Runnable unwatch;
 
     private NewsService newsService;
     private FootballFollowService footballService;
@@ -39,10 +40,24 @@ public final class DocBaoServiceHost implements PluginServiceHost {
     public void onCreate(Service host) {
         this.host = host;
         instance = this;
+        unwatch = ReaderAccess.watch(host, this::stopDisabled);
+    }
+
+    private void stopDisabled() {
+        if (host == null) return;
+        NewsService.clearPending();
+        if (newsService != null) stopSubService(DocBaoHost.SVC_NEWS);
+        if (footballService != null) stopSubService(DocBaoHost.SVC_FOOTBALL);
+        if (dailyService != null) stopSubService(DocBaoHost.SVC_DAILY);
+        if (host != null) host.stopSelf();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!ReaderAccess.enabled(host)) {
+            stopDisabled();
+            return Service.START_NOT_STICKY;
+        }
         String mod = intent == null ? null : intent.getStringExtra(DocBaoHost.EXTRA_SERVICE);
         if (DocBaoHost.SVC_FOOTBALL.equals(mod)) {
             if ("stop".equals(intent.getAction())) {
@@ -184,6 +199,7 @@ public final class DocBaoServiceHost implements PluginServiceHost {
 
     @Override
     public void onDestroy() {
+        if (unwatch != null) { unwatch.run(); unwatch = null; }
         if (newsService != null) {
             try { newsService.onDestroy(); } catch (Throwable ignored) {}
             newsService = null;

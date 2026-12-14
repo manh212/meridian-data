@@ -437,18 +437,10 @@ public class LawActivity extends DocBaoScreen {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        Button back = readerButton("Quay lại", this::onBackPressed);
-        bar.addView(back, new LinearLayout.LayoutParams(0, -2, 1f));
         readerTitle = label("Văn bản", 14, INK, true);
-        readerTitle.setSingleLine(true);
-        readerTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if (Build.VERSION.SDK_INT >= 28) readerTitle.setAccessibilityHeading(true);
-        bar.addView(readerTitle, new LinearLayout.LayoutParams(0, -2, 1f));
         readerOptions = readerButton("Tùy chọn khác", this::readerMenu);
-        bar.addView(readerOptions, new LinearLayout.LayoutParams(0, -2, 1.4f));
-        root.addView(bar);
+        root.addView(UtilityChrome.readerHeader(this, readerTitle, readerOptions));
+        root.addView(readerButton("Quay lại", this::onBackPressed));
 
         readerList = new ListView(this);
         readerList.setDivider(null);
@@ -465,8 +457,8 @@ public class LawActivity extends DocBaoScreen {
         position.addView(readingPosition, new LinearLayout.LayoutParams(0, -2, 1f));
         position.addView(readerButton("Mục lục", this::showOutline));
         root.addView(position);
-        root.addView(playback.controls(null, null,
-                () -> openDoc(documentIndex - 1), () -> openDoc(documentIndex + 1)));
+        root.addView(UtilityChrome.readerFooter(this, playback.controls(null, null,
+                () -> openDoc(documentIndex - 1), () -> openDoc(documentIndex + 1))));
         readerScreen = root;
     }
 
@@ -652,6 +644,7 @@ public class LawActivity extends DocBaoScreen {
             status.setText(lastKeyword.isEmpty() ? "Văn bản gần đây · " + results.size() + " mục"
                     : "Kết quả tìm kiếm · " + results.size() + " mục");
             showList();
+            UtilityChrome.restoreReaderFocus(resultsBox.getChildAt(documentIndex));
             return;
         }
         super.onBackPressed();

@@ -47,6 +47,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     private String partial = "";
     private boolean listening, finishing, finished, usingHostSpeech;
     private long listenStartedAt;
+    private Runnable stopReaderWatch;
 
     private int dp(int v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
 
@@ -59,6 +60,8 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
             finish();
             return;
         }
+        if (!ReaderAccess.allow(this)) { finish(); return; }
+        stopReaderWatch = ReaderAccess.watch(this, this::readerOff);
         ui = new PhoneAppearance(this);
         ui.applyWindowBars(this, true);
         setTitle("Nhập số bằng giọng nói");
@@ -104,7 +107,19 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
         } else begin();
     }
 
+    private void readerOff() {
+        if (isFinishing()) return;
+        finished = true;
+        listening = false;
+        main.removeCallbacksAndMessages(null);
+        if (usingHostSpeech) { PhoneHost.cancelSpeechListening(); usingHostSpeech = false; }
+        if (recognizer != null) try { recognizer.cancel(); } catch (Exception ignored) {}
+        setResult(RESULT_CANCELED);
+        finish();
+    }
+
     private void begin() {
+        if (!ReaderAccess.enabled(this)) { readerOff(); return; }
         heard.setLength(0);
         partial = "";
         finishing = false;
@@ -122,8 +137,9 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     }
 
     private void listen() {
+        if (!ReaderAccess.enabled(this)) { readerOff(); return; }
         if (isFinishing() || finishing || finished) return;
-        if (PhoneHost.listenForSpeech(result -> main.post(() -> {
+        if (PhoneHost.listenForSpeech(this, result -> main.post(() -> {
             if (isFinishing() || finished) return;
             usingHostSpeech = false;
             listening = false;
@@ -185,6 +201,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     @Override public void onEvent(int eventType, Bundle params) {}
 
     @Override public void onPartialResults(Bundle b) {
+        if (!ReaderAccess.enabled(this)) { readerOff(); return; }
         ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (r != null && !r.isEmpty() && r.get(0) != null) {
             partial = r.get(0);
@@ -193,6 +210,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     }
 
     @Override public void onResults(Bundle b) {
+        if (!ReaderAccess.enabled(this)) { readerOff(); return; }
         ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         String best = r == null || r.isEmpty() || r.get(0) == null ? partial : r.get(0);
         if (!best.isEmpty()) heard.append(heard.length() > 0 ? " " : "").append(best);
@@ -204,6 +222,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     }
 
     @Override public void onError(int error) {
+        if (!ReaderAccess.enabled(this)) { readerOff(); return; }
         listening = false;
         if (finishing) { conclude(); return; }
         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { fail("Cần cho phép dùng micrô."); return; }
@@ -226,6 +245,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     // ---------- result ----------
 
     private void conclude() {
+        if (!ReaderAccess.enabled(this)) { readerOff(); return; }
         if (finished) return;
         finished = true;
         listening = false;
@@ -292,6 +312,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     }
 
     @Override protected void onDestroy() {
+        if (stopReaderWatch != null) stopReaderWatch.run();
         main.removeCallbacksAndMessages(null);
         if (usingHostSpeech) { PhoneHost.cancelSpeechListening(); usingHostSpeech = false; }
         if (recognizer != null) { try { recognizer.destroy(); } catch (Exception ignored) {} }

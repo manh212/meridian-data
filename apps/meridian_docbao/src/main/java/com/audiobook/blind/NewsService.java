@@ -132,7 +132,8 @@ public final class NewsService extends ContextWrapper {
     interface Listener { void changed(); }
 
     private static NewsService instance;
-    private static Program pending;
+    private static volatile Program pending;
+    static void clearPending() { pending = null; }
     private static Listener listener;
     static volatile String status = "";
     static volatile long sleepAt;
@@ -142,6 +143,7 @@ public final class NewsService extends ContextWrapper {
 
     /** Bắt đầu phát một chương trình. */
     static void start(Context c, Program p) {
+        if (!ReaderAccess.enabled(c)) return;
         pending = p;
         Intent i = DocBaoHost.serviceIntent(c, DocBaoHost.SVC_NEWS).setAction(PLAY);
         try {
@@ -153,6 +155,7 @@ public final class NewsService extends ContextWrapper {
     }
 
     static void command(Context c, String action) {
+        if (!STOP.equals(action) && !EXIT.equals(action) && !ReaderAccess.enabled(c)) return;
         if (instance == null && !PLAY.equals(action)) return;
         c.startService(DocBaoHost.serviceIntent(c, DocBaoHost.SVC_NEWS).setAction(action));
     }
@@ -281,6 +284,7 @@ public final class NewsService extends ContextWrapper {
     }
 
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!ReaderAccess.enabled(this)) { pending = null; stopSelf(); return Service.START_NOT_STICKY; }
         String a = intent == null ? null : intent.getAction();
         if (PLAY.equals(a)) closing = false;
         if (!closing) foreground();
@@ -425,6 +429,7 @@ public final class NewsService extends ContextWrapper {
     // ---------- lệnh ----------
 
     void play(Program p) {
+        if (!ReaderAccess.enabled(this)) return;
         if (p.utilitySegments != null) {
             synchronized (lock) { playing = false; gen++; lock.notifyAll(); }
             cancelSynth();
@@ -470,6 +475,7 @@ public final class NewsService extends ContextWrapper {
     }
 
     void resume() {
+        if (!ReaderAccess.enabled(this)) return;
         synchronized (lock) {
             if (program == null) return;
             if (done || !playing) { playing = true; done = false; if (seg >= (segs == null ? 0 : segs.size()) && item + 1 < program.count()) { item++; seg = 0; } }
@@ -483,6 +489,7 @@ public final class NewsService extends ContextWrapper {
 
     /** Đọc lại từ đầu mục đang phát. */
     void restartItem() {
+        if (!ReaderAccess.enabled(this)) return;
         synchronized (lock) {
             if (program == null) return;
             seg = 0; playing = true; paused = false; done = false; gen++;
@@ -555,6 +562,7 @@ public final class NewsService extends ContextWrapper {
 
     /** Nhảy tới bài thứ index của chương trình đang phát. */
     void goTo(int index) {
+        if (!ReaderAccess.enabled(this)) return;
         synchronized (lock) {
             if (program == null) return;
             item = Math.max(0, Math.min(program.count() - 1, index));
@@ -566,6 +574,7 @@ public final class NewsService extends ContextWrapper {
     }
 
     void seekUtility(Program owner, int position, boolean playAfter) {
+        if (!ReaderAccess.enabled(this)) return;
         synchronized (lock) {
             if (program != owner) return;
             seg = position;
@@ -582,6 +591,7 @@ public final class NewsService extends ContextWrapper {
     }
 
     private void jump(int items, int segments) {
+        if (!ReaderAccess.enabled(this)) return;
         synchronized (lock) {
             if (program == null) return;
             if (items != 0) {

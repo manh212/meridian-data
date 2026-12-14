@@ -139,13 +139,14 @@ final class RecordPlans {
         if (am != null) am.cancel(alarmIntent(c, id));
     }
 
-    /** Re-arms every plan (app start, phone restart, time change) and forgets finished ones. */
+    /** Re-arm future starts; retain an in-progress plan for its existing owner. */
     static void armAll(Context c) {
         List<Plan> all = load(c);
         long now = System.currentTimeMillis();
         boolean changed = all.removeIf(p -> p.stop <= now);
         if (changed) save(c, all);
-        for (Plan p : all) arm(c, p);
+        // Reopening after reader-off must never start a missed capture.
+        for (Plan p : all) if (p.start > now) arm(c, p);
     }
 
     static void disarmAll(Context c) {

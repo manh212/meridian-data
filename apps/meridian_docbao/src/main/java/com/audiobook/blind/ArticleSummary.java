@@ -27,6 +27,7 @@ final class ArticleSummary {
     }
 
     static void summarize(Context context, List<String> paragraphs, boolean online, BiConsumer<String, String> onResult) {
+        if (!ReaderAccess.enabled(context)) { onResult.accept("", ReaderAccess.MESSAGE); return; }
         if (context == null || paragraphs == null || paragraphs.isEmpty()) {
             onResult.accept("", EMPTY);
             return;

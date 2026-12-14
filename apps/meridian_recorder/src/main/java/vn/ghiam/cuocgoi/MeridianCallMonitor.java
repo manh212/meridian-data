@@ -240,7 +240,7 @@ public final class MeridianCallMonitor
                 if (suppressed && RecordService.recording && "call".equals(RecordService.activeKind)) {
                     c.startService(new Intent(c, RecordService.class).setAction(RecordService.STOP_CALL));
                 }
-                if (decision.startsWith("START:") && !RecordService.starting) {
+                if (decision.startsWith("START:") && !RecordService.starting && ReaderAccess.enabled(c)) {
                     Intent intent = new Intent(c, RecordService.class)
                             .setAction(RecordService.START)
                             .putExtra("automatic", true)

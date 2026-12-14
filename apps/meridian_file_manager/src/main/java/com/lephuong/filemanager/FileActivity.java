@@ -355,6 +355,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     public void onActivityResult(int reqCode, int resCode, Intent data) {
+        if (reqCode == REQ_VOICE_INPUT && !ReaderAccess.enabled(this)) { voiceTargetEd = null; return; }
         if (reqCode == REQ_VOICE_INPUT && resCode == Activity.RESULT_OK && data != null) {
             ArrayList<String> res = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
             if (res != null && !res.isEmpty() && voiceTargetEd != null) {
@@ -624,6 +625,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         });
         Button btnVoiceSearch = button("Nói", new View.OnClickListener() {
             public void onClick(View v) {
+                if (!ReaderAccess.allow(host)) return;
                 voiceTargetEd = searchEd;
                 if (!PluginHostBridge.startVoiceInput(host, REQ_VOICE_INPUT, "Nói tên tệp cần tìm")) {
                     say("Máy chưa có bộ nhập liệu giọng nói");
@@ -2922,6 +2924,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
         Button voiceBtn = button("Nói", new View.OnClickListener() {
             public void onClick(View v) {
+                if (!ReaderAccess.allow(host)) return;
                 voiceTargetEd = ed;
                 if (!PluginHostBridge.startVoiceInput(host, REQ_VOICE_INPUT, title)) {
                     say("Máy chưa có bộ nhập liệu giọng nói");
@@ -4185,9 +4188,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void runOcrOnImage(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         say("Đang nhận dạng chữ trong " + f.getName());
         background(new Runnable() {
             public void run() {
+                if (!ReaderAccess.enabled(FileActivity.this)) return;
                 final String text = PluginHostBridge.recognizeImageText(FileActivity.this, f);
                 h.post(new Runnable() {
                     public void run() {
@@ -4209,6 +4214,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void translateFileToEditor(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         say("Đang dịch " + f.getName());
         background(new Runnable() {
             public void run() {
@@ -4221,6 +4227,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         return;
                     }
                     final String body = raw;
+                    if (!ReaderAccess.enabled(FileActivity.this)) return;
                     PluginHostBridge.translateText(FileActivity.this, body, new java.util.function.Consumer<String>() {
                         public void accept(final String translated) {
                             h.post(new Runnable() {
@@ -4295,6 +4302,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void summarizeDocument(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         say("Đang tóm tắt " + f.getName());
         background(new Runnable() {
             public void run() {
@@ -4304,6 +4312,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     return;
                 }
                 String prompt = "Hãy tóm tắt ngắn gọn tài liệu sau thành 3 đến 5 ý chính bằng tiếng Việt dễ nghe:\n\n" + text;
+                if (!ReaderAccess.enabled(FileActivity.this)) return;
                 PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
                     public void accept(final String llmOut) {
                         final String summary = (llmOut != null && !llmOut.trim().isEmpty())
@@ -4333,6 +4342,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void askAboutFile(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         askText("Hỏi về " + f.getName(), "Ví dụ: Tổng số tiền là bao nhiêu?", "", false, new Input() {
             public void done(final String q) {
                 if (q.isEmpty()) return;
@@ -4346,6 +4356,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         }
                         String prompt = "Dựa vào nội dung tài liệu sau, hãy trả lời ngắn gọn bằng tiếng Việt cho câu hỏi: "
                                 + q + "\n\nNội dung:\n" + text;
+                        if (!ReaderAccess.enabled(FileActivity.this)) return;
                         PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
                             public void accept(final String llmOut) {
                                 final String ans = (llmOut != null && !llmOut.trim().isEmpty())
@@ -5569,6 +5580,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
     private void wifiDialog() {
         if (!WifiShareService.running(this)) {
+            if (!ReaderAccess.allow(host)) { wifiTries = 0; return; }
             if (wifiTries == 0) {
                 if (WifiShareService.localIp() == null) {
                     say("Điện thoại chưa kết nối Wi-Fi. Hãy kết nối cùng mạng Wi-Fi với máy tính, hoặc bật điểm phát sóng, rồi thử lại");
@@ -5949,6 +5961,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void openPdfEpubInDocBao(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         if (!docBaoReady()) { say("Cần cập nhật Đọc Báo trong Kho."); return; }
         say("Đang trích văn bản để mở trong Đọc Báo.");
         background(() -> {
@@ -6187,6 +6200,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void promptPushQrToLauncher(final File imgFile, String suggested) {
+        if (!ReaderAccess.allow(host)) return;
         String defName = (suggested != null && !suggested.trim().isEmpty())
                 ? suggested.trim() : imgFile.getName();
         int dot = defName.lastIndexOf('.');
@@ -6230,9 +6244,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void describeImageWithAi(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         say("Đang phân tích và mô tả ảnh " + f.getName());
         background(new Runnable() {
             public void run() {
+                if (!ReaderAccess.enabled(FileActivity.this)) return;
                 String ocr = PluginHostBridge.recognizeImageText(FileActivity.this, f);
                 if (ocr != null && !ocr.trim().isEmpty()) {
                     FmNotesStore.saveOcr(FileActivity.this, f.getAbsolutePath(), ocr.trim());
@@ -6267,6 +6283,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         + (ocr != null && !ocr.trim().isEmpty() ? ("Chữ nhận dạng được (OCR): " + ocr.trim().substring(0, Math.min(ocr.trim().length(), 1500)) + "\n") : "Không có chữ trong ảnh.\n")
                         + (!qrInfo.isEmpty() ? ("Mã QR trong ảnh: " + qrInfo + "\n") : "");
 
+                if (!ReaderAccess.enabled(FileActivity.this)) return;
                 PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
                     public void accept(final String aiOut) {
                         final String finalDesc = (aiOut != null && !aiOut.trim().isEmpty()) ? aiOut.trim() : fallbackDesc;
@@ -6297,6 +6314,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void batchAnalyzeImages(final List<File> images) {
+        if (!ReaderAccess.allow(host)) return;
         if (images == null || images.isEmpty()) return;
         say("Đang phân tích " + images.size() + " ảnh đã chọn");
         background(new Runnable() {
@@ -6305,6 +6323,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 report.append("Báo cáo phân tích ").append(images.size()).append(" ảnh\n\n");
                 for (int i = 0; i < images.size(); i++) {
                     File img = images.get(i);
+                    if (!ReaderAccess.enabled(FileActivity.this)) return;
                     String ocr = PluginHostBridge.recognizeImageText(FileActivity.this, img);
                     List<FmQrScanner.QrResult> qrs = FmQrScanner.scanImageFile(FileActivity.this, img);
                     report.append("=== ").append(i + 1).append(". ").append(img.getName()).append(" ===\n");
@@ -6344,6 +6363,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void scanQrInImage(final File f) {
+        if (!ReaderAccess.allow(host)) return;
         if (!FmQrScanner.isModuleInstalled(this)) {
             say("Chưa cài mô-đun Quét mã QR trực tiếp (live_qr_barcode). Hãy cài từ Kho tính năng Meridian");
             return;
@@ -6404,6 +6424,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     private void askAboutFolderOrFiles(final List<File> targets, final String label) {
+        if (!ReaderAccess.allow(host)) return;
         askText("Hỏi đáp AI trên " + label, "Ví dụ: Tệp nào nhắc đến hạn nộp hồ sơ?", "", false, new Input() {
             public void done(final String q) {
                 if (q == null || q.trim().isEmpty()) return;
@@ -6444,6 +6465,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                         final int finalScanned = scanned;
                         String prompt = "Dựa trên nội dung các tệp sau (luôn nêu rõ tên tệp chứa thông tin), hãy trả lời ngắn gọn, chính xác bằng tiếng Việt cho câu hỏi: "
                                 + q.trim() + "\n\n" + combined;
+                        if (!ReaderAccess.enabled(FileActivity.this)) return;
                         PluginHostBridge.askLocalLlm(FileActivity.this, prompt, new java.util.function.Consumer<String>() {
                             public void accept(final String llmOut) {
                                 final String answer = (llmOut != null && !llmOut.trim().isEmpty())

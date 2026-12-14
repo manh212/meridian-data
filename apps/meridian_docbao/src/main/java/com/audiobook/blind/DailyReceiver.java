@@ -14,6 +14,7 @@ public final class DailyReceiver implements PluginReceiverHost {
 
     @Override
     public void onReceive(Context c, Intent intent) {
+        if (!ReaderAccess.enabled(c)) return;
         if (c == null || intent == null) return;
         Context app = c.getApplicationContext();
         String a = intent.getAction();

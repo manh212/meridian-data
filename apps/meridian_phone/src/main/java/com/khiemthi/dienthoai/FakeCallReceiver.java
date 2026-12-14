@@ -15,6 +15,11 @@ public class FakeCallReceiver extends BroadcastReceiver {
         if (FakeCalls.ACTION_RING.equals(a) || FakeCalls.ACTION_REDIAL.equals(a)) {
             try {
                 FakeCalls.Call c = FakeCalls.call(context, id);
+                if (!ReaderAccess.enabled(context)) {
+                    // Skip this occurrence, never call or speak. Preserve the user's recurring schedule.
+                    if (c != null && c.on && FakeCalls.ACTION_RING.equals(a)) FakeCalls.schedule(context, c);
+                    return;
+                }
                 if (c != null) FakeTalk.prewarm(context, c);
                 FakeCallService.ring(context, id, FakeCalls.ACTION_REDIAL.equals(a));
             } catch (Exception ignored) {}
@@ -26,7 +31,7 @@ public class FakeCallReceiver extends BroadcastReceiver {
             // BOOT_COMPLETED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED
             FakeTalk.restoreBeeps(context);
             AutoBackup.schedule(context);
-            if (!FakeCalls.saved(context).isEmpty()) FakeConnectionService.register(context);
+            if (ReaderAccess.enabled(context) && !FakeCalls.saved(context).isEmpty()) FakeConnectionService.register(context);
             FakeCalls.rescheduleAll(context);
         }
     }

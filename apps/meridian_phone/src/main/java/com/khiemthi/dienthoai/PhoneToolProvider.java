@@ -40,6 +40,7 @@ public final class PhoneToolProvider implements PluginToolProvider {
 
     @Override
     public String catalog(Context context) {
+        if (!ReaderAccess.enabled(context)) return "[]";
         JSONArray tools = new JSONArray();
         try {
             // --- Điều khiển cuộc gọi đang diễn ra ---
@@ -137,6 +138,7 @@ public final class PhoneToolProvider implements PluginToolProvider {
     @Override
     public void execute(Context context, String tool, String arguments, Consumer<String> completion) {
         if (completion == null) return;
+        if (!ReaderAccess.enabled(context)) { completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null)); return; }
         final Context app = context == null ? null : context.getApplicationContext();
         IO.execute(() -> {
             try {
@@ -144,6 +146,7 @@ public final class PhoneToolProvider implements PluginToolProvider {
                     completion.accept(PluginToolProvider.result("error", "Thiếu ngữ cảnh ứng dụng", null));
                     return;
                 }
+                if (!ReaderAccess.enabled(app)) { completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null)); return; }
                 JSONObject args = (arguments == null || arguments.trim().isEmpty()) ? new JSONObject() : new JSONObject(arguments);
                 switch (tool == null ? "" : tool) {
                     case "answer_call":
@@ -858,6 +861,7 @@ public final class PhoneToolProvider implements PluginToolProvider {
             if (call.redialMax <= 0) call.redialMax = 3;
         }
 
+        if (!ReaderAccess.enabled(c)) return PluginToolProvider.result("error", ReaderAccess.MESSAGE, null);
         FakeCalls.scheduleInSeconds(c, call, delaySec);
         String waitText = delaySec >= 60 && delaySec % 60 == 0
                 ? (delaySec / 60) + " phút"

@@ -152,6 +152,11 @@ public final class AssistantTools implements PluginToolProvider {
                 try {
                     JSONObject args = (arguments == null || arguments.trim().isEmpty())
                             ? new JSONObject() : new JSONObject(arguments);
+                    if (!ReaderAccess.enabled(context)
+                            && !("wifi_share".equals(tool) && "stop".equals(args.optString("operation")))) {
+                        completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null));
+                        return;
+                    }
                     if ("storage".equals(tool)) {
                         completion.accept(runStorage(context));
                     } else if ("list".equals(tool)) {

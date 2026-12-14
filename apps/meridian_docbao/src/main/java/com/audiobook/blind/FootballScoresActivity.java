@@ -42,7 +42,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private ScrollView scroll;
     private TextView title, status;
     private static final String[] SECTIONS = {"Lịch thi đấu", "Tỷ số trực tiếp", "Kết quả bóng đá", "Bảng xếp hạng"};
-    private Button options, previousMatch, nextMatch;
+    private Button options, previousMatch, nextMatch, detailOptions, detailBack;
+    private AlertDialog detailMenu;
     private Spinner picker;
     private String scopedText = "";
     private boolean includeAdjacentDay;
@@ -125,14 +126,13 @@ public final class FootballScoresActivity extends DocBaoScreen {
         options = UtilityChrome.button(filters, "Tùy chọn khác", this::showOptions, 1f);
         browseHeader.addView(filters);
         root.addView(browseHeader);
-        detailHeader = new LinearLayout(this);
-        UtilityChrome.button(detailHeader, "Quay lại", this::back, 1f);
-        UtilityChrome.button(detailHeader, "Tùy chọn khác", this::showOptions, 1f);
-        root.addView(detailHeader);
         title = text("", 17);
-        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
-        title.setPadding(dp(10), dp(6), dp(10), dp(2));
-        root.addView(title);
+        detailOptions = new Button(this);
+        detailOptions.setOnClickListener(v -> showOptions());
+        detailHeader = UtilityChrome.readerHeader(this, title, detailOptions);
+        root.addView(detailHeader);
+        detailBack = button("Quay lại", this::back);
+        root.addView(detailBack);
         status = text("", 14);
         status.setPadding(dp(8), dp(4), dp(8), dp(4));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -161,13 +161,11 @@ public final class FootballScoresActivity extends DocBaoScreen {
         browseFooter.addView(paging);
         browseFooter.addView(UtilityChrome.navigation(this, picker));
         root.addView(browseFooter);
-        detailFooter = new LinearLayout(this);
-        detailFooter.setOrientation(LinearLayout.VERTICAL);
         ReadingBar matchBar = new ReadingBar(this);
         previousMatch = matchBar.slot("Trận trước", ReadingBar.PREV, () -> moveMatch(-1));
         detailPlayback.controls(matchBar, null, null, null, null);
         nextMatch = matchBar.slot("Trận sau", ReadingBar.NEXT, () -> moveMatch(1));
-        detailFooter.addView(matchBar);
+        detailFooter = UtilityChrome.readerFooter(this, matchBar);
         root.addView(detailFooter);
         showDetailChrome(false);
         setContentView(root);
@@ -191,6 +189,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void showDetailChrome(boolean show) {
+        closeDetailMenu();
+        detailBack.setVisibility(show ? View.VISIBLE : View.GONE);
         detailVisible = show;
         title.setVisibility(show ? View.VISIBLE : View.GONE);
         detailHeader.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -470,29 +470,49 @@ public final class FootballScoresActivity extends DocBaoScreen {
         }
     }
 
+    private void closeDetailMenu() {
+        AlertDialog old = detailMenu;
+        detailMenu = null;
+        if (old != null) old.dismiss();
+    }
+
+    private void trackDetailMenu(AlertDialog menu) {
+        if (!detailVisible) return;
+        detailMenu = menu;
+        menu.setOnDismissListener(d -> {
+            if (detailMenu != menu) return;
+            detailMenu = null;
+            if (detailVisible) UtilityChrome.restoreReaderFocus(detailOptions);
+        });
+    }
+
     private void showOptions() {
+        if (detailMenu != null) return;
         if (detail != null) {
             List<String> labels = new ArrayList<>();
             if (detail.match.phase == LIVE) labels.add("Cài đặt theo dõi dữ liệu");
             labels.addAll(detail.tabs.keySet());
             labels.add("Theo dõi đội");
             if (detail.match.phase == LIVE) labels.add(FootballFollowService.follows(detail.match.id) ? "Dừng theo dõi trận" : "Theo dõi trận");
-            new AlertDialog.Builder(this).setTitle("Tùy chọn khác").setItems(labels.toArray(new String[0]), (d, i) -> {
+            trackDetailMenu(new AlertDialog.Builder(this).setTitle("Tùy chọn khác").setItems(labels.toArray(new String[0]), (d, i) -> {
+                if (!detailVisible || detail == null || detailMenu != d) return;
+                closeDetailMenu();
                 String choice = labels.get(i);
                 if (detail.tabs.containsKey(choice)) loadDetailTab(choice);
                 else if (choice.equals("Theo dõi đội")) showMatchTeams(detail.match);
                 else if (choice.equals("Cài đặt theo dõi dữ liệu")) trackingOptions();
                 else toggleFollow(detail.match);
-            }).show();
+            }).show());
             return;
         }
         if (mode == TABLE) {
-            new AlertDialog.Builder(this).setTitle("Tùy chọn khác")
+            trackDetailMenu(new AlertDialog.Builder(this).setTitle("Tùy chọn khác")
                     .setItems(new String[]{"Chọn giải đấu", "Tìm giải đấu", "Giải yêu thích"}, (d, i) -> {
+                        if (detailVisible) closeDetailMenu();
                         if (i == 0) open(TABLE, null, "");
                         else if (i == 1) askLeague();
                         else chooseFavoriteLeague();
-                    }).show();
+                    }).show());
             return;
         }
         List<String> labels = new ArrayList<>();
@@ -1152,6 +1172,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
         if (!opening) detailPlayback.clear();
         clearBody();
         detailSection = complete ? "" : label;
+        title.setText(label);
         DigitalFootballData.Detail shown = detail;
         String summary = shown.match.label(true);
         status.setText(summary);
@@ -1213,11 +1234,13 @@ public final class FootballScoresActivity extends DocBaoScreen {
     }
 
     private void back() {
+        if (detailMenu != null) { detailMenu.cancel(); return; }
         if (detail != null && !detailSection.isEmpty()) {
             loadDetailTab("Chi tiết trận đấu");
             return;
         }
         if (detailVisible && mode != TABLE) {
+            String returnId = detail != null ? detail.match.id : null;
             stopReading();
             ticket++;
             loading = false;
@@ -1227,6 +1250,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
             clearBody();
             boardPlayback.clear();
             renderBoard(lastBoard);
+            UtilityChrome.restoreReaderFocus(visibleButtons.get(returnId));
             scheduleRefresh();
         } else if (!boardHistory.isEmpty()) {
             boardHistory.pop().run();
@@ -1312,6 +1336,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
         detailPlayback.attach();
     }
     @Override protected void onPause() {
+        closeDetailMenu();
         voice.pause();
         boardPlayback.detach();
         cuePlayback.detach();

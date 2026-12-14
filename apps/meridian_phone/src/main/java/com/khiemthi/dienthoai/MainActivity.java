@@ -732,7 +732,7 @@ public class MainActivity extends Activity {
         String fakeSummary = FakeCalls.isReady(this)
                 ? "Đang bật" + (fakes.isEmpty() ? "" : " · " + fakes.size() + " kịch bản, " + activeFakes + " đang hẹn")
                 : "Đang tắt";
-        addSettingsItem("Cuộc gọi giả: " + fakeSummary, () -> SettingsActivity.open(this, SettingsActivity.FAKE));
+        addSettingsItem("Cuộc gọi giả: " + fakeSummary, () -> { if (ReaderAccess.allow(this)) SettingsActivity.open(this, SettingsActivity.FAKE); });
 
         addSettingsSection("Tiện ích và dữ liệu");
         addSettingsItem("Ghi âm cuộc gọi (Mở Ghi âm Meridian)", () -> {
@@ -1701,6 +1701,7 @@ public class MainActivity extends Activity {
     }
 
     private void voiceFill() {
+        if (!ReaderAccess.allow(this)) return;
         try { startActivityForResult(new Intent(this, VoiceDialActivity.class).setAction(VoiceDialActivity.ACTION_FILL), REQ_VOICE); }
         catch (Exception e) { announce("Không mở được nhập bằng giọng nói"); }
     }
@@ -2501,6 +2502,7 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_VOICE && resultCode == RESULT_OK && data != null) {
+            if (!ReaderAccess.allow(this)) return;
             String n = PhoneNumbers.clean(data.getStringExtra(VoiceDialActivity.EXTRA_NUMBER));
             if (!n.isEmpty()) {
                 selectTab(TAB_KEYPAD, false);

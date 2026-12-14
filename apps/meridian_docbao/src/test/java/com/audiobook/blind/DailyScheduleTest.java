@@ -102,6 +102,108 @@ public class DailyScheduleTest {
         Daily.nextAlarm = 0;
     }
 
+    @Test public void dailyTabDoesNotInterruptWithoutPowerOrExactAlarmAccess() {
+        prefs.weekOn(false);
+        prefs.hotOn(false);
+        prefs.dailySlots(Collections.singleton("NOON"));
+        prefs.dailyOnline(true);
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
+        shadowOf(power).setIgnoringBatteryOptimizations(c.getPackageName(), false);
+        AlarmManager alarms = c.getSystemService(AlarmManager.class);
+        shadowOf(alarms).setCanScheduleExactAlarms(false);
+        DocBaoActivity settings = open(true);
+        click(row(settings, "Bản tin tự động"));
+        click(row(settings, "Tự tổng hợp bản tin"));
+        assertTrue(prefs.dailyAuto());
+        assertNotNull(nextService());
+        assertTrue(Daily.nextAlarm > 0);
+        assertTrue(shadowOf(alarms).getScheduledAlarms().stream().anyMatch(a ->
+                a.getTriggerAtMs() == Daily.nextAlarm && a.getWindowLengthMs() != 0 && a.isAllowWhileIdle()));
+        assertNull(shadowOf(settings.hostActivity()).getLastRequestedPermission());
+        DocBaoActivity screen = open(false);
+        View tab = getField(screen, "briefTab");
+        assertTrue(tab.performClick());
+        shadowOf(Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.SECONDS);
+        android.app.Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(dialog == null || !dialog.isShowing());
+        assertNull(shadowOf(screen.hostActivity()).getLastRequestedPermission());
+        assertNull(shadowOf(screen.hostActivity()).getNextStartedActivity());
+        assertTrue(prefs.dailyAuto());
+        assertTrue(prefs.dailyOnline());
+        assertEquals(Collections.singleton("NOON"), prefs.dailySlots());
+        assertFalse(power.isIgnoringBatteryOptimizations(c.getPackageName()));
+        assertFalse(alarms.canScheduleExactAlarms());
+        screen.onDestroy();
+        settings.onDestroy();
+    }
+
+    @Test public void notificationPermissionOnlyFollowsExplicitOptIn() {
+        prefs.weekOn(false);
+        prefs.hotOn(false);
+        prefs.dailyNotify(false);
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        DocBaoActivity screen = open(true);
+        click(row(screen, "Bản tin tự động"));
+        assertNull(shadowOf(screen.hostActivity()).getLastRequestedPermission());
+        click(row(screen, "Thông báo bản tin mới"));
+        assertArrayEquals(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                shadowOf(screen.hostActivity()).getLastRequestedPermission().requestedPermissions);
+        Intent prompt = shadowOf(screen.hostActivity()).getNextStartedActivity();
+        if (prompt != null) assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", prompt.getAction());
+        screen.onRequestPermissionsResult(6, new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                new int[]{android.content.pm.PackageManager.PERMISSION_DENIED});
+        shadowOf(Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.SECONDS);
+        assertNull(shadowOf(screen.hostActivity()).getNextStartedActivity());
+        assertFalse(prefs.dailyAuto());
+        assertNull(nextService());
+        screen.onDestroy();
+    }
+
+    @Test public void backgroundStartDeniedUsesOneDeferredJobAndRespectsOptOut() {
+        prefs.weekOn(false);
+        prefs.hotOn(false);
+        prefs.dailyAuto(true);
+        Context restricted = new android.content.ContextWrapper(c) {
+            @Override public android.content.ComponentName startForegroundService(Intent intent) {
+                throw new IllegalStateException("Background start denied");
+            }
+        };
+        shadowOf(jobs).failOnJob(Daily.JOB + 2);
+        Daily.kick(restricted);
+        Daily.kick(restricted);
+        assertNull(nextService());
+        assertNull(jobs.getPendingJob(Daily.JOB + 2));
+        assertNotNull(jobs.getPendingJob(Daily.JOB));
+        assertEquals(1, jobs.getAllPendingJobs().stream().filter(j -> j.getId() == Daily.JOB).count());
+        prefs.dailyAuto(false);
+        Daily.schedule(restricted);
+        assertNull(jobs.getPendingJob(Daily.JOB));
+        assertFalse(prefs.dailyOnline());
+    }
+
+    @Test public void delayedSlotCatchesUpOnlyInItsWindowAndOptOutCancelsWork() {
+        prefs.weekOn(false);
+        prefs.hotOn(false);
+        prefs.dailySlots(Collections.singleton("NOON"));
+        prefs.dailyAuto(true);
+        prefs.firstBuilt(true);
+        long noon = Daily.Slot.NOON.at(System.currentTimeMillis());
+        Set<Daily.Slot> slots = Daily.enabledSlots(prefs);
+        assertNull(Daily.dueNow(noon - 6 * 60_000L, slots));
+        assertEquals(Daily.Slot.NOON, Daily.dueNow(noon, slots));
+        assertTrue(Daily.slotMissing(c, noon + 90 * 60_000L));
+        assertFalse(Daily.slotMissing(c, noon + Daily.CATCH_UP + 1L));
+        Daily.later(c, false);
+        assertNotNull(jobs.getPendingJob(Daily.JOB));
+        prefs.dailyAuto(false);
+        new DailyReceiver().onReceive(c, new Intent(DailyReceiver.ALARM));
+        assertNull(jobs.getPendingJob(Daily.JOB));
+        assertNull(nextService());
+        assertEquals(0, Daily.nextAlarm);
+        assertFalse(Daily.slotMissing(c, noon));
+    }
+
     @Test public void freshDefaultOffAndSettingsQuickActionShareOneSwitch() {
         assertFalse(prefs.dailyAuto());
         assertFalse(prefs.dailyOnline());

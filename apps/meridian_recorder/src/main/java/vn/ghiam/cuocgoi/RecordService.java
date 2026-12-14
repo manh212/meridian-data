@@ -99,9 +99,36 @@ public final class RecordService extends Service {
     public static boolean notificationsAllowed(Context c){NotificationManager manager=(NotificationManager)c.getSystemService(NOTIFICATION_SERVICE);if(Build.VERSION.SDK_INT>=24&&!manager.areNotificationsEnabled())return false;if(Build.VERSION.SDK_INT>=26){NotificationChannel channel=manager.getNotificationChannel("recording");if(channel!=null&&channel.getImportance()==NotificationManager.IMPORTANCE_NONE)return false;}return true;}
     public static void publish(Context c,String text){DebugJournal.event("recorder.status","recording="+recording+"; starting="+starting+"; paused="+paused);message=text;c.sendBroadcast(new Intent(STATUS).setPackage(c.getPackageName()).putExtra("message",text));}
     public IBinder onBind(Intent intent){return null;}
-    public void onCreate(){super.onCreate();RecorderInit.ensureInitialized(this);owner=this;running=true;armed=DailySchedule.requested(this);automaticCallGate=new AutomaticCallGate(getSharedPreferences("recorder",0).getBoolean("automatic_call_attempted",false));features=new RecordFeatures(this,()->{if(recording&&!paused&&!"call".equals(activeKind)){publish(this,"Đã dừng bằng thao tác nhanh");stopCapture();settle();}});wake=((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"GhiAm:recording");wake.setReferenceCounted(false);main.post(tick);screenOff=new android.content.BroadcastReceiver(){public void onReceive(Context c,Intent i){if(VIDEO.equals(activeKind)&&(recording||starting)&&!getSharedPreferences("recorder",0).getBoolean("video_screen_off",false)){publish(RecordService.this,"Đã dừng quay khi màn hình tắt");stopCapture();settle();}}};android.content.IntentFilter off=new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,off,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenOff,off);}
+    private Runnable unwatch;
+
+    static boolean newSession(String action) {
+        return START.equals(action) || QUICK_START.equals(action) || VIDEO.equals(action)
+                || INTERNAL.equals(action) || CALL_CONSENT.equals(action) || ARM.equals(action);
+    }
+
+    // Keep the notification, microphone and output file of a real session intact.
+    // A countdown and a pending system consent are not an active capture.
+    private void readerDisabled() {
+        if (destroyed || owner != this) return;
+        controls = false;
+        if (!recording && !paused && !stopping && capture == null && video == null && starting) {
+            stopCapture();
+            publish(this, ReaderAccess.MESSAGE);
+        }
+        if (!session() && latestStart != 0) settle();
+    }
+
+    public void onCreate(){super.onCreate();
+        unwatch = ReaderAccess.watch(this, this::readerDisabled);
+        RecorderInit.ensureInitialized(this);owner=this;running=true;armed=DailySchedule.requested(this);automaticCallGate=new AutomaticCallGate(getSharedPreferences("recorder",0).getBoolean("automatic_call_attempted",false));features=new RecordFeatures(this,()->{if(recording&&!paused&&!"call".equals(activeKind)){publish(this,"Đã dừng bằng thao tác nhanh");stopCapture();settle();}});wake=((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"GhiAm:recording");wake.setReferenceCounted(false);main.post(tick);screenOff=new android.content.BroadcastReceiver(){public void onReceive(Context c,Intent i){if(VIDEO.equals(activeKind)&&(recording||starting)&&!getSharedPreferences("recorder",0).getBoolean("video_screen_off",false)){publish(RecordService.this,"Đã dừng quay khi màn hình tắt");stopCapture();settle();}}};android.content.IntentFilter off=new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,off,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenOff,off);}
     private android.content.BroadcastReceiver screenOff;
     public int onStartCommand(Intent intent,int flags,int startId){latestStart=startId;promotionDue=intent!=null&&shownType<0;String action=intent==null?"restore":intent.getAction();DebugJournal.event("recorder.command",action);
+        if ((newSession(action) || CONTROL.equals(action) || CYCLE_RECORDER.equals(action)
+                || "schedule".equals(action) || "restore".equals(action)) && !ReaderAccess.enabled(this)) {
+            readerDisabled();
+            if (session()) settle();
+            return sticky();
+        }
         if (CallSpeaker.ANSWER.equals(action)) {
             if (callSpeaker != null) callSpeaker.receive(intent);
             else if (!recording && !starting) settle();
@@ -213,7 +240,7 @@ public final class RecordService extends Service {
     private void countdown(Intent request,int ticket,int remaining){if(destroyed||ticket!=generation||!starting){CountdownOverlay.hide(this);return;}countdownRemaining=remaining;if(remaining>0){countdownTick(remaining);CountdownOverlay.show(this,remaining,VIDEO.equals(request.getAction())?(request.getBooleanExtra("screen",false)?"Quay màn hình sau":"Quay video sau"):"call".equals(activeKind)?"Ghi cuộc gọi sau":"Ghi âm sau");publish(this,"Còn "+remaining+" giây");foreground();main.postDelayed(()->countdown(request,ticket,remaining-1),1000);return;}CountdownOverlay.hide(this);publish(this,"Đang mở bộ ghi…");open(request,ticket);}
     /** Tiếng "tít" mỗi giây theo âm lượng phương tiện (nghe được cả khi máy để rung); 3 giây cuối cao và dài hơn. */
     private void countdownTick(int remaining){android.content.SharedPreferences cp=getSharedPreferences("recorder",0);if(cp.getBoolean("haptic_countdown",false)){RecorderAssist.vibrateCountdown(this,remaining);return;}if(!cp.getBoolean("countdown_sound",true))return;if(RecorderThemeSounds.play("recorder_countdown"))return;try{android.media.ToneGenerator tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,90);tone.startTone(remaining<=3?android.media.ToneGenerator.TONE_PROP_BEEP2:android.media.ToneGenerator.TONE_PROP_BEEP,remaining<=3?160:90);main.postDelayed(tone::release,400);}catch(Exception e){DebugJournal.failure("countdown_sound",e);}}
-    private void open(Intent request,int ticket){if(destroyed||ticket!=generation)return;boolean isVideo=VIDEO.equals(request.getAction());final String kind=activeKind;
+    private void open(Intent request,int ticket){if(destroyed||ticket!=generation)return;if(!ReaderAccess.enabled(this)){readerDisabled();return;}boolean isVideo=VIDEO.equals(request.getAction());final String kind=activeKind;
         RecorderAssist.checkPreRecordEnvironment(this,isVideo&&request.getIntExtra("video_mode",MediaPrefs.videoMode(this))!=0);features.screen(isVideo&&request.getIntExtra("video_mode",MediaPrefs.videoMode(this))!=1);if(isVideo){VideoEngine next=new VideoEngine(this,new VideoEngine.Listener(){public void ready(){if(destroyed||ticket!=generation||video==null)return;recording=true;starting=false;features.started(kind);publish(RecordService.this,"Đang quay");foreground();}public void ended(String result){if(video==null)return;VideoEngine completed=video;video=null;finished(result,completed.saved()?Collections.singletonList(completed.id()):Collections.emptyList(),kind);}});video=next;holdWake();next.start(request);foreground();return;}
         if ("call".equals(kind) && !CallDirections.allowed(this, request.getStringExtra("caller_pkg"))) {
             stopCapture();
@@ -222,10 +249,13 @@ public final class RecordService extends Service {
             return;
         }
         final boolean auto=request.getBooleanExtra("automatic",false);final String baseLabel=request.getStringExtra("label")==null?("audio".equals(kind)?"Ghi âm":"Ghi âm cuộc gọi"):request.getStringExtra("label");String callerPackage=request.getStringExtra("caller_pkg");if(callerPackage==null||callerPackage.isEmpty())callerPackage=MeridianCallMonitor.activePackage;if(!AppCatalog.APPS.containsKey(callerPackage)&&MeridianCallMonitor.audioMode!=2&&AppCatalog.APPS.containsKey(CallerNotices.latestPackage))callerPackage=CallerNotices.latestPackage;String who=request.getStringExtra("caller");if(who==null)who=CallerNotices.identity(callerPackage);final String label="call".equals(kind)?CallNames.title(this,"Ghi âm cuộc gọi".equals(baseLabel)&&AppCatalog.APPS.containsKey(callerPackage)?AppCatalog.label(callerPackage):baseLabel,who):baseLabel;final String mode=getSharedPreferences("recorder",0).getString("source","AUTO");
-        control.execute(()->{AudioInputs.Input supplied=null;try{if(INTERNAL.equals(request.getAction())){supplied=new PlaybackInput(this,request);if(request.getBooleanExtra("mix",false))try{supplied=PlaybackInput.mix(supplied,AudioInputs.microphone(this));}catch(Exception e){supplied.close();throw e;}}
+        control.execute(()->{AudioInputs.Input supplied=null;try{
+            if (!ReaderAccess.enabled(this)) { main.post(() -> { if (ticket == generation) readerDisabled(); }); return; }
+            if(INTERNAL.equals(request.getAction())){supplied=new PlaybackInput(this,request);if(request.getBooleanExtra("mix",false))try{supplied=PlaybackInput.mix(supplied,AudioInputs.microphone(this));}catch(Exception e){supplied.close();throw e;}}
             Capture next=new Capture(this,auto,label,mode,kind,supplied,(completed,result)->main.post(()->{if(capture==completed){capture=null;finished(result,completed.savedIds(),kind);}}));
             if ("call".equals(kind)) next.onFirstFrame(() -> main.post(() -> callStarted(next, mode)));
             main.post(()->{if(destroyed||ticket!=generation){next.cancel();return;}
+                if (!ReaderAccess.enabled(this)) { next.cancel(); readerDisabled(); return; }
                 if ("call".equals(kind) && !CallDirections.allowed(this, request.getStringExtra("caller_pkg"))) {
                     next.cancel();
                     stopCapture();
@@ -378,5 +408,5 @@ public final class RecordService extends Service {
     }
     static boolean isCameraActive(){return cameraActive&&(recording||starting);}
     static void stopForCameraConflict(Context c){if(isCameraActive()){Intent i=new Intent(c,RecordService.class).setAction(STOP);if(Build.VERSION.SDK_INT>=26)c.startForegroundService(i);else c.startService(i);}}
-    public void onDestroy(){if(owner==this){owner=null;if(shownType>=0)stopForeground(true);}callReady=false;releaseSpeaker();pendingCall=null;pendingConsentTicket=0;callConsent.cancel();running=false;destroyed=true;CountdownOverlay.hide(this);if(screenOff!=null)try{unregisterReceiver(screenOff);}catch(Exception ignored){}reviewOverlayShowing=false;PostRecordDialog.dismissOverlay();if(features!=null)features.close();generation++;main.removeCallbacksAndMessages(null);if(capture!=null)capture.stop();if(video!=null)video.stop("");control.shutdown();if(wake.isHeld())wake.release();armed=DailySchedule.requested(this);recording=starting=paused=projectionGranted=false;countdownRemaining=0;durationMs=0;activeKind="";cameraActive=false;AudioInputs.bridge=null;LauncherShortcuts.update(this);super.onDestroy();}
+    public void onDestroy(){if(unwatch!=null){unwatch.run();unwatch=null;}if(owner==this){owner=null;if(shownType>=0)stopForeground(true);}callReady=false;releaseSpeaker();pendingCall=null;pendingConsentTicket=0;callConsent.cancel();running=false;destroyed=true;CountdownOverlay.hide(this);if(screenOff!=null)try{unregisterReceiver(screenOff);}catch(Exception ignored){}reviewOverlayShowing=false;PostRecordDialog.dismissOverlay();if(features!=null)features.close();generation++;main.removeCallbacksAndMessages(null);if(capture!=null)capture.stop();if(video!=null)video.stop("");control.shutdown();if(wake.isHeld())wake.release();armed=DailySchedule.requested(this);recording=starting=paused=projectionGranted=false;countdownRemaining=0;durationMs=0;activeKind="";cameraActive=false;AudioInputs.bridge=null;LauncherShortcuts.update(this);super.onDestroy();}
 }

@@ -17,6 +17,7 @@ import java.util.List;
  */
 public final class DocBaoRouterActivity implements PluginActivityDelegate {
     private Activity host;
+    private Runnable unwatch;
     private final List<DocBaoScreen> stack = new ArrayList<>();
     private boolean started;
     private boolean resumed;
@@ -54,7 +55,9 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
     @Override
     public void onCreate(Activity host, Bundle savedInstanceState) {
         this.host = host;
+        if (!ReaderAccess.allow(host)) { host.finish(); return; }
         host.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        unwatch = ReaderAccess.watch(host, host::finish);
         DocBaoHost.ensureBootReceiverRegistered(host);
         Intent intent = host.getIntent();
         String target = resolveTarget(intent);
@@ -83,6 +86,8 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
 
     @Override
     public void onResume() {
+        if (host == null || host.isFinishing()) return;
+        if (!ReaderAccess.enabled(host)) { host.finish(); return; }
         resumed = true;
         if (android.os.Build.VERSION.SDK_INT >= 33 && backRegistration == null)
             backRegistration = PlatformBack.register(host, this);
@@ -106,6 +111,7 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
 
     @Override
     public void onDestroy() {
+        if (unwatch != null) { unwatch.run(); unwatch = null; }
         detachBack();
         for (int i = stack.size() - 1; i >= 0; i--) {
             try {
@@ -118,6 +124,7 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
 
     @Override
     public void onNewIntent(Intent intent) {
+        if (!ReaderAccess.enabled(host)) { if (host != null) host.finish(); return; }
         if (intent == null) return;
         // Replace, rather than stack, repeated external shortcuts. Internal pushes
         // (a tool opening its settings) still retain their actual parent.
@@ -162,6 +169,7 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
 
     void navigate(Intent intent) {
         if (host == null || intent == null) return;
+        if (!ReaderAccess.enabled(host)) { host.finish(); return; }
         String target = resolveTarget(intent);
         boolean clearTop = (intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
                 || DocBaoActivity.class.getName().equals(target);

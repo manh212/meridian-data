@@ -17,6 +17,7 @@ import java.util.List;
 public final class DocBaoPlugin implements PluginAppHost {
     @Override
     public View onCreateView(Activity host, Bundle state) {
+        if (!ReaderAccess.allow(host)) { host.finish(); return new View(host); }
         DocBaoHost.ensureBootReceiverRegistered(host);
         Bundle extras = host.getIntent() != null ? host.getIntent().getExtras() : null;
         if (extras == null) extras = new Bundle();
@@ -30,6 +31,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class TogglePlayback implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             NewsService.command(context, NewsService.TOGGLE);
             return null;
         }
@@ -38,6 +40,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class NextStory implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             NewsService.command(context, NewsService.NEXT);
             return null;
         }
@@ -46,6 +49,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class PrevStory implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             NewsService.command(context, NewsService.PREV);
             return null;
         }
@@ -54,6 +58,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class PlayLatestBulletin implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             List<Daily.Bulletin> all = Daily.list(context);
             if (all.isEmpty()) {
                 return "Chưa có bản tin tổng hợp nào.";
@@ -67,6 +72,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class ReadHotNews implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             List<Hot.Entry> hot = Hot.entries(context);
             if (hot.isEmpty()) {
                 return "Hiện chưa có tin nóng mới.";
@@ -80,6 +86,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class OpenLawSearch implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             Bundle extras = new Bundle();
             extras.putString(DocBaoHost.EXTRA_SCREEN, UtilityChrome.target(UtilityChrome.LAW).getName());
             PluginHostBridge.launchProxyActivity(
@@ -91,6 +98,7 @@ public final class DocBaoPlugin implements PluginAppHost {
     public static final class OpenFootballScores implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             Bundle extras = new Bundle();
             extras.putString(DocBaoHost.EXTRA_SCREEN, UtilityChrome.target(UtilityChrome.FOOTBALL).getName());
             PluginHostBridge.launchProxyActivity(

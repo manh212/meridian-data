@@ -242,6 +242,7 @@ final class RadioEngine implements RadioSession.Owner {
     void play(ChannelCatalog.Channel channel, int sourceIndex) {
         if (channel == null || channel.sources.isEmpty() || ExcludedRadioChannels.contains(channel)) return;
         runOnMain(() -> {
+            if (!ReaderAccess.enabled(app)) return;
             cancelFadeIn();
             ensureService();
             ensureNetworkCallback();
@@ -257,6 +258,7 @@ final class RadioEngine implements RadioSession.Owner {
 
     void switchListeningSource(int sourceIndex) {
         runOnMain(() -> {
+            if (!ReaderAccess.enabled(app)) return;
             if (listening != null && !listening.stopped && listening.channel != null) {
                 listening.switchTo(sourceIndex);
             }
@@ -280,8 +282,10 @@ final class RadioEngine implements RadioSession.Owner {
             if (listening == null || !listening.recording()) return;
             RadioSession old = listening;
             listening = null;
-            old.convertToSilentBackgroundRecording();
+            // Conversion notifies the service synchronously. Keep ownership visible
+            // before that callback so Stop/Save is never lost during the handoff.
             bgRecordings.add(old);
+            old.convertToSilentBackgroundRecording();
             RadioDiagnostics.log("BgRecord", "Detached " + (old.channel != null ? old.channel.name : "") + " to background");
             changed(old);
         });
@@ -303,6 +307,7 @@ final class RadioEngine implements RadioSession.Owner {
     void wakeUpChannel(ChannelCatalog.Channel channel, int fadeInSeconds, int autoStopMinutes) {
         if (channel == null || ExcludedRadioChannels.contains(channel)) return;
         runOnMain(() -> {
+            if (!ReaderAccess.enabled(app)) return;
             ensureService();
             ensureNetworkCallback();
             requestAudioFocus();
@@ -380,6 +385,7 @@ final class RadioEngine implements RadioSession.Owner {
 
     void resumeListening() {
         runOnMain(() -> {
+            if (!ReaderAccess.enabled(app)) return;
             if (listening != null && !listening.stopped) {
                 ensureService();
                 ensureNetworkCallback();
@@ -388,6 +394,15 @@ final class RadioEngine implements RadioSession.Owner {
                 listening.resume();
                 updateActiveFlag();
             }
+        });
+    }
+
+    // Preserve every recorder and its original deadline. Only the audible
+    // stream is retired, and the notification still offers Stop / Save.
+    void readerDisabled() {
+        runOnMain(() -> {
+            if (listening != null && listening.recording()) detachListeningRecordingToBackground();
+            stopListening();
         });
     }
 
@@ -408,7 +423,7 @@ final class RadioEngine implements RadioSession.Owner {
             RadioSession s = listening;
             if (s == null || s.channel == null || s.stopped) return;
             if (s.recording()) s.stopRecording();
-            else { ensureService(); s.startRecording(null); }
+            else if (ReaderAccess.enabled(app)) { ensureService(); s.startRecording(null); }
         });
     }
 
@@ -451,6 +466,7 @@ final class RadioEngine implements RadioSession.Owner {
     // ---------- scheduled ----------
 
     void startPlan(String id) {
+        if (!ReaderAccess.enabled(app)) return;
         RecordPlans.Plan p = RecordPlans.find(app, id);
         long now = System.currentTimeMillis();
         if (p != null && p.stop <= now) RecordPlans.remove(app, id);

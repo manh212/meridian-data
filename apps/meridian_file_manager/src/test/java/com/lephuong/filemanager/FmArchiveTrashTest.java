@@ -42,6 +42,9 @@ public class FmArchiveTrashTest {
 
     @Before public void setup() throws Exception {
         context = Robolectric.buildActivity(Activity.class).setup().get();
+        android.provider.Settings.Secure.putString(context.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                context.getPackageName() + "/com.google.android.marvin.talkback.TalkBackService");
         prefs = context.getSharedPreferences(Fm.PREFS, Context.MODE_PRIVATE);
         Files.createDirectories(Fm.internalRoot().toPath());
         dir = Files.createTempDirectory(Fm.internalRoot().toPath(), "archive").toFile();
@@ -51,6 +54,22 @@ public class FmArchiveTrashTest {
             out.write(CONTENT);
             out.closeEntry();
         }
+    }
+
+    @Test public void readerOffKeepsArchiveButBlocksNewAssistantWorkAndWifi() throws Exception {
+        assertTrue(ReaderAccess.enabled(context));
+        android.provider.Settings.Secure.putString(context.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "other.app/com.google.android.marvin.talkback.TalkBackService:" + context.getPackageName() + "/.Other");
+        assertFalse(ReaderAccess.enabled(context));
+        assertEquals("error",extract(zip,null).getString("status"));
+        assertTrue(zip.isFile());
+        WifiShareService.start(context,dir);
+        assertNull(org.robolectric.Shadows.shadowOf(context).getNextStartedService());
+        assertEquals(ReaderAccess.MESSAGE, new FileManagerQuickCommand.ToggleWifiShare().execute(context,null,null));
+        assertTrue(FmQrScanner.scanImageFile(context,zip).isEmpty());
+        WifiShareService.stop(context);
+        assertEquals("stop",org.robolectric.Shadows.shadowOf(context).getNextStartedService().getAction());
     }
 
     private File existing(File parent, String name) throws IOException {

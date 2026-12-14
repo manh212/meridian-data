@@ -271,6 +271,7 @@ public class SettingsActivity extends Activity {
 
     private void fakePage() {
         heading.setText("Cuộc gọi giả");
+        if (!ReaderAccess.enabled(this)) { note(ReaderAccess.MESSAGE); return; }
         note("Tạo cuộc gọi đến giả lập hoạt động giống hệt cuộc gọi thật qua hệ thống cuộc gọi Android (Telecom).");
         FakeConnectionService.register(this);
         boolean featureOn = FakeCalls.isFeatureEnabled(this);
@@ -330,11 +331,13 @@ public class SettingsActivity extends Activity {
     }
 
     private void showConnectFakeCallDialog() {
+        if (!ReaderAccess.allow(this)) return;
         new AlertDialog.Builder(this)
                 .setTitle("Bật Cuộc gọi giả")
                 .setMessage("Cuộc gọi giả sẽ đi qua hệ thống cuộc gọi của máy để hoạt động giống hệt cuộc gọi thật: mở toàn màn hình, nhạc chuông và rung của máy, chạm đúp hai ngón tay để trả lời hoặc kết thúc, dùng được tai nghe, phím nguồn và trình đọc màn hình. Trợ lý gọi không bao giờ dùng để gọi đi.\n\n"
                         + "Bấm Đồng ý để mở Tài khoản gọi và bật mục Trợ lý gọi, rồi quay lại đây.")
                 .setPositiveButton("Đồng ý", (d, w) -> {
+                    if (!ReaderAccess.allow(this)) return;
                     FakeCalls.setFeatureEnabled(this, true);
                     if (!FakeConnectionService.openSettings(this)) {
                         say("Máy này không mở được Tài khoản gọi. Hãy tìm mục Tài khoản gọi trong Cài đặt của máy.");
@@ -345,8 +348,10 @@ public class SettingsActivity extends Activity {
     }
 
     private void fakeActions(FakeCalls.Call c) {
+        if (!ReaderAccess.allow(this)) return;
         String[] items = {"Gọi ngay", "Sửa", c.on ? "Tắt lịch gọi" : "Bật lịch gọi", "Nhân bản", "Xóa"};
         new AlertDialog.Builder(this).setTitle(c.who()).setItems(items, (d, w) -> {
+            if (!ReaderAccess.allow(this)) return;
             switch (w) {
                 case 0:
                     if (FakeCallService.busy()) { say("Đang có một cuộc gọi giả lập"); break; }

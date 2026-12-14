@@ -100,6 +100,7 @@ public class FakeConnectionService extends ConnectionService {
 
     /** Rings through Telecom. False when the account is off (or Telecom refused): the caller then uses the app's own fake call. */
     static boolean ring(Context ctx, int id, boolean redial) {
+        if (!ReaderAccess.enabled(ctx)) return false;
         try { FakeCalls.Call fc = FakeCalls.call(ctx, id); if (fc != null) FakeTalk.prewarm(ctx, fc); } catch (Exception ignored) {}
         Context c = ctx.getApplicationContext();
         if (!FakeCalls.isFeatureEnabled(c)) return false;
@@ -167,7 +168,7 @@ public class FakeConnectionService extends ConnectionService {
         }
         if (id == 0) id = pendingId;
         pendingId = 0;
-        FakeCalls.Call call = FakeCalls.call(this, id);
+        FakeCalls.Call call = ReaderAccess.enabled(this) ? FakeCalls.call(this, id) : null;
         if (call == null) {
             Connection gone = new Connection() {};
             gone.setDisconnected(new DisconnectCause(DisconnectCause.CANCELED));
@@ -183,7 +184,7 @@ public class FakeConnectionService extends ConnectionService {
         int id = pendingId;
         boolean redial = pendingRedial;
         pendingId = 0;
-        if (id == 0) return;
+        if (id == 0 || !ReaderAccess.enabled(this)) return;
         Context c = getApplicationContext();
         android.content.Intent i = new android.content.Intent(c, FakeCallService.class).setAction(FakeCallService.ACTION_START)
                 .putExtra(FakeCalls.EXTRA_ID, id).putExtra("redial", true);
@@ -203,6 +204,7 @@ public class FakeConnectionService extends ConnectionService {
      * and the fake caller picks up and talks as set up. True when the call was placed (or must not go out for real).
      */
     static boolean callOut(Context ctx, FakeCalls.Call call) {
+        if (!ReaderAccess.allow(ctx)) return true; // handled: never fall through to the SIM
         Context c = ctx.getApplicationContext();
         register(c);
         if (!enabled(c)) {
@@ -234,6 +236,10 @@ public class FakeConnectionService extends ConnectionService {
     }
 
     @Override public Connection onCreateOutgoingConnection(PhoneAccountHandle account, ConnectionRequest request) {
+        if (!ReaderAccess.enabled(this)) {
+            pendingOutId = 0;
+            return Connection.createFailedConnection(new DisconnectCause(DisconnectCause.CANCELED));
+        }
         Bundle e = request == null ? null : request.getExtras();
         int id = e == null ? 0 : e.getInt(FakeCalls.EXTRA_ID, 0);
         if (id == 0 && e != null && e.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS) != null)
@@ -269,6 +275,7 @@ public class FakeConnectionService extends ConnectionService {
         private final boolean outgoing;
         private ToneGenerator ringback;
         private final Runnable missedTimer = this::missed;
+        private final Runnable stopReaderWatch;
 
         FakeConnection(Context ctx, FakeCalls.Call call, boolean redial) { this(ctx, call, redial, false); }
 
@@ -276,6 +283,7 @@ public class FakeConnectionService extends ConnectionService {
             this.outgoing = outgoing;
             this.ctx = ctx;
             this.call = call;
+            stopReaderWatch = ReaderAccess.watch(ctx, this::readerOff);
             setAudioModeIsVoip(true);
             setConnectionCapabilities(CAPABILITY_MUTE);
             setAddress(address(call), call.number.isEmpty() ? TelecomManager.PRESENTATION_RESTRICTED : TelecomManager.PRESENTATION_ALLOWED);
@@ -319,7 +327,20 @@ public class FakeConnectionService extends ConnectionService {
             begin();
         }
 
+        private void readerOff() {
+            if (over) return;
+            over = true;
+            stopReaderWatch.run();
+            main.removeCallbacksAndMessages(null);
+            stopRingback();
+            if (talk != null) talk.stop();
+            setDisconnected(new DisconnectCause(DisconnectCause.CANCELED));
+            destroy();
+            if (current == this) current = null;
+        }
+
         private void begin() {
+            if (!ReaderAccess.enabled(ctx)) { readerOff(); return; }
             answeredAt = System.currentTimeMillis();
             FakeCalls.Call saved = outgoing ? null : FakeCalls.call(ctx, call.id);
             if (saved != null && saved.attempts != 0) { saved.attempts = 0; FakeCalls.put(ctx, saved); }
@@ -368,6 +389,7 @@ public class FakeConnectionService extends ConnectionService {
         }
 
         private void end(DisconnectCause cause, int type) {
+            stopReaderWatch.run();
             over = true;
             stopRingback();
             main.removeCallbacksAndMessages(null);

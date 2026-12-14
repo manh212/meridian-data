@@ -106,13 +106,25 @@ final class PhoneHost {
         }
     }
 
-    static boolean listenForSpeech(Consumer<String> onResult) {
-        if (onResult == null) return false;
+    static boolean listenForSpeech(Context context, Consumer<String> onResult) {
+        if (onResult == null || !ReaderAccess.enabled(context)) return false;
+        Context app = context.getApplicationContext();
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable close = ReaderAccess.watch(app, () -> {
+            if (done.compareAndSet(false, true)) cancelSpeechListening();
+        });
         try {
-            return PluginHostBridge.listenForSpeech(onResult);
-        } catch (Throwable ignored) {
-            return false;
-        }
+            boolean started = PluginHostBridge.listenForSpeech(result -> {
+                close.run();
+                if (done.compareAndSet(false, true) && ReaderAccess.enabled(app)) onResult.accept(result);
+            });
+            if (started) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(close, 120_000L);
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        close.run();
+        return false;
     }
 
     static void cancelSpeechListening() {
@@ -123,6 +135,7 @@ final class PhoneHost {
 
     /** Gọi AI tích hợp của Meridian đồng bộ trên luồng nền. */
     static String askAiTextSync(Context context, String prompt, long timeoutMs) {
+        if (!ReaderAccess.enabled(context)) return null;
         if (context == null || prompt == null || prompt.trim().isEmpty()) return null;
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<String> answer = new AtomicReference<>(null);
@@ -137,7 +150,7 @@ final class PhoneHost {
         } catch (Throwable ignored) {
             return null;
         }
-        return answer.get();
+        return ReaderAccess.enabled(context) ? answer.get() : null;
     }
 
     static void setClipboard(Context context, String label, String text) {
@@ -178,6 +191,7 @@ final class PhoneHost {
     }
 
     static boolean isAssistantVoiceAvailable(Context context) {
+        if (!ReaderAccess.enabled(context)) return false;
         if (context == null) return false;
         try {
             return PluginHostBridge.isAssistantVoiceAvailable(context);
@@ -187,6 +201,7 @@ final class PhoneHost {
     }
 
     static boolean synthesizeAssistantVoiceToWav(Context context, String text, java.io.File outFile, float speed) {
+        if (!ReaderAccess.enabled(context)) return false;
         if (context == null || text == null || text.trim().isEmpty() || outFile == null) return false;
         try {
             return PluginHostBridge.synthesizeAssistantVoiceToWav(context, text, outFile, speed);
@@ -276,6 +291,7 @@ final class PhoneHost {
 
     /** Kiểm tra xem bộ nhận dạng giọng nói ngoại tuyến SODA của Meridian đã sẵn sàng chưa. */
     static boolean isOfflineSodaAvailable(Context c) {
+        if (!ReaderAccess.enabled(c)) return false;
         if (c == null) return false;
         try {
             return PluginHostBridge.isOfflineSodaAvailable(c.getApplicationContext());
@@ -286,6 +302,7 @@ final class PhoneHost {
 
     /** Nhận dạng giọng nói tiếng Việt ngoại tuyến qua SODA từ PCM 16kHz 16-bit mono (chạy trên luồng nền). */
     static String transcribePcmWithSoda(Context c, byte[] pcm16kMono) {
+        if (!ReaderAccess.enabled(c)) return null;
         if (c == null || pcm16kMono == null || pcm16kMono.length == 0) return null;
         try {
             return PluginHostBridge.transcribePcmWithSoda(c.getApplicationContext(), pcm16kMono);

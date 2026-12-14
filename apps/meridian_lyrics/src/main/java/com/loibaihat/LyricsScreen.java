@@ -51,6 +51,8 @@ final class LyricsScreen {
     private TextView status;
     private EditText search;
     private String[] draft;
+    private boolean editing;
+    private Runnable unwatch;
 
     LyricsScreen(Context context, Activity activity, Runnable close) {
         this.context = context;
@@ -74,6 +76,7 @@ final class LyricsScreen {
     }
 
     void start(Bundle state) {
+        unwatch = ReaderAccess.watch(context, this::readerDisabled);
         if (state != null) {
             query = state.getString("lyrics_query", "");
             lastId = state.getLong("lyrics_id");
@@ -92,6 +95,7 @@ final class LyricsScreen {
     }
 
     void resume() {
+        if (!ReaderAccess.enabled(context)) { readerDisabled(); return; }
         if (refreshed && !busy && up == null && song == null) reload(0);
         refreshed = true;
     }
@@ -103,7 +107,17 @@ final class LyricsScreen {
         if (cancel != null) cancel.run();
     }
 
+    private void readerDisabled() {
+        if (disposed) return;
+        cancelSpeech();
+        source.cancel();
+        // Save/back are still available on a form that was already being edited.
+        if (!editing) close.run();
+        else notice(ReaderAccess.MESSAGE + " Hãy lưu hoặc quay lại.");
+    }
+
     void dispose() {
+        if (unwatch != null) { unwatch.run(); unwatch = null; }
         if (disposed) return;
         disposed = true;
         generation++;
@@ -113,6 +127,7 @@ final class LyricsScreen {
     }
 
     boolean back() {
+        if (!ReaderAccess.enabled(context)) { close.run(); return true; }
         if (busy) return true;
         if (up == null) return false;
         up.run();
@@ -175,6 +190,7 @@ final class LyricsScreen {
     }
 
     private void page(String title, Runnable parent, String action, Runnable onAction) {
+        editing = false;
         generation++;
         source.cancel();
         cancelSpeech();
@@ -273,6 +289,7 @@ final class LyricsScreen {
     }
 
     private void home() {
+        if (!ReaderAccess.enabled(context)) { close.run(); return; }
         page("Nhắc lời", null, "Tùy chọn", this::options);
         song = null;
         draft = null;
@@ -341,6 +358,7 @@ final class LyricsScreen {
     }
 
     private void voice() {
+        if (!ReaderAccess.enabled(context)) { close.run(); return; }
         cancelSpeech();
         hideKeyboard();
         int ticket = speechId;
@@ -457,6 +475,7 @@ final class LyricsScreen {
     }
 
     private void read() {
+        if (!ReaderAccess.enabled(context)) { close.run(); return; }
         page(song.title, this::home, "Tùy chọn", () -> songMenu(song));
         reading = true;
         makeList(true);
@@ -470,6 +489,7 @@ final class LyricsScreen {
     }
 
     boolean move(int step) {
+        if (!ReaderAccess.enabled(context)) return false;
         if (!reading || disposed || busy) return false;
         int target = position + step;
         if (target < 0 || target >= song.lines.size()) {
@@ -500,6 +520,7 @@ final class LyricsScreen {
             position = Math.max(0, Math.min(at, value.lines.size() - 1));
             draft = null;
             query = "";
+            if (!ReaderAccess.enabled(context)) { close.run(); return; }
             reload(id);
         });
     }
@@ -510,6 +531,7 @@ final class LyricsScreen {
             if (song == null) home(); else read();
         };
         page(old == null ? "Thêm bài hát" : "Sửa thông tin", leave, null, null);
+        editing = true;
         LinearLayout group = body();
         String[] values = old != null ? new String[]{old.title, old.artist, old.author, old.original}
             : draft != null ? draft : new String[]{"", "", "", ""};
@@ -596,6 +618,7 @@ final class LyricsScreen {
         List<String> edited = new ArrayList<>(song.lines);
         if (action == 0) {
             page("Sửa câu " + (at + 1), this::read, null, null);
+            editing = true;
             LinearLayout group = body();
             EditText input = field(group, "Lời bài hát", edited.get(at), true);
             option(group, "Lưu", () -> {
@@ -628,6 +651,7 @@ final class LyricsScreen {
     }
 
     private void online(String input) {
+        if (!ReaderAccess.enabled(context)) { close.run(); return; }
         String name = KhoLoi.tenHopLe(input);
         if (name.isEmpty()) { notice("Hãy nhập tên bài hát"); return; }
         page("Đang tìm kiếm trực tuyến", this::home, "Hủy", this::home);
@@ -656,6 +680,7 @@ final class LyricsScreen {
     }
 
     private void fetch(ZingMp3.BaiZing item) {
+        if (!ReaderAccess.enabled(context)) { close.run(); return; }
         page("Đang lấy lời " + item.moTa(), this::home, "Hủy", this::home);
         int ticket = generation;
         zing.layLoi(item, new ZingMp3.KetQua() {
@@ -693,6 +718,7 @@ final class LyricsScreen {
     }
 
     void importText(Intent intent) {
+        if (!ReaderAccess.enabled(context)) { close.run(); return; }
         android.net.Uri uri = intent.getData();
         if (uri == null || !"content".equals(uri.getScheme())) return;
         work(() -> {

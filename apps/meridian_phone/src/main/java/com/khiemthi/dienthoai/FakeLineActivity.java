@@ -48,9 +48,16 @@ public class FakeLineActivity extends Activity {
     private int dp(int v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
 
     @SuppressWarnings("deprecation")
+    private Runnable stopReaderWatch;
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         PhoneAppearance.applyDayNightTheme(this);
         super.onCreate(savedInstanceState);
+        if (!ReaderAccess.allow(this)) { finish(); return; }
+        stopReaderWatch = ReaderAccess.watch(this, () -> {
+            stopPlayer();
+            if (fallbackTts != null) fallbackTts.stop();
+        });
         ui = new PhoneAppearance(this);
         ui.applyWindowBars(this, false);
         int id = getIntent().getIntExtra(EXTRA_LINE, 0);
@@ -175,6 +182,7 @@ public class FakeLineActivity extends Activity {
     }
 
     private void preview() {
+        if (!ReaderAccess.allow(this)) return;
         if (line.text.isEmpty()) { say("Hãy nhập câu nói trước"); return; }
         stopPlayer();
         if (PhoneHost.isAssistantVoiceAvailable(this)) {
@@ -185,6 +193,7 @@ public class FakeLineActivity extends Activity {
                 boolean ok = PhoneHost.synthesizeAssistantVoiceToWav(this, line.text, tmp, line.rate);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
+                    if (!ReaderAccess.enabled(this)) return;
                     if (ok && tmp.length() > 44) playFile(tmp);
                     else say("Không tạo được âm thanh nghe thử");
                 });
@@ -228,6 +237,7 @@ public class FakeLineActivity extends Activity {
     }
 
     private void saveTts() {
+        if (!ReaderAccess.allow(this)) return;
         if (synthesizing) return;
         if (line.text.isEmpty()) { say("Hãy nhập câu nói trước"); return; }
         stopPlayer();
@@ -261,6 +271,10 @@ public class FakeLineActivity extends Activity {
 
     private void finishSave(boolean ok, File out, String old) {
         synthesizing = false;
+        if (!ReaderAccess.enabled(this)) {
+            if (!out.getAbsolutePath().equals(line.file)) out.delete();
+            return;
+        }
         if (!ok) {
             //noinspection ResultOfMethodCallIgnored
             out.delete();
@@ -282,6 +296,7 @@ public class FakeLineActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (stopReaderWatch != null) stopReaderWatch.run();
         stopPlayer();
         if (fallbackTts != null) { try { fallbackTts.stop(); fallbackTts.shutdown(); } catch (Exception ignored) {} fallbackTts = null; }
         super.onDestroy();

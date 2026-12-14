@@ -14,6 +14,7 @@ public final class HotJob implements PluginJobHost {
 
     @Override
     public boolean onStartJob(JobService host, JobParameters params) {
+        if (!ReaderAccess.enabled(host)) return false;
         stop.set(false);
         thread = new Thread(() -> {
             try {

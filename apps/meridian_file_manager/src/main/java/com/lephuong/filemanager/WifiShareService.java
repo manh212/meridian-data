@@ -149,6 +149,10 @@ public class WifiShareService extends Service {
     }
 
     static boolean handleStart(Service host, Intent intent) {
+        if (!ReaderAccess.enabled(host)) {
+            WifiShareService current = activeDelegate;
+            return current != null && current.server != null && !current.server.isClosed();
+        }
         hostService = host;
         if (host != null) appCtx = host.getApplicationContext();
         WifiShareService s = activeDelegate;
@@ -187,6 +191,7 @@ public class WifiShareService extends Service {
     }
 
     public static void start(Context c, File dir) {
+        if (!ReaderAccess.enabled(c)) return;
         if (c != null) appCtx = c.getApplicationContext();
         Intent i = FileManagerServiceHost.buildIntent(c, FileManagerServiceHost.MODULE_WIFI, null)
                 .putExtra("dir", dir.getAbsolutePath());
@@ -206,6 +211,7 @@ public class WifiShareService extends Service {
     }
 
     private void initServer() {
+        if (!ReaderAccess.enabled(this)) return;
         ip = localIp();
         code = String.format(Locale.US, "%06d", new SecureRandom().nextInt(1000000));
         for (int p = 8080; p <= 8090 && server == null; p++) {

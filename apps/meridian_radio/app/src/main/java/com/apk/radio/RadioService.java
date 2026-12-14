@@ -52,6 +52,7 @@ public final class RadioService implements PluginServiceHost {
 
     static RadioService running;
     private Service host;
+    private Runnable unwatch;
     private MediaSession mediaSession;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -62,6 +63,7 @@ public final class RadioService implements PluginServiceHost {
     @Override
     public void onCreate(Service host) {
         this.host = host;
+        unwatch = ReaderAccess.watch(host, () -> RadioEngine.get(host).readerDisabled());
         initMediaSession();
     }
 
@@ -189,6 +191,12 @@ public final class RadioService implements PluginServiceHost {
             host.startForeground(ID, n);
         }
         String action = intent == null ? null : intent.getAction();
+        if (!ReaderAccess.enabled(host) && !ACTION_STOP_ALL.equals(action)
+                && !ACTION_STOP_BG_REC.equals(action) && !ACTION_CLEANUP.equals(action)) {
+            engine.readerDisabled();
+            if (running == this) { if (!engine.active()) finish(); else update(); }
+            return Service.START_NOT_STICKY;
+        }
         if (ACTION_START_PLAN.equals(action)) {
             String id = intent.getStringExtra("id");
             if (id != null) engine.startPlan(id);
@@ -300,6 +308,7 @@ public final class RadioService implements PluginServiceHost {
 
     @Override
     public void onDestroy() {
+        if (unwatch != null) { unwatch.run(); unwatch = null; }
         if (headsetTapCommit != null) main.removeCallbacks(headsetTapCommit);
         if (mediaSession != null) {
             try { mediaSession.release(); } catch (Throwable ignored) {}

@@ -59,7 +59,15 @@ public final class DocBaoToolProvider implements PluginToolProvider {
 
     @Override
     public void execute(Context context, String tool, String arguments, Consumer<String> completion) {
+        if (!ReaderAccess.enabled(context)) {
+            completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null));
+            return;
+        }
         WORKER.execute(() -> {
+            if (!ReaderAccess.enabled(context)) {
+                completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null));
+                return;
+            }
             try {
                 Online.init(context);
                 JSONObject args = arguments == null || arguments.trim().isEmpty()

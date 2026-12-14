@@ -13,6 +13,7 @@ public class FakeTalkService extends Service {
     private static final int NOTICE_ID = 6;
 
     static void start(Context c) {
+        if (!ReaderAccess.enabled(c)) return;
         try {
             Intent i = new Intent(c, FakeTalkService.class);
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
@@ -29,6 +30,7 @@ public class FakeTalkService extends Service {
 
     @SuppressWarnings("deprecation")
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!ReaderAccess.enabled(this)) { stopSelf(); return START_NOT_STICKY; }
         CallNotifications.channels(this);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CallNotifications.ONGOING) : new Notification.Builder(this);
         Notification n = b.setSmallIcon(android.R.drawable.stat_sys_phone_call).setContentTitle("Đang trong cuộc gọi").setOngoing(true)

@@ -50,6 +50,7 @@ public final class DailyService extends ContextWrapper {
     static boolean start(Context c, boolean hot) { return start(c, hot, false); }
 
     static boolean start(Context c, boolean hot, boolean audioOnly) {
+        if (!ReaderAccess.enabled(c)) return false;
         DailyService s = instance;
         if (s != null) { s.enqueue(hot, audioOnly); return true; }
         try {

@@ -33,6 +33,7 @@ final class RadioHost {
     }
 
     static void openMainScreen(Context context, int initialMode) {
+        if (!ReaderAccess.enabled(context)) return;
         if (context != null && (initialMode == 0 || initialMode == 1)) {
             context.getSharedPreferences("RadioAppPrefs", Context.MODE_PRIVATE)
                     .edit().putInt("view_mode", initialMode).apply();

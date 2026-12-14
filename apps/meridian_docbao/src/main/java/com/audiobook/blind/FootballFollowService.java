@@ -51,6 +51,7 @@ public final class FootballFollowService extends ContextWrapper {
     static boolean follows(String id) { return selectedId.equals(id); }
 
     static void start(Context context, DigitalFootballData.Match match) {
+        if (!ReaderAccess.enabled(context)) return;
         String token = UUID.randomUUID().toString();
         Intent intent = DocBaoHost.serviceIntent(context, DocBaoHost.SVC_FOOTBALL)
                 .putExtra("id", match.id).putExtra("date", match.date.toString()).putExtra("selection", token);

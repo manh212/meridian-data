@@ -43,7 +43,7 @@ public final class FmQrScanner {
     }
 
     public static boolean isModuleInstalled(Context ctx) {
-        return ctx != null && PluginHostBridge.isFeatureInstalled(ctx, "live_qr_barcode");
+        return ReaderAccess.enabled(ctx) && PluginHostBridge.isFeatureInstalled(ctx, "live_qr_barcode");
     }
 
     /**
@@ -52,6 +52,7 @@ public final class FmQrScanner {
      */
     public static List<QrResult> scanImageFile(Context ctx, File imgFile) {
         List<QrResult> out = new ArrayList<>();
+        if (!ReaderAccess.enabled(ctx)) return out;
         if (ctx == null || imgFile == null || !imgFile.isFile()) return out;
         Bitmap bmp = null;
         try {
@@ -128,6 +129,7 @@ public final class FmQrScanner {
      * Trả về tên đã lưu nếu thành công, null nếu lỗi.
      */
     public static String pushQrImageToLauncher(Context ctx, File imgFile, String label) {
+        if (!ReaderAccess.enabled(ctx)) return null;
         if (ctx == null || imgFile == null || !imgFile.isFile()) return null;
         Bitmap bmp = null;
         try {

@@ -26,6 +26,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
 
     @Override
     public String execute(Context context, String focusedText, String clipboardText) {
+        if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
         RadioHost.openMainScreen(context, 0);
         return "Đang mở tab Radio";
     }
@@ -34,6 +35,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class OpenTv implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioHost.openMainScreen(context, 1);
             return "Đang mở tab Truyền hình";
         }
@@ -43,6 +45,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class PlayPause implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             if (engine.hasListening()) {
                 RadioSession s = engine.listening();
@@ -88,6 +91,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class PlayRecent implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             List<ChannelCatalog.Channel> recent = RecentChannels.load(context);
             if (recent.isEmpty()) {
                 return "Chưa có kênh nghe gần đây nào";
@@ -107,6 +111,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class NextFavorite implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             List<ChannelCatalog.Channel> favs = Favorites.load(context);
             if (favs.isEmpty()) {
                 return "Chưa có kênh yêu thích nào";
@@ -132,6 +137,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class PreviousFavorite implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             List<ChannelCatalog.Channel> favs = Favorites.load(context);
             if (favs.isEmpty()) {
                 return "Chưa có kênh yêu thích nào";
@@ -157,6 +163,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class SwitchSource implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             if (!engine.hasListening() || engine.listening().channel == null) {
                 return "Chưa có kênh nào đang phát để đổi nguồn";
@@ -176,6 +183,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class VolumeUp implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             float next = Math.min(1.0f, engine.getTargetVolume() + 0.1f);
             engine.setTargetVolume(next);
@@ -187,6 +195,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class VolumeDown implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             float next = Math.max(0.05f, engine.getTargetVolume() - 0.1f);
             engine.setTargetVolume(next);
@@ -198,6 +207,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class SeekBackward implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             if (!engine.hasListening()) {
                 return "Hiện chưa có nội dung nào đang phát";
@@ -215,6 +225,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class SeekForward implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             if (!engine.hasListening()) {
                 return "Hiện chưa có nội dung nào đang phát";
@@ -232,6 +243,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class ToggleFavorite implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             if (!engine.hasListening() || engine.listening().channel == null) {
                 return "Chưa có kênh nào đang phát để đánh dấu yêu thích";
@@ -250,6 +262,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class ToggleRecord implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             if (!engine.hasListening()) {
                 return "Chưa có kênh nào đang phát để ghi âm";
@@ -284,6 +297,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class PlayLatestRecording implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             List<Recordings.Item> items = Recordings.list(context);
             if (items.isEmpty()) {
                 return "Chưa có bản ghi âm nào trên máy";
@@ -311,6 +325,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class SleepTimer30 implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine.get(context).setSleepTimer(30L * 60_000L);
             return "Đã đặt hẹn giờ tắt sau 30 phút";
         }
@@ -320,6 +335,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class SleepTimer60 implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine.get(context).setSleepTimer(60L * 60_000L);
             return "Đã đặt hẹn giờ tắt sau 60 phút";
         }
@@ -342,6 +358,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class AnnounceSleepTimer implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             long rem = RadioEngine.get(context).sleepTimerRemainingMs();
             if (rem <= 0) {
                 return "Hiện chưa bật hẹn giờ tắt";
@@ -355,6 +372,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class AnnounceNowPlaying implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             RadioEngine engine = RadioEngine.get(context);
             StringBuilder sb = new StringBuilder();
             if (!engine.hasListening()) {
@@ -389,6 +407,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class PlayFocusedChannel implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             String query = focusedText != null && !focusedText.trim().isEmpty()
                     ? focusedText.trim()
                     : (clipboardText == null ? "" : clipboardText.trim());

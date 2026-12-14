@@ -18,6 +18,7 @@ public final class RecordAlarmReceiver implements PluginReceiverHost {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (!ReaderAccess.enabled(context)) return;
         if (context == null || intent == null) return;
         String action = intent.getAction();
         if (ACTION.equals(action)) {

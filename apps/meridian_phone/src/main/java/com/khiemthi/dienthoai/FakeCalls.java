@@ -184,6 +184,7 @@ final class FakeCalls {
     }
 
     static void setFeatureEnabled(Context c, boolean enabled) {
+        if (enabled && !ReaderAccess.allow(c)) return;
         if (c == null) return;
         prefs(c).edit().putBoolean("feature_enabled", enabled).apply();
         if (!enabled) {
@@ -435,6 +436,7 @@ final class FakeCalls {
 
     /** Hẹn đổ chuông một lần sau delaySeconds giây (tối thiểu 2 giây) và dựng sẵn giọng Kokoro. */
     static void scheduleInSeconds(Context c, Call call, int delaySeconds) {
+        if (!ReaderAccess.enabled(c)) return;
         if (c == null || call == null || !isReady(c)) return;
         int sec = Math.max(2, delaySeconds);
         call.type = FakeSchedule.AFTER;
@@ -449,6 +451,7 @@ final class FakeCalls {
 
     /** Hẹn gọi nhắc lại cho chế độ nhắc việc tương tác sau số phút chỉ định. */
     static long scheduleReminderSnooze(Context c, Call call, int minutes) {
+        if (!ReaderAccess.enabled(c)) return 0;
         if (c == null || call == null) return 0;
         int mins = Math.max(1, minutes);
         long at = System.currentTimeMillis() + mins * 60_000L;

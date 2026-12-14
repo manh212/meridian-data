@@ -62,6 +62,7 @@ public class FakeCallService extends Service {
     private Vibrator vibrator;
     private final PhoneHost.Repeater announcer = new PhoneHost.Repeater();
     private FakeTalk talk;
+    private Runnable stopReaderWatch;
     private ShakeDetector shake;
     private PowerManager.WakeLock wake;
     private int savedMode = -1;
@@ -70,6 +71,7 @@ public class FakeCallService extends Service {
 
     /** Starts a fake call strictly through Android Telecom (no standalone fallback). */
     static void ring(Context c, int id, boolean redial) {
+        if (!ReaderAccess.enabled(c)) return;
         if (!FakeCalls.isFeatureEnabled(c)) return;
         if (!FakeConnectionService.enabled(c)) {
             PhoneHost.speakDirect(c, "Cuộc gọi giả chưa kết nối tài khoản gọi Trợ lý gọi nên không thể đổ chuông.", true);
@@ -117,6 +119,7 @@ public class FakeCallService extends Service {
     }
 
     private void start(int id, boolean redial) {
+        if (!ReaderAccess.enabled(this)) { stopSelf(); return; }
         FakeCalls.Call c = FakeCalls.call(this, id);
         if (c == null) { if (state != RINGING && state != ACTIVE) stopSelf(); return; }
         boolean self = state == RINGING || state == ACTIVE;
@@ -130,6 +133,7 @@ public class FakeCallService extends Service {
         call = c;
         redialRun = redial;
         state = RINGING;
+        stopReaderWatch = ReaderAccess.watch(this, this::stopSelf);
         ringAt = System.currentTimeMillis();
         muted = false; speaker = false; held = false;
         FakeTalk.prewarm(this, c);
@@ -272,6 +276,7 @@ public class FakeCallService extends Service {
     // ---------- answer, talk, hang up ----------
 
     void answer() {
+        if (!ReaderAccess.enabled(this)) { stopSelf(); return; }
         if (state != RINGING) return;
         stopRinging();
         main.removeCallbacksAndMessages(null);
@@ -361,6 +366,7 @@ public class FakeCallService extends Service {
     private void planRedial() { planRedial(this, call.id); }
 
     static void planRedial(Context ctx, int id) {
+        if (!ReaderAccess.enabled(ctx)) return;
         FakeCalls.Call saved = FakeCalls.call(ctx, id);
         if (saved == null) return;
         int intervalMin = saved.redial > 0 ? saved.redial : (saved.reminderMode ? Math.max(1, saved.reminderSnoozeMin) : 0);
@@ -491,6 +497,7 @@ public class FakeCallService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (stopReaderWatch != null) stopReaderWatch.run();
         main.removeCallbacksAndMessages(null);
         if (state == RINGING || state == ACTIVE) { stopRinging(); releasePlayer(); restoreAudio(); }
         stopWatchers();

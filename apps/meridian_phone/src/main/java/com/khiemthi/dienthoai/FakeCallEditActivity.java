@@ -59,9 +59,13 @@ public class FakeCallEditActivity extends Activity {
     private int dp(int v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
 
     @SuppressWarnings("deprecation")
+    private Runnable stopReaderWatch;
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         PhoneAppearance.applyDayNightTheme(this);
         super.onCreate(savedInstanceState);
+        if (!ReaderAccess.allow(this)) { finish(); return; }
+        stopReaderWatch = ReaderAccess.watch(this, this::stopPreview);
         ui = new PhoneAppearance(this);
         ui.applyWindowBars(this, false);
         int id = getIntent().getIntExtra(EXTRA_ID, 0);
@@ -546,6 +550,7 @@ public class FakeCallEditActivity extends Activity {
     }
 
     private void save() {
+        if (!ReaderAccess.allow(this)) return;
         String p = problem();
         if (p != null) { say(p); new AlertDialog.Builder(this).setTitle("Chưa lưu được").setMessage(p).setPositiveButton("Đóng", null).show(); return; }
         FakeCalls.Call d = draft;
@@ -579,6 +584,7 @@ public class FakeCallEditActivity extends Activity {
     }
 
     private void tryNow() {
+        if (!ReaderAccess.allow(this)) return;
         String p = problem();
         if (p != null && p.startsWith("Chưa đặt tên")) p = null;
         if (p != null) { say(p); return; }
@@ -771,6 +777,7 @@ public class FakeCallEditActivity extends Activity {
 
     /** Dùng AI Meridian thiết kế sẵn kịch bản chất lượng cao trước cuộc gọi, rồi dựng sẵn giọng Kokoro. */
     private void designScriptWithAi() {
+        if (!ReaderAccess.allow(this)) return;
         EditText input = new EditText(this);
         input.setHint("Ví dụ: Sếp gọi bảo khách đến sớm, cần tôi về công ty gấp trong 15 phút");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -779,6 +786,7 @@ public class FakeCallEditActivity extends Activity {
                 .setTitle("Mô tả tình huống để AI viết kịch bản")
                 .setView(input)
                 .setPositiveButton("Tạo kịch bản", (d, w) -> {
+                    if (!ReaderAccess.allow(this)) return;
                     String desc = input.getText().toString().trim();
                     if (desc.isEmpty()) { say("Hãy nhập mô tả tình huống trước"); return; }
                     say("Đang nhờ Trợ lý AI thiết kế kịch bản, vui lòng đợi vài giây");
@@ -786,6 +794,7 @@ public class FakeCallEditActivity extends Activity {
                         FakeAi.GeneratedScript gen = FakeAi.generateScript(this, desc);
                         runOnUiThread(() -> {
                             if (isFinishing()) return;
+                            if (!ReaderAccess.enabled(this)) return;
                             if (gen == null) {
                                 say("Không tạo được kịch bản lúc này. Hãy kiểm tra mạng hoặc chọn từ 10 kịch bản mẫu.");
                                 return;
@@ -869,6 +878,7 @@ public class FakeCallEditActivity extends Activity {
 
     /** Reads the words with the caller's voice into a file, then plays it through the phone line. */
     private void hearText(String text) {
+        if (!ReaderAccess.allow(this)) return;
         stopPreview();
         int mine = previewJob;
         File wav = new File(getCacheDir(), "line_preview.wav");
@@ -878,7 +888,7 @@ public class FakeCallEditActivity extends Activity {
                 wav.delete();
                 boolean ok = PhoneHost.synthesizeAssistantVoiceToWav(this, text, wav, draft.rate);
                 runOnUiThread(() -> {
-                    if (mine != previewJob || isFinishing()) return;
+                    if (mine != previewJob || isFinishing() || !ReaderAccess.enabled(this)) return;
                     if (ok && wav.length() > 44) hearFile(wav.getAbsolutePath(), draft.volume, mine);
                     else hearTextFallbackTts(text, wav, mine);
                 });
@@ -891,7 +901,7 @@ public class FakeCallEditActivity extends Activity {
     private void hearTextFallbackTts(String text, File wav, int mine) {
         TextToSpeech[] t = new TextToSpeech[1];
         TextToSpeech.OnInitListener init = status -> runOnUiThread(() -> {
-            if (mine != previewJob || t[0] == null) return;
+            if (mine != previewJob || t[0] == null || !ReaderAccess.enabled(this)) return;
             if (status != TextToSpeech.SUCCESS) { say("Không đọc được câu thử"); return; }
             try {
                 t[0].setLanguage(new java.util.Locale("vi", "VN"));
@@ -916,18 +926,20 @@ public class FakeCallEditActivity extends Activity {
     }
 
     private void hearFile(String file, float volume, int mine) {
+        if (!ReaderAccess.allow(this)) return;
         int sound = draft.sound;
         new Thread(() -> {
             PhoneLineDsp.Pcm in = PhoneVoice.decode(file);
             PhoneLineDsp.Pcm out = in == null ? null : PhoneLineDsp.process(in.data, in.rate, sound, file.hashCode());
             runOnUiThread(() -> {
-                if (mine != previewJob || isFinishing()) return;
+                if (mine != previewJob || isFinishing() || !ReaderAccess.enabled(this)) return;
                 if (out == null || !previewPlayer.play(out, AudioAttributes.USAGE_MEDIA, volume, null)) say("Không phát được âm thanh");
             });
         }).start();
     }
 
     @Override protected void onDestroy() {
+        if (stopReaderWatch != null) stopReaderWatch.run();
         stopPreview();
         if (pairVoice != null) pairVoice.shutdown();
         stopPlaying();

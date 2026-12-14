@@ -42,6 +42,7 @@ public final class SmsAssistantTools implements PluginToolProvider {
 
     @Override
     public String catalog(Context context) {
+        if (!ReaderAccess.enabled(context)) return "[]";
         JSONArray arr = new JSONArray();
         arr.put(PluginToolProvider.tool("unread_count",
                 "Kiểm tra nhanh số lượng tin nhắn chưa đọc và người gửi",
@@ -120,6 +121,7 @@ public final class SmsAssistantTools implements PluginToolProvider {
 
     @Override
     public void execute(final Context context, final String tool, final String arguments, final Consumer<String> completion) {
+        if (!ReaderAccess.enabled(context)) { postCallback(completion, PluginToolProvider.result("error", ReaderAccess.MESSAGE, null)); return; }
         final Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         WORKER.execute(new Runnable() {
             @Override
@@ -170,6 +172,7 @@ public final class SmsAssistantTools implements PluginToolProvider {
     }
 
     private String dispatch(Context c, String tool, JSONObject args) throws Exception {
+        if (!ReaderAccess.enabled(c)) return PluginToolProvider.result("error", ReaderAccess.MESSAGE, null);
         switch (tool) {
             case "unread_count":
                 return handleUnreadCount(c);

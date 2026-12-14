@@ -207,6 +207,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     public void onCreate(Activity host, Bundle savedInstanceState) {
         attachBaseContext(host);
         this.host = host;
+        if (!ReaderAccess.allow(host)) { host.finish(); return; }
+        unwatch = ReaderAccess.watch(host, host::finish);
         host.setTitle("Radio Meridian");
         prefs = getSharedPreferences("RadioAppPrefs", MODE_PRIVATE);
         editor = prefs.edit();
@@ -217,6 +219,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         loadHidden();
         migrateFromOldVersion();
         RecordPlans.armAll(this);
+        RadioAlarms.armRepeating(this);
+        ProgrammeReminders.armAll(this);
 
         appearance = new RadioAppearance(host);
 
@@ -416,13 +420,18 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         loadCatalog(false);
     }
 
+    private Runnable unwatch;
+
     @Override
     public void onResume() {
+        if (host == null || host.isFinishing()) return;
+        if (!ReaderAccess.enabled(host)) { host.finish(); return; }
         refreshPlayerUi();
     }
 
     @Override
     public void onNewIntent(Intent intent) {
+        if (!ReaderAccess.enabled(host)) return;
         refreshPlayerUi();
     }
 
@@ -437,7 +446,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     @Override
     public void onDestroy() {
-        engine.removeListener(engineListener);
+        if (unwatch != null) unwatch.run();
+        if (engine != null) engine.removeListener(engineListener);
         if (playerDlg != null && playerDlg.isShowing()) playerDlg.dismiss();
         background.shutdownNow();
         labelHandler.removeCallbacksAndMessages(null);

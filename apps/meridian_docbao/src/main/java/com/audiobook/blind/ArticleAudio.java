@@ -30,6 +30,7 @@ final class ArticleAudio {
 
     static String export(Context context, ArticleFiles article, ArticleFiles.Format format, VoiceProfile profile,
                          Locale language, Prefs.Voice online, Consumer<String> progress, Destination destination)throws Exception {
+        if (!ReaderAccess.enabled(context)) throw new java.io.IOException(ReaderAccess.MESSAGE);
         File directory=Files.createTempDirectory(context.getCacheDir().toPath(),"docbao-audio-").toFile();
         TextToSpeech tts=null;
         AiDancingClient ai=null;

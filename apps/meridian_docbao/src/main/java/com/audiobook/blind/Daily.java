@@ -1044,9 +1044,10 @@ final class Daily {
     }
 
     private static int build(Context c, Slot slot, AtomicBoolean stop, boolean notify, boolean scheduled) {
+        if (!ReaderAccess.enabled(c)) return 0;
         synchronized (BUILD) {
             Prefs prefs = new Prefs(c);
-            if (stop.get() || (scheduled && !prefs.dailyAuto())) return 0;
+            if (stop.get() || !ReaderAccess.enabled(c) || (scheduled && !prefs.dailyAuto())) return 0;
             long now = System.currentTimeMillis();
             cleanup(c, now);
             Plan plan = plan(c, prefs, now, stop);
@@ -1060,7 +1061,7 @@ final class Daily {
             log(c, "Bắt đầu tổng hợp " + slot.title + " (lên sóng " + slot.clock() + ")");
             changed("Đang tổng hợp " + slot.title + "…");
             List<Bulletin> made = compose(plan, m -> changed(slot.title + ": " + m));
-            if (stop.get() || (scheduled && !prefs.dailyAuto())) { changed(""); return 0; }
+            if (stop.get() || !ReaderAccess.enabled(c) || (scheduled && !prefs.dailyAuto())) { changed(""); return 0; }
             int saved = 0;
             for (Bulletin b : made) { try { save(c, b, slot.name() + "-" + b.key); saved++; } catch (Exception ignored) { } }
             if (saved == 0) { log(c, "Chưa tải được tin cho " + slot.title); changed("Chưa tải được tin cho " + slot.title + ". Sẽ thử lại khi có mạng."); return have.isEmpty() ? -1 : 0; }
@@ -1074,6 +1075,7 @@ final class Daily {
 
     /** Tổng hợp một bản tin tự tạo. stamp: "HHmm" khi theo giờ hẹn, null khi người dùng bấm. Trả bản tin hoặc null. */
     static Bulletin buildCustom(Context c, Custom custom, String stamp, AtomicBoolean stop, boolean notify) {
+        if (!ReaderAccess.enabled(c)) return null;
         synchronized (BUILD) {
             Prefs prefs = new Prefs(c);
             long now = System.currentTimeMillis();
@@ -1281,6 +1283,7 @@ final class Daily {
 
     /** Tổng hợp bản tin tuần (tự động tối Chủ nhật hoặc khi người dùng bấm). */
     static Bulletin buildWeek(Context c, AtomicBoolean stop, boolean notify) {
+        if (!ReaderAccess.enabled(c)) return null;
         synchronized (BUILD) {
             Prefs prefs = new Prefs(c);
             long now = System.currentTimeMillis();
@@ -1307,6 +1310,7 @@ final class Daily {
 
     /** Việc nền: tổng hợp khung giờ và bản tin tự tạo đến hạn, rồi tạo sẵn giọng đọc. Trả false nếu cần thử lại sau. */
     static boolean work(Context c, AtomicBoolean stop) {
+        if (!ReaderAccess.enabled(c)) return true;
         Prefs prefs = new Prefs(c);
         migrate(prefs);
         if (!scheduledWork(prefs, System.currentTimeMillis())) return true;
@@ -1388,10 +1392,11 @@ final class Daily {
     static volatile String priority = "";
 
     static int prepare(Context c, AtomicBoolean stop, boolean manual) {
+        if (!ReaderAccess.enabled(c)) return 0;
         synchronized (PREPARE) {
             int made = 0, fails = 0;
             pass:
-            while (!stop.get()) {
+            while (!stop.get() && ReaderAccess.enabled(c)) {
                 String first = priority;
                 String date = today(System.currentTimeMillis());
                 Prefs prefs = new Prefs(c);
@@ -1462,7 +1467,7 @@ final class Daily {
         if (target.isFile()) return v;
         File raw = new File(audio, target.getName() + ".pcm"), part = new File(audio, target.getName() + ".part");
         try {
-            if (stop.get() || !new Prefs(c).dailyOnline()) return null;
+            if (stop.get() || !ReaderAccess.enabled(c) || !new Prefs(c).dailyOnline()) return null;
             Online.init(c);
             File wav = Online.speak(c.getCacheDir(), v.service, v.id, text, new Online.Call());
             byte[] pcm = WavAudio.normalize(Files.readAllBytes(wav.toPath()));
@@ -1661,6 +1666,7 @@ final class Daily {
     }
 
     static boolean allowed(Context c, boolean audioOnly) {
+        if (!ReaderAccess.enabled(c)) return false;
         Prefs prefs = new Prefs(c);
         return audioOnly ? prefs.dailyOnline() && prefs.dailyPrepare() : scheduledWork(prefs, System.currentTimeMillis());
     }

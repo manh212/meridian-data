@@ -59,6 +59,7 @@ public final class PhoneCommands {
     public static final class VoiceDial implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             return "Hãy dùng Trợ lý Meridian để gọi điện bằng giọng nói.";
         }
     }
@@ -267,11 +268,12 @@ public final class PhoneCommands {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
             if (context == null) return "Không thể ghi chú lúc này";
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             final Context app = context.getApplicationContext();
             Call c = CallManager.primary();
             final String who = c == null ? "Cuộc gọi" : CallManager.title(app, c);
             final String stamp = new SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.US).format(new Date());
-            boolean started = PhoneHost.listenForSpeech(text -> {
+            boolean started = PhoneHost.listenForSpeech(app, text -> {
                 String clean = text == null ? "" : text.trim();
                 if (clean.isEmpty()) {
                     PhoneHost.speakDirect(app, "Chưa nghe rõ nội dung ghi chú", true);
@@ -308,6 +310,7 @@ public final class PhoneCommands {
     public static final class QuickEscapeFakeCall implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
+            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
             if (context == null) return "Không thể tạo cuộc gọi giả lúc này";
             Context app = context.getApplicationContext();
             if (!FakeCalls.isReady(app)) {

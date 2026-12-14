@@ -102,8 +102,12 @@ public final class CasioPluginApp implements PluginAppHost {
     private final LiftToType liftToType = new LiftToType();
     private final List<Runnable> shiftLabels = new ArrayList<>();
 
+    private Runnable unwatch;
+
     @Override public View onCreateView(Activity hostActivity, Bundle state) {
+        if (!ReaderAccess.allow(hostActivity)) { hostActivity.finish(); return new View(hostActivity); }
         this.host = hostActivity;
+        unwatch = ReaderAccess.watch(hostActivity, hostActivity::finish);
         this.rootContainer = new FrameLayout(hostActivity);
         settings = host.getSharedPreferences("calculator", Context.MODE_PRIVATE);
         accessibility = (AccessibilityManager) host.getSystemService(Context.ACCESSIBILITY_SERVICE);
@@ -153,6 +157,7 @@ public final class CasioPluginApp implements PluginAppHost {
     }
 
     @Override public void onDestroy() {
+        if (unwatch != null) { unwatch.run(); unwatch = null; }
         if (tts != null) tts.shutdown();
     }
 

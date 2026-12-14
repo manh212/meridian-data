@@ -288,6 +288,71 @@ public class DocBaoBackTest {
         layout();
         assertFalse(options.isShowing());
     }
+    @Implements(value=Daily.class,isInAndroidSdk=false)
+    public static class SavedBriefs extends NoDaily {
+        static final List<Daily.Bulletin> rows=new ArrayList<>();
+        @Implementation protected static List<Daily.Bulletin> recent(Context c,long now) {
+            return new ArrayList<>(rows);
+        }
+    }
+
+    @Config(shadows={SavedBriefs.class})
+    @Test public void briefMenuAndPlayerFollowSelectedBulletinWithoutFocusPlayback() throws Exception {
+        fromAppHost();
+        new Prefs(host).dailyOnline(false);
+        tap((View)getField(top(),"briefTab"));
+        assertNull(find(root(),"Phát"));
+        android.app.AlertDialog create=menu();
+        assertEquals("Tạo bản tin mới",create.getListView().getItemAtPosition(0));
+        assertEquals("Bản tin tự động",create.getListView().getItemAtPosition(1));
+        gesture();
+        assertFalse(create.isShowing());
+        long now=System.currentTimeMillis();
+        for (int k=0;k<2;k++) {
+            Daily.Bulletin b=new Daily.Bulletin();
+            b.date=Daily.today(now);
+            b.created=now-k*1000;
+            b.key=Daily.WEEK;
+            b.title="Bản thử "+k;
+            b.stories.add(story(12)); b.stories.add(story(13));
+            b.scripts.addAll(Arrays.asList("Mở đầu","Tin A","Tin B","Hết"));
+            b.file=new java.io.File(host.getFilesDir(),"saved"+k+".json");
+            SavedBriefs.rows.add(b);
+        }
+        tap((View)getField(top(),"briefTab"));
+        assertEquals(2,((List<?>)getField(top(),"recentBriefs")).size());
+        View play=getField(top(),"nowPlay");
+        assertEquals("Phát",play.createAccessibilityNodeInfo().getText());
+        assertSame(play,((ViewGroup)play.getParent()).getChildAt(2));
+        play.requestFocus();
+        assertNull(getStaticField(NewsService.class,"pending"));
+        tap("Bản tin sau");
+        assertEquals("Bản thử 1",((TextView)getField(top(),"nowLine")).getText());
+        assertNull(getStaticField(NewsService.class,"pending"));
+        tap(play);
+        NewsService.Program active=getStaticField(NewsService.class,"pending");
+        assertNotNull(active);
+        assertEquals("Bản thử 1",active.title);
+        assertNull(find(root(),"Tổng hợp lại"));
+        assertEquals("Dừng",((Button)getField(top(),"pPlay")).getText());
+        View story=find(root(),"2. Mẫu 13");
+        assertNotNull(story);
+        story.requestFocus();
+        assertSame(active,getStaticField(NewsService.class,"pending"));
+        tap(story);
+        assertEquals(2,((NewsService.Program)getStaticField(NewsService.class,"pending")).start);
+        assertTrue(story.isSelected());
+        android.app.AlertDialog options=menu();
+        assertEquals("Tóm tắt tin 2",options.getListView().getItemAtPosition(2));
+        assertEquals("Tổng hợp lại",options.getListView().getItemAtPosition(3));
+        gesture();
+        assertFalse(options.isShowing());
+        gesture();
+        assertNull(getStaticField(NewsService.class,"pending"));
+        assertEquals("Bản thử 1",((TextView)getField(top(),"nowLine")).getText());
+        gesture(); assertHome();
+    }
+
     @Test public void onlyPlaybackOnArticlesAndBulletins() throws Exception {
         fromAppHost();
         callInstanceMethod(top(),"openArticle",ClassParameter.from(List.class,Arrays.asList(story(11),story(12))),

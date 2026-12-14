@@ -214,6 +214,7 @@ final class Hot {
 
     /** Một lượt kiểm tra tin nóng. */
     static void check(Context c, AtomicBoolean stop) {
+        if (!ReaderAccess.enabled(c)) return;
         synchronized (RUN) {
             Prefs prefs = new Prefs(c);
             if (!prefs.hotOn() && !prefs.weekOn()) return;

@@ -108,6 +108,38 @@ public class DocBaoUtilityTest {
         router.onStart();
         router.onResume();
     }
+    private void checkReaderChrome() {
+        Button more=(Button)find(root(),"Tùy chọn khác");
+        ViewGroup header=(ViewGroup)more.getParent();
+        assertEquals(2,header.getChildCount());
+        assertSame(more,header.getChildAt(1));
+        assertTrue(header.getChildAt(0).createAccessibilityNodeInfo().isHeading());
+        assertNotNull(find(root(),"Quay lại"));
+        Button play=(Button)find(root(),"Phát");
+        ViewGroup controls=(ViewGroup)play.getParent();
+        assertSame(play,controls.getChildAt(controls.getChildCount()/2));
+        float scale=host.getResources().getDisplayMetrics().density;
+        int width=Math.round(320*scale),height=Math.round(560*scale);
+        more.setTextSize(34);
+        for(int i=0;i<controls.getChildCount();i++) ((TextView)controls.getChildAt(i)).setTextSize(34);
+        root().measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        root().layout(0,0,width,height);
+        assertTrue(more.getWidth()>=Math.round(48*scale));
+        assertTrue(more.getHeight()>=Math.round(48*scale));
+        assertEquals(more.length(),more.getLayout().getLineEnd(more.getLineCount()-1));
+        assertTrue(more.getRight()<=width);
+        View footer=(View)controls.getParent();
+        assertEquals(((View)footer.getParent()).getHeight(),footer.getBottom());
+        for(int i=0;i<controls.getChildCount();i++) {
+            View slot=controls.getChildAt(i);
+            if (!slot.isShown()) continue;
+            assertTrue(slot.getWidth()>=Math.round(48*scale));
+            assertTrue(slot.getHeight()>=Math.round(48*scale));
+            assertTrue(slot.createAccessibilityNodeInfo().isClickable());
+            assertTrue(slot.getRight()<=width);
+        }
+    }
     @Test public void footballColdStart() throws Exception {
         new DocBaoPlugin.OpenFootballScores().execute(host,"","");
         launch(new Intent().putExtras(PluginHostBridge.lastExtras));
@@ -115,6 +147,13 @@ public class DocBaoUtilityTest {
         tap("Đội X");
         await("Diễn biến");
         assertNotNull(find(root(),"Phát"));
+        checkReaderChrome();
+        tap("Tùy chọn khác");
+        AlertDialog menu = dialog();
+        assertTrue(router.onBackPressed());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(menu.isShowing());
+        assertNotNull(find(root(),"Diễn biến"));
         assertNull(find(root(),"Trận trước"));
         assertNull(find(root(),"Trận sau"));
         assertNotNull(find(root(),"Tua lại"));
@@ -229,6 +268,7 @@ public class DocBaoUtilityTest {
         tools(); await("Văn bản gần đây");
         search("pair"); await("VB 5");
         tap("Văn bản đầu"); await("Mục lục");
+        checkReaderChrome();
         ViewGroup row=(ViewGroup)find(root(),"Phát").getParent();
         String[] names={"Văn bản trước","Tua lại","Phát","Tua đi","Văn bản sau"};
         assertEquals(5,row.getChildCount());

@@ -75,6 +75,7 @@ final class FakeTalk {
         this.call = call;
         this.host = host;
         restoreBeeps(this.ctx);
+        if (!ReaderAccess.enabled(this.ctx)) { stopped = true; return; }
         tidyVoiceCache(this.ctx);
         prewarm(this.ctx, this.call);
         if (!PhoneHost.isAssistantVoiceAvailable(this.ctx)) startTts();
@@ -119,6 +120,7 @@ final class FakeTalk {
 
     /** You answered. */
     void start() {
+        if (!ReaderAccess.enabled(ctx)) { stop(); return; }
         if (talks()) FakeTalkService.start(ctx);
         main.postDelayed(() -> {
             if (!call.lines.isEmpty()) {
@@ -378,6 +380,7 @@ final class FakeTalk {
     // ---------- listening ----------
 
     private void listen() {
+        if (!ReaderAccess.enabled(ctx)) { stop(); return; }
         if (stopped) return;
         if (host.muted()) { listenStart = listenStart == 0 ? System.currentTimeMillis() : listenStart; main.postDelayed(this::mutedTick, 1000); return; }
         if (!sodaFailed && PhoneHost.isOfflineSodaAvailable(ctx)
@@ -390,6 +393,7 @@ final class FakeTalk {
 
     /** Nghe giọng nói người dùng hoàn toàn ngoại tuyến bằng SODA của Meridian (không tiếng bíp hệ thống). */
     private void listenWithSoda() {
+        if (!ReaderAccess.enabled(ctx)) { stop(); return; }
         if (stopped) return;
         if (listenStart == 0) listenStart = System.currentTimeMillis();
         final int session = ++sodaSession;
@@ -411,6 +415,7 @@ final class FakeTalk {
                     main.post(() -> { if (!stopped && session == sodaSession) { sodaFailed = true; listenWithSpeechRecognizer(); } });
                     return;
                 }
+                if (session != sodaSession || !ReaderAccess.enabled(ctx)) return;
                 rec.startRecording();
                 ByteArrayOutputStream pcm = new ByteArrayOutputStream();
                 byte[] buf = new byte[1600]; // 50ms chunks at 16kHz 16-bit mono
@@ -499,6 +504,7 @@ final class FakeTalk {
     }
 
     private void listenWithSpeechRecognizer() {
+        if (!ReaderAccess.enabled(ctx)) { stop(); return; }
         if (stopped) return;
         if (host.muted()) { listenStart = listenStart == 0 ? System.currentTimeMillis() : listenStart; main.postDelayed(this::mutedTick, 1000); return; }
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { noRecognizer(); return; }
@@ -597,6 +603,7 @@ final class FakeTalk {
     }
 
     private void heardYou(List<String> heard) {
+        if (!ReaderAccess.enabled(ctx)) { stop(); return; }
         listenStart = 0;
         silences = 0;
         script(heard);

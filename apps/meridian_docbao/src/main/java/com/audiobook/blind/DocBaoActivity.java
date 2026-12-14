@@ -174,8 +174,6 @@ public class DocBaoActivity extends DocBaoScreen {
             if (current == homeR) tab(false);
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5);
         tab(false);
         DocBaoHost.ensureBootReceiverRegistered(this);
         Daily.migrate(prefs);
@@ -197,6 +195,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     /** Chạm vào thông báo "bản tin đã sẵn sàng": mở Điểm tin nhanh và phát bản tin tổng hợp của khung giờ đó. */
     private void openFromNotification(Intent intent) {
+        if (!ReaderAccess.enabled(this)) return;
         String customText = intent == null ? null : intent.getStringExtra(DocBaoHost.EXTRA_CUSTOM_TEXT);
         if (customText != null && !customText.trim().isEmpty()) {
             String customTitle = intent.getStringExtra(DocBaoHost.EXTRA_CUSTOM_TITLE);
@@ -386,6 +385,7 @@ public class DocBaoActivity extends DocBaoScreen {
         int version = ++navigationVersion;
         backAt = -1;
         if (current == articleR) leaveArticle();
+        File returnTo = current == bulletinR ? openFile : null;
         if (current == bulletinR) leaveBulletin();
         stopPreview();
         if (trPreview != null) trPreview.stop();
@@ -409,7 +409,10 @@ public class DocBaoActivity extends DocBaoScreen {
             scroll.post(() -> {
                 if (!showing(version) || current != visit.page) return;
                 scroll.scrollTo(0, visit.y);
-                if (visit.item >= 0) restoreFocus(content.getChildAt(visit.item + 1));
+                if (visit.page == briefR) {
+                    View target = returnTo == null ? null : content.findViewWithTag(returnTo);
+                    restoreFocus(target == null ? readerOptions : target);
+                } else if (visit.item >= 0) restoreFocus(content.getChildAt(visit.item + 1));
             });
         }
     }
@@ -481,7 +484,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void chrome() {
         closeReaderDialog();
-        boolean reader = current == articleR || current == bulletinR;
+        boolean reader = current == articleR || current == bulletinR || current == briefR;
         readerOptions.setVisibility(reader ? View.VISIBLE : View.GONE);
         titleView.setMaxLines(reader ? 2 : Integer.MAX_VALUE);
         titleView.setEllipsize(reader ? android.text.TextUtils.TruncateAt.END : null);
@@ -506,10 +509,33 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private TextView nowLine;
     private Button nowPlay, nowPrevious, nowNext;
+    private List<Daily.Bulletin> recentBriefs = new ArrayList<>();
+    private int briefAt;
+    private boolean readyBrief;
+
+    private void changeReadyBrief(int delta) {
+        if (!readyBrief || current != briefR) return;
+        int target = briefAt + delta;
+        if (target < 0 || target >= recentBriefs.size()) return;
+        briefAt = target;
+        nowBarUpdate();
+        say(recentBriefs.get(briefAt).title);
+    }
+
+    private void nowControl(String command) {
+        if (!readyBrief) { NewsService.command(this, command); return; }
+        if (current != briefR || briefAt < 0 || briefAt >= recentBriefs.size()) return;
+        if (NewsService.PREV.equals(command)) changeReadyBrief(-1);
+        else if (NewsService.NEXT.equals(command)) changeReadyBrief(1);
+        else if (NewsService.TOGGLE.equals(command)) openBulletin(recentBriefs.get(briefAt));
+        else say("Bấm Phát để nghe bản tin.");
+    }
 
     private void nowBarUpdate() {
         NewsService s = NewsService.get();
-        if (!rootScreen() || s == null || s.program() == null) { nowBar.setVisibility(View.GONE); return; }
+        NewsService.Program program = s == null ? null : s.program();
+        readyBrief = current == briefR && program == null && !recentBriefs.isEmpty();
+        if (!rootScreen() || program == null && !readyBrief) { nowBar.setVisibility(View.GONE); return; }
         nowBar.setVisibility(View.VISIBLE);
         if (nowBar.getChildCount() == 0) {
             nowBar.addView(app.divider());
@@ -518,18 +544,29 @@ public class DocBaoActivity extends DocBaoScreen {
             nowLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
             nowLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
             ReadingBar row = new ReadingBar(this);
-            nowPrevious = row.slot("Bài trước", ReadingBar.PREV, () -> NewsService.command(this, NewsService.PREV));
-            row.slot("Tua lại", ReadingBar.BACK, () -> NewsService.command(this, NewsService.BACK));
-            nowPlay = row.slot("Phát", ReadingBar.PLAY, () -> NewsService.command(this, NewsService.TOGGLE));
+            nowPrevious = row.slot("Bài trước", ReadingBar.PREV, () -> nowControl(NewsService.PREV));
+            row.slot("Tua lại", ReadingBar.BACK, () -> nowControl(NewsService.BACK));
+            nowPlay = row.slot("Phát", ReadingBar.PLAY, () -> nowControl(NewsService.TOGGLE));
             actions(nowPlay, this::nowBarActs);
             ReadingBar.speed(nowPlay, this::cycleSpeed);
-            row.slot("Tua đi", ReadingBar.FORWARD, () -> NewsService.command(this, NewsService.FORWARD));
-            nowNext = row.slot("Bài sau", ReadingBar.NEXT, () -> NewsService.command(this, NewsService.NEXT));
+            row.slot("Tua đi", ReadingBar.FORWARD, () -> nowControl(NewsService.FORWARD));
+            nowNext = row.slot("Bài sau", ReadingBar.NEXT, () -> nowControl(NewsService.NEXT));
             nowBar.addView(row);
         }
-        int neighbors = s.program().stories.size() > 1 ? View.VISIBLE : View.GONE;
+        String noun = readyBrief ? "Bản tin" : program.scripts != null ? "Tin" : "Bài";
+        ReadingBar.bind(nowPrevious, noun + " trước", ReadingBar.PREV);
+        ReadingBar.bind(nowNext, noun + " sau", ReadingBar.NEXT);
+        int count = readyBrief ? recentBriefs.size() : program.stories.size();
+        int neighbors = count > 1 ? View.VISIBLE : View.GONE;
+        nowPrevious.setEnabled(!readyBrief || briefAt > 0);
+        nowNext.setEnabled(!readyBrief || briefAt + 1 < count);
         nowPrevious.setVisibility(neighbors);
         nowNext.setVisibility(neighbors);
+        if (readyBrief) {
+            nowLine.setText(recentBriefs.get(briefAt).title);
+            ReadingBar.state(nowPlay, false);
+            return;
+        }
         Feed.Story st = s.story();
         String title = st != null ? st.title : s.program().title;
         String status = NewsService.status;
@@ -556,6 +593,7 @@ public class DocBaoActivity extends DocBaoScreen {
             NewsService.Program owner = current == articleR ? articleProgram : dailyProgram;
             if (NewsService.pendingUtility(owner)) NewsService.releaseUtility(owner);
             else play.run();
+            refreshBulletin();
             refreshPlayer();
         };
         boolean single = current == articleR ? articleList.size() == 1 : opened.count() <= 1;
@@ -593,14 +631,12 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void nowBarActs(List<Act> out) {
-        NewsService s = NewsService.get();
-        if (s == null || s.program() == null) return;
-        if (s.program().stories.size() > 1) {
-            out.add(new Act("Bài sau", () -> NewsService.command(this, NewsService.NEXT)));
-            out.add(new Act("Bài trước", () -> NewsService.command(this, NewsService.PREV)));
-        }
-        out.add(new Act("Tua lùi một đoạn", () -> NewsService.command(this, NewsService.BACK)));
-        out.add(new Act("Tua tới một đoạn", () -> NewsService.command(this, NewsService.FORWARD)));
+        if (nowNext.getVisibility() == View.VISIBLE && nowNext.isEnabled())
+            out.add(new Act(nowNext.getText().toString(), () -> nowControl(NewsService.NEXT)));
+        if (nowPrevious.getVisibility() == View.VISIBLE && nowPrevious.isEnabled())
+            out.add(new Act(nowPrevious.getText().toString(), () -> nowControl(NewsService.PREV)));
+        out.add(new Act("Tua lùi một đoạn", () -> nowControl(NewsService.BACK)));
+        out.add(new Act("Tua tới một đoạn", () -> nowControl(NewsService.FORWARD)));
         out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", () -> { cycleSpeed(); nowBarUpdate(); }));
     }
 
@@ -872,13 +908,19 @@ public class DocBaoActivity extends DocBaoScreen {
         if (on) Daily.kick(this);
     }
 
+    private void setDailyNotify(boolean on) {
+        prefs.dailyNotify(on);
+        if (on && needsNotificationPermission())
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6);
+    }
+
     private void dailyActs(List<Act> out) {
         out.add(flip("tự động tổng hợp bản tin khi tới giờ", prefs.dailyAuto(), this::setDailyAuto));
         out.add(flip("gửi bản tin đến AI Dancing hoặc ZeroTTS theo bộ giọng đã chọn", prefs.dailyOnline(), on -> prefs.dailyOnline(on)));
         out.add(new Act("Tốc độ phát " + speedText() + ", bấm để đổi", this::cycleSpeed));
         out.add(flip("dự báo thời tiết trong bản tin", prefs.weather(), on -> prefs.weather(on)));
         out.add(flip("bản tin Tuần qua có gì", prefs.weekOn(), on -> { prefs.weekOn(on); Daily.schedule(this); Hot.schedule(this); }));
-        out.add(flip("thông báo khi bản tin sẵn sàng", prefs.dailyNotify(), on -> prefs.dailyNotify(on)));
+        out.add(flip("thông báo khi bản tin sẵn sàng", prefs.dailyNotify(), this::setDailyNotify));
     }
 
     private void sleepActs(List<Act> out) {
@@ -919,6 +961,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     /** Áp dụng từ khóa tìm kiếm cho danh sách tin đang có. */
     private void applySearch(String text) {
+        if (!ReaderAccess.enabled(this)) return;
         stagedQuery = text == null ? "" : text.trim();
         query = Catalog.normal(stagedQuery);
         pageLimit = PAGE_SIZE;
@@ -1207,6 +1250,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void loadFeed() {
+        if (!ReaderAccess.enabled(this)) return;
         if (source == null && !commons().contains(common)) common = Catalog.Common.LATEST;
         for (Future<?> t : feedTasks) t.cancel(true);
         feedTasks.clear();
@@ -1357,6 +1401,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void openArticle(List<Feed.Story> list, int index, boolean allowAutoRead) {
+        if (!ReaderAccess.enabled(this)) return;
         if (list == null || index < 0 || index >= list.size()) return;
         remember(current == homeR && list != filtered ? -1 : index);
         if (current == articleR) leaveArticle();
@@ -1403,6 +1448,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void playList(List<Feed.Story> list, int index, String title) {
+        if (!ReaderAccess.enabled(this)) return;
         articleList = new ArrayList<>(list);
         articleIndex = -1;
         articleProgram = new NewsService.Program(title, articleList, false, index);
@@ -1719,12 +1765,19 @@ public class DocBaoActivity extends DocBaoScreen {
     private void showReaderOptions() {
         if (!readerOptions.isShown() || readerDialog != null || summaryDialog != null) return;
         boolean article = current == articleR;
+        boolean brief = current == briefR;
         if (article ? articleList == null || articleIndex < 0 || articleIndex >= articleList.size()
-                : current != bulletinR || opened == null) return;
+                : !brief && (current != bulletinR || opened == null)) return;
         Feed.Story story = article ? articleList.get(articleIndex) : null;
         Daily.Bulletin bulletin = article ? null : opened;
         int version = navigationVersion;
-        String[] labels = {"Chia sẻ bản tin MP3", "Tải bản tin MP3 về máy"};
+        List<Act> tools = new ArrayList<>();
+        if (brief) {
+            tools.add(new Act("Tạo bản tin mới", this::createBulletin));
+            tools.add(new Act("Bản tin tự động", () -> show(dailySettingsR)));
+        } else if (!article) bulletinOptions(tools, bulletin);
+        String[] labels = new String[tools.size()];
+        for (int i = 0; i < tools.size(); i++) labels[i] = tools.get(i).label;
         if (article) {
             String save = SavedArticles.isSaved(this,story.url) ? "Bỏ lưu đọc sau" : "Lưu đọc sau";
             labels = RelatedStories.key(story.url).isEmpty()
@@ -1749,9 +1802,9 @@ public class DocBaoActivity extends DocBaoScreen {
                     // Reading can advance while the list is visible. Never act on a replacement item.
                     if (readerDialog != d || !showing(version)) return;
                     if (!article) {
-                        if (current != bulletinR || opened != bulletin) return;
+                        if (brief ? current != briefR : current != bulletinR || opened != bulletin) return;
                         closeReaderDialog();
-                        exportBulletin(bulletin, i == 0);
+                        tools.get(i).run.run();
                     } else if (currentArticle(story, version)) {
                         if (i == 0) {
                             closeReaderDialog();
@@ -1872,12 +1925,14 @@ public class DocBaoActivity extends DocBaoScreen {
     private TextView dailyStatus;
     private int dailyShown = -1;
     private void briefScreen() {
-        screen("Đọc Báo · Điểm tin nhanh");
-        dailyShown = Daily.version;
-        if (prefs.dailyAuto() && !prefs.askedBackground()) main.postDelayed(() -> {
-            if (current == briefR && prefs.dailyAuto() && !prefs.askedBackground()) askBackground();
-        }, 600);
+        File selected = briefAt >= 0 && briefAt < recentBriefs.size() ? recentBriefs.get(briefAt).file : null;
         long now = System.currentTimeMillis();
+        recentBriefs = Daily.recent(this, now);
+        briefAt = 0;
+        for (int i = 0; selected != null && i < recentBriefs.size(); i++)
+            if (selected.equals(recentBriefs.get(i).file)) { briefAt = i; break; }
+        screen("Điểm tin nhanh");
+        dailyShown = Daily.version;
         dailyStatus = text(content, "", 15, ACCENT);
         showDailyStatus();
         if (prefs.dailyAuto()) {
@@ -1886,20 +1941,21 @@ public class DocBaoActivity extends DocBaoScreen {
             for (Daily.Upcoming u : next) upcomingCard(u, now);
         }
         heading("Bản tin đã có");
-        List<Daily.Bulletin> all = Daily.recent(this, now);
+        List<Daily.Bulletin> all = recentBriefs;
         if (all.isEmpty()) text(content, "Chưa có bản tin nào trong 2 ngày qua."
-                + (prefs.dailyAuto() ? " Bản tin tự tổng hợp trước giờ lên sóng 5 phút." : ""), 15, MUTED);
+                + (prefs.dailyAuto() ? " Dự kiến bắt đầu tổng hợp trước giờ lên sóng 5 phút." : ""), 15, MUTED);
         for (Daily.Bulletin b : all) {
             String head = Daily.WEEK.equals(b.key) ? "Đặc biệt · " + b.title : b.slot != null ? b.slot.clock() + " · " + b.title : Daily.clockOf(b.created) + " · " + b.title;
-            card(head, cardLine(b), true, () -> openBulletin(b));
+            card(head, cardLine(b), true, () -> openBulletin(b)).setTag(b.file);
         }
         List<Daily.Custom> customs = Daily.customs(prefs);
         if (!customs.isEmpty()) heading("Bản tin của tôi");
         for (Daily.Custom c : customs) {
             Daily.Bulletin last = Daily.latest(this, c.id);
-            String sub = last != null ? cardLine(last) : c.times.isEmpty() ? "Chạm để tổng hợp và nghe" : "Sẽ có lúc " + String.join(", ", c.times);
+            String sub = last != null ? cardLine(last) : c.times.isEmpty() ? "Chạm để tổng hợp và nghe" : "Đã hẹn lúc " + String.join(", ", c.times);
             card(c.name, sub, true, () -> { if (last != null) openBulletin(last); else buildCustomNow(c, true); });
         }
+        if (!all.isEmpty() || !customs.isEmpty()) return;
         Button create = button(content, "＋ Tạo bản tin mới", this::createBulletin);
         create.setTypeface(Typeface.DEFAULT_BOLD);
         create.setTextColor(ACCENT);
@@ -2100,6 +2156,9 @@ public class DocBaoActivity extends DocBaoScreen {
 
     /** Mở một bản tin và tự phát (nếu bản tin này chưa đang phát). */
     private void openBulletin(Daily.Bulletin b) {
+        if (current == briefR && b.file != null)
+            for (int i = 0; i < recentBriefs.size(); i++)
+                if (b.file.equals(recentBriefs.get(i).file)) { briefAt = i; break; }
         opened = b;
         openFile = b.file;
         if (!isPlaying(b)) playDaily(b, 0);
@@ -2120,32 +2179,6 @@ public class DocBaoActivity extends DocBaoScreen {
                 () -> { if (isPlaying(b)) NewsService.command(this, NewsService.FORWARD); else say("Bấm Phát để nghe bản tin."); },
                 "Tin trước", () -> { if (isPlaying(b)) NewsService.command(this, NewsService.PREV); else playDaily(b, 1); },
                 "Tin sau", () -> { if (isPlaying(b)) NewsService.command(this, NewsService.NEXT); else playDaily(b, 1); });
-        LinearLayout more = row();
-        Daily.Custom custom = b.custom() ? Daily.custom(prefs, b.customId()) : null;
-        if (b.slot != null) action(more, "Tổng hợp lại", () -> confirm("Tổng hợp lại " + b.slot.title + "?",
-                "Các bản tin của khung giờ này sẽ được gom lại từ đầu với tin mới nhất.", "Tổng hợp lại", () -> { back(); buildNow(b.slot, true); }), 1);
-        else if (Daily.WEEK.equals(b.key)) action(more, "Tổng hợp lại", () -> confirm("Tổng hợp lại bản tin " + Daily.WEEK_TITLE + "?",
-                "Bản tin sẽ được gom lại từ các tin nổi bật nhất của 7 ngày qua.", "Tổng hợp lại", this::buildWeekNow), 1);
-        if (custom != null) {
-            action(more, "Tổng hợp lại", () -> buildCustomNow(custom, true), 1);
-            action(more, "Sửa", () -> { draft = custom.copy(); draftNew = false; show(customR); }, 1);
-            action(more, "Xóa", () -> confirm("Xóa bản tin " + custom.name + "?", "Bản tin tự tạo này và giờ tổng hợp của nó sẽ bị xóa.", "Xóa", () -> {
-                List<Daily.Custom> list = Daily.customs(prefs);
-                for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).id.equals(custom.id)) list.remove(i);
-                Daily.saveCustoms(prefs, list);
-                Daily.schedule(this);
-                back();
-            }), 1);
-        } else if (b.slot != null && Daily.interest(b.key) != null) {
-            Daily.Interest in = Daily.interest(b.key);
-            action(more, "Bỏ sở thích", () -> confirm("Bỏ sở thích " + in.label + "?", "Các khung giờ sau sẽ không tổng hợp bản tin " + in.label + " nữa.", "Bỏ", () -> {
-                Set<String> s = new LinkedHashSet<>(prefs.dailyInterests());
-                s.remove(in.name());
-                prefs.dailyInterests(s);
-                say("Đã bỏ sở thích " + in.label + ".");
-            }), 1);
-        }
-        if (more.getChildCount() > 0) content.addView(more);
         heading("Các tin trong bản tin");
         storyButtons.clear();
         for (int i = 0; i < b.stories.size(); i++) {
@@ -2160,6 +2193,49 @@ public class DocBaoActivity extends DocBaoScreen {
         }
         shownItem = -2;
         markItem();
+    }
+
+    private void bulletinOptions(List<Act> out, Daily.Bulletin b) {
+        out.add(new Act("Chia sẻ bản tin MP3", () -> exportBulletin(b, true)));
+        out.add(new Act("Tải bản tin MP3 về máy", () -> exportBulletin(b, false)));
+        int item = currentBulletinItem(b);
+        if (item > 0 && item <= b.count()) {
+            Feed.Story story = b.stories.get(item - 1);
+            out.add(new Act("Tóm tắt tin " + item, () -> {
+                if (item == currentBulletinItem(b)) triggerAiSummary(story, readerOptions);
+                else say("Tin đang đọc đã thay đổi. Hãy chọn lại.");
+            }));
+        }
+        Daily.Custom custom = b.custom() ? Daily.custom(prefs, b.customId()) : null;
+        if (custom == null && b.slot != null) out.add(new Act("Tổng hợp lại", () -> confirm("Tổng hợp lại " + b.slot.title + "?",
+                "Các bản tin của khung giờ này sẽ được gom lại từ đầu với tin mới nhất.", "Tổng hợp lại", () -> { back(); buildNow(b.slot, true); })));
+        else if (Daily.WEEK.equals(b.key)) out.add(new Act("Tổng hợp lại", () -> confirm("Tổng hợp lại bản tin " + Daily.WEEK_TITLE + "?",
+                "Bản tin sẽ được gom lại từ các tin nổi bật nhất của 7 ngày qua.", "Tổng hợp lại", this::buildWeekNow)));
+        if (custom != null) {
+            out.add(new Act("Tổng hợp lại", () -> buildCustomNow(custom, true)));
+            out.add(new Act("Sửa", () -> { draft = custom.copy(); draftNew = false; show(customR); }));
+            out.add(new Act("Xóa", () -> confirm("Xóa bản tin " + custom.name + "?", "Bản tin tự tạo này và giờ tổng hợp của nó sẽ bị xóa.", "Xóa", () -> {
+                List<Daily.Custom> list = Daily.customs(prefs);
+                for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).id.equals(custom.id)) list.remove(i);
+                Daily.saveCustoms(prefs, list);
+                Daily.schedule(this);
+                back();
+            })));
+        } else if (b.slot != null && Daily.interest(b.key) != null) {
+            Daily.Interest in = Daily.interest(b.key);
+            out.add(new Act("Bỏ sở thích", () -> confirm("Bỏ sở thích " + in.label + "?", "Các khung giờ sau sẽ không tổng hợp bản tin " + in.label + " nữa.", "Bỏ", () -> {
+                Set<String> s = new LinkedHashSet<>(prefs.dailyInterests());
+                s.remove(in.name());
+                prefs.dailyInterests(s);
+                say("Đã bỏ sở thích " + in.label + ".");
+            })));
+        }
+    }
+
+    private int currentBulletinItem(Daily.Bulletin b) {
+        NewsService n = NewsService.get();
+        if (n != null && isPlaying(b)) return n.item();
+        return b == opened && NewsService.pendingUtility(dailyProgram) ? dailyProgram.start : -1;
     }
 
     private void bulletinHeaderActs(List<Act> out, Daily.Bulletin b) {
@@ -2177,8 +2253,8 @@ public class DocBaoActivity extends DocBaoScreen {
             else playDaily(b, item);
         }));
         if (item > 0 && item <= b.stories.size()) out.add(summaryAction(b.stories.get(item - 1), source));
-        if (pNext != null) out.add(new Act("Tin sau", pNext));
-        if (pPrev != null) out.add(new Act("Tin trước", pPrev));
+        if (b.count() > 1 && pNext != null) out.add(new Act("Tin sau", pNext));
+        if (b.count() > 1 && pPrev != null) out.add(new Act("Tin trước", pPrev));
         if (pRewind != null) out.add(new Act("Tua lùi một đoạn", pRewind));
         if (pForward != null) out.add(new Act("Tua tới một đoạn", pForward));
         out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
@@ -2190,8 +2266,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private void markItem() {
         Daily.Bulletin b = opened;
         if (b == null) return;
-        NewsService svc = NewsService.get();
-        int item = isPlaying(b) ? svc.item() : -1;
+        int item = currentBulletinItem(b);
         if (item == shownItem) return;
         shownItem = item;
         for (int i = 0; i < storyButtons.size() && i < b.stories.size(); i++) {
@@ -2224,6 +2299,7 @@ public class DocBaoActivity extends DocBaoScreen {
         dailyProgram = p;
         dailyProgramFile = b.file;
         NewsService.start(this, p);
+        if (current == bulletinR && opened == b) { markItem(); refreshPlayer(); }
         if (b.file != null && prefs.dailyOnline()) { Daily.priority = b.file.getName(); Daily.requestAudio(getApplicationContext()); }
     }
 
@@ -2284,32 +2360,6 @@ public class DocBaoActivity extends DocBaoScreen {
 
     // ------------------------------------------------------------------ quyền chạy nền
 
-    /** Xin quyền chạy nền (bỏ tiết kiệm pin), báo thức đúng giờ và thông báo, để tổng hợp đúng giờ và báo bản tin mới. */
-    private void askBackground() {
-        prefs.askedBackground(true);
-        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-        boolean battery = pm.isIgnoringBatteryOptimizations(getPackageName());
-        boolean notes = Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        boolean exact = Build.VERSION.SDK_INT < 31 || ((android.app.AlarmManager) getSystemService(ALARM_SERVICE)).canScheduleExactAlarms();
-        if (battery && notes && exact) { say("Đã có đủ quyền: chạy nền, báo thức đúng giờ và thông báo."); return; }
-        showDialog(new AlertDialog.Builder(this).setTitle("Cho phép chạy nền")
-                .setMessage("Để tự tổng hợp bản tin đúng 6:30, 11:30, 18:00, 22:30 và đúng giờ của bản tin tự tạo, rồi báo cho bạn khi có bản tin mới, "
-                        + "Đọc Báo cần: chạy nền không bị chế độ tiết kiệm pin dừng, đặt báo thức đúng giờ và gửi thông báo. Bấm Cho phép rồi chọn Đồng ý ở các bước tiếp theo.")
-                .setPositiveButton("Cho phép", (d, w) -> {
-                    if (!notes) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6);
-                    if (!battery) {
-                        try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
-                        catch (Exception e) {
-                            try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
-                        }
-                    } else if (!exact) {
-                        try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()))); }
-                        catch (Exception ignored) { }
-                    }
-                    Daily.schedule(this);
-                }).setNegativeButton("Để sau", null));
-    }
-
     private boolean needsNotificationPermission() {
         return Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
     }
@@ -2328,15 +2378,12 @@ public class DocBaoActivity extends DocBaoScreen {
         details.append(log.isEmpty() ? "Chưa có lần chạy nền nào." : log);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Nhật ký chạy nền")
                 .setMessage(details).setPositiveButton("Đóng", null);
-        android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         android.app.AlarmManager alarm = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
         List<Act> fixes = new ArrayList<>();
-        if (needsNotificationPermission())
+        if ((prefs.dailyNotify() || prefs.hotOn()) && needsNotificationPermission())
             fixes.add(new Act("Cho phép thông báo", () -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6)));
-        if (Build.VERSION.SDK_INT >= 31 && alarm != null && !alarm.canScheduleExactAlarms())
-            fixes.add(new Act("Cho phép báo thức đúng giờ", () -> openBackgroundSetting(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)));
-        if (power != null && !power.isIgnoringBatteryOptimizations(getPackageName()))
-            fixes.add(new Act("Bỏ giới hạn pin", () -> openBackgroundSetting(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)));
+        if (next > now && Build.VERSION.SDK_INT >= 31 && alarm != null && !alarm.canScheduleExactAlarms())
+            fixes.add(new Act("Báo thức chính xác (tùy chọn)", this::openExactAlarmSetting));
         if (!fixes.isEmpty()) dialog.setNeutralButton("Thiết lập chạy nền", (d, w) -> {
             String[] labels = new String[fixes.size()];
             for (int i = 0; i < labels.length; i++) labels[i] = fixes.get(i).label;
@@ -2346,14 +2393,13 @@ public class DocBaoActivity extends DocBaoScreen {
         showDialog(dialog);
     }
 
-    private void openBackgroundSetting(String action) {
-        try { startActivity(new Intent(action, Uri.parse("package:" + getPackageName()))); }
-        catch (Exception e) {
-            if (android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.equals(action)) {
-                try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); return; }
-                catch (Exception ignored) {}
-            }
-            say("Không mở được cài đặt chạy nền.");
+    private void openExactAlarmSetting() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException unavailable) {
+            say("Không mở được cài đặt báo thức chính xác.");
         }
     }
 
@@ -2693,10 +2739,7 @@ public class DocBaoActivity extends DocBaoScreen {
             settingSwitch("Tự tạo âm thanh bằng dịch vụ đã chọn", prefs.dailyPrepare(), v -> { prefs.dailyPrepare(v); if (v) Daily.requestAudio(this); });
             settingSwitch("Tăng tốc giọng trực tuyến đọc chậm", prefs.evenVoices(), v -> prefs.evenVoices(v));
         }
-        settingSwitch("Thông báo bản tin mới", prefs.dailyNotify(), v -> {
-            prefs.dailyNotify(v);
-            if (v && needsNotificationPermission()) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6);
-        });
+        settingSwitch("Thông báo bản tin mới", prefs.dailyNotify(), this::setDailyNotify);
         String weather = prefs.weather() ? Weather.sentenceFromLauncher(this) : "";
         String weatherLabel = "Đọc dự báo thời tiết";
         if (!weather.isEmpty() && weather.length() <= 52) weatherLabel += " · " + weather;
@@ -3164,15 +3207,15 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "các tin không lặp lại. Sau lời giới thiệu có dự báo thời tiết nơi bạn ở. Tối Chủ nhật lúc 20 giờ có bản tin Tuần qua có gì. "
                 + "Mỗi bản tin là một thẻ, chạm để mở và nghe ngay. Mục Sắp lên sóng hiện hai bản tin kế tiếp, chạm để chọn giọng online cho bản đó rồi Lưu. "
                 + "Mục Bản tin đã có xếp từ mới tới cũ; bản tin được giữ 2 ngày rồi tự xóa. "
-                + "Nút Tạo bản tin mới: bản tin theo sở thích, hoặc bản tin tùy chọn (tên, báo, chủ đề, giờ tổng hợp, nhạc mở đầu và tiếng chuyển tin). "
-                + "Trong bản tin có thể chia sẻ hoặc tải về một tệp MP3."},
+                + "Chọn Tùy chọn khác, Tạo bản tin mới: bản tin theo sở thích, hoặc bản tin tùy chọn (tên, báo, chủ đề, giờ tổng hợp, nhạc mở đầu và tiếng chuyển tin). "
+                + "Trong bản tin, chọn Tùy chọn khác để chia sẻ, tải MP3 hoặc quản lý bản tin."},
             {"5. Lối tắt Bản tin chưa nghe", "Nhấn giữ biểu tượng Đọc Báo ở màn hình chính của điện thoại, chọn Bản tin chưa nghe (có kèm số bản tin). "
                 + "Ứng dụng mở danh sách các bản tin bạn chưa nghe và phát ngay bản mới nhất. Bản tin được tính là đã nghe khi bạn bấm phát. "
                 + "Có thể kéo lối tắt này ra màn hình chính để mở nhanh hơn. Lối tắt xuất hiện sau khi mở ứng dụng lần đầu."},
             {"6. Tin nóng và chạy nền", "Khi một sự việc được từ ba báo lớn cùng đưa tin, Đọc Báo gửi thông báo có âm thanh; chạm để nghe. "
-                + "Đọc Báo tự kiểm tra tin nóng mỗi 30 phút và tổng hợp bản tin đã hẹn trước giờ lên sóng 5 phút bằng báo thức của hệ thống, "
-                + "kể cả khi bạn không mở ứng dụng, đã thoát hẳn hoặc vuốt bỏ ứng dụng; khi máy khởi động lại cũng tự chạy lại. "
-                + "Trong Bản tin tự động, mở Nhật ký chạy nền để xem lịch và cấp quyền còn thiếu trong Thiết lập chạy nền. "
+                + "Khi bật tính năng tương ứng, Đọc Báo dự kiến kiểm tra tin nóng mỗi 30 phút và bắt đầu tổng hợp bản tin trước giờ hẹn 5 phút. "
+                + "Bản tin có thể trễ khi Android hạn chế chạy nền hoặc khi mất mạng. "
+                + "Trong Bản tin tự động, mở Nhật ký chạy nền để xem lịch và các lần chạy. "
                 + "Nếu bấm Buộc dừng trong cài đặt của máy, Android xóa báo thức cho tới khi bạn mở lại Đọc Báo một lần."},
             {"7. Cài đặt", "Chọn tab Cài đặt ở thanh điều hướng dưới cùng. Trong đó có: "
                 + "Giọng đọc (chọn nguồn Ngoại tuyến hoặc Trực tuyến, chỉ hiện bộ đọc và tùy chọn tương ứng); "
@@ -3351,6 +3394,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void triggerAiSummary(Feed.Story story, View source) {
+        if (!ReaderAccess.enabled(this)) return;
         if (story == null || source == null || !source.isAttachedToWindow()) return;
         SummaryRequest request = new SummaryRequest(story, source);
         if (!request.active()) return;
@@ -3467,6 +3511,7 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void showRelatedStories(Feed.Story story, boolean force) {
+        if (!ReaderAccess.enabled(this)) return;
         int version = navigationVersion;
         if (!currentArticle(story,version)) return;
         dismissRelated();

@@ -189,6 +189,10 @@ public final class RadioAssistantTools implements PluginToolProvider {
 
     @Override
     public void execute(Context context, String tool, String arguments, Consumer<String> completion) {
+        if (!ReaderAccess.enabled(context) && !"radio_stop".equals(tool)) {
+            completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null));
+            return;
+        }
         try {
             JSONObject args = parseJson(arguments);
             if ("radio_open".equals(tool)) {

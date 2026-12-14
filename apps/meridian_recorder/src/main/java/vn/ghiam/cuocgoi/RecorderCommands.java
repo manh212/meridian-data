@@ -136,6 +136,20 @@ public final class RecorderCommands {
             return null;
         }
         RecorderInit.ensureInitialized(context);
+        if (!ReaderAccess.enabled(context)) {
+            switch (commandId) {
+                case "toggle_audio":
+                case "toggle_call_recording":
+                    if (!RecordService.recording && !RecordService.starting) return ReaderAccess.MESSAGE;
+                    break; // already active means STOP
+                case "toggle_auto_call":
+                    if (!RecordService.armed) return ReaderAccess.MESSAGE;
+                    break;
+                case "quick_record": case "quick_start": case "cycle_recorder":
+                case "record_screen": case "record_camera": case "record_combined":
+                case "trim_keep_ab": case "trim_remove_ab": return ReaderAccess.MESSAGE;
+            }
+        }
         switch (commandId) {
             case "toggle_call_recording":
                 if (RecordService.recording || RecordService.starting) {

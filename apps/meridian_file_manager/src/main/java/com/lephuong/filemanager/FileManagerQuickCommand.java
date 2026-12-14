@@ -45,6 +45,7 @@ public final class FileManagerQuickCommand implements PluginCommandHost {
                     WifiShareService.stop(context);
                     return "Đã tắt Chép tệp qua Wi-Fi";
                 }
+                if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
                 if (WifiShareService.localIp() == null) {
                     return "Điện thoại chưa kết nối Wi-Fi";
                 }

@@ -324,6 +324,11 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         saveDraft();
     }
 
+    @Override public void onDestroy() {
+        if (voiceOn) discardVoice();
+        super.onDestroy();
+    }
+
     private void saveDraft() {
         if (address == null) return;
         String t = input.getText().toString();
@@ -892,8 +897,10 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     private final StringBuilder voiceText = new StringBuilder();
     private String voicePartial = "";
     private boolean voiceOn = false, voiceStopping = false;
+    private Runnable stopVoiceWatch;
 
     private void voiceInput() {
+        if (!ReaderAccess.allow(this)) return;
         if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
             voiceInputSystem();
             return;
@@ -908,6 +915,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
 
     /** Nếu Meridian chưa có quyền micrô thì xin một lần, hoặc chuyển sang nhập giọng nói qua trình đọc màn hình. */
     private void askMic() {
+        if (!ReaderAccess.allow(this)) return;
         boolean asked = prefs.getBoolean("asked_mic", false);
         if (asked && !shouldShowRequestPermissionRationale("android.permission.RECORD_AUDIO")) {
             voiceInputSystem();
@@ -921,14 +929,17 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
         if (code != REQ_MIC) return;
+        if (!ReaderAccess.allow(this)) return;
         if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice();
         else say("Chưa cho phép micrô nên chưa nhập bằng giọng nói được");
     }
 
     private void startVoice() {
+        if (!ReaderAccess.allow(this)) return;
         voiceText.setLength(0);
         voicePartial = "";
         voiceOn = true;
+        stopVoiceWatch = ReaderAccess.watch(this, this::discardVoice);
         voiceStopping = false;
         // Lớp phủ toàn màn hình: chạm (hoặc lướt tay khi trình đọc màn hình đang bật) là dừng nghe
         TextView cover = new TextView(this) {
@@ -982,6 +993,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     }
 
     private void listen() {
+        if (!ReaderAccess.enabled(this)) { discardVoice(); return; }
         if (sr == null) return;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -1018,10 +1030,15 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         voiceText.append(t);
     }
 
-    private void finishVoice() {
+    private void discardVoice() { finishVoice(false); }
+
+    private void finishVoice() { finishVoice(ReaderAccess.enabled(this)); }
+
+    private void finishVoice(boolean keep) {
         if (!voiceOn) return;
         voiceOn = false;
-        appendVoice(voicePartial); // phần đang nói dở lúc chạm
+        if (stopVoiceWatch != null) { stopVoiceWatch.run(); stopVoiceWatch = null; }
+        if (keep) appendVoice(voicePartial); // phần đang nói dở lúc chạm
         voicePartial = "";
         try {
             if (sr != null) {
@@ -1033,6 +1050,11 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         sr = null;
         if (voiceDlg != null && voiceDlg.isShowing()) voiceDlg.dismiss();
         voiceDlg = null;
+        if (!keep) {
+            voiceText.setLength(0);
+            if (!isFinishing()) say(ReaderAccess.MESSAGE);
+            return;
+        }
         String add = voiceText.toString().trim();
         if (add.length() == 0) {
             say("Không nghe được gì");
@@ -1067,11 +1089,13 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         public void onEvent(int t, Bundle b) {}
 
         public void onPartialResults(Bundle b) {
+            if (!voiceOn || !ReaderAccess.enabled(ThreadActivity.this)) { discardVoice(); return; }
             ArrayList<String> r = b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
             if (r != null && !r.isEmpty()) voicePartial = r.get(0);
         }
 
         public void onResults(Bundle b) {
+            if (!voiceOn || !ReaderAccess.enabled(ThreadActivity.this)) { discardVoice(); return; }
             ArrayList<String> r = b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
             voicePartial = "";
             if (r != null && !r.isEmpty()) appendVoice(r.get(0));
@@ -1080,7 +1104,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
         }
 
         public void onError(int err) {
-            if (!voiceOn) return;
+            if (!voiceOn || !ReaderAccess.enabled(ThreadActivity.this)) { discardVoice(); return; }
             if (voiceStopping) {
                 finishVoice();
                 return;
@@ -1106,6 +1130,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
 
     /** Dùng cơ chế nhập giọng nói của Meridian (fallback sang RecognizerIntent hệ thống). */
     private void voiceInputSystem() {
+        if (!ReaderAccess.allow(this)) return;
         if (host != null && PluginHostBridge.startVoiceInput(host, REQ_VOICE, "Nói nội dung tin nhắn")) {
             return;
         }
@@ -1124,6 +1149,7 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
     public void onActivityResult(int code, int res, Intent data) {
         super.onActivityResult(code, res, data);
         if (code == REQ_VOICE && res == RESULT_OK && data != null) {
+            if (!ReaderAccess.allow(this)) return;
             ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (r != null && !r.isEmpty()) {
                 String t = input.getText().toString();

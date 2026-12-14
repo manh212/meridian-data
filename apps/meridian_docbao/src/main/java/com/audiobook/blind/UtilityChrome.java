@@ -141,6 +141,50 @@ public final class UtilityChrome {
         return row;
     }
 
+    /** Same title/menu placement as the article reader; no extra spoken toolbar title. */
+    public static LinearLayout readerHeader(DocBaoScreen activity, TextView title, Button options) {
+        DocBaoAppearance app = new DocBaoAppearance(activity);
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(app.dp(14), app.dp(10), app.dp(10), app.dp(6));
+        app.stylePageHeading(title);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        app.styleToolbarButton(options);
+        options.setText("Tùy chọn khác");
+        options.setSingleLine(false);
+        options.setMaxLines(Integer.MAX_VALUE);
+        options.setEllipsize(null);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1.2f);
+        lp.setMargins(app.dp(3), app.dp(2), app.dp(3), app.dp(2));
+        row.addView(options, lp);
+        return row;
+    }
+
+    public static LinearLayout readerFooter(DocBaoScreen activity, LinearLayout controls) {
+        DocBaoAppearance app = new DocBaoAppearance(activity);
+        LinearLayout footer = new LinearLayout(activity);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setPadding(app.dp(6), app.dp(6), app.dp(6), app.dp(6));
+        footer.setBackgroundColor(app.surface);
+        footer.addView(app.divider());
+        footer.addView(controls);
+        return footer;
+    }
+
+    public static void restoreReaderFocus(View target) {
+        if (target == null) return;
+        target.post(() -> {
+            if (!target.isShown() || !target.isEnabled() || !target.isAttachedToWindow()) return;
+            if (!target.isInTouchMode()) target.requestFocus();
+            android.view.accessibility.AccessibilityManager am = target.getContext()
+                    .getSystemService(android.view.accessibility.AccessibilityManager.class);
+            if (am != null && am.isTouchExplorationEnabled())
+                target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+        });
+    }
+
     public static void settings(DocBaoScreen activity) {
         activity.startActivity(DocBaoHost.activityIntent(activity, UtilitySettingsActivity.class));
     }

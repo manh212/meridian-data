@@ -114,6 +114,7 @@ final class Online {
 
     /** Đọc đoạn text bằng giọng đã chọn, lưu WAV vào thư mục tạm; dùng lại tệp nếu đã có. */
     static File speak(File cacheDir, String service, String voice, String text, Call call) throws IOException {
+        if (!ReaderAccess.enabled(appContext)) throw new IOException(ReaderAccess.MESSAGE);
         File dir = new File(cacheDir, "online");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Không tạo được thư mục tạm.");
         File out = new File(dir, digest(service + "|" + voice + "|" + text) + ".wav");

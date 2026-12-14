@@ -22,6 +22,7 @@ public final class LyricsPlugin implements PluginAppHost {
     private static LyricsScreen overlay;
 
     @Override public View onCreateView(Activity host, Bundle state) {
+        if (!ReaderAccess.allow(host)) { host.finish(); return new View(host); }
         PluginHostBridge.launchProxyActivity(host, ID, Screen.class.getName(), null, false);
         host.finish();
         return new View(host);
@@ -31,6 +32,7 @@ public final class LyricsPlugin implements PluginAppHost {
         private LyricsScreen screen;
 
         @Override public void onCreate(Activity host, Bundle state) {
+            if (!ReaderAccess.allow(host)) { host.finish(); return; }
             if (panel != null) panel.dismiss();
             host.setTitle("Nhắc lời Meridian");
             screen = new LyricsScreen(host, host, host::finish);
@@ -39,25 +41,29 @@ public final class LyricsPlugin implements PluginAppHost {
         }
 
         @Override public void onResume() {
+            if (screen == null) return;
             visible = new WeakReference<>(screen);
             screen.resume();
         }
 
         @Override public void onPause() {
+            if (screen == null) return;
             if (visible.get() == screen) visible.clear();
             screen.cancelSpeech();
         }
 
         @Override public boolean onBackPressed() {
-            return screen.back();
+            return screen != null && screen.back();
         }
 
         @Override public void onActivityResult(int request, int result, Intent intent) {
+            if (screen == null) return;
             if (request == LyricsScreen.IMPORT && result == Activity.RESULT_OK && intent != null)
                 screen.importText(intent);
         }
 
         @Override public void onSaveInstanceState(Bundle out) {
+            if (screen == null) return;
             screen.saveState(out);
         }
 
@@ -111,6 +117,7 @@ public final class LyricsPlugin implements PluginAppHost {
 
         @Override public String execute(Context context, String focused, String clipboard) {
             new Handler(Looper.getMainLooper()).post(() -> {
+                if (!ReaderAccess.enabled(context)) return;
                 if (step() == 2) {
                     toggle(context, this);
                     return;

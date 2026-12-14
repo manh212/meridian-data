@@ -24,6 +24,10 @@ public final class AssistantTools implements PluginToolProvider {
     }
 
     @Override public void execute(Context context, String tool, String arguments, Consumer<String> completion) {
+        if (!ReaderAccess.enabled(context)) {
+            completion.accept(PluginToolProvider.result("error", ReaderAccess.MESSAGE, null));
+            return;
+        }
         try {
             JSONObject args = new JSONObject(arguments);
             SharedPreferences state = context.getSharedPreferences("calculator", Context.MODE_PRIVATE);

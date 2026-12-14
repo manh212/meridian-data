@@ -149,6 +149,10 @@ final class RadioAlarms {
         }
     }
 
+    static synchronized void armRepeating(Context context) {
+        for (Alarm a : list(context)) if (a.repeatDaily && a.enabled) arm(context, a);
+    }
+
     static synchronized void armAll(Context context) {
         for (Alarm a : list(context)) {
             if (a.enabled) arm(context, a);
