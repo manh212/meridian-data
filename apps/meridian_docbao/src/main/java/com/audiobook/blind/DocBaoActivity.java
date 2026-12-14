@@ -2104,7 +2104,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (launcherInstalled) {
             String summary = Weather.sentenceFromLauncher(this);
             text(content, summary.isEmpty()
-                    ? "Đang lấy thời tiết từ Meridian Launcher (mở Meridian Launcher để cập nhật dữ liệu)."
+                    ? "Chưa có dự báo mới cho vị trí đã chọn. Mở Thời tiết trong Meridian Launcher để cập nhật."
                     : "Thời tiết từ Meridian Launcher: " + summary, 14, MUTED);
         } else {
             text(content, "Cảnh báo: Không lấy được thông tin thời tiết vì Meridian Launcher chưa được cài đặt.", 14, ACCENT);

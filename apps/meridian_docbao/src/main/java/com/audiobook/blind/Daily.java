@@ -596,17 +596,14 @@ final class Daily {
         /** true: người dùng tự chọn giọng cho khung giờ, đọc xoay vòng đúng thứ tự đã chọn. */
         boolean ordered;
         AtomicBoolean stop = new AtomicBoolean();
-        /** Vị trí cho dự báo thời tiết; null: không đọc thời tiết. */
+        /** Chỉ sử dụng bản tóm tắt còn hiệu lực từ Launcher. */
         Context context;
         boolean includeWeather;
-        /** Câu thời tiết (tải một lần cho mọi bản tin của lượt này). */
-        String weather;
     }
 
     static String weatherOf(Plan plan) {
         if (!plan.includeWeather || plan.context == null) return "";
-        if (plan.weather == null) plan.weather = Weather.sentenceFromLauncher(plan.context);
-        return plan.weather;
+        return Weather.sentenceFromLauncher(plan.context);
     }
 
     interface Progress { void on(String message); }
@@ -658,7 +655,6 @@ final class Daily {
         }
         if (progress != null) progress.on("Đang lấy nội dung chi tiết các tin…");
         details(out, plan.stop);
-        if (!out.isEmpty()) weatherOf(plan);
         for (Bulletin b : out) {
             script(b, plan);
             voices(b, plan);
@@ -873,9 +869,10 @@ final class Daily {
                 + " năm " + c.get(Calendar.YEAR);
         String name = plan.name == null ? "" : plan.name.trim();
         Slot part = b.slot != null ? b.slot : partOfDay(plan.now);
+        String weather = weatherOf(plan);
         b.scripts.add(part.hello + (name.isEmpty() ? "" : " " + name) + ". Hôm nay là " + date + ". Mời bạn nghe " + b.title
                 + ", gồm " + b.count() + " tin, cập nhật lúc " + c.get(Calendar.HOUR_OF_DAY) + " giờ " + c.get(Calendar.MINUTE) + " phút."
-                + (plan.weather == null || plan.weather.isEmpty() ? "" : " " + plan.weather));
+                + (weather.isEmpty() ? "" : " " + weather));
         for (int i = 0; i < b.count(); i++) {
             Feed.Story s = b.stories.get(i);
             String head = s.title.trim();
@@ -1186,7 +1183,6 @@ final class Daily {
         one.add(b);
         if (progress != null) progress.on("Đang lấy nội dung chi tiết các tin…");
         details(one, plan.stop);
-        weatherOf(plan);
         scriptWeek(b, plan);
         voices(b, plan);
         return b;
@@ -1217,9 +1213,10 @@ final class Daily {
     private static void scriptWeek(Bulletin b, Plan plan) {
         String name = plan.name == null ? "" : plan.name.trim();
         long monday = plan.now - 6 * 24 * 3600_000L;
+        String weather = weatherOf(plan);
         b.scripts.add("Chào buổi tối" + (name.isEmpty() ? "" : " " + name) + ". Hôm nay là " + lower(dayName(plan.now)) + ". Mời bạn nghe bản tin đặc biệt "
                 + WEEK_TITLE + ", điểm lại " + b.count() + " tin tức nổi bật nhất trong tuần, từ " + lower(dayName(monday)) + " đến hôm nay."
-                + (plan.weather == null || plan.weather.isEmpty() ? "" : " " + plan.weather));
+                + (weather.isEmpty() ? "" : " " + weather));
         String lastDay = "";
         for (Feed.Story s : b.stories) {
             String day = dayName(s.time);
