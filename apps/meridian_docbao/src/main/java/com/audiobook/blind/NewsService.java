@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -87,6 +88,7 @@ public final class NewsService extends ContextWrapper {
         }
         volatile List<Seg> utilitySegments;
         volatile boolean utilityLoading;
+        boolean utilityLookahead;
         volatile String utilityError;
         Class<?> utilityScreen;
         int startSegment;
@@ -308,6 +310,7 @@ public final class NewsService extends ContextWrapper {
         stopAudio();
         main.removeCallbacks(sleeper);
         sleepAt = 0;
+        cancelSynth();
         fetch.shutdownNow();
         pairPrep.shutdownNow();
         if (tts != null) tts.shutdown();
@@ -685,7 +688,7 @@ public final class NewsService extends ContextWrapper {
             playingItem = it;
             if (currentSeg.pairTr != null) pairJob(currentSeg, p, it, g);
             if (currentSeg.pairTr != null) for (int k = sg + 1; k < list.size(); k++) if (list.get(k).pairTr != null) { pairJob(list.get(k), p, it, g); break; }
-            boolean ok = p.utilitySegments == null ? playSeg(currentSeg, segVoice(p, it, currentSeg), p, g)
+            boolean ok = p.utilitySegments == null ? playSeg(currentSeg, segVoice(p, it, currentSeg), p, g, null)
                     : playUtility(p, currentSeg, it, g);
             synchronized (lock) {
                 if (ok && g == gen && seg == sg && item == it) {
@@ -698,19 +701,39 @@ public final class NewsService extends ContextWrapper {
     }
 
     private boolean playUtility(Program owner, Seg segment, int itemIndex, int g) {
-        for (String text : chunks(segment.text, 400)) {
+        List<String> pieces = chunks(segment.text, 400);
+        for (int i = 0; i < pieces.size(); i++) {
             if (stale(g) || pausedNow()) return false;
+            String text = pieces.get(i);
             Prefs.Voice choice = segVoice(owner, itemIndex, segment);
             if (prefs.online() && choice == null) {
                 utilityFailed(owner, g, "Hãy chọn giọng trực tuyến trong Cài đặt, Giọng đọc.");
                 return false;
             }
-            if (!playSeg(new Seg(text, false), choice, owner, g)) {
+            int next = i + 1;
+            Runnable started = !owner.utilityLookahead || choice == null || !prefs.online() ? null
+                    : () -> prepareNextUtility(owner, choice, g, pieces, next);
+            if (!playSeg(new Seg(text, false), choice, owner, g, started)) {
                 utilityFailed(owner, g, "Không phát được giọng đã chọn. Hãy thử lại hoặc đổi giọng.");
                 return false;
             }
         }
         return true;
+    }
+
+    /** One piece in the selected document or match, only once the current audio has started. */
+    private void prepareNextUtility(Program owner, Prefs.Voice voice, int g, List<String> pieces, int next) {
+        if (next == pieces.size()) {
+            int row = segment() + 1;
+            List<Seg> rows = owner.utilitySegments;
+            if (row >= rows.size()) return;
+            pieces = chunks(rows.get(row).text, 400);
+            if (pieces.isEmpty()) return;
+            next = 0;
+        }
+        Prefs.Voice selected = DocumentRequest.selected(prefs, "", "");
+        if (selected == null || !voice.key().equals(selected.key())) return;
+        if (prefs.online()) future(voice, pieces.get(next), g);
     }
 
     private void utilityFailed(Program owner, int g, String message) {
@@ -997,25 +1020,48 @@ public final class NewsService extends ContextWrapper {
             Prefs.Voice v = segVoice(p, it, s);
             if (v == null) continue;
             if (prepared(p, v, s.text) != null) continue;
-            future(v, s.text);
+            if (future(v, s.text, g) == null) return;
             ahead++;
         }
     }
 
-    private Future<File> future(Prefs.Voice v, String text) {
+    private Future<File> future(Prefs.Voice v, String text, int generation) {
+        synchronized (lock) {
+            if (!alive || paused || !playing || generation != gen) return null;
+            return enqueue(v, text);
+        }
+    }
+
+    private Future<File> enqueue(Prefs.Voice v, String text) {
         String key = v.key() + "|" + text;
         synchronized (synth) {
             Future<File> f = synth.get(key);
             if (f != null) return f;
             Online.Call call = new Online.Call();
             calls.add(call);
-            f = fetch.submit(() -> {
-                try { return Online.speak(getCacheDir(), v.service, v.id, text, call); }
-                finally { calls.remove(call); }
-            });
-            synth.put(key, f);
-            if (synth.size() > 40) synth.clear();
-            return f;
+            FutureTask<File> task = new FutureTask<File>(() -> {
+                try {
+                    call.check();
+                    return Online.speak(getCacheDir(), v.service, v.id, text, call);
+                } finally { calls.remove(call); }
+            }) {
+                @Override protected void done() {
+                    synchronized (lock) { lock.notifyAll(); }
+                }
+            };
+            if (synth.size() >= 40) synth.entrySet().removeIf(entry -> entry.getValue().isDone());
+            synth.put(key, task);
+            fetch.execute(task);
+            return task;
+        }
+    }
+
+    private boolean awaitAudio(Future<File> job, int g) {
+        synchronized (lock) {
+            while (!job.isDone() && alive && gen == g) {
+                try { lock.wait(); } catch (InterruptedException e) { return false; }
+            }
+            return alive && gen == g;
         }
     }
 
@@ -1027,7 +1073,7 @@ public final class NewsService extends ContextWrapper {
     // ---------- phát một đoạn ----------
 
     /** Trả true nếu phát xong bình thường. */
-    private boolean playSeg(Seg s, Prefs.Voice v, Program p, int g) {
+    private boolean playSeg(Seg s, Prefs.Voice v, Program p, int g, Runnable started) {
         if (s.sfx != null) {
             playSfx(p, s.sfx, g);
             return !stale(g);
@@ -1037,22 +1083,20 @@ public final class NewsService extends ContextWrapper {
         if (v != null && !s.english) {
             File ready = prepared(p, v, s.text);
             if (ready != null) {
-                if (playFile(ready, s.text, s.volume, g)) return true;
+                if (playFile(ready, s.text, s.volume, g, started)) return true;
                 if (stale(g)) return false;
                 //noinspection ResultOfMethodCallIgnored
                 ready.delete();   // tệp hỏng: tạo lại trực tiếp
             }
-            Future<File> f = future(v, s.text);
+            Future<File> f = future(v, s.text, g);
+            if (f == null) return false;
             if (!f.isDone()) { buffering = true; changed(); }
             try {
-                while (!f.isDone()) {
-                    if (stale(g)) return false;
-                    synchronized (lock) { try { lock.wait(150); } catch (InterruptedException e) { return false; } }
-                }
+                if (!awaitAudio(f, g)) return false;
             } finally { if (buffering) { buffering = false; changed(); } }
             try {
                 File file = f.get();
-                return playFile(file, s.text, s.volume, g);
+                return playFile(file, s.text, s.volume, g, started);
             } catch (Exception e) {
                 if (p.utilitySegments != null) {
                     synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
@@ -1243,7 +1287,7 @@ public final class NewsService extends ContextWrapper {
         if (t != null && trReady) { try { t.setSpeechRate(prefs.trRate() * prefs.playSpeed()); } catch (RuntimeException ignored) { } }
     }
 
-    private boolean playFile(File file, String text, float volume, int g) {
+    private boolean playFile(File file, String text, float volume, int g, Runnable started) {
         MediaPlayer mp = new MediaPlayer();
         final boolean[] end = {false};
         try {
@@ -1261,6 +1305,7 @@ public final class NewsService extends ContextWrapper {
                 media = mp;
                 mp.start();
             }
+            if (started != null) started.run();
             boolean wasPaused = false;
             synchronized (lock) {
                 while (!end[0]) {
@@ -1320,11 +1365,9 @@ public final class NewsService extends ContextWrapper {
             if (v != null) {
                 f = prepared(p, v, piece);
                 if (f == null) {
-                    Future<File> job = future(v, piece);
-                    while (!job.isDone()) {
-                        if (stale(g)) return null;
-                        synchronized (lock) { try { lock.wait(150); } catch (InterruptedException e) { return null; } }
-                    }
+                    Future<File> job = future(v, piece, g);
+                    if (job == null) return null;
+                    if (!awaitAudio(job, g)) return null;
                     try { f = job.get(); } catch (Exception e) {
                         synchronized (synth) { synth.remove(v.key() + "|" + piece); }
                         f = null;

@@ -48,6 +48,7 @@ public final class UtilityPlayback {
         clear();
         program = new NewsService.Program(title, Collections.emptyList(), false, 0);
         program.utilityScreen = activity.getClass();
+        program.utilityLookahead = activity instanceof vn.docphapluat.LawActivity;
         program.utilitySegments = segments(paragraphs);
         refresh();
     }
@@ -69,6 +70,7 @@ public final class UtilityPlayback {
     void beginMatch(String title, String summary, boolean selected) {
         load(title, Collections.singletonList(summary));
         program.utilityLoading = true;
+        program.utilityLookahead = selected;
         if (attached && selected && prefs.autoRead()) toggle();
     }
 
