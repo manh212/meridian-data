@@ -133,19 +133,8 @@ public class LauncherActivity extends ContextWrapper {
                         Bundle countsBundle = data.getBundle("notification_counts");
                         MeridianNotificationService.applyBadges(data.getBundle("launcher_badge_counts"),
                                 data.getBundle("launcher_badge_times"), data.getBundle("launcher_notification_times"));
-                        // Prefer the full notification snapshot so MeridianNotificationService.active
-                        // stays populated for per-chat unread filtering (Telegram, Zalo, Messenger).
-                        // Only fall back to counts-only when no snapshot was sent or a counts-only
-                        // response returned an empty list alongside non-empty counts.
-                        boolean useCountsOnly = countsBundle != null
-                                && (snapshot == null || (snapshot.isEmpty() && !countsBundle.isEmpty()));
-                        if (useCountsOnly) {
-                            MeridianNotificationService.updateCounts(ready, countsBundle);
-                        } else {
-                            MeridianNotificationService.update(
-                                    ready,
-                                    snapshot != null ? snapshot : Collections.emptyList());
-                        }
+                        MeridianNotificationService.update(ready,
+                                snapshot != null ? snapshot : Collections.emptyList(), countsBundle);
                     } catch (RuntimeException | LinkageError e) {
                         successful = false;
                         Log.w("MeridianLauncher", "Could not read runtime state", e);
@@ -1212,7 +1201,7 @@ public class LauncherActivity extends ContextWrapper {
         addPinnedShortcutItems(); // lối tắt nằm trong thư mục
         addPinnedCommandItems();
         syncMacrosToMeridian();
-        MeridianNotificationService.attach(runtime);
+        MeridianNotificationService.attach(runtime, getSharedPreferences(LauncherBadgeSeen.STORE, MODE_PRIVATE));
         MeridianNotificationService.listener = new MeridianNotificationService.Listener() {
             public void onCountsChanged() {
                 runOnUiThread(new Runnable() {
@@ -2180,6 +2169,17 @@ public class LauncherActivity extends ContextWrapper {
         return changed || layoutChanged;
     }
 
+    /** Call only after Android accepted the launch. A counter refresh must never retry a launch. */
+    private void appOpened(AppItem app) {
+        if (!LauncherShortcutProfile.personal(app.userHandle)) return;
+        runtimeRefresh.request(); // Discard a snapshot that was already in flight.
+        try {
+            MeridianNotificationService.opened(app.packageName,System.currentTimeMillis());
+        } catch (RuntimeException ignored) {
+            Log.w("MeridianLauncher","Could not refresh Launcher counters");
+        }
+    }
+
     private void launchUnlockedApp(final AppItem a) {
         if (a.pluginId != null) {
             try {
@@ -2239,6 +2239,7 @@ public class LauncherActivity extends ContextWrapper {
                 i.setClassName(a.packageName, a.className);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 startActivity(i);
+                appOpened(a);
             }
             if (drawer.getVisibility() == View.VISIBLE) {
                 drawer.postDelayed(() -> closeDrawer(false), 400);
@@ -5138,7 +5139,7 @@ public class LauncherActivity extends ContextWrapper {
                 if (title.isEmpty()) continue;
                 String normKey = normalize(title);
                 if (normKey.isEmpty() || matchedNotifKeys.contains(normKey)) continue;
-                int count = notificationMessageCount(n);
+                int count = MeridianNotificationService.unreadCount(sbn);
                 boolean isGroup = isGroupChatNotification(n, title);
                 UnreadNotifChat existing = fallbackByKey.get(normKey);
                 if (existing == null) {
@@ -5172,6 +5173,7 @@ public class LauncherActivity extends ContextWrapper {
                             } else {
                                 pi.send();
                             }
+                            if (Build.VERSION.SDK_INT < 31 || pi.isActivity()) appOpened(a);
                             return;
                         } catch (Exception ignored) {}
                     }
@@ -5183,7 +5185,7 @@ public class LauncherActivity extends ContextWrapper {
         for (android.service.notification.StatusBarNotification sbn : activePackageChatNotifications(a)) {
             if (MeridianNotificationService.countsAsUnread(sbn)
                     && !notificationChatTitle(sbn.getNotification()).isEmpty()) {
-                knownUnread += notificationMessageCount(sbn.getNotification());
+                knownUnread += MeridianNotificationService.unreadCount(sbn);
             }
         }
         int totalUnread = notifCount(a);
@@ -5492,6 +5494,7 @@ public class LauncherActivity extends ContextWrapper {
             i.setClassName(a.packageName, a.className);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivity(i);
+            appOpened(a);
             return true;
         } catch (Exception e) {
             say("Không mở được " + a.label);
@@ -5711,6 +5714,7 @@ public class LauncherActivity extends ContextWrapper {
         if (e.notifIntent != null) {
             try {
                 sendPending(e.notifIntent, null);
+                if (Build.VERSION.SDK_INT < 31 || e.notifIntent.isActivity()) appOpened(a);
                 return;
             } catch (Exception ignored) {
                 // Thông báo đã bị xoá: thử lối tắt
@@ -6058,6 +6062,7 @@ public class LauncherActivity extends ContextWrapper {
             LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
             if (!checkShortcutProfile(a)) return;
             la.startShortcut(a.packageName, a.shortcutId, null, allowStartOptions(), a.userHandle);
+            appOpened(a);
         } catch (Exception e) {
             say("Lối tắt " + a.label + " không còn dùng được. Bạn có thể bỏ nó khỏi màn hình");
         }
@@ -6136,17 +6141,6 @@ public class LauncherActivity extends ContextWrapper {
         return false;
     }
 
-    /** Đếm số tin nhắn chưa đọc từ EXTRA_MESSAGES hoặc Notification.number. */
-    private static int notificationMessageCount(android.app.Notification n) {
-        if (n == null) return 1;
-        if (n.extras != null) {
-            android.os.Parcelable[] msgs = n.extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES);
-            if (msgs != null && msgs.length > 0) return msgs.length;
-        }
-        if (n.number > 1) return n.number;
-        return 1;
-    }
-
     /** Định dạng câu đọc cho đoạn chat chưa đọc: "[Nhóm ]<Tên>, <X> tin chưa đọc[, đã ghim]". */
     private static String formatUnreadChatSpoken(String label, boolean isGroup, int unread, boolean pinnedAndNotFixed) {
         String display = label;
@@ -6214,7 +6208,7 @@ public class LauncherActivity extends ContextWrapper {
                             && (nt.equals(nl) || nt.startsWith(nl + " (") || nt.startsWith(nl + ":"));
                 }
                 if (!match) continue;
-                int c = MeridianNotificationService.countsAsUnread(sbn) ? notificationMessageCount(n) : 0;
+                int c = MeridianNotificationService.unreadCount(sbn);
                 e.unread += c;
                 if (isGroupChatNotification(n, cleanedTitle)) e.isGroup = true;
                 if (n.contentIntent != null && sbn.getPostTime() >= e.unreadTime) e.notifIntent = n.contentIntent;
@@ -6284,6 +6278,7 @@ public class LauncherActivity extends ContextWrapper {
         try {
             la.startShortcut(s.getPackage(), s.getId(), null, allowStartOptions(),
                     item.userHandle);
+            appOpened(item);
             return;
         } catch (Exception e) {
             first = e;
@@ -6291,6 +6286,7 @@ public class LauncherActivity extends ContextWrapper {
         // Thử lại không kèm tuỳ chọn
         try {
             la.startShortcut(s.getPackage(), s.getId(), null, null, item.userHandle);
+            appOpened(item);
             return;
         } catch (Exception ignored) {
         }
@@ -6302,6 +6298,7 @@ public class LauncherActivity extends ContextWrapper {
                         && n.contentIntent != null) {
                     try {
                         sendPending(n.contentIntent, null);
+                        if (Build.VERSION.SDK_INT < 31 || n.contentIntent.isActivity()) appOpened(item);
                         return;
                     } catch (Exception ignored) {
                     }
@@ -6326,6 +6323,7 @@ public class LauncherActivity extends ContextWrapper {
         Intent li = getPackageManager().getLaunchIntentForPackage(s.getPackage());
         if (li != null) {
             startActivity(li);
+            appOpened(item);
             say("Không mở thẳng được " + label + ", đã mở ứng dụng. Lỗi đã được lưu trong Cài đặt.");
         } else {
             say("Không mở được " + label);

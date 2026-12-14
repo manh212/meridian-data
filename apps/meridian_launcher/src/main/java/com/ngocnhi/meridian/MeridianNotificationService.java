@@ -29,12 +29,37 @@ public final class MeridianNotificationService {
 
     private MeridianNotificationService() {}
 
-    public static void attach(MeridianLauncherRuntimeHost runtime) {
+    private static LauncherBadgeSeen seen;
+    private static Map<String,Integer> rawTotals = new HashMap<>();
+    private static Map<String,Map<String,Integer>> rawDetails = new HashMap<>();
+    private static Map<String,Integer> unreadByKey = new HashMap<>();
+
+    public static void attach(MeridianLauncherRuntimeHost runtime, android.content.SharedPreferences store) {
         host = runtime;
+        seen = new LauncherBadgeSeen(store);
+    }
+
+    static void opened(String pkg, long now) {
+        if (seen == null || pkg == null || pkg.isEmpty()) return;
+        if (!counts.containsKey(pkg)) {
+            // A cold launch may beat the first host snapshot. The first aggregate
+            // then sets the baseline; timestamps still identify newer messages.
+            if (!connected && seen.get(pkg) == null)
+                seen.opened(pkg,now,Integer.MAX_VALUE,Integer.MAX_VALUE,null);
+            return;
+        }
+        int total = Math.max(0,rawTotals.getOrDefault(pkg,0));
+        int badge = badges.getOrDefault(pkg,-1);
+        seen.opened(pkg,now,total,
+                badge < 0 || badge > 999999 ? total : badge,rawDetails.get(pkg));
+        counts.remove(pkg);
+        if (listener != null) listener.onCountsChanged();
     }
 
     public static void detach() {
         host = null;
+        seen = null;
+        observedTimes.clear();
         listener = null;
         badges.clear();
         badgeTimes.clear();
@@ -56,9 +81,13 @@ public final class MeridianNotificationService {
     }
 
     public static boolean countsAsUnread(StatusBarNotification sbn) {
-        long now = System.currentTimeMillis();
-        return sbn != null && unread.count(sbn.getPackageName(), now) > 0
-                && unread.hasConsistentDetails(sbn.getPackageName(), now);
+        return unreadCount(sbn) > 0;
+    }
+
+    static int unreadCount(StatusBarNotification item) {
+        if (item == null || !counts.containsKey(item.getPackageName())
+                || !unread.hasConsistentDetails(item.getPackageName(),System.currentTimeMillis())) return 0;
+        return unreadByKey.getOrDefault(item.getKey(),0);
     }
 
     private static String fingerprint(StatusBarNotification sbn) {
@@ -108,34 +137,27 @@ public final class MeridianNotificationService {
     }
 
     public static void updateCounts(boolean ready, Bundle countsBundle) {
-        Map<String, Integer> fresh = new HashMap<>();
-        if (ready && countsBundle != null) {
-            for (String pkg : countsBundle.keySet()) {
-                int count = countsBundle.getInt(pkg, 0);
-                if (count > 0) fresh.put(pkg, count);
-            }
-        }
-        unread.replace(fresh, new HashMap<>(observedTimes), ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
-        Map<String, Integer> resolved = unread.counts(System.currentTimeMillis());
-        boolean changed = connected != ready || !counts.equals(resolved) || !active.isEmpty();
-        connected = ready;
-        counts.clear();
-        counts.putAll(resolved);
-        active = new ArrayList<>();
-        fingerprints.clear();
-        if (changed && listener != null) listener.onCountsChanged();
+        update(ready, java.util.Collections.emptyList(), countsBundle);
     }
 
     public static void update(boolean ready, List<StatusBarNotification> snapshot) {
-        Map<String, Integer> fresh = new HashMap<>();
-        Map<String, Integer> summaryOnly = new HashMap<>();
-        java.util.Set<String> packagesWithChildren = new java.util.HashSet<>();
-        Map<String, Long> notificationTimes = new HashMap<>();
-        Map<String, String> nextFingerprints = new HashMap<>();
+        update(ready,snapshot,null);
+    }
+
+    public static void update(boolean ready, List<StatusBarNotification> snapshot, Bundle countsBundle) {
+        Map<String,Integer> fresh = new HashMap<>();
+        Map<String,Integer> totals = new HashMap<>();
+        Map<String,Integer> summaryOnly = new HashMap<>();
+        Map<String,Integer> summaryVisible = new HashMap<>();
+        Map<String,Map<String,Integer>> details = new HashMap<>();
+        Map<String,Integer> perKey = new HashMap<>();
+        Map<String,Long> notificationTimes = new HashMap<>();
+        Map<String,String> nextFingerprints = new HashMap<>();
         List<StatusBarNotification> messages = new ArrayList<>();
         if (ready) {
             for (StatusBarNotification item : snapshot) {
-                if (item == null || item.getNotification() == null) continue;
+                if (item == null || item.getNotification() == null
+                        || !android.os.Process.myUserHandle().equals(item.getUser())) continue;
                 String pkg = item.getPackageName();
                 Notification notice = item.getNotification();
                 Parcelable[] extras;
@@ -143,41 +165,74 @@ public final class MeridianNotificationService {
                     extras = readMessages(notice.extras);
                     nextFingerprints.put(item.getKey(), fingerprint(item));
                 } catch (RuntimeException e) {
-                    Log.w("MeridianLauncher", "Could not read notification contents", e);
+                    Log.w("MeridianLauncher", "Could not read notification contents");
                     continue;
                 }
-                boolean summary = (notice.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
                 messages.add(item);
                 if ("android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
-                if (!summary) packagesWithChildren.add(pkg);
-                notificationTimes.merge(pkg, Math.max(Math.max(item.getPostTime(), latestMessageTime(extras)), observedTimes.getOrDefault(pkg, 0L)), Math::max);
-                if (summary) {
-                    if (notice.number > 0) summaryOnly.merge(pkg, notice.number, Math::max);
+                notificationTimes.merge(pkg, Math.max(item.getPostTime(), latestMessageTime(extras)), Math::max);
+                if ((notice.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+                    if (notice.number > 0) {
+                        summaryOnly.merge(pkg, notice.number, Math::max);
+                        details.computeIfAbsent(pkg,k -> new HashMap<>()).put(item.getKey(),notice.number);
+                        LauncherBadgeSeen.Mark mark = seen == null ? null : seen.get(pkg);
+                        int remaining = mark == null ? notice.number : mark.unread(item,notice.number,null);
+                        if (remaining > 0) summaryVisible.merge(pkg,remaining,Math::max);
+                    }
                     continue;
                 }
-                fresh.merge(pkg, messageCount(notice, extras), Integer::sum);
+                int raw = messageCount(notice,extras);
+                totals.merge(pkg,raw,Integer::sum);
+                details.computeIfAbsent(pkg,k -> new HashMap<>()).put(item.getKey(),raw);
+                LauncherBadgeSeen.Mark mark = seen == null ? null : seen.get(pkg);
+                int count = mark == null ? raw : mark.unread(item,raw,extras);
+                if (count > 0) {
+                    fresh.merge(pkg,count,Integer::sum);
+                    perKey.put(item.getKey(),count);
+                }
+            }
+            // The host caps detailed parcels, but also sends totals over all active notices.
+            // For missing details use only the increase in that total. Never add summaries
+            // on top of children, or suppress a proven new key when an old one vanished.
+            summaryVisible.forEach((pkg,count) -> {
+                if (!totals.containsKey(pkg)) fresh.put(pkg,count);
+            });
+            summaryOnly.forEach(totals::putIfAbsent);
+            if (countsBundle != null) for (String pkg : countsBundle.keySet()) {
+                int total = countsBundle.getInt(pkg,0);
+                if (total > totals.getOrDefault(pkg,0)) {
+                    totals.put(pkg,total);
+                    resolveTotal(pkg,total,fresh);
+                }
             }
         }
-        // The group summary number is only a fallback for packages whose individual
-        // notifications are not visible at all; when children exist they are the truth,
-        // even when every child was already acknowledged.
-        summaryOnly.forEach((pkg, number) -> {
-            if (!packagesWithChildren.contains(pkg)) fresh.putIfAbsent(pkg, number);
-        });
         messages.sort((a, b) -> a.isOngoing() != b.isOngoing()
                 ? (a.isOngoing() ? 1 : -1) : Long.compare(b.getPostTime(), a.getPostTime()));
-        // Also carry forward observed removal/update timestamps for packages with 0 remaining notifications
-        // so stale launcher badges cannot override cleared notifications.
-        observedTimes.forEach((pkg, time) -> notificationTimes.merge(pkg, time, Math::max));
-        unread.replace(fresh, notificationTimes, ready ? badges : new HashMap<>(), ready ? badgeTimes : new HashMap<>());
-        Map<String, Integer> resolved = unread.counts(System.currentTimeMillis());
-        boolean changed = connected != ready || !counts.equals(resolved) || !fingerprints.equals(nextFingerprints);
+        observedTimes.forEach((pkg,time) -> notificationTimes.merge(pkg,time,Math::max));
+        Map<String,Integer> adjusted = ready ? new HashMap<>(badges) : new HashMap<>();
+        if (ready && seen != null) {
+            for (String pkg : adjusted.keySet()) seen.get(pkg);
+            seen.reconcile(totals,fresh,adjusted,badgeTimes);
+        }
+        unread.replace(fresh,notificationTimes,adjusted,ready ? badgeTimes : new HashMap<>());
+        Map<String,Integer> resolved = unread.counts(System.currentTimeMillis());
+        boolean changed = connected != ready || !counts.equals(resolved) || !fingerprints.equals(nextFingerprints)
+                || !unreadByKey.equals(perKey);
         fingerprints = nextFingerprints;
         connected = ready;
+        rawTotals = totals;
+        rawDetails = details;
+        unreadByKey = perKey;
         counts.clear();
         counts.putAll(resolved);
         active = messages;
         if (changed && listener != null) listener.onCountsChanged();
+    }
+
+    private static void resolveTotal(String pkg, int total, Map<String,Integer> fresh) {
+        LauncherBadgeSeen.Mark mark = seen == null ? null : seen.get(pkg);
+        int count = mark == null ? total : Math.max(0,total - mark.total);
+        if (count > 0) fresh.merge(pkg,count,Math::max);
     }
 
     private static Parcelable[] readMessages(Bundle extras) {
