@@ -8,8 +8,8 @@
   "minHostApi": 19,
   "entryClass": "com.khiemthi.dienthoai.MainActivity",
   "menuProviderClass": "com.khiemthi.dienthoai.PhoneMenuHost",
-  "summary": "Ứng dụng gọi điện, danh bạ, chặn cuộc gọi, gọi bằng giọng nói, gọi khẩn cấp SOS và trợ lý cuộc gọi tối ưu hoàn toàn cho trình đọc màn hình Meridian.",
-  "description": "Điện thoại Meridian được thiết kế dành riêng cho người dùng trình đọc màn hình: bố cục rõ ràng, bàn phím phản hồi nhanh, hỗ trợ gọi bằng giọng nói, chặn số quấy rối, trợ lý cuộc gọi theo kịch bản và gọi khẩn cấp SOS.\n\nĐiểm nổi bật:\n– Gọi điện & danh bạ tối ưu trợ năng: Đọc tên người gọi, gom nhóm cuộc gọi liên tiếp, ghi chú nhanh cho số lạ, nhạc chuông & kiểu rung riêng từng liên hệ, hỗ trợ 2 SIM và quay số nhanh.\n– Tích hợp sâu hệ sinh thái Meridian: Lệnh đọc & gọi lại cuộc gọi nhỡ, quay số nhanh phím 1–9 từ mọi màn hình, Menu ngữ cảnh nhanh khi đang gọi, công cụ Trợ lý AI Meridian, nghe lại bản ghi âm từ Meridian Recorder và từ chối kèm nhắn tin nhanh qua Meridian SMS.\n– Xử lý cuộc gọi chờ rõ ràng: 3 nút tách biệt (Giữ máy này & nghe, Cúp máy này & nghe, Từ chối người mới).\n– Gọi khẩn cấp SOS: Gọi tuần tự danh sách người thân và gửi tin nhắn kèm vị trí; kích hoạt nhanh trực tiếp bằng lệnh Meridian.\n\nLưu ý: Mọi quyền hệ thống được quản lý tập trung tại ứng dụng Meridian chính; chỉ cần cấp một lần khi sử dụng.",
+  "summary": "Ứng dụng gọi điện, danh bạ, chặn cuộc gọi, gọi khẩn cấp SOS và trợ lý cuộc gọi tối ưu hoàn toàn cho trình đọc màn hình Meridian.",
+  "description": "Điện thoại Meridian được thiết kế dành riêng cho người dùng trình đọc màn hình: bố cục rõ ràng, bàn phím phản hồi nhanh, nhập số bằng giọng nói trên bàn phím, chặn số quấy rối, trợ lý cuộc gọi theo kịch bản và gọi khẩn cấp SOS.\n\nĐiểm nổi bật:\n– Gọi điện & danh bạ tối ưu trợ năng: Đọc tên người gọi, gom nhóm cuộc gọi liên tiếp, ghi chú nhanh cho số lạ, nhạc chuông & kiểu rung riêng từng liên hệ, hỗ trợ 2 SIM và quay số nhanh.\n– Tích hợp sâu hệ sinh thái Meridian: Lệnh đọc & gọi lại cuộc gọi nhỡ, quay số nhanh phím 1–9 từ mọi màn hình, Menu ngữ cảnh nhanh khi đang gọi, công cụ Trợ lý AI Meridian, nghe lại bản ghi âm từ Meridian Recorder và từ chối kèm nhắn tin nhanh qua Meridian SMS.\n– Xử lý cuộc gọi chờ rõ ràng: 3 nút tách biệt (Giữ máy này & nghe, Cúp máy này & nghe, Từ chối người mới).\n– Gọi khẩn cấp SOS: Gọi tuần tự danh sách người thân và gửi tin nhắn kèm vị trí; kích hoạt nhanh trực tiếp bằng lệnh Meridian.\n\nLưu ý: Mọi quyền hệ thống được quản lý tập trung tại ứng dụng Meridian chính; chỉ cần cấp một lần khi sử dụng.",
   "highlights": "• Đọc & gọi lại cuộc gọi nhỡ, gọi số gần nhất và quay số nhanh phím 1–9 từ mọi màn hình.\n• Menu ngữ cảnh Meridian khi đang gọi & công cụ Trợ lý AI Meridian tích hợp sẵn.\n• Nghe lại bản ghi cuộc gọi từ Meridian Recorder, từ chối kèm SMS nhanh và xử lý cuộc gọi chờ 3 nút.\n• Gom nhóm cuộc gọi liên tiếp, ghi chú nhanh cho số lạ và nhạc chuông/kiểu rung riêng theo liên hệ.",
   "commands": [
     {
@@ -19,14 +19,6 @@
       "voicePhrases": [
         "mở điện thoại",
         "mở ứng dụng điện thoại"
-      ]
-    },
-    {
-      "id": "phone_voice_dial",
-      "title": "Điện thoại: Gọi bằng giọng nói",
-      "actionClass": "com.khiemthi.dienthoai.PhoneCommands$VoiceDial",
-      "voicePhrases": [
-        "gọi bằng giọng nói"
       ]
     },
     {

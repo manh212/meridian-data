@@ -28,19 +28,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.List;
 
 /**
- * Gọi bằng giọng nói. A beep, then the person reads the number; touching the screen anywhere means "xong".
- *  - ACTION_FILL (held number field on the keypad): the number goes back into the field.
- *  - ACTION_CALL (shortcut on the app icon, menu): the number is called at once, asking for the SIM only when
- *    there are two SIMs and Cài đặt cuộc gọi says "Luôn hỏi".
- * If no digits were heard, the words are looked up as a contact name ("mẹ", "anh Hùng").
+ * Dictates a number into the keypad. The user must still press Call.
+ * Keep the component name registered by older Meridian hosts.
  */
 public class VoiceDialActivity extends Activity implements RecognitionListener {
-    static final String ACTION_CALL = "com.khiemthi.dienthoai.VOICE_CALL", ACTION_FILL = "com.khiemthi.dienthoai.VOICE_FILL";
+    static final String ACTION_FILL = "com.khiemthi.dienthoai.VOICE_FILL";
     static final String EXTRA_NUMBER = "number";
-    private static final int REQ_MIC = 1;
 
     private PhoneAppearance ui;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -52,7 +47,6 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     private String partial = "";
     private boolean listening, finishing, finished, usingHostSpeech;
     private long listenStartedAt;
-    private boolean fill;
 
     private int dp(int v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
 
@@ -60,10 +54,14 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
     @Override protected void onCreate(Bundle savedInstanceState) {
         PhoneAppearance.applyDayNightTheme(this);
         super.onCreate(savedInstanceState);
+        // Old launchers may still send VOICE_CALL or an intent with no action.
+        if (getIntent() == null || !ACTION_FILL.equals(getIntent().getAction())) {
+            finish();
+            return;
+        }
         ui = new PhoneAppearance(this);
         ui.applyWindowBars(this, true);
-        fill = ACTION_FILL.equals(getIntent().getAction());
-        setTitle(fill ? "Nhập số bằng giọng nói" : "Gọi bằng giọng nói");
+        setTitle("Nhập số bằng giọng nói");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -102,7 +100,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
         root.setOnClickListener(v -> doneSpeaking());
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            fail("Chưa cấp quyền micrô cho Meridian để gọi bằng giọng nói.");
+            fail("Chưa cấp quyền micrô cho Meridian để nhập số bằng giọng nói.");
         } else begin();
     }
 
@@ -236,10 +234,9 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
         beep(ToneGenerator.TONE_PROP_ACK);
         String all = (heard + " " + partial).trim();
         String number = VoiceNumbers.parse(all);
-        String name = "";
         if (number.isEmpty() && !all.isEmpty()) {
             String[] found = findContact(all);
-            if (found != null) { name = found[0]; number = found[1]; }
+            if (found != null) number = found[1];
         }
         if (number.isEmpty()) {
             status.setText(all.isEmpty() ? "Không nghe thấy gì." : "Không nhận ra số trong: " + all);
@@ -248,45 +245,7 @@ public class VoiceDialActivity extends Activity implements RecognitionListener {
             addChoice("Đóng", v -> finish());
             return;
         }
-        if (fill) {
-            setResult(RESULT_OK, new Intent().putExtra(EXTRA_NUMBER, number));
-            finish();
-            return;
-        }
-        callNow(number, name);
-    }
-
-    private void callNow(String number, String name) {
-        String who = name.isEmpty() ? PhoneNumbers.spoken(number) : name;
-        heardView.setText(name.isEmpty() ? PhoneNumbers.pretty(number) : name + "\n" + PhoneNumbers.pretty(number));
-        if (BlockList.isBlocked(this, number)) {
-            status.setText("Số này đang bị chặn.");
-            PhoneHost.speak(this, status, "Số " + who + " đang bị chặn, không gọi được.", true);
-            addChoice("Đóng", v -> finish());
-            return;
-        }
-        List<SimCards.Sim> sims = SimCards.list(this);
-        SimCards.Sim sim = SimCards.fixed(this, sims);
-        if (sims.size() >= 2 && sim == null) {
-            status.setText("Gọi " + (name.isEmpty() ? PhoneNumbers.pretty(number) : name) + " bằng SIM nào?");
-            for (SimCards.Sim s : sims) addChoice(s.label(true), v -> place(number, s, who));
-            addChoice("Hủy", v -> finish());
-            View first = choices.getChildAt(0);
-            first.postDelayed(() -> first.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null), 400);
-            PhoneHost.speak(this, status, "Gọi " + who + " bằng SIM nào?", true);
-            return;
-        }
-        place(number, sim, who);
-    }
-
-    private void place(String number, SimCards.Sim sim, String who) {
-        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            fail("Cần cho phép gọi điện. Mở ứng dụng Điện thoại để cấp quyền.");
-            return;
-        }
-        PhoneHost.speak(this, status, "Đang gọi " + who, true);
-        getSharedPreferences("phone", MODE_PRIVATE).edit().putString("last_dialed", number).apply();
-        try { SimCards.call(this, number, sim); } catch (Exception e) { fail("Không gọi được: " + e.getMessage()); return; }
+        setResult(RESULT_OK, new Intent().putExtra(EXTRA_NUMBER, number));
         finish();
     }
 

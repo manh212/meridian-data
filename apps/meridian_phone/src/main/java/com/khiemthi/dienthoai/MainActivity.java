@@ -1892,7 +1892,6 @@ public class MainActivity extends Activity {
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (tab == TAB_KEYPAD) {
-            labels.add("Gọi bằng giọng nói"); actions.add(() -> startActivity(new Intent(this, VoiceDialActivity.class)));
             labels.add("Danh sách tổng đài"); actions.add(this::showEmergency);
             labels.add("Thêm số này vào danh bạ"); actions.add(() -> addContact(numberField.getText().toString()));
             labels.add("Nhắn tin tới số này"); actions.add(() -> { String n = numberField.getText().toString(); if (n.isEmpty()) announce("Chưa có số"); else sms(n); });

@@ -54,11 +54,12 @@ public final class PhoneCommands {
         }
     }
 
+    /** No longer registered. Old gesture bindings must not start a second voice dialer. */
+    @Deprecated
     public static final class VoiceDial implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
-            launch(context, VoiceDialActivity.class);
-            return "Mở gọi bằng giọng nói";
+            return "Hãy dùng Trợ lý Meridian để gọi điện bằng giọng nói.";
         }
     }
 

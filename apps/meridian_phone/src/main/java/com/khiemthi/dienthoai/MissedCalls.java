@@ -18,19 +18,19 @@ import android.provider.CallLog;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * Cuộc gọi nhỡ: a notification that stays until seen (with the count on the app icon where the launcher
- * shows it), "Gọi lại" / "Nhắn tin" buttons, and the app shortcuts on the icon
- * (Gọi bằng giọng nói, Quay số nhanh).
+ * shows it), "Gọi lại" / "Nhắn tin" buttons, and the speed dial shortcut on the icon.
  */
 final class MissedCalls {
     private MissedCalls() {}
+    private static volatile boolean retiredVoiceShortcut;
 
     static final int ID = 2, BLOCKED_ID = 3;
     static final String CHANNEL = "missed", BLOCKED_CHANNEL = "blocked";
@@ -158,18 +158,25 @@ final class MissedCalls {
         return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** The actions shown when the app icon is held: Gọi bằng giọng nói, Quay số nhanh. */
+    /** Keep speed dial available across upgrades without replacing other Meridian shortcuts. */
     static void shortcuts(Context c, int missed) {
         if (Build.VERSION.SDK_INT < 25) return;
         try {
             ShortcutManager sm = c.getSystemService(ShortcutManager.class);
             if (sm == null) return;
+            // Retire the old shortcut once per process, retrying if the user was locked.
+            if (!retiredVoiceShortcut) {
+                List<String> legacy = Collections.singletonList("voice");
+                try {
+                    sm.removeDynamicShortcuts(legacy);
+                    sm.disableShortcuts(legacy, "Hãy dùng Trợ lý Meridian để gọi điện bằng giọng nói.");
+                    retiredVoiceShortcut = true;
+                } catch (RuntimeException ignored) { /* Keep speed dial independent of migration. */ }
+            }
             Icon icon = Icon.createWithResource("android", android.R.drawable.stat_sys_phone_call);
-            ShortcutInfo voice = new ShortcutInfo.Builder(c, "voice").setShortLabel("Gọi bằng giọng nói").setLongLabel("Gọi bằng giọng nói")
-                    .setIcon(icon).setIntent(new Intent(c, VoiceDialActivity.class).setAction(VoiceDialActivity.ACTION_CALL)).setRank(0).build();
             ShortcutInfo speed = new ShortcutInfo.Builder(c, "speed").setShortLabel("Quay số nhanh").setLongLabel("Quay số nhanh")
-                    .setIcon(icon).setIntent(new Intent(c, MainActivity.class).setAction(ACTION_SPEED)).setRank(1).build();
-            sm.addDynamicShortcuts(Arrays.asList(voice, speed));
+                    .setIcon(icon).setIntent(new Intent(c, MainActivity.class).setAction(ACTION_SPEED)).setRank(0).build();
+            sm.addDynamicShortcuts(Collections.singletonList(speed));
         } catch (Throwable ignored) {}
     }
 
