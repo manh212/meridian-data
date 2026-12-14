@@ -57,28 +57,87 @@ public class DocumentRequestTest {
         assertNull(getField(screen,"articleProgram"));
         assertFalse(screen.getIntent().hasExtra(DocBaoHost.EXTRA_CUSTOM_TEXT));
     }
-    @Test public void noOnlinePrefetchOnPreviewButPlayUsesInformedVoice() throws Exception {
-        prefs.autoRead(true);
-        prefs.online(true);
+    private Prefs.Voice resolved(NewsService.Program program) {
+        NewsService service = new NewsService();
+        setField(service,"prefs",new Prefs(context));
+        return callInstanceMethod(service, "segVoice", ClassParameter.from(NewsService.Program.class,program),
+                ClassParameter.from(int.class,program.start),
+                ClassParameter.from(NewsService.Seg.class,new NewsService.Seg("Nội dung mẫu",false)));
+    }
+    private void assertNoDialog() {
+        AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(latest == null || !latest.isShowing());
+    }
+    private void legacyOnline() {
+        context.getSharedPreferences("docbao",0).edit().putBoolean("online",true)
+                .remove("online_informed").commit();
+    }
+    @Test public void upgradedManualPlayUsesSavedProviderWithoutQuestion() throws Exception {
+        prefs.autoRead(false);
+        legacyOnline();
         call("read_text_in_player","tài liệu thử");
         DocBaoActivity screen = open();
         assertNull(getField(screen,"articleProgram"));
+        assertNoDialog();
         Runnable play = getField(screen,"pToggle");
         play.run();
         NewsService.Program p = getField(screen,"articleProgram");
-        assertEquals(Online.ZERO, p.documentVoice.service);
-        assertEquals("maichi", p.documentVoice.id);
-    }
-    @Test public void offlineAutoReadNeverSelectsSavedOnlineVoice() throws Exception {
-        prefs.autoRead(true);
+        assertNotNull(p);
+        assertEquals("zerotts|maichi", resolved(p).key());
+        assertNoDialog();
         prefs.online(false);
+        assertNull(resolved(p));
+        assertNull(DocumentRequest.selected(prefs,Online.ZERO,"maichi"));
+    }
+    @Test public void autoReadOnWorksForLegacyAndCurrentSharedFilesWithoutVoiceDialog() {
+        legacyOnline();
+        for (String title : new String[]{"Bài mẫu.pdf","Bài mẫu.epub","Bảng nhớ tạm","Văn bản từ ảnh OCR"}) {
+            PluginHostBridge.lastExtras = new Bundle();
+            PluginHostBridge.lastExtras.putString(DocBaoHost.EXTRA_CUSTOM_TEXT,"Mẫu không gửi qua mạng");
+            PluginHostBridge.lastExtras.putString(DocBaoHost.EXTRA_CUSTOM_TITLE,title);
+            DocBaoActivity screen = open();
+            NewsService.Program p = getField(screen,"articleProgram");
+            assertNotNull(p);
+            assertEquals(title,p.story(0).title);
+            assertEquals("zerotts|maichi", resolved(p).key());
+            assertNoDialog();
+            prefs.online(true);
+        }
+    }
+    @Test public void actualSharedArticleAutoAndManualUseTheSingleVoiceSetting() {
+        String url = "https://example.vn/tin-mau";
+        Extract.registerCustom(url,"Tin thử",Collections.singletonList("Nội dung"));
+        PluginHostBridge.lastExtras = new Bundle();
+        PluginHostBridge.lastExtras.putString(DocBaoHost.EXTRA_SHARED_URL,url);
+        NewsService.Program offline = getField(open(),"articleProgram");
+        assertNotNull(offline);
+        assertNull(resolved(offline));
+        assertNoDialog();
+        legacyOnline();
+        NewsService.Program automatic = getField(open(),"articleProgram");
+        assertNotNull(automatic);
+        assertEquals("zerotts|maichi",resolved(automatic).key());
+        assertNoDialog();
+        prefs.autoRead(false);
+        DocBaoActivity screen = open();
+        assertNull(getField(screen,"articleProgram"));
+        ((Runnable)getField(screen,"pToggle")).run();
+        assertEquals("zerotts|maichi",resolved(getField(screen,"articleProgram")).key());
+        assertNoDialog();
+    }
+    @Test public void offlineAutoReadUsesLocalSettingsAndIgnoresStaleFlag() throws Exception {
+        context.getSharedPreferences("docbao",0).edit().putBoolean("online_informed",true).commit();
         call("read_text_in_player","mẫu");
         NewsService.Program p = getField(open(),"articleProgram");
         assertNotNull(p);
-        assertNull(p.documentVoice);
+        assertNull(resolved(p));
+        assertNoDialog();
+        prefs.system(Online.ASSISTANT,"","",1,1,true);
+        assertEquals(Online.ASSISTANT,resolved(getField(open(),"articleProgram")).service);
+        assertNoDialog();
     }
-    @Test public void toolAsksForChoiceAndCancelDoesNotGenerate() throws Exception {
-        prefs.online(true);
+    @Test public void toolOnlyConfirmsFileCreationAndCancelDoesNotGenerate() throws Exception {
+        legacyOnline();
         JSONObject r = call("synthesize_online_voice","nội dung thử");
         assertEquals("pending", r.getString("status"));
         assertFalse(r.toString().contains("/private/"));
@@ -86,8 +145,19 @@ public class DocumentRequestTest {
         AlertDialog dlg = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(dlg);
         assertTrue(dlg.isShowing());
-        assertEquals("Trực tuyến",dlg.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        assertEquals("Tạo tệp",dlg.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        assertNotEquals(android.view.View.VISIBLE,dlg.getButton(AlertDialog.BUTTON_NEUTRAL).getVisibility());
+        assertTrue(Shadows.shadowOf(dlg).getMessage().toString().contains("ZeroTTS"));
         dlg.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        assertNull(getField(screen,"exportTask"));
+        assertNull(getField(screen,"articleProgram"));
+    }
+    @Test public void changingSettingsBeforeToolExportDoesNotSendToTheOldProvider() throws Exception {
+        legacyOnline();
+        call("synthesize_online_voice","nội dung thử");
+        DocBaoActivity screen = open();
+        prefs.online(false);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         assertNull(getField(screen,"exportTask"));
         assertNull(getField(screen,"articleProgram"));
     }
@@ -113,8 +183,11 @@ public class DocumentRequestTest {
         ArticleFiles file = new ArticleFiles("Test","","docbao://custom/export","",Collections.singletonList(first+last));
         VoiceProfile profile = new VoiceProfile("","",1,1,1,Collections.emptyList());
         ByteArrayOutputStream result = new ByteArrayOutputStream();
+        legacyOnline();
+        Prefs.Voice selected = DocumentRequest.selected(prefs,"","");
+        assertEquals("zerotts|maichi",selected.key());
         ArticleAudio.export(context,file,ArticleFiles.Format.WAV,profile,VoiceProfile.VIETNAMESE,
-                prefs.activeVoices().get(0), x -> {}, writer -> {writer.write(result);return "test.wav";});
+                selected, x -> {}, writer -> {writer.write(result);return "test.wav";});
         assertEquals(320, WavAudio.inspect(result.toByteArray()).size);
         assertTrue(sentinel.exists());
         assertEquals(0,context.getCacheDir().list((dir,name) -> name.startsWith("docbao-audio-")).length);

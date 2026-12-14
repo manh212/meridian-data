@@ -38,7 +38,14 @@ final class DocumentRequest {
         } catch (Exception badUrl) { return ""; }
     }
 
+    /** Settings are authoritative, including choices saved before 3.2.0. A tool cannot switch sources. */
     static Prefs.Voice selected(Prefs prefs, String service, String id) {
+        if (!prefs.online()) {
+            if (Online.ASSISTANT.equals(prefs.engine()) &&
+                    (service.isEmpty() || Online.ASSISTANT.equals(service)) && (id.isEmpty() || id.equals("default")))
+                return new Prefs.Voice(Online.ASSISTANT, "default", "Trợ lý Meridian", true);
+            return null;
+        }
         for (Prefs.Voice v : prefs.activeVoices()) {
             if (!service.isEmpty() && !v.service.equals(service)) continue;
             if (!id.isEmpty() && !v.id.equals(id)) continue;
@@ -46,9 +53,6 @@ final class DocumentRequest {
             for (Online.VoiceInfo voice : Online.voices(v.service))
                 if (voice.id.equals(v.id)) return new Prefs.Voice(v.service, v.id, voice.name, true);
         }
-        if (Online.ASSISTANT.equals(prefs.engine()) &&
-                (service.isEmpty() || Online.ASSISTANT.equals(service)) && (id.isEmpty() || id.equals("default")))
-            return new Prefs.Voice(Online.ASSISTANT, "default", "Trợ lý Meridian", true);
         return null;
     }
 

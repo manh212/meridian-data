@@ -42,10 +42,7 @@ final class Prefs {
 
     // ---------- giọng online ----------
     boolean online() { return p.getBoolean("online", false); }
-    boolean onlineInformed() { return online() && p.getBoolean("online_informed", false); }
-    void online(boolean on) {
-        p.edit().putBoolean("online", on).putBoolean("online_informed", on).apply();
-    }
+    void online(boolean on) { p.edit().putBoolean("online", on).apply(); }
     String service() { return p.getString("service", Online.AIDANCING); }
     void service(String id) { p.edit().putString("service", id).apply(); }
     boolean rotate() { return p.getBoolean("rotate", true); }

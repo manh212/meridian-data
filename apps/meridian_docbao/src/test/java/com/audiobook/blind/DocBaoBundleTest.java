@@ -40,17 +40,18 @@ public class DocBaoBundleTest {
         prefs=new Prefs(c);
     }
 
-    @Test public void oldSettingsStayExplicitAndPrivateConsentIsRevocable() {
+    @Test public void oldSettingsRemainAuthoritativeAcrossUpgradeAndRestart() {
         assertFalse(prefs.dailyOnline());
+        assertFalse(prefs.online());
         c.getSharedPreferences("docbao",0).edit().putBoolean("online",true)
                 .putBoolean("daily_online",true).commit();
         assertTrue(prefs.online());
         assertTrue(prefs.dailyOnline());
-        assertFalse(prefs.onlineInformed());
+        assertEquals("An updated app must not require a second switch", true, new Prefs(c).online());
         prefs.online(true);
-        assertTrue(new Prefs(c).onlineInformed());
+        assertTrue(new Prefs(c).online());
         prefs.online(false);
-        assertFalse(new Prefs(c).onlineInformed());
+        assertFalse(new Prefs(c).online());
     }
 
     @Test public void bulletinUsesItsOwnChoiceRatherThanArticleToggle() {
@@ -166,7 +167,7 @@ public class DocBaoBundleTest {
         find(screen.contentView(),"Giọng đọc (").performClick();
         find(screen.contentView(),"Nguồn đang dùng:").performClick();
         selectOnline();
-        assertTrue(prefs.onlineInformed());
+        assertTrue(prefs.online());
         assertNotNull(find(screen.contentView(),"Trang giọng trực tuyến:"));
         find(screen.contentView(),"Quay lại").performClick();
         find(screen.contentView(),"Bản tin tự động").performClick();

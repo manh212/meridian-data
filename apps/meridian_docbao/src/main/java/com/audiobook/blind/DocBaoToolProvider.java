@@ -35,7 +35,7 @@ public final class DocBaoToolProvider implements PluginToolProvider {
                     false));
             tools.put(PluginToolProvider.tool(
                     "synthesize_online_voice",
-                    "Đọc Báo: Mở lựa chọn xuất WAV hoặc MP3, chỉ tạo sau khi người dùng chọn giọng",
+                    "Đọc Báo: Mở yêu cầu tạo WAV hoặc MP3 theo giọng đã đặt trong Cài đặt",
                     "text:string; service?:string (aidancing|zerotts|meridian_assistant); voice_id?:string; format?:string (wav|mp3); title?:string",
                     true));
             tools.put(PluginToolProvider.tool(
@@ -144,7 +144,7 @@ public final class DocBaoToolProvider implements PluginToolProvider {
             return PluginToolProvider.result("error", "Chưa mở được Đọc Báo.", null);
         return format.isEmpty()
                 ? PluginToolProvider.result("success", "Đã chuyển văn bản đến Đọc Báo.", null)
-                : PluginToolProvider.result("pending", "Hãy chọn giọng để tạo tệp trong Đọc Báo.", null);
+                : PluginToolProvider.result("pending", "Bấm Tạo tệp trong Đọc Báo để lưu âm thanh.", null);
     }
 
     private static String handleReadHotNews(Context context) throws Exception {

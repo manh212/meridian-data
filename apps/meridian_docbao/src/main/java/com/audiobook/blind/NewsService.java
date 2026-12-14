@@ -81,8 +81,6 @@ public final class NewsService extends ContextWrapper {
         /** Tệp của bản tin đang phát (để chạm vào thông báo thì mở đúng bản tin). */
         File file;
         boolean forceOnline;
-        // Only the per-document choice authorizes online generation, including prefetch.
-        Prefs.Voice documentVoice;
         boolean document(int index) {
             Feed.Story selected = story(index);
             return selected != null && DocumentRequest.custom(selected.url);
@@ -824,7 +822,10 @@ public final class NewsService extends ContextWrapper {
     private Prefs.Voice segVoice(Program p, int it, Seg s) {
         if (s.english || s.text == null) return null;
         Feed.Story entry = p.story(it);
-        if (entry != null && DocumentRequest.custom(entry.url)) return p.documentVoice;
+        if (entry != null && DocumentRequest.custom(entry.url)) {
+            // Use the current setting even for prefetch and playback from the saved list.
+            return DocumentRequest.selected(prefs, "", "");
+        }
         if (s.tr && p.scripts == null) {
             if (prefs.trTool() == 1) return prefs.trOnline();
             return Online.ASSISTANT.equals(prefs.trEngine()) ? assistantVoice() : null;

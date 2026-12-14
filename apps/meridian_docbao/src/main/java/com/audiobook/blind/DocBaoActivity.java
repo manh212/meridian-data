@@ -192,11 +192,9 @@ public class DocBaoActivity extends DocBaoScreen {
                 ArticleFiles file = new ArticleFiles(DocumentRequest.title(customTitle), "", "docbao://custom/export", "",
                         Collections.singletonList(customText.trim()));
                 ArticleFiles.Format type = "wav".equals(format) ? ArticleFiles.Format.WAV : ArticleFiles.Format.MP3;
-                // No voice tool, intent or JSON argument may grant permission to transmit text.
+                // Tool preview never starts playback or writes a file by itself.
                 openCustomText(customTitle, customText, false);
-                chooseDocumentVoice("Tạo " + format.toUpperCase(Locale.ROOT) + " trong Download",
-                        service == null ? "" : service, voiceId == null ? "" : voiceId,
-                        voice -> exportFile(file, type, false, voice));
+                confirmExport(file, type, service == null ? "" : service, voiceId == null ? "" : voiceId);
             } else openCustomText(customTitle, customText);
             return;
         }
@@ -1135,52 +1133,49 @@ public class DocBaoActivity extends DocBaoScreen {
     // ------------------------------------------------------------------ bài báo
 
     private void openArticle(List<Feed.Story> list, int index) {
+        openArticle(list, index, true);
+    }
+
+    private void openArticle(List<Feed.Story> list, int index, boolean allowAutoRead) {
         articleList = new ArrayList<>(list);
         articleIndex = index;
         articleProgram = null;
-        if (prefs.autoRead() && !DocumentRequest.custom(articleList.get(articleIndex).url)) playArticle();
+        if (allowAutoRead && prefs.autoRead()) playArticle();
         show(articleR);
     }
 
     private void playArticle() {
         Feed.Story s = articleList.get(articleIndex);
-        if (DocumentRequest.custom(s.url)) {
-            if (prefs.online() && !prefs.onlineInformed()) {
-                chooseDocumentVoice("Phát văn bản", "", "", voice -> startDocument(s, voice));
-            } else if (prefs.online()) {
-                Prefs.Voice voice = DocumentRequest.selected(prefs, "", "");
-                if (voice == null) { say("Chưa bật giọng trực tuyến. Chọn giọng trong Cài đặt rồi thử lại."); return; }
-                startDocument(s, voice);
-            } else startDocument(s, null);
+        if (DocumentRequest.custom(s.url) && prefs.online() && DocumentRequest.selected(prefs, "", "") == null) {
+            say("Chưa bật giọng trực tuyến. Chọn giọng trong Cài đặt rồi thử lại.");
             return;
         }
-        articleProgram = new NewsService.Program(s.source, articleList, false, articleIndex);
+        articleProgram = DocumentRequest.custom(s.url)
+                ? new NewsService.Program(s.source, Collections.singletonList(s), false, 0)
+                : new NewsService.Program(s.source, articleList, false, articleIndex);
         NewsService.start(this, articleProgram);
     }
 
-    private void startDocument(Feed.Story story, Prefs.Voice voice) {
-        if (articleIndex < 0 || articleList == null || articleIndex >= articleList.size()
-                || articleList.get(articleIndex) != story) return;
-        articleProgram = new NewsService.Program(story.source, Collections.singletonList(story), false, 0);
-        articleProgram.documentVoice = voice;
-        NewsService.start(this, articleProgram);
-    }
-
-    private void chooseDocumentVoice(String action, String service, String voiceId,
-                                     java.util.function.Consumer<Prefs.Voice> proceed) {
+    private void confirmExport(ArticleFiles file, ArticleFiles.Format type, String service, String voiceId) {
+        boolean online = prefs.online();
         Prefs.Voice selected = DocumentRequest.selected(prefs, service, voiceId);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(action)
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Ngoại tuyến", (d, w) -> proceed.accept(null));
-        if (selected != null) {
-            dialog.setMessage("Ngoại tuyến dùng giọng trên máy. Trực tuyến gửi nội dung văn bản tới "
-                    + Online.serviceName(selected.service) + ", giọng " + selected.name + ".")
-                    .setNeutralButton("Trực tuyến", (d, w) -> proceed.accept(selected));
-        } else {
-            dialog.setMessage("Ngoại tuyến dùng giọng trên máy. Để dùng trực tuyến, hãy chọn giọng trong Cài đặt.")
-                    .setNeutralButton("Chọn giọng", (d, w) -> show(this::voiceScreen));
+        if (selected == null && (online || !service.isEmpty() || !voiceId.isEmpty())) {
+            say("Giọng yêu cầu chưa bật trong Cài đặt.");
+            return;
         }
-        showDialog(dialog);
+        String info = online ? "Văn bản sẽ được gửi tới " + Online.serviceName(selected.service)
+                + ", giọng " + selected.name + "." : "Dùng giọng ngoại tuyến đã đặt.";
+        showDialog(new AlertDialog.Builder(this).setTitle("Tạo " + type.extension.toUpperCase(Locale.ROOT) + " trong Download")
+                .setMessage(info).setNegativeButton("Hủy", null)
+                .setPositiveButton("Tạo tệp", (d, w) -> {
+                    Prefs.Voice current = DocumentRequest.selected(prefs, service, voiceId);
+                    if (online != prefs.online() || (selected == null ? current != null
+                            : current == null || !selected.key().equals(current.key()))) {
+                        say("Giọng đọc đã thay đổi. Hãy tạo tệp lại.");
+                        return;
+                    }
+                    exportFile(file, type, false, current);
+                }));
     }
 
     private void playList(List<Feed.Story> list, int index, String title) {
@@ -1248,9 +1243,9 @@ public class DocBaoActivity extends DocBaoScreen {
                 + (mode == Prefs.READ_BOTH ? " · song ngữ" : mode == Prefs.READ_TRANSLATED ? " · bản dịch" : "")
                 + (savedPos > 0 ? " · đang nhớ đoạn " + (savedPos + 1) : ""), 14, MUTED);
         if (DocumentRequest.custom(s.url)) {
-            Prefs.Voice voice = prefs.onlineInformed() ? DocumentRequest.selected(prefs, "", "") : null;
+            Prefs.Voice voice = prefs.online() ? DocumentRequest.selected(prefs, "", "") : null;
             text(content, voice == null ? "Phát văn bản theo cài đặt giọng đọc."
-                    : "Khi bấm Phát, nội dung văn bản được gửi tới " + Online.serviceName(voice.service) + ".", 14, MUTED);
+                    : "Khi phát, nội dung văn bản được gửi tới " + Online.serviceName(voice.service) + ".", 14, MUTED);
         }
         LinearLayout artTools = row();
         artTools.setPadding(0, dp(4), 0, dp(6));
@@ -1554,12 +1549,8 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void download(ArticleFiles f, ArticleFiles.Format format, boolean english) {
-        if (format.audio() && DocumentRequest.custom(f.url) && prefs.online() && !prefs.onlineInformed()) {
-            chooseDocumentVoice("Xuất âm thanh", "", "", voice -> exportFile(f, format, english, voice));
-            return;
-        }
-        Prefs.Voice voice = format.audio() && prefs.onlineInformed() ? DocumentRequest.selected(prefs, "", "") : null;
-        if (format.audio() && prefs.onlineInformed() && voice == null) {
+        Prefs.Voice voice = format.audio() ? DocumentRequest.selected(prefs, "", "") : null;
+        if (format.audio() && prefs.online() && voice == null) {
             say("Chưa chọn giọng trực tuyến. Hãy chọn giọng rồi xuất lại.");
             return;
         }
@@ -1574,7 +1565,7 @@ public class DocBaoActivity extends DocBaoScreen {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Tải " + format.extension.toUpperCase(Locale.ROOT)).setView(progress)
                 .setCancelable(false).setNegativeButton("Hủy", (d, i) -> { if (exportTask != null) exportTask.cancel(true); }).create();
         showDialog(dialog);
-        VoiceProfile profile = new VoiceProfile(voice == null && DocumentRequest.custom(f.url) && Online.ASSISTANT.equals(prefs.engine()) ? "" : prefs.engine(), english ? prefs.voiceEn() : prefs.voiceVi(), prefs.rate(), prefs.pitch(), 1f,
+        VoiceProfile profile = new VoiceProfile(prefs.engine(), english ? prefs.voiceEn() : prefs.voiceVi(), prefs.rate(), prefs.pitch(), 1f,
                 Collections.<AiDancingClient.Voice>emptyList());
         Locale lang = english ? Locale.US : VoiceProfile.VIETNAMESE;
         exportTask = work.submit(() -> {
@@ -2513,7 +2504,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private void voiceScreen() {
         screen("Giọng đọc");
         heading("Nguồn giọng đọc");
-        String[] sources = {"Ngoại tuyến (giọng hệ thống / Trợ lý Meridian)", "Trực tuyến: gửi văn bản đến giọng đã chọn ở AI Dancing hoặc ZeroTTS"};
+        String[] sources = {"Ngoại tuyến (giọng hệ thống / Trợ lý Meridian)", "Trực tuyến: gửi bài báo và văn bản đến AI Dancing hoặc ZeroTTS theo giọng đã chọn khi phát, tự đọc hoặc xuất âm thanh"};
         button(content, "Nguồn đang dùng: " + (prefs.online() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
             showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc")
                     .setSingleChoiceItems(sources, prefs.online() ? 1 : 0, (d, w) -> {
@@ -3256,9 +3247,7 @@ public class DocBaoActivity extends DocBaoScreen {
         history.clear();
         leaveArticle();
         current = homeR;
-        openArticle(list, 0);
-        // The preview itself never authorizes a send, even on a cold start.
-        if (auto && prefs.autoRead() && !prefs.online()) startDocument(st, null);
+        openArticle(list, 0, auto);
     }
 
     private void promptClipboardOrOcr() {
