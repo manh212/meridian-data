@@ -291,6 +291,7 @@ public class LauncherActivity extends ContextWrapper {
     private PagedLayout dock;
     private LinearLayout drawer;
     private EditText search;
+    private LauncherDrawerSurface appSurface;
     private GridView list;
     private ListView drawerListView;
     private ScrollView folderScroll;
@@ -1004,6 +1005,8 @@ public class LauncherActivity extends ContextWrapper {
         drawer.addView(drawerMoreBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        appSurface = new LauncherDrawerSurface(this);
+        drawer.addView(appSurface, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         list = new GridView(this);
         list.setId(View.generateViewId());
         drawerListView = new ListView(this);
@@ -1910,6 +1913,8 @@ public class LauncherActivity extends ContextWrapper {
             }
         }
         adapter.notifyDataSetChanged();
+        syncDrawerContent();
+        renderAllApps();
     }
 
     private static String normalize(String s) {
@@ -2243,6 +2248,66 @@ public class LauncherActivity extends ContextWrapper {
         }
     }
 
+    private boolean showingAllApps() {
+        return openFolderId == null && search != null && search.getText().toString().trim().isEmpty();
+    }
+
+    private void syncDrawerContent() {
+        if (appSurface == null || search == null) return;
+        boolean all = showingAllApps();
+        boolean filtered = openFolderId == null && !all;
+        list.setVisibility(filtered && gridMode() ? View.VISIBLE : View.GONE);
+        drawerListView.setVisibility(filtered && !gridMode() ? View.VISIBLE : View.GONE);
+        appSurface.setVisibility(all ? View.VISIBLE : View.GONE);
+        if (!all) appSurface.clear();
+        updateDrawerTraversal();
+    }
+
+    private void renderAllApps() {
+        if (!showingAllApps() || drawer.getVisibility() != View.VISIBLE) return;
+        boolean grid = gridMode();
+        int columns = grid ? Math.max(1,gridCols()) : 1;
+        String focused = null;
+        for (LauncherDrawerSurface.Cell cell : appSurface.cells()) {
+            if (cell.isAccessibilityFocused() && cell.getTag() instanceof String) focused = (String)cell.getTag();
+        }
+        appSurface.begin(columns, grid ? Math.max(1,gridRows()) : 0);
+        for (int i = 0; i < shown.size(); i++) {
+            AppItem item = shown.get(i);
+            LauncherDrawerSurface.Cell cell = appSurface.addItem();
+            if (item.isSectionHeader) {
+                cell.setText(item.label);
+                cell.setTextSize(13);
+                cell.setMinHeight(44);
+                cell.setTextColor(0xFFBBBBBB);
+                markAsHeadingWithRow(cell,i);
+                continue;
+            }
+            cell.setTag(item.key);
+            cell.setTag(TAG_GRID_POS,new int[]{i/columns,i%columns});
+            cell.setTag(TAG_SELECTED_STATE,selectMode && selected.contains(item.key));
+            cell.setText(labelFor(item));
+            cell.setOnClickListener(v -> {
+                if (item.isSettingsEntry) showLauncherSettings();
+                else if (selectMode) toggleSelect(item);
+                else launchApp(item);
+            });
+            cell.setOnLongClickListener(v -> {
+                if (item.isSettingsEntry) showLauncherSettings();
+                else beginDragOrMenu(item.key,SRC_DRAWER,item.label,() -> actionsForListItem(item));
+                return true;
+            });
+            if (!item.isSettingsEntry) attachActions(cell, () -> actionsForListItem(item));
+            if (focused != null && focused.equals(item.key)) {
+                cell.post(() -> {
+                    if (!destroyed && cell.isShown() && cell.hasWindowFocus() && !search.isAccessibilityFocused())
+                        focus(cell);
+                });
+            }
+        }
+    }
+
+
     private void openDrawer() {
         if (drawer == null) return;
         openFolderId = null;
@@ -2251,18 +2316,22 @@ public class LauncherActivity extends ContextWrapper {
         loadApps();
         updateDrawerHeader();
         setPaneTitle(drawer, "Danh sách ứng dụng");
+        boolean opening = drawer.getVisibility() != View.VISIBLE;
         drawer.setVisibility(View.VISIBLE);
+        if (opening) renderAllApps();
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         resetDrawerScrollToTop();
         search.postDelayed(() -> {
             if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null
                     && settingsNavigation.current() == null) {
+                for (View cell : appSurface.cells()) if (cell.isAccessibilityFocused()) return;
                 focus(search);
             }
         }, 150);
     }
 
     private void resetDrawerScrollToTop() {
+        if (showingAllApps()) { appSurface.scrollTo(0,0); return; }
         final AbsListView active = activeDrawerList();
         if (active == null) return;
         if (active instanceof ListView) {
@@ -2293,11 +2362,8 @@ public class LauncherActivity extends ContextWrapper {
         allAppsButton.setVisibility(inFolder ? View.VISIBLE : View.GONE);
         drawerMoreBtn.setVisibility(inFolder ? View.GONE : View.VISIBLE);
         drawerTopBar.setVisibility(inFolder ? View.GONE : View.VISIBLE);
-        boolean grid = gridMode();
-        list.setVisibility(!inFolder && grid ? View.VISIBLE : View.GONE);
-        drawerListView.setVisibility(!inFolder && !grid ? View.VISIBLE : View.GONE);
         folderScroll.setVisibility(inFolder ? View.VISIBLE : View.GONE);
-        updateDrawerTraversal();
+        syncDrawerContent();
     }
 
     private AbsListView activeDrawerList() {
@@ -2332,7 +2398,7 @@ public class LauncherActivity extends ContextWrapper {
                 folderScroll.setAccessibilityTraversalAfter(allAppsButton.getId());
             }
         } else {
-            AbsListView active = activeDrawerList();
+            View active = showingAllApps() ? appSurface : activeDrawerList();
             if (active == null || drawerMoreBtn == null || search == null || clearSearchBtn == null) return;
             LauncherDrawerSearchPlacement placement = drawerSearchPlacement();
             boolean clearVisible = clearSearchBtn.getVisibility() == View.VISIBLE;
@@ -2340,8 +2406,7 @@ public class LauncherActivity extends ContextWrapper {
             int searchId = search.getId();
             int clearId = clearSearchBtn.getId();
             int previousForApps = placement.previousForApps(moreId, searchId, clearId, clearVisible);
-            list.setAccessibilityTraversalAfter(previousForApps);
-            drawerListView.setAccessibilityTraversalAfter(previousForApps);
+            active.setAccessibilityTraversalAfter(previousForApps);
             search.setAccessibilityTraversalAfter(placement.previousForSearch(moreId, active.getId()));
             clearSearchBtn.setAccessibilityTraversalAfter(searchId);
         }
@@ -2350,6 +2415,7 @@ public class LauncherActivity extends ContextWrapper {
     private void closeDrawer(boolean announce) {
         if (drawer == null || drawer.getVisibility() != View.VISIBLE) return;
         drawer.setVisibility(View.GONE);
+        appSurface.clear();
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         openFolderId = null;
         updateDrawerHeader();
@@ -2539,11 +2605,7 @@ public class LauncherActivity extends ContextWrapper {
     private void syncDrawerGrid() {
         boolean grid = gridMode();
         if (list != null) list.setNumColumns(grid ? gridCols() : 1);
-        if (list != null && drawerListView != null && openFolderId == null) {
-            list.setVisibility(grid ? View.VISIBLE : View.GONE);
-            drawerListView.setVisibility(grid ? View.GONE : View.VISIBLE);
-            updateDrawerTraversal();
-        }
+        if (list != null && drawerListView != null && openFolderId == null) syncDrawerContent();
     }
 
     private boolean gridMode() {
@@ -2635,7 +2697,7 @@ public class LauncherActivity extends ContextWrapper {
         if (!gridMode()) compactScreens();
         int added = reflowScreens();
         renderScreen();
-        if (openFolderId != null) applyFilter();
+        if (openFolderId != null || drawer.getVisibility() == View.VISIBLE) applyFilter();
         say(message + (added > 0 ? ". Có " + added + " trang mới được thêm cho các mục không còn đủ chỗ." : ""));
     }
 
@@ -3270,6 +3332,13 @@ public class LauncherActivity extends ContextWrapper {
                 cell.setText(labelFor(item));
                 cell.setTag(TAG_SELECTED_STATE, selectMode && selected.contains(item.key));
             }
+        }
+        if (appSurface != null) for (LauncherDrawerSurface.Cell cell : appSurface.cells()) {
+            AppItem item = appsByKey.get(cell.getTag());
+            if (item == null) continue;
+            String text = labelFor(item);
+            if (!android.text.TextUtils.equals(text,cell.getText())) cell.setText(text);
+            cell.setTag(TAG_SELECTED_STATE,selectMode && selected.contains(item.key));
         }
         if (adapter != null) adapter.notifyDataSetChanged();
     }
@@ -4701,6 +4770,11 @@ public class LauncherActivity extends ContextWrapper {
                 Object selTag = host.getTag(TAG_SELECTED_STATE);
                 if (Boolean.TRUE.equals(selTag) && Build.VERSION.SDK_INT >= 30) {
                     info.setStateDescription("Đã chọn");
+                }
+                // Off-screen nodes expose labels and SHOW_ON_SCREEN, not costly per-app shortcut queries.
+                if (host instanceof LauncherDrawerSurface.Cell && !info.isVisibleToUser()) {
+                    last = null;
+                    return;
                 }
                 last = provider.get();
                 for (int i = 0; i < last.size(); i++) {
@@ -7096,7 +7170,8 @@ public class LauncherActivity extends ContextWrapper {
                 final int pos = i;
                 final String title = item.label;
                 acts.add(new QuickAction(title, () -> {
-                    activeDrawerList().setSelection(pos);
+                    if (showingAllApps()) appSurface.jumpTo(pos);
+                    else activeDrawerList().setSelection(pos);
                     say(title);
                 }));
             }

@@ -15,7 +15,6 @@ import android.os.UserHandle;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.widget.EditText;
-import android.widget.ListView;
 import com.google.android.accessibility.talkback.appstore.MeridianLauncherRuntimeHost;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -159,8 +158,8 @@ public class LauncherDrawerQueryTest {
         settings.activityInfo.applicationInfo.flags |= ApplicationInfo.FLAG_SYSTEM;
         callInstanceMethod(launcher,"setupUi");
         assertEquals(Collections.singletonList(SETTINGS+"/Panel"),swipe());
-        ListView list=getField(launcher,"drawerListView");
-        list.performItemClick(null,list.getCount()-1,0);
+        LauncherDrawerSurface surface=getField(launcher,"appSurface");
+        assertTrue(surface.cells().get(surface.cells().size()-1).performClick());
         assertNotNull(host.last);
         assertEquals(Settings.ACTION_SETTINGS,host.last.getAction());
         assertEquals(new ComponentName(SETTINGS,"Panel"),host.last.getComponent());
