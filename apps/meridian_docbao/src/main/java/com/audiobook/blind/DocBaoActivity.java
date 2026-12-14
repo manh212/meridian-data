@@ -548,7 +548,6 @@ public class DocBaoActivity extends DocBaoScreen {
         player.addView(r1);
         LinearLayout r2 = row();
         action(r2, prevLabel, prev, 1).setContentDescription(prevLabel);
-        action(r2, "Khẩu lệnh", this::listenPlayerCommand, 0.9f).setContentDescription("Ra lệnh bằng giọng nói Meridian");
         action(r2, nextLabel, next, 1).setContentDescription(nextLabel);
         player.addView(r2);
         refreshPlayer();
@@ -567,7 +566,6 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
         out.add(new Act("Chia sẻ", pShare));
         out.add(new Act("Xuất hoặc Sao chép", pDownload));
-        out.add(new Act("Ra lệnh bằng giọng nói", this::listenPlayerCommand));
     }
 
     private void nowBarActs(List<Act> out) {
@@ -3080,7 +3078,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "Khi chọn Tất cả nguồn, Chủ đề là các chủ đề chung: Tin mới, Tin Việt Nam, Tin quốc tế, Thể thao, Kinh tế, Sức khỏe, Công nghệ, "
                 + "Văn hóa và giải trí, Giáo dục, Pháp luật, Bình luận trong nước, Bình luận quốc tế. Tin mới nhất ở trên; tin hôm nay ghi giờ, tin cũ ghi cả ngày."},
             {"2. Đọc một bài báo", "Bấm vào tin để mở và nghe. Nội dung chia thành từng đoạn, vuốt qua từng đoạn để TalkBack đọc. "
-                + "Cuối màn hình là thanh trình phát: Lùi, Phát hoặc Tạm dừng, Tới, Tốc độ, Chia sẻ, Xuất hoặc Sao chép; hàng dưới là Bài trước, Khẩu lệnh và Bài tiếp theo. "
+                + "Cuối màn hình là thanh trình phát: Lùi, Phát hoặc Tạm dừng, Tới, Tốc độ, Chia sẻ, Xuất hoặc Sao chép; hàng dưới là Bài trước và Bài tiếp theo. "
                 + "Nút Tốc độ mỗi lần bấm tăng một nấc (0,75x, 1x, 1,25x, 1,5x, 1,75x, 2x), ở 2x bấm tiếp thì quay về 0,75x. "
                 + "Bật Đọc liên tục trong Cài đặt chung để hết bài tự đọc bài sau."},
             {"3. Vừa nghe vừa làm việc khác", "Bấm nút Trang chủ của điện thoại hoặc khóa màn hình: báo vẫn đọc tiếp. "
@@ -3497,50 +3495,4 @@ public class DocBaoActivity extends DocBaoScreen {
             });
         });
     }
-
-    private void listenPlayerCommand() {
-        MeridianSpeech.listen(hostActivity(), "Nói lệnh điều khiển", 0, this::handlePlayerVoiceCommand);
-    }
-
-    private void handlePlayerVoiceCommand(String spoken) {
-        if (spoken == null || spoken.trim().isEmpty()) { say("Chưa nghe rõ lệnh."); return; }
-        String cmd = Catalog.normal(spoken);
-        if (cmd.contains("tom tat")) {
-            if (current == articleR && articleList != null && articleIndex >= 0) {
-                if (activeSummaryBox != null) triggerAiSummary(articleList.get(articleIndex), activeSummaryBox);
-            } else say("Hãy mở một bài báo để tóm tắt.");
-        } else if (cmd.contains("luu bai") || cmd.contains("doc sau")) {
-            if (current == articleR && articleList != null && articleIndex >= 0) {
-                Feed.Story st = articleList.get(articleIndex);
-                Extract.Article art = Extract.cached(st.url);
-                if (art != null) { SavedArticles.save(this, st, art.paragraphs); say("Đã lưu bài vào tủ đọc sau."); }
-                else say("Hãy chờ bài tải xong.");
-            }
-        } else if (cmd.contains("bai sau") || cmd.contains("tiep theo") || cmd.contains("tin sau")) {
-            if (pNext != null) pNext.run();
-        } else if (cmd.contains("bai truoc") || cmd.contains("tin truoc")) {
-            if (pPrev != null) pPrev.run();
-        } else if (cmd.contains("tam dung") || cmd.equals("dung")) {
-            if (pToggle != null && playerPlaying()) pToggle.run();
-        } else if (cmd.contains("phat")) {
-            if (pToggle != null && !playerPlaying()) pToggle.run();
-        } else if (cmd.contains("nhanh") || cmd.contains("tang toc")) {
-            float next = Math.min(2.0f, prefs.playSpeed() + 0.25f);
-            prefs.playSpeed(next);
-            NewsService n = NewsService.get();
-            if (n != null) n.speedChanged();
-            refreshPlayer();
-            say("Tốc độ " + times(next));
-        } else if (cmd.contains("cham") || cmd.contains("giam toc")) {
-            float next = Math.max(0.75f, prefs.playSpeed() - 0.25f);
-            prefs.playSpeed(next);
-            NewsService n = NewsService.get();
-            if (n != null) n.speedChanged();
-            refreshPlayer();
-            say("Tốc độ " + times(next));
-        } else {
-            say("Chưa nhận ra lệnh: " + spoken);
-        }
-    }
-
 }

@@ -206,7 +206,8 @@ public class DocBaoBackTest {
     @Test public void oneDispatcherAcrossToolsSettingsPauseAndResume() throws Exception {
         host.getSharedPreferences("docbao",0).edit().putInt("selected_utility_v2",UtilityChrome.CRIMINAL).apply();
         launch(DocBaoHost.activityIntent(host,DocBaoActivity.class).putExtra(UtilityChrome.TAB,2));
-        await("Mục thử");tap("Mục thử");await("Mục lục");
+        await("Mục thử");assertTrue(find(root(),"Tìm bằng giọng nói").isClickable());
+        tap("Mục thử");await("Mục lục");
         gesture();await("Mục thử");
         tap("Cài đặt");tap("Cài đặt chung");
         tap("Quay lại"); gesture();
@@ -222,10 +223,62 @@ public class DocBaoBackTest {
         gesture();assertHome();
         router.onNewIntent(DocBaoHost.activityIntent(host,FootballScoresActivity.class));
         await("Nguồn chưa có trận");assertEquals(2,depth());
+        assertTrue(find(root(),"Tìm bằng giọng nói").isClickable());
         assertEquals(2,host.count);
         router.onNewIntent(DocBaoHost.activityIntent(host,vn.docphapluat.LawActivity.class));
         await("Mục thử");assertEquals(2,depth());
         gesture(); assertHome();
+    }
+    private void checkPlayerRow(String previous, String next) {
+        layout();
+        ViewGroup player=getField(top(),"player");
+        ViewGroup row=(ViewGroup)player.getChildAt(player.getChildCount()-1);
+        assertTrue(row.isShown());
+        assertNull(find(root(),"Khẩu lệnh"));
+        assertNull(find(root(),"Ra lệnh bằng giọng nói Meridian"));
+        assertEquals(2,row.getChildCount());
+        for (int i=0;i<2;i++) {
+            View button=row.getChildAt(i);
+            AccessibilityNodeInfo node=button.createAccessibilityNodeInfo();
+            assertTrue(node.isClickable());
+            assertEquals(i==0?previous:next,node.getContentDescription().toString());
+            assertTrue(button.getWidth()>0);
+        }
+        AccessibilityNodeInfo play=((View)getField(top(),"pPlay")).createAccessibilityNodeInfo();
+        assertTrue(play.isClickable());
+        List<String> labels=new ArrayList<>();
+        for (AccessibilityNodeInfo.AccessibilityAction action:play.getActionList()) {
+            if(action.getLabel()!=null)labels.add(action.getLabel().toString());
+        }
+        assertFalse(labels.contains("Ra lệnh bằng giọng nói"));
+        assertTrue(labels.contains(previous));
+        assertTrue(labels.contains(next));
+    }
+    @Test public void playerHasOnlyPreviousAndNextInSecondRowOnArticlesAndBulletins() throws Exception {
+        fromAppHost();
+        callInstanceMethod(top(),"openArticle",ClassParameter.from(List.class,Arrays.asList(story(11),story(12))),
+                ClassParameter.from(int.class,0));
+        await("Đoạn mẫu 11");
+        checkPlayerRow("Bài trước","Bài tiếp theo");
+        tap("Bài tiếp theo");await("Đoạn mẫu 12");
+        tap("Bài trước");await("Đoạn mẫu 11");
+        float oldSpeed=new Prefs(host).playSpeed();
+        tap((View)getField(top(),"pSpeed"));
+        assertNotEquals(oldSpeed,new Prefs(host).playSpeed(),0f);
+        gesture();assertHome();
+        Daily.Bulletin bulletin=new Daily.Bulletin();
+        bulletin.date=Daily.today(System.currentTimeMillis());
+        bulletin.key=Daily.ALL;
+        bulletin.title="Bản tin mẫu";
+        bulletin.stories.add(story(11));
+        setField(top(),"opened",bulletin);
+        callInstanceMethod(top(),"show",ClassParameter.from(Runnable.class,getField(top(),"bulletinR")));
+        checkPlayerRow("Tin trước","Tin sau");
+        gesture();assertHome();
+        tap("Tìm kiếm");
+        android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(find(dialog.getWindow().getDecorView(),"Tìm bằng giọng nói").isClickable());
+        dialog.dismiss();
     }
     @Test public void leavingArticleBeforeServiceStartsCancelsOnlyThatProgram() throws Exception {
         new Prefs(host).autoRead(true);

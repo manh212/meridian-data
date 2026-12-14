@@ -5,11 +5,11 @@
   "showOnHome": true,
   "showInTools": true,
   "name": "Đọc Báo",
-  "versionName": "3.2.5",
+  "versionName": "3.2.6",
   "minHostApi": 23,
   "entryClass": "com.audiobook.blind.DocBaoPlugin",
   "summary": "Nghe tin tức, tóm tắt AI, đọc hộ liên kết, tủ đọc sau ngoại tuyến, báo quốc tế song ngữ, tra cứu pháp luật, bóng đá trực tiếp và xuất âm thanh MP3 ngay trong Meridian.",
-  "description": "Đọc Báo giúp bạn nghe tin tức hằng ngày, tổng hợp điểm tin tự động, tra cứu văn bản pháp luật và theo dõi bóng đá trực tiếp với giao diện tối ưu hoàn toàn cho người dùng trình đọc màn hình Meridian.\n\nTính năng nổi bật:\n• Đọc báo thông minh & Tóm tắt AI: tổng hợp nhiều đầu báo trong nước và quốc tế, tóm tắt nhanh 3–5 ý chính bằng AI, xem các báo khác đưa tin cùng sự kiện, đọc bảng biểu tài chính ghép tên cột dễ nghe.\n• Tủ bài Đọc sau ngoại tuyến & Nhớ vị trí đọc dở: lưu bài báo lẻ để nghe khi mất mạng, tự nhớ đoạn đang nghe dở từng bài.\n• Đọc hộ liên kết, Bảng nhớ tạm & Ảnh OCR: nhận đường link bài báo chia sẻ từ Zalo/Facebook/trình duyệt, đọc văn bản dài từ Bảng nhớ tạm hoặc ảnh chụp OCR bằng giọng online / Giọng Trợ lý Meridian và xuất MP3.\n• Báo quốc tế song ngữ: sử dụng trực tiếp công cụ dịch trong Trình đọc màn hình Meridian để dịch và đọc song ngữ.\n• Tiện ích Tra cứu văn bản pháp luật & Bóng đá trực tiếp: tìm kiếm bằng giọng nói Meridian, khẩu lệnh trong trình phát và 7 lệnh nhanh hệ thống.",
+  "description": "Đọc Báo giúp bạn nghe tin tức hằng ngày, tổng hợp điểm tin tự động, tra cứu văn bản pháp luật và theo dõi bóng đá trực tiếp với giao diện tối ưu hoàn toàn cho người dùng trình đọc màn hình Meridian.\n\nTính năng nổi bật:\n• Đọc báo thông minh & Tóm tắt AI: tổng hợp nhiều đầu báo trong nước và quốc tế, tóm tắt nhanh 3–5 ý chính bằng AI, xem các báo khác đưa tin cùng sự kiện, đọc bảng biểu tài chính ghép tên cột dễ nghe.\n• Tủ bài Đọc sau ngoại tuyến & Nhớ vị trí đọc dở: lưu bài báo lẻ để nghe khi mất mạng, tự nhớ đoạn đang nghe dở từng bài.\n• Đọc hộ liên kết, Bảng nhớ tạm & Ảnh OCR: nhận đường link bài báo chia sẻ từ Zalo/Facebook/trình duyệt, đọc văn bản dài từ Bảng nhớ tạm hoặc ảnh chụp OCR bằng giọng online / Giọng Trợ lý Meridian và xuất MP3.\n• Báo quốc tế song ngữ: sử dụng trực tiếp công cụ dịch trong Trình đọc màn hình Meridian để dịch và đọc song ngữ.\n• Tiện ích Tra cứu văn bản pháp luật & Bóng đá trực tiếp: tìm kiếm bằng giọng nói Meridian và 7 lệnh nhanh hệ thống.",
   "commands": [
     {
       "id": "toggle",
