@@ -133,8 +133,13 @@ internal object AssistantQueries {
       Regex("(?:^| )(?:hom nay|ngay mai|ngay kia|ngay \\d|tuan sau|bay gio|hien tai|the nao|ra sao|bao nhieu|co mua|chi tiet|co$|khong$|thi sao).*$"), ""
     )?.trim()?.removePrefix("thanh pho ")?.removePrefix("tinh ")
     val location = when {
-      explicitCurrent -> null
+      !rawPlace.isNullOrBlank() && rawPlace !in cities && cities.keys.any {
+        rawPlace.endsWith(" $it") && cities[it] == knownPlace
+      } -> originalFragment(text, rawPlace)
+      continuation && placeReply != null && placeReply !in cities && knownPlace != null ->
+        originalFragment(text, placeReply)
       knownPlace != null -> knownPlace
+      explicitCurrent -> null
       !rawPlace.isNullOrBlank() -> originalFragment(text, rawPlace)
       placeReply != null -> originalFragment(text, placeReply)
       else -> previous?.location.takeIf { continuation && !weather && !rain && !aqi }
@@ -179,7 +184,8 @@ internal object AssistantQueries {
     if (place.length !in 2..100 || place.split(' ').size > 6 ||
       !Regex("[a-z0-9 -]+").matches(place)) return null
     if (cities.containsKey(place)) return place
-    if (!awaitingPlace && !introduced || cities.keys.any { containsWords(place, it) }) return null
+    if (!awaitingPlace && !introduced ||
+      cities.keys.any { containsWords(place, it) } && cities.keys.none { place.endsWith(" $it") }) return null
     if (Regex("\\b(la gi|la ai|bao nhieu|tai sao|dan so|dien tich|lich su|thanh lap|tu vi|ty gia|gia vang|tet|khong|dung|huy|gui|goi|tang|giam|xoa|bat|tat|ngay|hom|toi|minh|ban)\\b")
         .containsMatchIn(place)) return null
     return place

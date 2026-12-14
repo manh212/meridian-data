@@ -253,7 +253,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       reply(appCtx, host, token, answer)
       return true
     }
-    AssistantQueries.address(trimmed)?.let { query ->
+    AssistantQueries.address(trimmed)?.takeUnless { norm.contains("tram xe buyt") }?.let { query ->
       lastWeatherQuery = null
       lastExchange = null
       awaitingWeatherPlace = false
@@ -361,7 +361,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
           AssistantExtendedFetchers.fetchGoldDomestic(norm)
         }
       } else {
-        runDataQuery(appCtx, launcherPrefs, host, "gold_world", 15 * 60_000L, token, ::fetchGold)
+        runDataQuery(appCtx, launcherPrefs, host, "gold_world", 15 * 60_000L, token, fetch = ::fetchGold)
       }
       return true
     }
@@ -397,14 +397,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
     // 1. Giá xăng dầu (hỗ trợ RON 95, E5, dầu DO, dầu hỏa, vùng 2)
     if (listOf("gia xang", "xang dau", "gia dau", "ron 95", "ron95", "e5 ron", "xang e5", "dau diesel", "dau do", "dau hoa").any { clean.contains(it) }) {
-      val fKey = when {
-        clean.contains("95") -> "95"
-        clean.contains("e5") || clean.contains("92") -> "e5"
-        clean.contains("diesel") || clean.contains("dau do") -> "do"
-        clean.contains("vung 2") || clean.contains("vung hai") -> "r2"
-        else -> "all"
-      }
-      runDataQuery(appCtx, launcherPrefs, host, "ext_fuel_$fKey", 60 * 60_000L, token) {
+      runDataQuery(appCtx, launcherPrefs, host, AssistantRegions.fuel(clean).key, 60 * 60_000L, token) {
         AssistantExtendedFetchers.fetchFuel(clean)
       }
       return true
@@ -454,12 +447,27 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       return true
     }
 
-    // 5. Lịch cắt điện (đủ 63 tỉnh/thành + lọc quận/huyện)
+    // 5. Lịch cắt điện hôm nay, cùng tỉnh/thành với tiện ích Launcher
     if (listOf("lich cat dien", "cat dien", "cup dien", "lich cup dien", "mat dien").any { clean.contains(it) }) {
-      val defaultCity = launcherPrefs.getString("w_city_name", "Hà Nội").orEmpty().ifEmpty { "Hà Nội" }
-      val (provName, slug) = AssistantExtendedFetchers.detectProvince(clean, defaultCity)
-      runDataQuery(appCtx, launcherPrefs, host, "ext_outage_${slug}_${clean.hashCode()}", 2 * 60 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchOutages(provName, slug, clean)
+      if (Regex("""\b(?:ngay mai|ngay kia|hom qua|tuan sau|ngay \d+)\b""").containsMatchIn(clean)) {
+        reply(appCtx, host, token, "Nguồn này chỉ cung cấp tóm tắt lịch cắt điện hôm nay.")
+        return true
+      }
+      fun province() = AssistantOutages.selection(clean,
+        launcherPrefs.getString("w_outage_mode_v2", "weather") ?: "weather",
+        launcherPrefs.getBoolean("w_use_gps", !launcherPrefs.contains("w_city_name")),
+        launcherPrefs.getString("w_city_name", null).orEmpty(), launcherPrefs.getString("w_last_gps_place", null).orEmpty(),
+        launcherPrefs.getLong("w_last_gps_ts", 0), launcherPrefs.getString("w_outage_gps_province", null).orEmpty(),
+        launcherPrefs.getLong("w_outage_gps_at", 0))
+      val slug = province()
+      if (slug == null) {
+        reply(appCtx, host, token, "Bạn muốn xem lịch cắt điện ở tỉnh, thành phố nào?", "waiting")
+        return true
+      }
+      val day = AssistantOutages.day()
+      runDataQuery(appCtx, launcherPrefs, host, "ext_outage_v2_${slug}_${day}_$clean", 30 * 60_000L, token,
+        valid = { province() == slug && day == AssistantOutages.day() }) {
+        AssistantExtendedFetchers.fetchOutages(slug, day, clean)
       }
       return true
     }
@@ -486,7 +494,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
 
     // 8. Kết quả Xổ số 3 miền (hỗ trợ giải đặc biệt & tên tỉnh)
     if (listOf("ket qua xo so", "xo so", "xsmb", "xsmn", "xsmt", "giai dac biet").any { clean.contains(it) }) {
-      runDataQuery(appCtx, launcherPrefs, host, "ext_lottery_${clean.hashCode()}", 60 * 60_000L, token) {
+      runDataQuery(appCtx, launcherPrefs, host, "ext_lottery_v2_${AssistantRegions.lotteryFeed(clean)}_$clean", 60 * 60_000L, token) {
         AssistantExtendedFetchers.fetchLottery(clean)
       }
       return true
@@ -520,12 +528,24 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       "nha thuoc gan", "hieu thuoc gan", "atm gan", "ngan hang gan",
       "benh vien gan", "phong kham gan", "quan an gan", "sieu thi gan", "ca phe gan",
     ).any { clean.contains(it) }) {
-      val lat = launcherPrefs.getString("w_last_gps_lat", null)?.toDoubleOrNull()
-        ?: launcherPrefs.getString("w_city_lat", "21.0285")?.toDoubleOrNull() ?: 21.0285
-      val lon = launcherPrefs.getString("w_last_gps_lon", null)?.toDoubleOrNull()
-        ?: launcherPrefs.getString("w_city_lon", "105.8542")?.toDoubleOrNull() ?: 105.8542
-      runDataQuery(appCtx, launcherPrefs, host, "ext_nearby_${clean.hashCode()}", 5 * 60_000L, token) {
-        AssistantExtendedFetchers.fetchNearby(lat, lon, clean)
+      val place = AssistantRegions.nearbyPlace(clean)
+      if (place != null) {
+        runDataQuery(appCtx, launcherPrefs, host, AssistantRegions.nearbyKey(clean, "place_$place"), 5 * 60_000L, token) {
+          val (lat, lon, label) = findPlace(launcherPrefs, place)
+          "$label. " + AssistantExtendedFetchers.fetchNearby(lat, lon, clean)
+        }
+      } else {
+        val useCurrent = Regex("""\b(?:vi tri hien tai|gan toi|gan minh|cho toi|cho minh)\b""").containsMatchIn(clean)
+        resolveSelectedLocation(appCtx, launcherPrefs, token, useCurrent) { point ->
+          if (point == null) {
+            reply(appCtx, host, token, "Chưa xác định được vị trí. Hãy chọn khu vực hoặc bật định vị.", "waiting")
+          } else {
+            val source = "${point.latitude}_${point.longitude}_${point.label}_${if (point.saved) point.timestamp else 0}_${point.verifiedSample}"
+            runDataQuery(appCtx, launcherPrefs, host, AssistantRegions.nearbyKey(clean, source), 5 * 60_000L, token) {
+              point.notice() + point.label + ". " + AssistantExtendedFetchers.fetchNearby(point.latitude, point.longitude, clean)
+            }
+          }
+        }
       }
       return true
     }
@@ -669,9 +689,9 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       }
       awaitingWeatherPlace = false
       val placeKey = query.location?.let(AssistantQueries::normalize) ?: "${current!!.latitude}_${current.longitude}"
-      val sourceKey = current?.takeIf { it.saved }?.timestamp ?: 0L
+      val sourceKey = current?.let { "${it.label}_${if (it.saved) it.timestamp else 0}_${it.verifiedSample}" }.orEmpty()
       val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toString()
-      val key = "weather_v3_${placeKey}_${query.kind}_${query.day}_${query.detail}_${today}_$sourceKey"
+      val key = "weather_v4_${placeKey}_${query.kind}_${query.day}_${query.detail}_${today}_$sourceKey"
       runDataQuery(ctx, prefs, host, key, TTL_WEATHER_MS, token) {
         val coords = current?.coordinates() ?: findPlace(prefs, query.location!!)
         current?.notice().orEmpty() +
@@ -679,13 +699,27 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
       }
     }
     if (query.location != null) fetchAt(null)
-    else resolveUserLocation(ctx, prefs, token, false, ::fetchAt)
+    else resolveSelectedLocation(ctx, prefs, token, query.useCurrentLocation, ::fetchAt)
+  }
+
+  private fun resolveSelectedLocation(ctx: Context, prefs: SharedPreferences, token: Long,
+    useCurrent: Boolean, done: (AssistantPlaces.Point?) -> Unit) {
+    if (useCurrent || prefs.getBoolean("w_use_gps", !prefs.contains("w_city_name"))) {
+      resolveUserLocation(ctx, prefs, token, false, done)
+      return
+    }
+    val name = prefs.getString("w_city_name", null).orEmpty()
+    done(if (name.isBlank()) null else AssistantPlaces.point(
+      prefs.getString("w_city_lat", null)?.toDoubleOrNull(), prefs.getString("w_city_lon", null)?.toDoubleOrNull(),
+      name, System.currentTimeMillis(), false))
   }
 
   private fun savedCoords(prefs: SharedPreferences): AssistantPlaces.Point? = AssistantPlaces.point(
     prefs.getString("w_last_gps_lat", null)?.toDoubleOrNull(),
     prefs.getString("w_last_gps_lon", null)?.toDoubleOrNull(),
-    prefs.getString("w_last_gps_place", null).orEmpty(), prefs.getLong("w_last_gps_ts", 0L), true)
+    prefs.getString("w_last_gps_place", null).orEmpty(), prefs.getLong("w_last_gps_ts", 0L), true)?.let {
+      it.copy(verifiedSample = it.timestamp == prefs.getLong("w_last_gps_sample_ts", 0L))
+    }
 
   private fun resolveUserLocation(ctx: Context, prefs: SharedPreferences, token: Long,
     address: Boolean, done: (AssistantPlaces.Point?) -> Unit) {
@@ -712,20 +746,26 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
   }
 
   private fun findPlace(prefs: SharedPreferences, query: String): Triple<Double, Double, String> {
-    CITIES.firstOrNull { normalize(it.third).replace("tp. ", "") == normalize(query).replace("tp. ", "") }?.let { return it }
-    val key = "assistant_place_${normalize(query)}"
+    val simple = normalize(query).removePrefix("tp ").removePrefix("thanh pho ")
+    val city = if (simple in listOf("hcm", "tphcm", "sai gon")) "ho chi minh" else simple
+    CITIES.firstOrNull { normalize(it.third).removePrefix("tp ") == city }?.let { return it }
+    val key = "assistant_place_v2_${normalize(query)}"
     prefs.getString(key, null)?.let { raw ->
       runCatching {
         val cached = JSONObject(raw)
         return Triple(cached.getDouble("lat"), cached.getDouble("lon"), cached.getString("name"))
       }
     }
-    val encoded = URLEncoder.encode(query, "UTF-8")
-    val results = JSONObject(httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=5&language=vi&format=json"))
+    val qualified = AssistantPlaces.qualified(query)
+    val encoded = URLEncoder.encode(qualified?.first ?: query, "UTF-8")
+    val scope = if (qualified != null) "&count=20&countryCode=VN" else "&count=5"
+    val results = JSONObject(httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$encoded$scope&language=vi&format=json"))
       .optJSONArray("results") ?: throw AssistantQueries.LocationClarification("Chưa tìm được $query. Hãy nêu thêm tỉnh hoặc quốc gia")
     val places = (0 until results.length()).map { results.getJSONObject(it) }
     val exact = places.filter { normalize(it.optString("name")) == normalize(query) }
-    val matches = if (exact.isEmpty()) places else exact
+    val matches = if (qualified != null) places.filter { AssistantPlaces.matches(it, qualified) }
+      else if (exact.isEmpty()) places else exact
+    if (matches.isEmpty()) throw AssistantQueries.LocationClarification("Chưa tìm được $query. Hãy nêu rõ địa điểm")
     if (matches.size != 1) throw AssistantQueries.LocationClarification("Có nhiều địa điểm tên $query. Hãy nêu thêm tỉnh hoặc quốc gia")
     val result = matches.single()
     val lat = result.getDouble("latitude")
@@ -745,6 +785,7 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
     key: String,
     ttl: Long,
     token: Long,
+    valid: () -> Boolean = { true },
     fetch: () -> String,
   ) {
     val cacheKey = "assistant_data_$key"
@@ -783,6 +824,10 @@ class MeridianAssistantPlugin : AssistantPluginBridge {
           mainHandler.removeCallbacks(timedOut)
           if (dataTimeout === timedOut) dataTimeout = null
           pendingDataToken = 0L
+          if (!valid()) {
+            reply(ctx, host, token, "Khu vực hoặc ngày đã thay đổi. Hãy hỏi lại.", "waiting")
+            return@post
+          }
           trimCache(prefs, "assistant_data_")
           val needsPlace = result.exceptionOrNull() is AssistantQueries.LocationClarification
           if (key.startsWith("weather_") && needsPlace) awaitingWeatherPlace = true

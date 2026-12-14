@@ -19,7 +19,7 @@ import java.util.regex.Pattern
 /**
  * Live fetchers for Meridian Assistant covering fuel, domestic gold (SJC/9999),
  * horoscope, TV schedule (now/tonight/channel), stocks (indices & tickers),
- * power outages (all 63 provinces + district), bank interest (bank/term filter),
+ * power outages (current provinces and legacy aliases), bank interest (bank/term filter),
  * news briefs (all categories), lottery (region/special prize/province),
  * football (league filter), Wikipedia, On This Day (any date), FX summary,
  * and nearby places/bus stops (category filter) — all formatted for natural Vietnamese TTS.
@@ -59,30 +59,6 @@ internal object AssistantExtendedFetchers {
     Triple("Giáo dục", listOf("giao duc"), "https://vnexpress.net/rss/giao-duc.rss"),
   )
 
-  private val VN_PROVINCES = listOf(
-    "Hà Nội" to "ha-noi", "TP. Hồ Chí Minh" to "thanh-pho-ho-chi-minh", "Đà Nẵng" to "da-nang",
-    "Hải Phòng" to "hai-phong", "Cần Thơ" to "can-tho", "Huế" to "thua-thien-hue",
-    "An Giang" to "an-giang", "Bà Rịa - Vũng Tàu" to "ba-ria-vung-tau", "Bắc Giang" to "bac-giang",
-    "Bắc Kạn" to "bac-kan", "Bạc Liêu" to "bac-lieu", "Bắc Ninh" to "bac-ninh",
-    "Bến Tre" to "ben-tre", "Bình Định" to "binh-dinh", "Bình Dương" to "binh-duong",
-    "Bình Phước" to "binh-phuoc", "Bình Thuận" to "binh-thuan", "Cà Mau" to "ca-mau",
-    "Cao Bằng" to "cao-bang", "Đắk Lắk" to "dak-lak", "Đắk Nông" to "dak-nong",
-    "Điện Biên" to "dien-bien", "Đồng Nai" to "dong-nai", "Đồng Tháp" to "dong-thap",
-    "Gia Lai" to "gia-lai", "Hà Giang" to "ha-giang", "Hà Nam" to "ha-nam",
-    "Hà Tĩnh" to "ha-tinh", "Hải Dương" to "hai-duong", "Hậu Giang" to "hau-giang",
-    "Hòa Bình" to "hoa-binh", "Hưng Yên" to "hung-yen", "Khánh Hòa" to "khanh-hoa",
-    "Kiên Giang" to "kien-giang", "Kon Tum" to "kon-tum", "Lai Châu" to "lai-chau",
-    "Lâm Đồng" to "lam-dong", "Lạng Sơn" to "lang-son", "Lào Cai" to "lao-cai",
-    "Long An" to "long-an", "Nam Định" to "nam-dinh", "Nghệ An" to "nghe-an",
-    "Ninh Bình" to "ninh-binh", "Ninh Thuận" to "ninh-thuan", "Phú Thọ" to "phu-tho",
-    "Phú Yên" to "phu-yen", "Quảng Bình" to "quang-binh", "Quảng Nam" to "quang-nam",
-    "Quảng Ngãi" to "quang-ngai", "Quảng Ninh" to "quang-ninh", "Quảng Trị" to "quang-tri",
-    "Sóc Trăng" to "soc-trang", "Sơn La" to "son-la", "Tây Ninh" to "tay-ninh",
-    "Thái Bình" to "thai-binh", "Thái Nguyên" to "thai-nguyen", "Thanh Hóa" to "thanh-hoa",
-    "Tiền Giang" to "tien-giang", "Trà Vinh" to "tra-vinh", "Tuyên Quang" to "tuyen-quang",
-    "Vĩnh Long" to "vinh-long", "Vĩnh Phúc" to "vinh-phuc", "Yên Bái" to "yen-bai",
-  )
-
   fun fold(value: String?): String {
     val s = Normalizer.normalize((value ?: "").lowercase(Locale.ROOT), Normalizer.Form.NFD)
       .replace(Regex("\\p{M}+"), "")
@@ -93,7 +69,7 @@ internal object AssistantExtendedFetchers {
   private fun vnNum(v: Long): String =
     DecimalFormat("#,##0", DecimalFormatSymbols(Locale.forLanguageTag("vi-VN"))).format(v)
 
-  private fun stripTags(html: String?): String {
+  internal fun stripTags(html: String?): String {
     if (html.isNullOrEmpty()) return ""
     return html
       .replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
@@ -185,14 +161,12 @@ internal object AssistantExtendedFetchers {
   fun fetchFuel(norm: String = ""): String {
     val data = getBaoMoiContent("https://baomoi.com/tien-ich-gia-xang-dau.epi")
     val rows = data.optJSONArray("entries") ?: throw IllegalStateException("Chưa có bảng giá xăng dầu.")
-    val wantRegion2 = norm.contains("vung 2") || norm.contains("vung hai")
-    val filter = when {
-      norm.contains("ron 95") || norm.contains("ron95") || norm.contains("95") -> "95"
-      norm.contains("e5") || norm.contains("92") -> "e5"
-      norm.contains("diesel") || norm.contains("dau do") -> "do"
-      norm.contains("dau hoa") -> "hoa"
-      else -> ""
-    }
+    return fuelPrices(data, rows, AssistantRegions.fuel(norm))
+  }
+
+  internal fun fuelPrices(data: JSONObject, rows: JSONArray, request: AssistantRegions.Fuel): String {
+    val filter = request.grade
+    val wantRegion2 = request.region == 2
     val parts = mutableListOf<String>()
     for (i in 0 until rows.length()) {
       val row = rows.optJSONObject(i) ?: continue
@@ -205,7 +179,7 @@ internal object AssistantExtendedFetchers {
       parts.add("$name $regionLabel giá $price một lít")
       if (filter.isEmpty() && parts.size >= 4) break
     }
-    if (parts.isEmpty()) return fetchFuel("")
+    check(parts.isNotEmpty()) { "Chưa có giá cho loại nhiên liệu và vùng đã chọn." }
     val updated = data.optString("lastUpdateTime", "").trim()
     val suffix = if (updated.isNotEmpty()) ", cập nhật $updated" else ""
     return "Giá xăng dầu hôm nay$suffix: ${parts.joinToString(". ")}. Nguồn Báo Mới."
@@ -421,48 +395,8 @@ internal object AssistantExtendedFetchers {
     return "Lịch phát sóng $display hôm nay: $progs."
   }
 
-  // ==================== 6. Power Outages (#outage — all 63 provinces) ====================
-
-  fun detectProvince(norm: String, defaultCity: String): Pair<String, String> {
-    if (norm.contains("sai gon") || norm.contains("ho chi minh") || norm.contains("hcm")) {
-      return "TP. Hồ Chí Minh" to "thanh-pho-ho-chi-minh"
-    }
-    for ((name, slug) in VN_PROVINCES) {
-      val folded = fold(name)
-      if (norm.contains(folded)) return name to slug
-    }
-    val defFold = fold(defaultCity)
-    for ((name, slug) in VN_PROVINCES) {
-      if (fold(name) == defFold || slug.replace('-', ' ') == defFold) return name to slug
-    }
-    return defaultCity.ifEmpty { "Hà Nội" } to "ha-noi"
-  }
-
-  fun fetchOutages(provinceName: String, slug: String, norm: String = ""): String {
-    val html = httpGet("https://lichcupdien.org/lich-cup-dien-$slug")
-    val items = mutableListOf<String>()
-    val m = Pattern.compile("(?is)<div[^>]*class=\"[^\"]*lcd_item[^\"]*\"[^>]*>(.*?)</div>\\s*</div>").matcher(html)
-    while (m.find() && items.size < 12) {
-      val c = stripTags(m.group(1))
-      if (c.isNotEmpty()) items.add(c)
-    }
-    // Optional district filter if user mentioned "quận X" or "huyện X"
-    val distMatch = Regex("(?:quan|huyen|thi xa|phuong)\\s+([a-z0-9 ]{2,22})").find(norm)
-    val district = distMatch?.groupValues?.get(1)?.trim().orEmpty()
-      .replace(Regex("\\s+(hom nay|ngay mai|co cat dien|cat dien|cup dien).*$"), "").trim()
-    val filtered = if (district.length >= 2) {
-      items.filter { fold(it).contains(district) }
-    } else items
-
-    if (district.length >= 2 && filtered.isEmpty()) {
-      return "Khu vực $district, $provinceName hiện chưa ghi nhận lịch cắt điện mới. Tổng đài chăm sóc khách hàng EVN là 1900 1288 hoặc 1558."
-    }
-    return if (filtered.isEmpty()) {
-      "Lịch cắt điện $provinceName: hiện chưa ghi nhận thông báo cắt điện mới. Tổng đài EVN là 1900 1288 hoặc 1558."
-    } else {
-      "Lịch cắt điện $provinceName: ${filtered.take(3).joinToString(". ")}."
-    }
-  }
+  fun fetchOutages(slug: String, day: String, norm: String): String =
+    AssistantOutages.parse(slug, httpGet(AssistantOutages.url(slug)), day, norm)
 
   // ==================== 7. Bank Interest Rates (#interest) ====================
 
@@ -539,14 +473,9 @@ internal object AssistantExtendedFetchers {
   // ==================== 9. Lottery (#lottery) ====================
 
   fun fetchLottery(norm: String): String {
-    val (region, url) = when {
-      norm.contains("mien nam") || norm.contains("xsmn") || norm.contains("ho chi minh") || norm.contains("sai gon") || norm.contains("can tho") || norm.contains("dong nai") ->
-        "Miền Nam" to "https://xskt.com.vn/rss-feed/mien-nam-xsmn.rss"
-      norm.contains("mien trung") || norm.contains("xsmt") || norm.contains("da nang") || norm.contains("khanh hoa") || norm.contains("hue") ->
-        "Miền Trung" to "https://xskt.com.vn/rss-feed/mien-trung-xsmt.rss"
-      else -> "Miền Bắc" to "https://xskt.com.vn/rss-feed/mien-bac-xsmb.rss"
-    }
-    val xml = httpGet(url)
+    val feed = AssistantRegions.lotteryFeed(norm)
+    val xml = httpGet("https://xskt.com.vn/rss-feed/$feed.rss")
+    val region = feed.substringBeforeLast("-").replace('-', ' ')
     val itemM = Pattern.compile("(?is)<item>(.*?)</item>").matcher(xml)
     if (!itemM.find()) throw IllegalStateException("Chưa có dữ liệu xổ số $region.")
     val block = itemM.group(1) ?: ""
@@ -554,9 +483,13 @@ internal object AssistantExtendedFetchers {
     val dm = Pattern.compile("(?is)<description>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?\\s*</description>").matcher(block)
     val title = if (tm.find()) stripTags(tm.group(1)) else "Xổ số $region"
     val desc = if (dm.find()) stripTags(dm.group(1)) else ""
+    if (!feed.startsWith("mien-")) {
+      check(region in fold(title) || (region == "thua thien hue" && "hue" in fold(title)) ||
+        (region == "lam dong" && "da lat" in fold(title))) { "Sai đài xổ số" }
+    }
 
     if (norm.contains("dac biet")) {
-      val dbMatch = Regex("(?i)(?:ĐB|DB|Đặc biệt)[:\\s]*([0-9\\s-]+)").find(desc)
+      val dbMatch = Regex("(?i)(?:ĐB|DB|Đặc biệt)[:\\s]*([0-9]{5,6})").find(desc)
       if (dbMatch != null) {
         return "$title. Giải Đặc biệt là ${dbMatch.groupValues[1].trim()}."
       }
