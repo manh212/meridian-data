@@ -5,7 +5,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -95,7 +94,12 @@ public class MainActivity extends Activity {
     private boolean cleaning;
 
     // Dữ liệu
-    private List<CallEntry> allCalls = new ArrayList<>();
+    private static final int CALL_WINDOW = 3000;
+    private static final class CallPage extends ArrayList<CallEntry> {
+        boolean older, unavailable;
+    }
+    private CallPage allCalls = new CallPage();
+    private boolean callRemovalBusy;
     private List<Contact> allContacts = new ArrayList<>();
     private final Map<String, String> nameByNumber = new HashMap<>();
     private final List<CallEntry> shownCalls = new ArrayList<>();
@@ -104,7 +108,8 @@ public class MainActivity extends Activity {
     private int callFilter = FILTER_ALL;
     private boolean newestFirst = true;
     private boolean callSelectMode, contactSelectMode;
-    private final Set<Long> selectedCallIds = new LinkedHashSet<>();
+    private final Map<Long, Set<Long>> selectedCallGroups = new HashMap<>();
+    private final Set<Long> selectedCallIds = selectedCallGroups.keySet();
     private final Set<Long> selectedContactIds = new LinkedHashSet<>();
     private ContentObserver observer;
     private boolean initialLoad = true;
@@ -964,8 +969,8 @@ public class MainActivity extends Activity {
                 if (entry != null) {
                     if (granted(Manifest.permission.WRITE_CALL_LOG)) {
                         info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE, "Xóa khỏi nhật ký"));
-                        if (!number.isEmpty()) {
-                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE_ALL_NUM, "Xóa toàn bộ lịch sử của số này"));
+                        if (!CallLogRemoval.identity(number).isEmpty()) {
+                            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(PhoneIds.ACTION_DELETE_ALL_NUM, "Xóa các cuộc gọi đã tải của số này"));
                         }
                     }
                 } else {
@@ -1132,12 +1137,10 @@ public class MainActivity extends Activity {
         final boolean contactsOk = granted(Manifest.permission.READ_CONTACTS), callsOk = granted(Manifest.permission.READ_CALL_LOG);
         background.execute(() -> {
             List<Contact> contacts;
-            List<CallEntry> calls;
             try { contacts = contactsOk ? readContacts() : new ArrayList<>(); } catch (Throwable ignored) { contacts = new ArrayList<>(); }
-            try { calls = callsOk ? readCalls() : new ArrayList<>(); } catch (Throwable ignored) { calls = new ArrayList<>(); }
-            resolveCallNames(contacts, calls);
+            final CallPage finalCalls = callsOk ? readCalls() : new CallPage();
+            resolveCallNames(contacts, finalCalls);
             final List<Contact> finalContacts = contacts;
-            final List<CallEntry> finalCalls = calls;
             main.post(() -> {
                 if (isFinishing() || isDestroyed() || background.isShutdown()) return;
                 allContacts = finalContacts;
@@ -1260,13 +1263,15 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private List<CallEntry> readCalls() {
-        List<CallEntry> out = new ArrayList<>();
+    private CallPage readCalls() {
+        CallPage out = new CallPage();
         String[] cols = {CallLog.Calls._ID, CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION};
         try (Cursor c = getContentResolver().query(CallLog.Calls.CONTENT_URI, cols, null, null, CallLog.Calls.DATE + " DESC")) {
-            while (c != null && c.moveToNext() && out.size() < 3000) {
+            if (c == null) { out.unavailable = true; return out; }
+            while (c.moveToNext()) {
+                if (out.size() == CALL_WINDOW) { out.older = true; break; }
                 CallEntry e = new CallEntry();
-                e.id = c.getLong(0);
+                e.id = CallLogRemoval.readId(c);
                 e.number = c.getString(1) == null ? "" : c.getString(1);
                 e.name = c.getString(2) == null ? "" : c.getString(2).trim();
                 e.type = c.getInt(3);
@@ -1274,7 +1279,8 @@ public class MainActivity extends Activity {
                 e.duration = c.getLong(5);
                 out.add(e);
             }
-        } catch (Exception ignored) {
+        } catch (Exception failed) {
+            out.unavailable = true;
         }
         return out;
     }
@@ -1379,9 +1385,9 @@ public class MainActivity extends Activity {
         shownCalls.clear();
         if (query.isEmpty()) {
             for (CallEntry c : filtered) {
-                String k = PhoneNumbers.key(c.number);
+                String k = CallLogRemoval.identity(c.number);
                 CallEntry prev = shownCalls.isEmpty() ? null : shownCalls.get(shownCalls.size() - 1);
-                if (prev != null && !k.isEmpty() && k.equals(PhoneNumbers.key(prev.number))) {
+                if (prev != null && !k.isEmpty() && k.equals(CallLogRemoval.identity(prev.number))) {
                     prev.groupCount++;
                     prev.groupIds.add(c.id);
                     if (prev.type != c.type) prev.groupSameType = false;
@@ -1416,6 +1422,7 @@ public class MainActivity extends Activity {
 
         String filterText = FILTER_NAMES[callFilter] + ", " + (newestFirst ? "mới nhất trước" : "cũ nhất trước");
         if ("no-permission".equals(callsEmpty.getTag())) showEmpty(callsEmpty, "Chưa cấp quyền đọc nhật ký cuộc gọi cho Meridian.");
+        else if (allCalls.unavailable) showEmpty(callsEmpty, "Không đọc được đầy đủ nhật ký cuộc gọi. Hãy làm mới.");
         else if (shownCalls.isEmpty()) showEmpty(callsEmpty, query.isEmpty() ? "Không có cuộc gọi. " + filterText + "." : "Không tìm thấy cuộc gọi phù hợp.");
         else showEmpty(callsEmpty, filterText + ". " + shownCalls.size() + " cuộc gọi.");
         if ("no-permission".equals(contactsEmpty.getTag())) showEmpty(contactsEmpty, "Chưa cấp quyền đọc danh bạ cho Meridian.");
@@ -1438,7 +1445,7 @@ public class MainActivity extends Activity {
     }
 
     private void showCallActions(CallEntry c) {
-        clearSearchIfActive();
+        // Keep a search row ungrouped when entering multi-select from its menu.
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (!c.number.isEmpty()) {
@@ -1465,8 +1472,8 @@ public class MainActivity extends Activity {
         labels.add("Chọn nhiều, bắt đầu từ mục này"); actions.add(() -> startCallSelectMode(c));
         if (granted(Manifest.permission.WRITE_CALL_LOG)) {
             labels.add("Xóa khỏi nhật ký"); actions.add(() -> deleteCall(c));
-            if (!c.number.isEmpty()) {
-                labels.add("Xóa toàn bộ lịch sử của số này"); actions.add(() -> deleteAllCallsForNumber(c.number));
+            if (!CallLogRemoval.identity(c.number).isEmpty()) {
+                labels.add("Xóa các cuộc gọi đã tải của số này"); actions.add(() -> deleteAllCallsForNumber(c.number));
             }
         }
         String origin = PhoneNumbers.origin(c.number);
@@ -1723,21 +1730,57 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Đóng", null).show();
     }
 
+    private static Set<Long> callIds(List<CallEntry> entries) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (CallEntry entry : entries) {
+            if (entry.groupIds.isEmpty()) ids.add(entry.id);
+            else ids.addAll(entry.groupIds);
+        }
+        return ids;
+    }
+
     private void deleteCall(CallEntry c) {
-        String title = c.groupCount > 1
-                ? "Xóa " + c.groupCount + " cuộc gọi trong nhóm này khỏi nhật ký?"
-                : "Xóa cuộc gọi này khỏi nhật ký?";
-        new AlertDialog.Builder(this).setTitle(title)
-                .setPositiveButton("Xóa", (d, w) -> background.execute(() -> {
-                    int deleted = 0;
-                    List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
-                    for (Long id : ids) {
-                        try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
-                    }
-                    final int count = deleted;
-                    main.post(() -> { announce(count > 0 ? "Đã xóa " + (count > 1 ? count + " cuộc gọi" : "cuộc gọi") : "Không xóa được"); refreshAll(); });
-                }))
-                .setNegativeButton("Hủy", null).show();
+        confirmRemoval(callIds(Collections.singletonList(c)),
+                c.groupCount > 1 ? "Chỉ các cuộc gọi trong nhóm đã chọn." : "Chỉ cuộc gọi đã chọn.", false);
+    }
+
+    private boolean readyForRemoval() {
+        if (callRemovalBusy) { announce("Đang xử lý nhật ký cuộc gọi. Hãy đợi."); return false; }
+        if (allCalls.unavailable || !granted(Manifest.permission.READ_CALL_LOG)
+                || !granted(Manifest.permission.WRITE_CALL_LOG)) {
+            announce("Không thể kiểm tra và sửa nhật ký cuộc gọi. Hãy làm mới.");
+            return false;
+        }
+        return true;
+    }
+
+    private void confirmRemoval(Set<Long> snapshot, String scope, boolean exitSelection) {
+        if (!readyForRemoval()) return;
+        if (snapshot.isEmpty()) { announce("Không có cuộc gọi nào để xóa"); return; }
+        // Snapshot is private to this confirmation. A later refresh cannot add new calls.
+        new AlertDialog.Builder(this).setTitle("Xóa " + snapshot.size() + " cuộc gọi?")
+                .setMessage(scope + " Không thể hoàn tác.")
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Xóa", (d, w) -> {
+                    if (!readyForRemoval()) return;
+                    callRemovalBusy = true;
+                    if (snapshot.size() > 20) announce("Đang xóa " + snapshot.size() + " cuộc gọi.");
+                    background.execute(() -> {
+                        CallLogRemoval.Result result = CallLogRemoval.remove(getContentResolver(), snapshot);
+                        main.post(() -> {
+                            callRemovalBusy = false;
+                            if (isFinishing() || isDestroyed()) return;
+                            if (exitSelection) exitSelectMode(false);
+                            refreshAll();
+                            String message = result.message();
+                            if (!result.complete()) {
+                                new AlertDialog.Builder(this).setTitle("Kết quả xóa nhật ký")
+                                        .setMessage(message).setPositiveButton("Đóng", null).show();
+                            }
+                            announce(message);
+                        });
+                    });
+                }).show();
     }
 
     // ===================== BẢN GHI CUỘC GỌI, GHI CHÚ SỐ LẠ, NHẠC CHUÔNG & RUNG RIÊNG =====================
@@ -1945,10 +1988,14 @@ public class MainActivity extends Activity {
             labels.add((!newestFirst ? "✓ " : "") + "Sắp xếp từ cũ tới mới"); actions.add(() -> setOrder(false));
             labels.add("Đánh dấu đã xem tất cả cuộc gọi nhỡ"); actions.add(this::markAllMissedSeen);
             if (granted(Manifest.permission.WRITE_CALL_LOG)) {
-                String clearLabel = callFilter == FILTER_ALL
-                        ? "Xóa toàn bộ nhật ký cuộc gọi"
-                        : "Xóa tất cả " + FILTER_NAMES[callFilter].toLowerCase(Locale.ROOT);
-                labels.add(clearLabel); actions.add(this::confirmClearFilteredCalls);
+                boolean unfiltered = unfilteredCalls();
+                labels.add(unfiltered && !allCalls.older ? "Xóa toàn bộ nhật ký cuộc gọi"
+                        : "Xóa các cuộc gọi đang hiển thị");
+                actions.add(this::confirmClearFilteredCalls);
+                if (unfiltered && allCalls.older) {
+                    labels.add("Xóa toàn bộ nhật ký, kể cả cuộc gọi cũ chưa hiển thị");
+                    actions.add(this::previewEntireLog);
+                }
             }
             labels.add("Sao lưu tất cả cuộc gọi"); actions.add(this::backupCalls);
             labels.add("Khôi phục cuộc gọi từ tệp sao lưu"); actions.add(() -> chooseRestore(false));
@@ -1994,10 +2041,14 @@ public class MainActivity extends Activity {
         if (speak && had) announce("Đã thoát chế độ chọn nhiều");
     }
 
+    private void rememberPickedCall(CallEntry c) {
+        selectedCallGroups.put(c.id, callIds(Collections.singletonList(c)));
+    }
+
     private void startCallSelectMode(CallEntry first) {
         callSelectMode = true;
         selectedCallIds.clear();
-        if (first != null) selectedCallIds.add(first.id);
+        if (first != null) rememberPickedCall(first);
         if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
         announce(first != null ? "Chọn nhiều, đã chọn 1 mục. Chạm vào cuộc gọi để chọn thêm, hoặc mở Tùy chọn khác." : "Chọn nhiều, đã chọn 0 mục");
     }
@@ -2012,8 +2063,8 @@ public class MainActivity extends Activity {
 
     private void toggleCallSelection(CallEntry c) {
         if (c == null) return;
-        boolean added = selectedCallIds.add(c.id);
-        if (!added) selectedCallIds.remove(c.id);
+        boolean added = !selectedCallIds.remove(c.id);
+        if (added) rememberPickedCall(c);
         if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
         String who = !c.name.isEmpty() ? c.name : PhoneNumbers.pretty(c.number);
         announce((added ? "Đã chọn " : "Đã bỏ chọn ") + who + ", tổng " + selectedCallIds.size() + " mục");
@@ -2030,7 +2081,7 @@ public class MainActivity extends Activity {
     private void selectAllInCurrentTab() {
         if (tab == TAB_CALLS) {
             selectedCallIds.clear();
-            for (CallEntry c : shownCalls) selectedCallIds.add(c.id);
+            for (CallEntry c : shownCalls) rememberPickedCall(c);
             if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
             announce("Đã chọn tất cả " + selectedCallIds.size() + " mục");
         } else if (tab == TAB_CONTACTS) {
@@ -2091,25 +2142,15 @@ public class MainActivity extends Activity {
 
     private void confirmDeleteSelectedCalls() {
         List<CallEntry> picked = new ArrayList<>();
-        for (CallEntry c : shownCalls) if (selectedCallIds.contains(c.id)) picked.add(c);
-        if (picked.isEmpty()) { announce("Chưa chọn cuộc gọi nào"); return; }
-        new AlertDialog.Builder(this).setTitle("Xóa " + picked.size() + " mục cuộc gọi đã chọn?")
-                .setPositiveButton("Xóa", (d, w) -> background.execute(() -> {
-                    int deleted = 0;
-                    for (CallEntry c : picked) {
-                        List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
-                        for (Long id : ids) {
-                            try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
-                        }
-                    }
-                    final int total = deleted;
-                    main.post(() -> {
-                        exitSelectMode(false);
-                        announce(total > 0 ? "Đã xóa " + total + " cuộc gọi" : "Không xóa được cuộc gọi nào");
-                        refreshAll();
-                    });
-                }))
-                .setNegativeButton("Hủy", null).show();
+        // A refresh can regroup calls under an unchanged leading ID.
+        for (CallEntry c : shownCalls) if (selectedCallIds.contains(c.id)
+                && selectedCallGroups.get(c.id).equals(callIds(Collections.singletonList(c)))) picked.add(c);
+        if (picked.isEmpty() || picked.size() != selectedCallIds.size()) {
+            exitSelectMode(false);
+            announce("Danh sách đã thay đổi. Hãy chọn lại cuộc gọi.");
+            return;
+        }
+        confirmRemoval(callIds(picked), "Chỉ các cuộc gọi thuộc " + picked.size() + " mục đã chọn.", true);
     }
 
     private void confirmBlockSelectedCalls() {
@@ -2263,26 +2304,14 @@ public class MainActivity extends Activity {
     }
 
     private void deleteAllCallsForNumber(String number) {
-        if (!granted(Manifest.permission.WRITE_CALL_LOG)) { announce("Chưa có quyền sửa nhật ký cuộc gọi"); return; }
-        final String targetKey = PhoneNumbers.key(number);
-        String who = display(number);
-        new AlertDialog.Builder(this).setTitle("Xóa toàn bộ lịch sử gọi với " + who + "?")
-                .setPositiveButton("Xóa tất cả", (d, w) -> background.execute(() -> {
-                    int deleted = 0;
-                    for (CallEntry c : new ArrayList<>(allCalls)) {
-                        if (!PhoneNumbers.key(c.number).equals(targetKey)) continue;
-                        List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
-                        for (Long id : ids) {
-                            try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
-                        }
-                    }
-                    final int total = deleted;
-                    main.post(() -> {
-                        announce(total > 0 ? "Đã xóa " + total + " cuộc gọi của " + who : "Không tìm thấy cuộc gọi để xóa");
-                        refreshAll();
-                    });
-                }))
-                .setNegativeButton("Hủy", null).show();
+        String identity = CallLogRemoval.identity(number);
+        if (identity.isEmpty()) { announce("Không xác định được số. Hãy chọn từng cuộc gọi."); return; }
+        Set<Long> ids = new LinkedHashSet<>();
+        for (CallEntry entry : allCalls) {
+            if (identity.equals(CallLogRemoval.identity(entry.number))) ids.add(entry.id);
+        }
+        confirmRemoval(ids, "Các cuộc gọi đã tải của số " + number + ", không giới hạn theo bộ lọc."
+                + (allCalls.older ? " Chỉ xét 3.000 cuộc gọi mới nhất." : ""), false);
     }
 
     private void markAllMissedSeen() {
@@ -2303,30 +2332,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean unfilteredCalls() {
+        return callFilter == FILTER_ALL && (search == null || search.getText().toString().trim().isEmpty());
+    }
+
     private void confirmClearFilteredCalls() {
-        if (!granted(Manifest.permission.WRITE_CALL_LOG)) { announce("Chưa có quyền sửa nhật ký cuộc gọi"); return; }
-        List<CallEntry> targets = new ArrayList<>(shownCalls);
-        if (targets.isEmpty()) { announce("Không có cuộc gọi nào để xóa"); return; }
-        String title = callFilter == FILTER_ALL
-                ? "Xóa toàn bộ nhật ký cuộc gọi?"
-                : "Xóa tất cả " + FILTER_NAMES[callFilter].toLowerCase(Locale.ROOT) + "?";
-        new AlertDialog.Builder(this).setTitle(title)
-                .setMessage("Hành động này không thể hoàn tác.")
-                .setPositiveButton("Xóa", (d, w) -> background.execute(() -> {
-                    int deleted = 0;
-                    for (CallEntry c : targets) {
-                        List<Long> ids = c.groupIds.isEmpty() ? Collections.singletonList(c.id) : c.groupIds;
-                        for (Long id : ids) {
-                            try { deleted += getContentResolver().delete(ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id), null, null); } catch (Exception ignored) {}
-                        }
-                    }
-                    final int total = deleted;
-                    main.post(() -> {
-                        announce(total > 0 ? "Đã xóa " + total + " cuộc gọi" : "Không xóa được cuộc gọi nào");
-                        refreshAll();
-                    });
-                }))
-                .setNegativeButton("Hủy", null).show();
+        String scope = unfilteredCalls() && !allCalls.older
+                ? "Toàn bộ nhật ký cuộc gọi đã tải."
+                : "Chỉ các cuộc gọi đang hiển thị. Bộ lọc: " + FILTER_NAMES[callFilter] + "."
+                        + (search != null && search.getText().toString().trim().length() > 0
+                            ? " Chỉ trong kết quả tìm kiếm." : "")
+                        + (allCalls.older ? " Chỉ xét 3.000 cuộc gọi mới nhất." : "");
+        confirmRemoval(callIds(shownCalls), scope, false);
+    }
+
+    private void previewEntireLog() {
+        if (!unfilteredCalls() || !readyForRemoval()) return;
+        callRemovalBusy = true;
+        announce("Đang đếm toàn bộ nhật ký cuộc gọi.");
+        background.execute(() -> {
+            Set<Long> ids = CallLogRemoval.snapshotAll(getContentResolver());
+            main.post(() -> {
+                callRemovalBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (ids == null || !unfilteredCalls() || tab != TAB_CALLS || callSelectMode) {
+                    announce("Không thể xác nhận toàn bộ nhật ký. Chưa xóa cuộc gọi nào.");
+                    return;
+                }
+                confirmRemoval(ids, "Toàn bộ nhật ký cuộc gọi, kể cả cuộc gọi cũ chưa hiển thị."
+                        + " Không xóa các cuộc gọi mới phát sinh sau khi đếm.", false);
+            });
+        });
     }
 
     // ===================== SAO LƯU VÀ KHÔI PHỤC =====================
