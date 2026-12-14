@@ -1,0 +1,17 @@
+name: Lyrics review
+on:
+  pull_request:
+    paths:
+      - 'apps/meridian_lyrics/**'
+      - '.github/workflows/lyrics-check.yml'
+permissions:
+  contents: read
+jobs:
+  lyrics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash apps/meridian_lyrics/test-lyrics.sh

@@ -127,6 +127,10 @@ jobs:
                 { [[ " $TARGETS " != *" meridian_recorder "* ]] ||
                   { javap -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.RecorderHostBridge |
                     grep -Fq 'public static void setPlaybackActive(boolean);'; }; } &&
+                { [[ " $TARGETS " != *" meridian_lyrics "* ]] ||
+                  { javap -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginHostBridge > "$RUNNER_TEMP/lyrics-api.txt" &&
+                    grep -Fq 'createLyricsPanel(' "$RUNNER_TEMP/lyrics-api.txt" &&
+                    grep -Fq 'listenForLyricsQuery(' "$RUNNER_TEMP/lyrics-api.txt"; }; } &&
                 { [[ " $TARGETS " != *" meridian_sms "* ]] ||
                   { javap -constants -classpath sdk/meridian-host-stubs.jar com.google.android.accessibility.talkback.appstore.PluginManager |
                     grep -Eq 'HOST_API_VERSION = (2[0-9]|[3-9][0-9]|[1-9][0-9]{2,});' &&
@@ -153,6 +157,10 @@ jobs:
             apps/meridian_file_manager/src/main/java/com/lephuong/filemanager/FmSharePolicy.java \
             apps/meridian_file_manager/src/test/java/com/lephuong/filemanager/FmNavigationShareTest.java
           java -cp "$out" com.lephuong.filemanager.FmNavigationShareTest
+
+      - name: Check manual lyrics editing and Zing response handling
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_lyrics ')
+        run: bash apps/meridian_lyrics/test-lyrics.sh
 
       - name: Test every Casio computation mode
         if: contains(steps.select.outputs.targets, 'casio_calculator')
