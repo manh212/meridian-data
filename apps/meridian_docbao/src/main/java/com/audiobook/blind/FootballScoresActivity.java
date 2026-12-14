@@ -1118,9 +1118,10 @@ public final class FootballScoresActivity extends DocBaoScreen {
         stopReading();
         detailPlayback.clear();
         showDetailChrome(true);
-        previousMatch.setVisibility(View.VISIBLE);
-        nextMatch.setVisibility(View.VISIBLE);
         int index = matchIndex(match);
+        int navigation = index >= 0 && rows.size() > 1 ? View.VISIBLE : View.GONE;
+        previousMatch.setVisibility(navigation);
+        nextMatch.setVisibility(navigation);
         previousMatch.setEnabled(index > 0);
         nextMatch.setEnabled(index >= 0 && index + 1 < rows.size());
         String summary = match.label(true);

@@ -44,13 +44,13 @@ public final class UtilityPlayback {
     LinearLayout controls(ReadingBar row, Runnable share, Runnable download, Runnable earlier, Runnable later) {
         boolean document = earlier != null && later != null;
         if (share != null) row.slot("Chia sẻ", ReadingBar.SHARE, share);
-        previous = document ? row.slot("Văn bản trước", ReadingBar.PREV, earlier)
-                : row.slot("Tua lùi một đoạn", ReadingBar.BACK, () -> move(-1));
+        if (document) previous = row.slot("Văn bản trước", ReadingBar.PREV, earlier);
+        row.slot("Tua lại", ReadingBar.BACK, () -> move(-1));
         play = row.slot("Phát", ReadingBar.PLAY, this::toggle);
-        next = document ? row.slot("Văn bản sau", ReadingBar.NEXT, later)
-                : row.slot("Tua tới một đoạn", ReadingBar.FORWARD, () -> move(1));
+        row.slot("Tua đi", ReadingBar.FORWARD, () -> move(1));
+        if (document) next = row.slot("Văn bản sau", ReadingBar.NEXT, later);
         if (download != null) row.slot("Xuất", ReadingBar.EXPORT, download);
-        ReadingBar.more(play, document ? () -> move(-1) : null, document ? () -> move(1) : null, this::chooseSpeed);
+        ReadingBar.speed(play, this::chooseSpeed);
         play.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             private static final int BASE = 0x7e000200;
             @Override public void onInitializeAccessibilityNodeInfo(View v, AccessibilityNodeInfo info) {
@@ -75,6 +75,10 @@ public final class UtilityPlayback {
     }
 
     public void documents(boolean before, boolean after) {
+        if (previous == null || next == null) return;
+        int visibility = before || after ? View.VISIBLE : View.GONE;
+        previous.setVisibility(visibility);
+        next.setVisibility(visibility);
         previous.setEnabled(before);
         next.setEnabled(after);
     }

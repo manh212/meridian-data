@@ -1,6 +1,5 @@
 package com.audiobook.blind;
 
-import android.app.AlertDialog;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
@@ -53,21 +52,9 @@ final class ReadingBar extends LinearLayout {
         bind(key, playing ? "Dừng" : "Phát", playing ? STOP : PLAY);
     }
 
-    /** Preserve touch access to the extra controls without a second row. */
-    static void more(Button key, Runnable back, Runnable forward, Runnable speed) {
-        boolean seek = back != null && forward != null;
-        ((Key) key).longLabel = seek ? "Điều khiển đọc" : "Đổi tốc độ";
-        key.setOnLongClickListener(v -> {
-            if (!seek) { speed.run(); return true; }
-            String[] names = {"Tua lùi một đoạn","Tua tới một đoạn","Tốc độ"};
-            new AlertDialog.Builder(v.getContext()).setTitle("Điều khiển đọc")
-                    .setItems(names,(d,i) -> {
-                        if (i == 0) back.run();
-                        else if (i == 1) forward.run();
-                        else speed.run();
-                    }).setNegativeButton("Đóng",null).show();
-            return true;
-        });
+    static void speed(Button key, Runnable speed) {
+        ((Key) key).longLabel = "Đổi tốc độ";
+        key.setOnLongClickListener(v -> { speed.run(); return true; });
     }
 
     private static final class Key extends Button {

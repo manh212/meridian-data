@@ -120,7 +120,7 @@ public class SummaryActionTest {
         AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
         shadowOf(Looper.getMainLooper()).idle();
         ListView choices = menu.getListView();
-        assertEquals(3, choices.getCount());
+        assertEquals(5, choices.getCount());
         assertEquals("Tóm tắt", choices.getItemAtPosition(0));
         assertTrue(choices.getChildAt(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null));
         shadowOf(Looper.getMainLooper()).idle();

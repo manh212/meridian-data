@@ -44,6 +44,8 @@ public class DocBaoUtilityTest {
             if (empty) return "{\"Documents\":[],\"TotalItems\":0}";
             if (wrong) return "{}";
             if (url.contains("Detail")) return "{\"ContentVN\":\"<p>Bài đọc thử.</p><p>Điều 1. Mẫu.</p>\"}";
+            if (url.contains("keyword=pair&"))
+                return "{\"TotalItems\":2,\"Documents\":[{\"News_Subject\":\"Văn bản đầu\",\"News_Code\":\"VB 5\",\"LawID\":12345},{\"News_Subject\":\"Văn bản sau cùng\",\"News_Code\":\"VB 6\",\"LawID\":12346}]}";
             if (url.contains("type=1000&")) {
                 if (url.contains("page=1&"))
                     return "{\"TotalItems\":21,\"Documents\":[{\"News_Subject\":null},{\"News_Subject\":\"Không phải dự thảo\"}]}";
@@ -113,6 +115,10 @@ public class DocBaoUtilityTest {
         tap("Đội X");
         await("Diễn biến");
         assertNotNull(find(root(),"Phát"));
+        assertNull(find(root(),"Trận trước"));
+        assertNull(find(root(),"Trận sau"));
+        assertNotNull(find(root(),"Tua lại"));
+        assertNotNull(find(root(),"Tua đi"));
         assertNull(find(root(),"Tóm tắt"));
         assertNull(find(root(),"Chia sẻ"));
         assertNull(find(root(),"Xuất"));
@@ -219,6 +225,26 @@ public class DocBaoUtilityTest {
         tap("Tiện ích");
         assertEquals(2, depth());
     }
+    @Test public void bothDocumentNavigationAndSeeksStayVisibleForLegalResults() throws Exception {
+        tools(); await("Văn bản gần đây");
+        search("pair"); await("VB 5");
+        tap("Văn bản đầu"); await("Mục lục");
+        ViewGroup row=(ViewGroup)find(root(),"Phát").getParent();
+        String[] names={"Văn bản trước","Tua lại","Phát","Tua đi","Văn bản sau"};
+        assertEquals(5,row.getChildCount());
+        for(int i=0;i<5;i++) {
+            View button=row.getChildAt(i);
+            assertTrue(button.isShown());
+            assertEquals(names[i],button.createAccessibilityNodeInfo().getText().toString());
+        }
+        assertFalse(row.getChildAt(0).isEnabled());
+        click(row.getChildAt(3));await("Đoạn 2");
+        click(row.getChildAt(1));await("Đoạn 1");
+        click(row.getChildAt(4));await("VB 6");
+        assertFalse(row.getChildAt(4).isEnabled());
+        click(row.getChildAt(0));await("VB 5");
+        assertTrue(row.getChildAt(4).isEnabled());
+    }
     @Test public void indexLawSearchReaderPlaybackNavigationAndBack() throws Exception {
         tools();
         await("Văn bản gần đây");
@@ -241,8 +267,12 @@ public class DocBaoUtilityTest {
         assertTrue(find(root(),"Phát").isEnabled());
         View play=find(root(),"Phát");
         ViewGroup row=(ViewGroup)play.getParent();
-        assertEquals(3,row.getChildCount());
-        assertSame(play,row.getChildAt(1));
+        assertEquals(5,row.getChildCount());
+        assertSame(play,row.getChildAt(2));
+        assertEquals(View.GONE,row.getChildAt(0).getVisibility());
+        assertEquals(View.GONE,row.getChildAt(4).getVisibility());
+        tap("Tua đi"); await("Đoạn 2");
+        tap("Tua lại"); await("Đoạn 1");
         assertNull(find(root(),"Xuất"));
         assertNull(find(root(),"Chia sẻ"));
         int forward=0;
@@ -252,7 +282,6 @@ public class DocBaoUtilityTest {
         assertTrue(play.performAccessibilityAction(forward,null));
         await("Đoạn 2");
         assertTrue(play.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK,null));
-        select(2);
         select(1);
         View options=find(root(),"Tùy chọn khác");
         android.view.accessibility.AccessibilityManager manager=host.getSystemService(android.view.accessibility.AccessibilityManager.class);

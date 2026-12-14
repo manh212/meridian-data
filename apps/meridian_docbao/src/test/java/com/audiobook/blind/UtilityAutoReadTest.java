@@ -301,6 +301,13 @@ public class UtilityAutoReadTest {
         await(() -> find("Đội X") != null);
         click(find("Đội X"));
         NewsService.Program first = pending();
+        ViewGroup row=(ViewGroup)find("Trận sau").getParent();
+        String[] controls={"Trận trước","Tua lại","Dừng","Tua đi","Trận sau"};
+        assertEquals(5,row.getChildCount());
+        for (int i=0;i<5;i++) {
+            assertTrue(row.getChildAt(i).isShown());
+            assertEquals(controls[i],row.getChildAt(i).createAccessibilityNodeInfo().getText().toString());
+        }
         click(find("Trận sau"));
         NewsService.Program second = pending();
         assertNotNull(second);

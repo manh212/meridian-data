@@ -97,22 +97,45 @@ public class RelatedStoriesTest {
         }
         fail("Timed out");
     }
-    private AlertDialog trigger(boolean header) {
-        TextView button=find(content,ACTION);
-        assertTrue(button instanceof Button);
-        assertEquals(ACTION,button.getText().toString());
+    private AlertDialog overflow(boolean header) {
+        android.view.accessibility.AccessibilityManager manager=screen.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        shadowOf(manager).setEnabled(true);
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        assertNull(find(content,ACTION));
+        assertNull(find(content,"Lưu đọc sau"));
         if(header) {
             View title=find(content,CURRENT);
             int id=0;
             for(AccessibilityNodeInfo.AccessibilityAction a:title.createAccessibilityNodeInfo().getActionList()) {
-                if(ACTION.equals(a.getLabel())){assertEquals(0,id); id=a.getId();}
+                assertNotEquals(ACTION,a.getLabel());
+                if("Tùy chọn khác".equals(a.getLabel())){assertEquals(0,id); id=a.getId();}
             }
             assertNotEquals(0,id);
             assertTrue(title.performAccessibilityAction(id,null));
-        } else assertTrue(button.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        } else {
+            Button options=getField(screen,"readerOptions");
+            assertEquals("Tùy chọn khác",options.getText().toString());
+            assertTrue(options.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        }
+        shadowOf(Looper.getMainLooper()).idle();
         AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals(ACTION,shadowOf(d).getTitle().toString());
+        assertEquals("Tùy chọn khác",shadowOf(d).getTitle().toString());
         return d;
+    }
+    private AlertDialog trigger(boolean header) {
+        AlertDialog d=overflow(header);
+        ListView choices=d.getListView();
+        assertEquals(5,choices.getCount());
+        assertEquals(ACTION,choices.getItemAtPosition(4));
+        View row=choices.getChildAt(4);
+        assertEquals(ACTION,row.createAccessibilityNodeInfo().getText().toString());
+        assertNull(((TextView)row).getEllipsize());
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(d.isShowing());
+        AlertDialog results=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(ACTION,shadowOf(results).getTitle().toString());
+        return results;
     }
     @Test public void activatesFromHeadingOpensResultAndReturnsToOriginal() throws Exception {
         open(article(CURRENT,"first"));
@@ -130,8 +153,21 @@ public class RelatedStoriesTest {
         AlertDialog second=trigger(false);
         await(()->rows(second.getWindow().getDecorView()).getCount()==1);
         assertEquals(52,fetches.get());
-        second.cancel();
+        Button options=getField(screen,"readerOptions");
+        android.view.accessibility.AccessibilityManager manager=screen.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        shadowOf(manager).setEnabled(true);
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        final boolean[] focused={false};
+        options.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public boolean performAccessibilityAction(View v,int action,android.os.Bundle args) {
+                if(action==AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) focused[0]=true;
+                return super.performAccessibilityAction(v,action,args);
+            }
+        });
+        screen.onBackPressed();
         shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(second.isShowing());
+        assertTrue(focused[0]);
         assertNotNull(find(content,CURRENT));
     }
     @Test public void distinctNoMatchNetworkAndUnreadableStates() throws Exception {
@@ -169,8 +205,10 @@ public class RelatedStoriesTest {
     @Test public void privateDocumentsAndPdfDoNotSearch() throws Exception {
         for(String url:Arrays.asList("docbao://custom/1","https://example.org/report.pdf?version=1")) {
             open(new Feed.Story(CURRENT,url,"",0,"Thử",false));
-            AlertDialog d=trigger(false);
-            assertNotNull(find(d.getWindow().getDecorView(),"Chỉ tìm bài cùng chủ đề"));
+            AlertDialog d=overflow(false);
+            assertEquals(4,d.getListView().getCount());
+            assertEquals("Lưu đọc sau",d.getListView().getItemAtPosition(3));
+            assertNull(find(d.getWindow().getDecorView(),ACTION));
             assertEquals(0,fetches.get());
             d.dismiss();
         }

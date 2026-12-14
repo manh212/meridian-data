@@ -236,7 +236,8 @@ public class DocBaoBackTest {
         assertTrue(row.isShown());
         assertNull(find(root(),"Khẩu lệnh"));
         assertNull(find(root(),"Ra lệnh bằng giọng nói Meridian"));
-        String[] names = {previous,"Phát",next};
+        String[] names = previous.equals("Tua lại") ? new String[]{previous,"Phát",next}
+                : new String[]{previous,"Tua lại","Phát","Tua đi",next};
         assertEquals(names.length,row.getChildCount());
         for (int i=0;i<names.length;i++) {
             View button=row.getChildAt(i);
@@ -273,9 +274,13 @@ public class DocBaoBackTest {
     private void chooseTop(int choice) {
         android.app.AlertDialog options=menu();
         ListView list=options.getListView();
-        assertEquals(3,list.getCount());
-        String[] labels={"Tóm tắt","Chia sẻ","Xuất"};
-        for(int i=0;i<3;i++) {
+        List<Feed.Story> articles=getField(top(),"articleList");
+        Feed.Story selected=articles.get((int)getField(top(),"articleIndex"));
+        String save = SavedArticles.isSaved(host,selected.url) ? "Bỏ lưu đọc sau" : "Lưu đọc sau";
+        String[] labels=DocumentRequest.custom(selected.url) ? new String[]{"Tóm tắt","Chia sẻ","Xuất",save}
+                : new String[]{"Tóm tắt","Chia sẻ","Xuất",save,RelatedStories.LABEL};
+        assertEquals(labels.length,list.getCount());
+        for(int i=0;i<labels.length;i++) {
             assertEquals(labels[i],list.getItemAtPosition(i));
             assertEquals(labels[i],list.getChildAt(i).createAccessibilityNodeInfo().getText().toString());
         }
@@ -289,6 +294,17 @@ public class DocBaoBackTest {
                 ClassParameter.from(int.class,0));
         await("Đoạn mẫu 11");
         checkPlayerRow("Bài trước","Bài sau");
+        assertNull(find(root(),RelatedStories.LABEL));
+        assertNull(find(root(),"Lưu đọc sau"));
+        assertFalse(SavedArticles.isSaved(host,story(11).url));
+        chooseTop(3);
+        assertTrue(SavedArticles.isSaved(host,story(11).url));
+        chooseTop(3);
+        assertFalse(SavedArticles.isSaved(host,story(11).url));
+        for (Intent before; (before = shadowOf(host).getNextStartedActivity()) != null;) {
+            assertNotEquals(Intent.ACTION_CHOOSER,before.getAction());
+            assertNotEquals(Intent.ACTION_SEND,before.getAction());
+        }
         View sameKey=getField(top(),"pPlay");
         tap("Bài sau");await("Đoạn mẫu 12");
         assertSame(sameKey,getField(top(),"pPlay"));
@@ -301,9 +317,6 @@ public class DocBaoBackTest {
         float oldSpeed=new Prefs(host).playSpeed();
         View play=getField(top(),"pPlay");
         assertTrue(play.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK,null));
-        android.app.AlertDialog menu=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals("Tốc độ",menu.getListView().getAdapter().getItem(2));
-        menu.getListView().performItemClick(null,2,2); layout();
         assertNotEquals(oldSpeed,new Prefs(host).playSpeed(),0f);
         gesture();assertHome();
         Daily.Bulletin bulletin=new Daily.Bulletin();
@@ -311,6 +324,7 @@ public class DocBaoBackTest {
         bulletin.key=Daily.ALL;
         bulletin.title="Bản tin mẫu";
         bulletin.stories.add(story(11));
+        bulletin.stories.add(story(12));
         setField(top(),"opened",bulletin);
         callInstanceMethod(top(),"show",ClassParameter.from(Runnable.class,getField(top(),"bulletinR")));
         checkPlayerRow("Tin trước","Tin sau");
@@ -349,11 +363,48 @@ public class DocBaoBackTest {
         }
     }
 
+    @Test public void fiveButtonsStayAnchoredAndLargeEnoughOnNarrowReader() throws Exception {
+        fromAppHost();
+        Feed.Story first=story(42);
+        Extract.registerCustom(first.url,first.title,Collections.nCopies(80,"Đoạn dài."));
+        callInstanceMethod(top(),"openArticle",ClassParameter.from(List.class,Arrays.asList(first,story(43))),
+                ClassParameter.from(int.class,0));
+        await("Đoạn dài.");
+        checkPlayerRow("Bài trước","Bài sau");
+        View play=getField(top(),"pPlay");
+        ViewGroup row=(ViewGroup)play.getParent();
+        ViewGroup footer=getField(top(),"player");
+        float density=host.getResources().getDisplayMetrics().density;
+        int w=Math.round(320*density),h=Math.round(560*density);
+        assertSame(play,row.getChildAt(2));
+        for(int i=0;i<5;i++) ((TextView)row.getChildAt(i)).setTextSize(34);
+        root().measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        root().layout(0,0,w,h);
+        assertEquals(h,footer.getBottom());
+        for(int i=0;i<5;i++) {
+            View key=row.getChildAt(i);
+            assertTrue(key.isShown());
+            assertTrue(key.getWidth()>=Math.round(48*density));
+            assertTrue(key.getHeight()>=Math.round(48*density));
+            assertTrue(key.getLeft()>=0 && key.getRight()<=row.getWidth());
+            if(i>0)assertTrue(key.getLeft()>=row.getChildAt(i-1).getRight());
+        }
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(w,row.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+        row.draw(new android.graphics.Canvas(bitmap));
+        bitmap.recycle();
+        ScrollView scroll=getField(top(),"scroll");
+        int y=footer.getTop();
+        scroll.scrollTo(0,10000);
+        assertTrue(scroll.getScrollY()>0);
+        assertEquals(y,footer.getTop());
+    }
+
     @Test public void sharedTextUsesRealSeekAndOneActionNameWithoutMovingFocus() throws Exception {
         String text="Văn bản dài để thử thanh đọc. ".repeat(100);
         launch(DocBaoHost.activityIntent(host,DocBaoActivity.class).putExtra(DocBaoHost.EXTRA_CUSTOM_TEXT,text));
         await("Văn bản dài");
-        checkPlayerRow("Tua lùi một đoạn","Tua tới một đoạn");
+        checkPlayerRow("Tua lại","Tua đi");
         View play=getField(top(),"pPlay");
         ViewGroup row=(ViewGroup)play.getParent();
         ViewGroup footer=getField(top(),"player");
@@ -465,6 +516,18 @@ public class DocBaoBackTest {
             assertEquals(1,n.segment());
             NewsService.Program same=n.program();
             actionLabel(play,"Dừng");
+            tap("Tua lại");
+            Intent back=shadowOf(host).getNextStartedService();
+            assertEquals(NewsService.BACK,back.getAction());
+            service.onStartCommand(back,0,10);
+            assertSame(same,n.program());
+            assertEquals(0,n.segment());
+            tap("Tua đi");
+            Intent forward=shadowOf(host).getNextStartedService();
+            assertEquals(NewsService.FORWARD,forward.getAction());
+            service.onStartCommand(forward,0,11);
+            assertSame(same,n.program());
+            assertEquals(1,n.segment());
             for (int i=0;i<2;i++) {
                 tap(play);
                 Intent toggle=shadowOf(host).getNextStartedService();
@@ -495,6 +558,10 @@ public class DocBaoBackTest {
                 assertEquals((value.startsWith("Lỗi")?value+" · ":value.startsWith("Đang tải")?"Đang tải bài · ":"")+first.title,
                         line.getText().toString());
                 actionLabel(getField(top(),"nowPlay"),"Phát");
+                assertNull(find(root(),"Bài trước"));
+                assertNull(find(root(),"Bài sau"));
+                assertNotNull(find(root(),"Tua lại"));
+                assertNotNull(find(root(),"Tua đi"));
             }
         } finally { coordinator.onDestroy(); }
     }
