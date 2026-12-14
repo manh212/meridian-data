@@ -187,7 +187,7 @@ public class LauncherActivity extends ContextWrapper {
             return totalUnreadNotifications();
         }
         AppItem item = appsByKey.get(key);
-        return item != null ? notifCount(item.packageName) : -1;
+        return item != null ? notifCount(item) : -1;
     }
 
     private boolean isFocusedAppItem(View view) {
@@ -308,6 +308,7 @@ public class LauncherActivity extends ContextWrapper {
     private PageSet screens;   // các trang màn hình phía trên
     private PageSet docks;     // các trang thanh dưới
     private boolean homeLayoutLoaded;
+    private boolean primaryAppsLoaded;
     private final String[] dockKeysOnScreen = new String[DOCK_MAX];
 
     private final Map<String, List<QuickAction>> shortcutCache = new HashMap<>();
@@ -363,6 +364,7 @@ public class LauncherActivity extends ContextWrapper {
         String key;
         boolean favorite;
         boolean isSettingsEntry;
+        boolean systemSettingsAction;
         boolean isSectionHeader;
         String filePath;
         String pluginId;
@@ -445,18 +447,9 @@ public class LauncherActivity extends ContextWrapper {
                 save();
                 return;
             }
-            for (String p : saved.split("\\|", -1)) {
-                List<String> page = new ArrayList<>();
-                if (p.length() > 0) {
-                    for (String k : p.split(",")) {
-                        if (k.length() > 0 && page.size() < max) page.add(k);
-                    }
-                }
-                pages.add(page);
-            }
-            if (pages.isEmpty()) pages.add(new ArrayList<String>());
-            String[] n = prefs.getString(keyNames, "").split("\\|", -1);
-            for (int i = 0; i < pages.size(); i++) names.add(i < n.length ? n[i] : "");
+            boolean overflow = LauncherLayoutBackup.loadPages(saved, prefs.getString(keyNames, ""),
+                    max, pages, names);
+            if (overflow) save();
         }
 
         void save() {
@@ -1230,12 +1223,17 @@ public class LauncherActivity extends ContextWrapper {
             }
         };
         lastFocus = prefs.getString(KEY_LAST_FOCUS, null);
+        if (autoAddEnabled() && LauncherHomeAutoAdd.fresh(prefs.contains("screen"),
+                prefs.contains("dock"), prefs.contains("folders"), prefs.contains(HOME_SINCE))) {
+            prefs.edit().putBoolean(HOME_SEED, true).apply();
+        }
         screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
         docks.load(defaultDockPage(), "");
         homeLayoutLoaded = true;
         addPinnedShortcutItems();
         addPinnedCommandItems();
         syncStoreApps(storeApps);
+        syncNativeHome(null);
         renderScreen();
         renderDock();
         if (getIntent() != null && ACTION_OPEN_APPS.equals(getIntent().getAction())) {
@@ -1267,7 +1265,10 @@ public class LauncherActivity extends ContextWrapper {
         runtimeHandler.post(refreshRuntime);
         scheduleMeridianCommandSearch();
         shortcutCache.clear();
-        if (syncStoreApps(discoverStoreApps())) {
+        boolean retry = !primaryAppsLoaded;
+        if (retry) loadApps();
+        boolean layoutChanged = syncStoreApps(discoverStoreApps());
+        if (syncNativeHome(null) || layoutChanged || retry) {
             renderScreen();
             renderDock();
         }
@@ -1370,7 +1371,7 @@ public class LauncherActivity extends ContextWrapper {
     private View firstHomeView() {
         if (qrView != null && "top".equals(prefs.getString("qr_pos", "top"))) return qrView;
         if (!screenCells.isEmpty()) return screenCells.get(0);
-        return dockButtons[0];
+        return firstDockButton();
     }
 
     /**
@@ -1700,23 +1701,87 @@ public class LauncherActivity extends ContextWrapper {
         }
     };
 
+    private static final String HOME_SEED = "auto_home_first_setup";
+    private static final String HOME_SINCE = "auto_home_since";
+    private static final String HOME_SEEN = "auto_home_seen";
+    private static final String HOME_PENDING = "auto_home_pending";
+
+    private boolean autoAddEnabled() {
+        return prefs.getBoolean("auto_add_new", true);
+    }
+
+    private void setAutoAddEnabled(boolean enabled) {
+        if (autoAddEnabled() == enabled) return;
+        // Re-enabling covers future installs only, never a request to refill the desktop.
+        prefs.edit().putBoolean("auto_add_new", enabled).remove(HOME_SEED).remove(HOME_PENDING)
+                .putLong(HOME_SINCE, System.currentTimeMillis()).apply();
+    }
+
+    private boolean nativeHomeApp(AppItem app) {
+        return app.className != null && app.packageName != null && app.pluginId == null
+                && !getPackageName().equals(app.packageName)
+                && android.os.Process.myUserHandle().equals(app.userHandle);
+    }
+
+    private long firstInstall(String pkg) {
+        try { return getPackageManager().getPackageInfo(pkg, 0).firstInstallTime; }
+        catch (PackageManager.NameNotFoundException | RuntimeException missing) { return -1; }
+    }
+
+    private boolean syncNativeHome(Intent event) {
+        if (!homeLayoutLoaded) return false;
+        boolean enabled = autoAddEnabled();
+        Set<String> seen = prefs.getStringSet(HOME_SEEN, Collections.emptySet());
+        Set<String> pending = prefs.getStringSet(HOME_PENDING, Collections.emptySet());
+        LauncherHomeAutoAdd policy = new LauncherHomeAutoAdd(seen, pending);
+        String pkg = event == null || event.getData() == null ? null : event.getData().getSchemeSpecificPart();
+        if (pkg != null && !getPackageName().equals(pkg)
+                && (Intent.ACTION_PACKAGE_ADDED.equals(event.getAction())
+                    || Intent.ACTION_PACKAGE_REMOVED.equals(event.getAction()))) {
+            policy.packageEvent(pkg, Intent.ACTION_PACKAGE_ADDED.equals(event.getAction()),
+                    event.getBooleanExtra(Intent.EXTRA_REPLACING, false), enabled);
+        }
+        SharedPreferences.Editor edit = prefs.edit();
+        boolean changed = false;
+        android.os.UserManager user = getSystemService(android.os.UserManager.class);
+        // An unavailable launcher query must not consume the first-run opportunity.
+        if (user != null && !user.isUserUnlocked()) primaryAppsLoaded = false;
+        if (primaryAppsLoaded) {
+            Set<String> installed = new HashSet<>(), placed = new HashSet<>();
+            Map<String,String> visible = new java.util.LinkedHashMap<>();
+            for (AppItem app : appsByKey.values()) if (nativeHomeApp(app)) installed.add(app.packageName);
+            for (AppItem app : allApps) if (nativeHomeApp(app)) visible.putIfAbsent(app.packageName, app.key);
+            for (String key : allPlacedKeys()) {
+                if (key == null || key.indexOf('#') >= 0 || key.indexOf(':') >= 0) continue;
+                ComponentName component = ComponentName.unflattenFromString(key);
+                if (component != null) placed.add(component.getPackageName());
+            }
+            if (!installed.isEmpty()) {
+                long since = prefs.getLong(HOME_SINCE, 0);
+                boolean seed = prefs.getBoolean(HOME_SEED, false);
+                List<String> additions = policy.plan(visible, installed, placed, seed, since,
+                        enabled, layoutLocked(), this::firstInstall);
+                for (String key : additions) insertHomeIcon(key);
+                if (!additions.isEmpty()) {
+                    screens.save();
+                    changed = true;
+                    if (pkg != null && additions.size() == 1) say("Đã thêm " + nameOf(additions.get(0)) + " vào màn hình chính");
+                }
+                if (since == 0) edit.putLong(HOME_SINCE, System.currentTimeMillis());
+                if (seed) edit.remove(HOME_SEED);
+            }
+        }
+        if (!seen.equals(policy.seen)) edit.putStringSet(HOME_SEEN, policy.seen);
+        if (!pending.equals(policy.pending)) edit.putStringSet(HOME_PENDING, policy.pending);
+        edit.apply();
+        return changed;
+    }
+
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
             shortcutCache.clear();
-            if (Intent.ACTION_PACKAGE_ADDED.equals(i.getAction())
-                    && !i.getBooleanExtra(Intent.EXTRA_REPLACING, false)
-                    && prefs.getBoolean("auto_add_new", true) && i.getData() != null) {
-                String pkg = i.getData().getSchemeSpecificPart();
-                Intent li = new Intent(Intent.ACTION_MAIN);
-                li.addCategory(Intent.CATEGORY_LAUNCHER);
-                li.setPackage(pkg);
-                List<ResolveInfo> ris = getPackageManager().queryIntentActivities(li, 0);
-                if (ris != null && !ris.isEmpty() && !pkg.equals(getPackageName())) {
-                    addPending(LauncherActivity.this,
-                            new ComponentName(pkg, ris.get(0).activityInfo.name).flattenToString());
-                }
-            }
             loadApps();
+            syncNativeHome(i);
             renderScreen();
             renderDock();
             placePendingItems();
@@ -1729,6 +1794,9 @@ public class LauncherActivity extends ContextWrapper {
 
     private void loadApps() {
         loadApps(discoverStoreApps());
+        // A drawer refresh can be the first successful query after an empty initial result.
+        if (homeLayoutLoaded && primaryAppsLoaded && prefs.getBoolean(HOME_SEED, false)
+                && syncNativeHome(null)) renderScreen();
     }
 
     private void loadApps(Map<String, String> installed) {
@@ -1737,83 +1805,22 @@ public class LauncherActivity extends ContextWrapper {
         Set<String> hidden = prefs.getStringSet(KEY_HIDDEN, new HashSet<String>());
 
         PackageManager pm = getPackageManager();
+        LauncherDrawerQuery query = new LauncherDrawerQuery(this);
+        query.collect(appsByKey.values(), allPlacedKeys());
+        primaryAppsLoaded = query.primaryLoaded;
         allApps.clear();
         appsByKey.clear();
-        LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
-        android.os.UserManager um = (android.os.UserManager) getSystemService(Context.USER_SERVICE);
-        android.os.UserHandle myUser = android.os.Process.myUserHandle();
-        if (la != null && um != null) {
-            for (android.os.UserHandle profile : um.getUserProfiles()) {
-                boolean isPrimary = myUser.equals(profile);
-                long serial = isPrimary ? 0L : um.getSerialNumberForUser(profile);
-                List<android.content.pm.LauncherActivityInfo> actList;
-                try {
-                    actList = la.getActivityList(null, profile);
-                } catch (Exception ignored) {
-                    continue;
-                }
-                if (actList == null) continue;
-                for (android.content.pm.LauncherActivityInfo info : actList) {
-                    ComponentName cn = info.getComponentName();
-                    String pkg = cn.getPackageName();
-                    String cls = cn.getClassName();
-                    if (isPrimary && isStoreComponent(pkg, cls)) continue;
-                    String key = isPrimary ? cn.flattenToString() : (cn.flattenToString() + "#u" + serial);
-                    if (appsByKey.containsKey(key)) continue;
-                    AppItem a = new AppItem();
-                    String baseLabel = info.getLabel() != null ? info.getLabel().toString() : pkg;
-                    a.origLabel = isPrimary ? baseLabel : (baseLabel + " (Tài khoản phụ)");
-                    a.packageName = pkg;
-                    a.className = cls;
-                    a.userHandle = profile;
-                    a.userSerial = serial;
-                    a.key = key;
-                    String custom = prefs.getString(KEY_NAME_PREFIX + a.key, null);
-                    if ((custom == null || custom.isEmpty()) && isPrimary) {
-                        custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
-                    }
-                    a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
-                    a.favorite = favs.contains(a.key) || (isPrimary && favs.contains(pkg));
-                    appsByKey.put(a.key, a);
-                    boolean isHidden = hidden.contains(a.key) || (isPrimary && hidden.contains(pkg));
-                    if (!isHidden) allApps.add(a);
-                }
+        for (AppItem a : query.entries.values()) {
+            boolean current = android.os.Process.myUserHandle().equals(a.userHandle);
+            if (current && isStoreComponent(a.packageName, a.className)) continue;
+            String custom = prefs.getString(KEY_NAME_PREFIX + a.key, null);
+            if ((custom == null || custom.isEmpty()) && current) {
+                custom = prefs.getString(KEY_NAME_PREFIX + a.packageName, null);
             }
-        }
-        // Bổ sung qua PackageManager.MATCH_ALL để không bỏ sót ứng dụng nào trên các ROM đặc thù
-        try {
-            Intent main = new Intent(Intent.ACTION_MAIN);
-            main.addCategory(Intent.CATEGORY_LAUNCHER);
-            int flags = Build.VERSION.SDK_INT >= 23 ? PackageManager.MATCH_ALL : 0;
-            List<ResolveInfo> infos = pm.queryIntentActivities(main, flags);
-            if (infos != null) {
-                for (ResolveInfo ri : infos) {
-                    if (ri == null || ri.activityInfo == null) continue;
-                    String pkg = ri.activityInfo.packageName;
-                    String cls = ri.activityInfo.name;
-                    if (pkg == null || cls == null) continue;
-                    if (isStoreComponent(pkg, cls)) continue;
-                    String key = new ComponentName(pkg, cls).flattenToString();
-                    if (appsByKey.containsKey(key)) continue;
-                    AppItem a = new AppItem();
-                    CharSequence lbl = ri.loadLabel(pm);
-                    a.origLabel = lbl != null && lbl.length() > 0 ? lbl.toString() : pkg;
-                    String custom = prefs.getString(KEY_NAME_PREFIX + key, null);
-                    if (custom == null || custom.isEmpty()) {
-                        custom = prefs.getString(KEY_NAME_PREFIX + pkg, null);
-                    }
-                    a.label = (custom != null && custom.length() > 0) ? custom : a.origLabel;
-                    a.packageName = pkg;
-                    a.className = cls;
-                    a.userHandle = myUser;
-                    a.userSerial = 0L;
-                    a.key = key;
-                    a.favorite = favs.contains(key) || favs.contains(pkg);
-                    appsByKey.put(a.key, a);
-                    if (!hidden.contains(key) && !hidden.contains(pkg)) allApps.add(a);
-                }
-            }
-        } catch (Exception ignored) {
+            a.label = custom != null && !custom.isEmpty() ? custom : a.origLabel;
+            a.favorite = favs.contains(a.key) || (current && favs.contains(a.packageName));
+            appsByKey.put(a.key, a);
+            if (!hidden.contains(a.key) && !(current && hidden.contains(a.packageName))) allApps.add(a);
         }
         for (Map.Entry<String, String> entry : storeApps.entrySet()) {
             String id = entry.getKey();
@@ -2026,7 +2033,7 @@ public class LauncherActivity extends ContextWrapper {
     private static String appPrefKey(AppItem a) {
         if (a == null) return null;
         if (a.shortcutId != null || a.pluginId != null || a.meridianCommand != null) return a.key;
-        if (a.userSerial != 0L) return a.key;
+        if (!LauncherShortcutProfile.personal(a.userHandle)) return a.key;
         return a.packageName != null && !a.packageName.isEmpty() ? a.packageName : a.key;
     }
 
@@ -2072,7 +2079,7 @@ public class LauncherActivity extends ContextWrapper {
         return false;
     }
 
-    private void placeOnHomeScreenAbove(String key) {
+    private void insertHomeIcon(String key) {
         int targetScreen = -1;
         for (int i = 0; i < screens.pages.size(); i++) {
             if (filled(screens.pages.get(i)) < screens.max) {
@@ -2086,7 +2093,6 @@ public class LauncherActivity extends ContextWrapper {
             targetScreen = screens.pages.size() - 1;
         }
         placeInScreen(screens.pages.get(targetScreen), key);
-        screens.save();
     }
 
     private boolean migrateSmsShortcut(String oldKey) {
@@ -2139,7 +2145,7 @@ public class LauncherActivity extends ContextWrapper {
             saveFolders();
         }
         Set<String> hidden = prefs.getStringSet(KEY_HIDDEN, Collections.emptySet());
-        boolean autoAdd = prefs.getBoolean("auto_add_new", true);
+        boolean autoAdd = autoAddEnabled();
         for (String id : installed.keySet()) {
             String key = storeKey(id);
             java.io.File dir = PluginManager.activePluginDir(this, id);
@@ -2154,7 +2160,8 @@ public class LauncherActivity extends ContextWrapper {
                     true, false, placed.contains(key), skipped, autoAdd, layoutLocked());
             if (action == LauncherPluginHomePlacement.Action.NONE) continue;
             if (action == LauncherPluginHomePlacement.Action.ADD) {
-                placeOnHomeScreenAbove(key);
+                insertHomeIcon(key);
+                screens.save();
                 changed = true;
             }
             try {
@@ -2222,8 +2229,8 @@ public class LauncherActivity extends ContextWrapper {
                     la.startMainActivity(new ComponentName(a.packageName, a.className), a.userHandle, null, null);
                 }
             } else {
-                Intent i = new Intent(Intent.ACTION_MAIN);
-                i.addCategory(Intent.CATEGORY_LAUNCHER);
+                Intent i = a.systemSettingsAction ? new Intent(Settings.ACTION_SETTINGS)
+                        : new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
                 i.setClassName(a.packageName, a.className);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 startActivity(i);
@@ -2238,21 +2245,15 @@ public class LauncherActivity extends ContextWrapper {
 
     private void openDrawer() {
         if (drawer == null) return;
+        openFolderId = null;
         syncDrawerGrid();
-        if (drawer.getVisibility() != View.VISIBLE || openFolderId != null) {
-            openFolderId = null;
-            loadApps();
-            updateDrawerHeader();
-            if (search.getText().length() > 0) {
-                search.setText("");
-            } else {
-                applyFilter();
-            }
-            setPaneTitle(drawer, "Danh sách ứng dụng");
-            drawer.setVisibility(View.VISIBLE);
-            home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            resetDrawerScrollToTop();
-        }
+        if (search.getText().length() > 0) search.setText("");
+        loadApps();
+        updateDrawerHeader();
+        setPaneTitle(drawer, "Danh sách ứng dụng");
+        drawer.setVisibility(View.VISIBLE);
+        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        resetDrawerScrollToTop();
         search.postDelayed(() -> {
             if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null
                     && settingsNavigation.current() == null) {
@@ -2758,43 +2759,67 @@ public class LauncherActivity extends ContextWrapper {
         return page;
     }
 
+    private View firstDockButton() {
+        for (TextView v : dockButtons) if (v != null && v.getVisibility() == View.VISIBLE) return v;
+        return null;
+    }
+
+    private static boolean clearDockSlot(List<String> page, String key) {
+        int index = page.indexOf(key);
+        if (index < 0) return false;
+        page.set(index, EMPTY);
+        return true;
+    }
+
     private void renderDock() {
         if (dock == null) return;
-        int slot = 0;
-        for (String key : docks.page()) {
-            AppItem a = appsByKey.get(key);
-            if (a == null || slot >= DOCK_MAX) continue;
-            dockKeysOnScreen[slot] = key;
-            dockButtons[slot].setText(labelFor(a));
-            dockButtons[slot].setTag(TAG_GRID_POS, new int[]{0, slot});
-            dockButtons[slot].setTag(TAG_SELECTED_STATE, selectMode && selected.contains(a.key));
-            dockButtons[slot].setVisibility(View.VISIBLE);
-            slot++;
+        List<String> page = docks.page();
+        boolean movingApp = isMoving() && appsByKey.get(moveKey) != null;
+        int previous = View.NO_ID;
+        for (int slot=0; slot<DOCK_MAX; slot++) {
+            String key = slot < page.size() ? page.get(slot) : EMPTY;
+            AppItem app = appsByKey.get(key);
+            boolean available = EMPTY.equals(key) && movingApp;
+            boolean show = app != null || available;
+            TextView button = dockButtons[slot];
+            dockKeysOnScreen[slot] = app == null ? null : key;
+            button.setText(app != null ? labelFor(app) : available ? "Thanh dưới, ô trống, vị trí " + (slot+1) : "");
+            button.setTag(TAG_GRID_POS, show ? new int[]{0,slot} : null);
+            button.setTag(TAG_SELECTED_STATE, app != null && selectMode && selected.contains(key));
+            // Preserve physical spacing without giving a blank or unavailable icon focus.
+            button.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+            button.setAccessibilityTraversalAfter(previous);
+            if (show) previous = button.getId();
         }
-        if (isMoving() && slot < DOCK_MAX && (slot < docks.max || docks.page().contains(moveKey))
-                && !docks.page().contains(moveKey)) {
-            // Đang di chuyển: thêm 1 ô "cuối thanh dưới" để đặt vào
-            dockKeysOnScreen[slot] = null;
-            dockButtons[slot].setText("Cuối thanh dưới, vị trí " + (slot + 1));
-            dockButtons[slot].setVisibility(View.VISIBLE);
-            slot++;
-        }
-        if (slot == 0) {
-            // Trang trống: giữ 1 ô để còn mở được Thao tác.
-            dockKeysOnScreen[0] = null;
+        if (previous == View.NO_ID) {
             dockButtons[0].setText(docks.title() + ", trống");
+            dockButtons[0].setTag(TAG_GRID_POS, new int[]{0,0});
             dockButtons[0].setVisibility(View.VISIBLE);
-            slot = 1;
         }
-        setCollectionInfo(dock, 1, Math.max(slot, 1));
-        for (int i = slot; i < DOCK_MAX; i++) {
-            dockKeysOnScreen[i] = null;
-            dockButtons[i].setText("");
-            dockButtons[i].setTag(TAG_GRID_POS, null);
-            dockButtons[i].setTag(TAG_SELECTED_STATE, null);
-            dockButtons[i].setVisibility(View.GONE);
-        }
+        setCollectionInfo(dock, 1, DOCK_MAX);
     }
+
+    /** Point drops use real slot numbers, even if an earlier slot is empty. */
+    private static int putDockSlot(List<String> page, String key, int requested) {
+        int old = page.indexOf(key);
+        int pos = requested;
+        if (pos < 0 || pos >= DOCK_MAX) {
+            pos = page.indexOf(EMPTY);
+            if (pos < 0) pos = old >= 0 ? old : page.size();
+        }
+        if (pos >= DOCK_MAX || (old < 0 && filled(page) >= DOCK_MAX)) return -1;
+        if (old == pos) return pos;
+        while (page.size() <= pos) page.add(EMPTY);
+        String displaced = page.set(pos,key);
+        if (old >= 0) page.set(old,displaced);
+        else if (!EMPTY.equals(displaced)) {
+            int gap = page.indexOf(EMPTY);
+            if (gap >= 0) page.set(gap,displaced);
+            else page.add(displaced);
+        }
+        return pos;
+    }
+
 
     private void changeDockPage(int delta) {
         int n = docks.pages.size();
@@ -2815,7 +2840,7 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (!any) sb.append(", trống");
         say(sb.toString());
-        focusLater(dockButtons[0]);
+        focusLater(firstDockButton());
     }
 
     private boolean addToDock(AppItem a) {
@@ -2828,14 +2853,14 @@ public class LauncherActivity extends ContextWrapper {
             say(docks.title() + " đã đủ " + DOCK_MAX + " ứng dụng. Hãy chuyển sang trang khác hoặc thêm trang mới.");
             return false;
         }
-        page.add(a.key);
+        placeInScreen(page, a.key);
         docks.save();
         renderDock();
         return true;
     }
 
     private void removeFromDock(AppItem a) {
-        docks.page().remove(a.key);
+        clearDockSlot(docks.page(), a.key);
         docks.save();
         unpinHomeShortcutIfUnused(a.key);
         renderDock();
@@ -2990,8 +3015,8 @@ public class LauncherActivity extends ContextWrapper {
         int notif = 0;
         Set<String> seenPkgs = new HashSet<>();
         for (AppItem item : folderItems(f)) {
-            if (item != null && item.packageName != null && seenPkgs.add(item.packageName)) {
-                notif += notifCount(item.packageName);
+            if (item != null && item.packageName != null && seenPkgs.add(LauncherShortcutProfile.owner(item))) {
+                notif += notifCount(item);
             }
         }
         return notif;
@@ -3163,7 +3188,7 @@ public class LauncherActivity extends ContextWrapper {
         if (a == null) return "";
         StringBuilder sb = new StringBuilder(a.label);
         if (prefs.getBoolean("show_unread_count", true)) {
-            int n = notifCount(a.packageName);
+            int n = notifCount(a);
             if (n > 0) sb.append(", ").append(n).append(" chưa đọc");
         }
         if (a.favorite) sb.append(", yêu thích");
@@ -3174,7 +3199,10 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     /** Số thông báo chưa đọc của một ứng dụng (cần bật quyền Truy cập thông báo). */
-    private static int notifCount(String pkg) {
+    private static int notifCount(AppItem item) {
+        // Aggregate counts have no profile identifier. Never copy them to another profile.
+        if (!LauncherShortcutProfile.personal(item.userHandle)) return 0;
+        String pkg = item.packageName;
         if (pkg == null) return 0;
         Integer n = MeridianNotificationService.counts.get(pkg);
         return n == null ? 0 : n;
@@ -3278,9 +3306,11 @@ public class LauncherActivity extends ContextWrapper {
             acts.add(new QuickAction("Ẩn " + n + " ứng dụng khỏi danh sách", new Runnable() {
                 public void run() { hideSelected(); }
             }));
-            acts.add(new QuickAction("Gỡ cài đặt " + n + " ứng dụng", new Runnable() {
-                public void run() { confirmUninstallSelected(); }
-            }));
+            if (canUninstallSelection(selected)) {
+                acts.add(new QuickAction("Gỡ cài đặt " + n + " ứng dụng", new Runnable() {
+                    public void run() { confirmUninstallSelected(); }
+                }));
+            }
             acts.add(new QuickAction("Bỏ chọn tất cả", new Runnable() {
                 public void run() {
                     selected.clear();
@@ -3306,7 +3336,7 @@ public class LauncherActivity extends ContextWrapper {
     /** Gỡ một ứng dụng khỏi mọi vị trí trên màn hình chính (màn hình, thanh dưới, thư mục). */
     private void removeEverywhere(String key) {
         for (List<String> page : screens.pages) removeFromScreenPage(page, key);
-        for (List<String> page : docks.pages) page.remove(key);
+        for (List<String> page : docks.pages) clearDockSlot(page, key);
         for (Folder f : folders.values()) f.items.remove(key);
     }
 
@@ -3340,7 +3370,7 @@ public class LauncherActivity extends ContextWrapper {
                 screens.pages, item.key, page, position, screenCap(), move, EMPTY);
         if (result.error != null) { say(result.error); return; }
         if (move) {
-            for (List<String> dockPage : docks.pages) dockPage.remove(item.key);
+            for (List<String> dockPage : docks.pages) clearDockSlot(dockPage, item.key);
             for (Folder folder : folders.values()) folder.items.remove(item.key);
         }
         screens.pages.clear();
@@ -3405,7 +3435,20 @@ public class LauncherActivity extends ContextWrapper {
         afterBulkMove("Đã ẩn " + keys.size() + " ứng dụng khỏi danh sách. Ứng dụng đang ở màn hình chính vẫn giữ nguyên.");
     }
 
+    // The uninstall queue carries package names only. Do not silently target
+    // the personal copy for a mixed, unknown or secondary-profile selection.
+    private boolean canUninstallSelection(Iterable<String> keys) {
+        for (String key : keys) {
+            AppItem item = appsByKey.get(key);
+            if (item == null || !LauncherShortcutProfile.personal(item.userHandle)
+                    || item.shortcutId != null || item.pluginId != null || item.meridianCommand != null
+                    || item.packageName == null || item.packageName.isEmpty()) return false;
+        }
+        return true;
+    }
+
     private void confirmUninstallSelected() {
+        if (selected.isEmpty() || !canUninstallSelection(selected)) return;
         final List<String> keys = selectedKeys();
         new AlertDialog.Builder(this)
                 .setTitle("Gỡ cài đặt " + keys.size() + " ứng dụng?")
@@ -3413,6 +3456,7 @@ public class LauncherActivity extends ContextWrapper {
                         + "Chọn Gỡ cài đặt hoặc Huỷ cho từng cái, xong cái này sẽ chuyển sang cái tiếp theo.")
                 .setPositiveButton("Bắt đầu", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
+                        if (!canUninstallSelection(keys)) return;
                         uninstallQueue.clear();
                         for (String k : keys) {
                             AppItem a = appsByKey.get(k);
@@ -3496,12 +3540,13 @@ public class LauncherActivity extends ContextWrapper {
         int placed = 0, left = 0;
         for (String k : keys) {
             boolean already = target.contains(k);
-            if (!already && target.size() >= DOCK_MAX) {
+            if (already) continue;
+            if (filled(target) >= DOCK_MAX) {
                 left++;
                 continue;
             }
             removeEverywhere(k);
-            target.add(k);
+            placeInScreen(target, k);
             placed++;
         }
         docks.current = pageIndex;
@@ -3795,6 +3840,7 @@ public class LauncherActivity extends ContextWrapper {
         saveFolders();
         renderScreen();
         renderDock();
+        prefs.edit().remove(HOME_SEED).remove(HOME_PENDING).apply();
         say("Đã nhập xong. " + screens.pages.size() + " trang màn hình, " + apps + " ứng dụng, "
                 + folderCount + " thư mục, thanh dưới " + newDock.size() + " ứng dụng."
                 + (unknown > 0 ? " Có " + unknown + " mục không nhận ra, như tiện ích hoặc lối tắt, đã bỏ qua." : ""));
@@ -3833,12 +3879,16 @@ public class LauncherActivity extends ContextWrapper {
 
     private void setLayoutLocked(boolean on) {
         prefs.edit().putBoolean("layout_locked", on).apply();
-        if (!on && syncStoreApps(discoverStoreApps())) {
+        if (on) {
+            say("Đã khoá bố cục màn hình chính. Không thể kéo các mục cho đến khi mở khoá.");
+            return;
+        }
+        boolean layoutChanged = syncStoreApps(discoverStoreApps());
+        if (syncNativeHome(null) || layoutChanged) {
             renderScreen();
             renderDock();
         }
-        say(on ? "Đã khoá bố cục màn hình chính. Không thể kéo các mục cho đến khi mở khoá."
-               : "Đã mở khoá bố cục màn hình chính. Có thể kéo để đổi chỗ.");
+        say("Đã mở khoá bố cục màn hình chính. Có thể kéo để đổi chỗ.");
     }
 
     private void beginDragOrMenu(String key, int source, String title, ActionProvider menu) {
@@ -3875,7 +3925,10 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private static boolean hit(View v, float rx, float ry) {
-        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        return v != null && v.getVisibility() == View.VISIBLE && withinBounds(v,rx,ry);
+    }
+
+    private static boolean withinBounds(View v, float rx, float ry) {
         int[] loc = new int[2];
         v.getLocationOnScreen(loc);
         return rx >= loc[0] && rx < loc[0] + v.getWidth() && ry >= loc[1] && ry < loc[1] + v.getHeight();
@@ -3917,14 +3970,15 @@ public class LauncherActivity extends ContextWrapper {
             area = DROP_DOCK;
             List<String> page = docks.page();
             boolean same = page.contains(dragKey);
-            index = same ? page.size() - 1 : page.size();
+            index = page.indexOf(EMPTY);
+            if (index < 0) index = same ? page.indexOf(dragKey) : Math.min(DOCK_MAX - 1, page.size());
             desc = "Thanh dưới, " + docks.title() + ", cuối trang, vị trí " + (index + 1);
             for (int j = 0; j < DOCK_MAX; j++) {
-                if (!hit(dockButtons[j], rx, ry)) continue;
+                if (!withinBounds(dockButtons[j], rx, ry)) continue;
                 String k = dockKeysOnScreen[j];
                 if (k == null) {
-                    index = 0;
-                    desc = "Thanh dưới, " + docks.title() + ", vị trí 1";
+                    index = j;
+                    desc = "Thanh dưới, " + docks.title() + ", vị trí " + (j + 1);
                 } else {
                     index = page.indexOf(k);
                     desc = "Thanh dưới, " + docks.title() + ", vị trí " + (index + 1)
@@ -4048,7 +4102,7 @@ public class LauncherActivity extends ContextWrapper {
             if (dragSource == SRC_SCREEN) {
                 for (List<String> p : screens.pages) removeFromScreenPage(p, key);
             } else if (dragSource == SRC_DOCK) {
-                for (List<String> p : docks.pages) p.remove(key);
+                for (List<String> p : docks.pages) clearDockSlot(p, key);
             } else if (source != null) {
                 source.remove(key);
             }
@@ -4079,7 +4133,15 @@ public class LauncherActivity extends ContextWrapper {
             return;
         }
         int idx = dropIndex;
-        if (inTarget) {
+        if (toDock) {
+            idx = putDockSlot(target, key, idx);
+            if (idx < 0) { say("Thanh dưới đã đầy"); return; }
+            if (dragSource == SRC_DOCK && !inTarget) {
+                for (List<String> page : docks.pages) {
+                    if (page != target && clearDockSlot(page,key)) break;
+                }
+            }
+        } else if (inTarget) {
             int old = target.indexOf(key);
             if (old == idx && (source == null || source == target)) {
                 say("Giữ nguyên vị trí " + name);
@@ -4089,11 +4151,14 @@ public class LauncherActivity extends ContextWrapper {
         }
         if (source != null && source != target) {
             if (dragSource == SRC_SCREEN) removeFromScreenPage(source, key);
+            else if (dragSource == SRC_DOCK) clearDockSlot(source,key);
             else source.remove(key);
         }
-        if (idx < 0) idx = 0;
-        if (idx > target.size()) idx = target.size();
-        target.add(idx, key);
+        if (!toDock) {
+            if (idx < 0) idx = 0;
+            if (idx > target.size()) idx = target.size();
+            target.add(idx, key);
+        }
         screens.save();
         docks.save();
         saveFolders();
@@ -4146,7 +4211,10 @@ public class LauncherActivity extends ContextWrapper {
             page.set(pos, key);
             if (!EMPTY.equals(occ)) extra = ", đổi chỗ với " + nameOf(occ);
         } else {
-            if (source != null && source != page) source.remove(key);
+            if (source != null && source != page) {
+                if (dragSource == SRC_DOCK) clearDockSlot(source,key);
+                else source.remove(key);
+            }
             page.set(pos, key);
             if (!EMPTY.equals(occ)) {
                 int free = -1;
@@ -4335,7 +4403,8 @@ public class LauncherActivity extends ContextWrapper {
         final String k = dockKeysOnScreen[slot];
         List<String> page = docks.page();
         if (k == null) {
-            placeAt(DROP_DOCK, page.contains(moveKey) ? page.size() - 1 : page.size(), null);
+            if (slot < page.size() && !EMPTY.equals(page.get(slot))) return;
+            placeAt(DROP_DOCK, slot, null);
             return;
         }
         if (k.equals(moveKey)) {
@@ -4365,7 +4434,7 @@ public class LauncherActivity extends ContextWrapper {
             }
         } else if (moveSource == SRC_DOCK) {
             for (List<String> p : docks.pages) {
-                if (p.remove(key)) break;
+                if (clearDockSlot(p, key)) break;
             }
         } else if (moveSource == SRC_FOLDER && moveFolderId != null) {
             Folder f = folders.get(moveFolderId);
@@ -4419,13 +4488,16 @@ public class LauncherActivity extends ContextWrapper {
         }
         List<String> page = docks.page();
         boolean alreadyOnPage = page.contains(key);
-        if (!alreadyOnPage && page.size() >= docks.max) {
+        if (!alreadyOnPage && filled(page) >= docks.max) {
             cancelMove(false);
             say(docks.title() + " đã đầy, hãy chọn Đổi chỗ hoặc bỏ bớt 1 mục");
             return;
         }
         moveKey = null;
         removeMoveKeyFromOrigin(key);
+        if (page.contains(key)) clearDockSlot(page, key);
+        int gap = page.indexOf(EMPTY);
+        if (gap >= 0) page.remove(gap);
         int targetIdx = page.indexOf(targetKey);
         if (targetIdx < 0) {
             page.add(key);
@@ -4572,7 +4644,7 @@ public class LauncherActivity extends ContextWrapper {
                                 say(docks.title(p) + " đã đầy. Hãy chọn trang khác");
                                 return;
                             }
-                            page.add(a.key);
+                            placeInScreen(page, a.key);
                             docks.save();
                             renderDock();
                             say("Đã thêm " + a.label + " vào " + docks.title(p) + " thanh dưới");
@@ -4674,7 +4746,7 @@ public class LauncherActivity extends ContextWrapper {
                 || a.packageName == null || a.packageName.isEmpty()) {
             return Collections.emptyList();
         }
-        if (isLockedKey("app:" + a.packageName)) {
+        if (isLockedKey(appLockKey(a))) {
             return Collections.emptyList();
         }
         return new ArrayList<>(appShortcuts(a));
@@ -4683,7 +4755,7 @@ public class LauncherActivity extends ContextWrapper {
     private List<QuickAction> quickActionsForApp(final AppItem a) {
         List<QuickAction> acts = new ArrayList<>(compactShortcuts(a));
         if (a.packageName != null && a.shortcutId == null && a.meridianCommand == null
-                && !isLockedKey("app:" + a.packageName)) {
+                && LauncherShortcutProfile.available(this, a) && !isLockedKey(appLockKey(a))) {
             acts.add(new QuickAction("Tuỳ chỉnh thao tác nhanh của " + a.label,
                     () -> showAppActionSettings(a)));
         }
@@ -4819,6 +4891,22 @@ public class LauncherActivity extends ContextWrapper {
                 toggleLockedKey(lockKey, a.label);
             }));
         }
+        if (hasPkg && !LauncherShortcutProfile.personal(a.userHandle)) {
+            if (a.className != null && LauncherShortcutProfile.available(this, a)) {
+                acts.add(new QuickAction("Thông tin ứng dụng", () -> {
+                    try {
+                        LauncherApps la = getSystemService(LauncherApps.class);
+                        if (la != null && LauncherShortcutProfile.available(this, a)) {
+                            la.startAppDetailsActivity(new ComponentName(a.packageName, a.className),
+                                    a.userHandle, null, null);
+                            return;
+                        }
+                    } catch (RuntimeException unavailable) { /* No package-only fallback. */ }
+                    say("Không mở được thông tin ứng dụng trong hồ sơ này");
+                }));
+            }
+            return acts;
+        }
         if (hasPkg) {
             if (prefs.getBoolean("perm_in_actions", true)) {
                 final List<QuickAction> missingPerms = missingPermissionActions(a);
@@ -4902,10 +4990,17 @@ public class LauncherActivity extends ContextWrapper {
                 || a.packageName == null || a.packageName.isEmpty()) {
             return new ArrayList<>();
         }
-        List<QuickAction> cached = shortcutCache.get(a.packageName);
+        final String owner = LauncherShortcutProfile.owner(a);
+        if (!LauncherShortcutProfile.available(this, a)) {
+            shortcutCache.remove(owner);
+            return Collections.emptyList();
+        }
+        List<QuickAction> cached = shortcutCache.get(owner);
         if (cached != null) return cached;
 
-        List<QuickAction> acts = new ArrayList<>(customActions(a));
+        // The macro recorder stores only a package, so it cannot address another profile.
+        List<QuickAction> acts = LauncherShortcutProfile.personal(a.userHandle)
+                ? new ArrayList<>(customActions(a)) : new ArrayList<>();
         Set<String> matchedNotifKeys = new HashSet<>();
         Set<String> matchedShortcutIds = new HashSet<>();
         if (Build.VERSION.SDK_INT >= 25) {
@@ -4921,15 +5016,16 @@ public class LauncherActivity extends ContextWrapper {
                     // dùng loại này cho các đoạn chat gần nhất). FLAG_MATCH_CACHED = 1 << 4.
                     if (Build.VERSION.SDK_INT >= 30) flags |= (1 << 4);
                     q.setQueryFlags(flags);
-                    List<ShortcutInfo> rawInfos = la.getShortcuts(q, android.os.Process.myUserHandle());
+                    List<ShortcutInfo> rawInfos = la.getShortcuts(q, a.userHandle);
                     List<ShortcutInfo> infos = null;
                     if (rawInfos != null) {
                         Set<String> homeShortcutIds = LauncherPinnedShortcutHelper.collectPlacedShortcutIds(
-                                a.packageName, allPlacedKeys());
+                                owner, allPlacedKeys());
                         homeShortcutIds.addAll(LauncherPinnedShortcutHelper.collectHomeShortcutIdsFromPrefKeys(
-                                a.packageName, prefs.getAll().keySet()));
+                                owner, prefs.getAll().keySet()));
                         infos = new ArrayList<>(rawInfos.size());
                         for (ShortcutInfo si : rawInfos) {
+                            if (!LauncherShortcutProfile.matches(si, a.packageName, a.userHandle)) continue;
                             if (LauncherPinnedShortcutHelper.shouldHideHomePinnedShortcutFromAppActions(
                                     si.getId(), si.isPinned(), si.isDynamic(),
                                     si.isDeclaredInManifest(), homeShortcutIds)) {
@@ -4938,8 +5034,8 @@ public class LauncherActivity extends ContextWrapper {
                             infos.add(si);
                         }
                     }
-                    List<ShortcutEntry> ordered = infos != null ? orderShortcuts(a.packageName, infos) : Collections.emptyList();
-                    for (final ShortcutEntry e : filterShortcuts(a.packageName, ordered)) {
+                    List<ShortcutEntry> ordered = infos != null ? orderShortcuts(a, infos) : Collections.emptyList();
+                    for (final ShortcutEntry e : filterShortcuts(owner, ordered)) {
                         acts.add(new QuickAction(e.spoken, new Runnable() {
                             public void run() { openConversation(la, e, a); }
                         }));
@@ -4953,8 +5049,8 @@ public class LauncherActivity extends ContextWrapper {
         }
         // Đoạn chat có tin chưa đọc từ thông báo (chạy độc lập cả khi ứng dụng không cấp shortcut
         // hoặc chưa đặt Meridian làm launcher mặc định).
-        if (scBool("new", a.packageName, true)) {
-            List<android.service.notification.StatusBarNotification> pkgNotifs = activePackageChatNotifications(a.packageName);
+        if (scBool("new", owner, true)) {
+            List<android.service.notification.StatusBarNotification> pkgNotifs = activePackageChatNotifications(a);
             Map<String, UnreadNotifChat> fallbackByKey = new java.util.LinkedHashMap<>();
             for (final android.service.notification.StatusBarNotification sbn : pkgNotifs) {
                 android.app.Notification n = sbn.getNotification();
@@ -4993,6 +5089,7 @@ public class LauncherActivity extends ContextWrapper {
             for (final UnreadNotifChat chat : fallbackList) {
                 final android.app.PendingIntent pi = chat.intent;
                 acts.add(new QuickAction(formatUnreadChatSpoken(chat.title, chat.isGroup, chat.unread, false), () -> {
+                    if (!checkShortcutProfile(a)) return;
                     if (pi != null) {
                         try {
                             Bundle opts = allowStartOptions();
@@ -5009,18 +5106,18 @@ public class LauncherActivity extends ContextWrapper {
             }
         }
         int knownUnread = 0;
-        for (android.service.notification.StatusBarNotification sbn : activePackageChatNotifications(a.packageName)) {
+        for (android.service.notification.StatusBarNotification sbn : activePackageChatNotifications(a)) {
             if (MeridianNotificationService.countsAsUnread(sbn)
                     && !notificationChatTitle(sbn.getNotification()).isEmpty()) {
                 knownUnread += notificationMessageCount(sbn.getNotification());
             }
         }
-        int totalUnread = notifCount(a.packageName);
-        if (scBool("new", a.packageName, true) && totalUnread > knownUnread) {
+        int totalUnread = notifCount(a);
+        if (scBool("new", owner, true) && totalUnread > knownUnread) {
             acts.add(new QuickAction("Có " + totalUnread + " tin chưa đọc, mở " + a.label + " để xem",
                     () -> launchApp(a)));
         }
-        shortcutCache.put(a.packageName, acts);
+        shortcutCache.put(owner, acts);
         return acts;
     }
 
@@ -5073,26 +5170,28 @@ public class LauncherActivity extends ContextWrapper {
     private void showAppActionSettings(final AppItem a) {
         final String pkg = a.packageName;
         List<QuickAction> acts = new ArrayList<>();
-        final List<String[]> mine = loadCustomActions(pkg);
-        acts.add(new QuickAction("Tạo thao tác mới. Meridian nhớ các nút bạn bấm trong " + a.label + " rồi lần sau bấm hộ",
-                new Runnable() {
-                    public void run() { startRecordFlow(a); }
+        if (LauncherShortcutProfile.personal(a.userHandle)) {
+            final List<String[]> mine = loadCustomActions(pkg);
+            acts.add(new QuickAction("Tạo thao tác mới. Meridian nhớ các nút bạn bấm trong " + a.label + " rồi lần sau bấm hộ",
+                    new Runnable() {
+                        public void run() { startRecordFlow(a); }
+                    }));
+            boolean hasVoiceSearch = false;
+            for (String[] action : mine) {
+                if ("voice".equals(action[0])) hasVoiceSearch = true;
+            }
+            if (!hasVoiceSearch) {
+                acts.add(new QuickAction("Thêm lệnh tìm bằng giọng nói cho " + a.label, () -> {
+                    addCustomAction(pkg, "voice", "Tìm bằng giọng nói", "");
+                    say("Đã thêm vào danh sách Lệnh Meridian");
+                    showAppActionSettings(a);
                 }));
-        boolean hasVoiceSearch = false;
-        for (String[] action : mine) {
-            if ("voice".equals(action[0])) hasVoiceSearch = true;
+            }
+            acts.add(new QuickAction("Thao tác bạn đã tạo: " + (mine.isEmpty() ? "chưa có" : mine.size() + " thao tác"),
+                    new Runnable() {
+                        public void run() { showMyActions(a); }
+                    }));
         }
-        if (!hasVoiceSearch) {
-            acts.add(new QuickAction("Thêm lệnh tìm bằng giọng nói cho " + a.label, () -> {
-                addCustomAction(pkg, "voice", "Tìm bằng giọng nói", "");
-                say("Đã thêm vào danh sách Lệnh Meridian");
-                showAppActionSettings(a);
-            }));
-        }
-        acts.add(new QuickAction("Thao tác bạn đã tạo: " + (mine.isEmpty() ? "chưa có" : mine.size() + " thao tác"),
-                new Runnable() {
-                    public void run() { showMyActions(a); }
-                }));
         acts.add(new QuickAction("Chọn đoạn chat được hiện trong menu Thao tác", new Runnable() {
             public void run() { showChatFilter(a); }
         }));
@@ -5125,7 +5224,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Chọn đoạn chat nào hiện trong menu Thao tác. */
     private void showChatFilter(final AppItem a) {
-        final String pkg = a.packageName;
+        final String pkg = LauncherShortcutProfile.owner(a);
         final List<QuickAction> acts = new ArrayList<>();
         final Runnable reopen = new Runnable() {
             public void run() {
@@ -5179,6 +5278,7 @@ public class LauncherActivity extends ContextWrapper {
 
     /** Danh sách đoạn chat để ghim hoặc bỏ ghim. */
     private void showPinChooser(final AppItem a) {
+        if (!checkShortcutProfile(a)) return;
         if (Build.VERSION.SDK_INT < 25) {
             say("Máy này chưa hỗ trợ ghim đoạn chat");
             return;
@@ -5194,10 +5294,16 @@ public class LauncherActivity extends ContextWrapper {
             int flags = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED;
             if (Build.VERSION.SDK_INT >= 30) flags |= (1 << 4);
             q.setQueryFlags(flags);
-            List<ShortcutInfo> infos = la.getShortcuts(q, android.os.Process.myUserHandle());
+            List<ShortcutInfo> infos = la.getShortcuts(q, a.userHandle);
             if (infos == null || infos.isEmpty()) {
                 say(a.label + " chưa đưa ra đoạn chat nào. Hãy mở vài đoạn chat trong " + a.label + " rồi thử lại");
                 return;
+            }
+            for (ShortcutInfo s : infos) {
+                if (!LauncherShortcutProfile.matches(s, a.packageName, a.userHandle)) {
+                    say("Không đọc được lối tắt của đúng hồ sơ");
+                    return;
+                }
             }
             final List<String> pinnedIds = new ArrayList<>();
             for (ShortcutInfo s : infos) if (s.isPinned() && !pinnedIds.contains(s.getId())) pinnedIds.add(s.getId());
@@ -5215,12 +5321,13 @@ public class LauncherActivity extends ContextWrapper {
                                 if (pinned) ids.remove(s.getId());
                                 else ids.add(s.getId());
                                 try {
-                                    la.pinShortcuts(a.packageName, ids, android.os.Process.myUserHandle());
+                                    if (!checkShortcutProfile(a)) return;
+                                    la.pinShortcuts(a.packageName, ids, a.userHandle);
                                     say(pinned ? "Đã bỏ ghim " + label : "Đã ghim " + label);
                                 } catch (Exception e) {
                                     say("Không ghim được " + label);
                                 }
-                                shortcutCache.remove(a.packageName);
+                                shortcutCache.remove(LauncherShortcutProfile.owner(a));
                                 home.postDelayed(new Runnable() {
                                     public void run() { showPinChooser(a); }
                                 }, 900);
@@ -5431,7 +5538,8 @@ public class LauncherActivity extends ContextWrapper {
     // ----- Kiểm tra trước khi lưu -----
 
     private AppItem appByPackage(String pkg) {
-        for (AppItem x : allApps) if (pkg != null && pkg.equals(x.packageName)) return x;
+        for (AppItem x : allApps) if (pkg != null && pkg.equals(x.packageName)
+                && LauncherShortcutProfile.personal(x.userHandle)) return x;
         return null;
     }
 
@@ -5510,6 +5618,12 @@ public class LauncherActivity extends ContextWrapper {
         });
     }
 
+    private boolean checkShortcutProfile(AppItem a) {
+        if (LauncherShortcutProfile.available(this, a)) return true;
+        say("Hồ sơ của lối tắt không khả dụng");
+        return false;
+    }
+
     /**
      * Mở một đoạn chat:
      *  - Có tin chưa đọc: mở qua thông báo, giống chạm vào thông báo. Messenger mở được cách này.
@@ -5518,6 +5632,8 @@ public class LauncherActivity extends ContextWrapper {
      *  - Còn lại: mở lối tắt như trước.
      */
     private void openConversation(LauncherApps la, ShortcutEntry e, AppItem a) {
+        if (!checkShortcutProfile(a)
+                || !LauncherShortcutProfile.matches(e.info, a.packageName, a.userHandle)) return;
         if (e.notifIntent != null) {
             try {
                 sendPending(e.notifIntent, null);
@@ -5532,7 +5648,7 @@ public class LauncherActivity extends ContextWrapper {
             say("Messenger không cho mở thẳng đoạn chat " + e.label + " từ màn hình chính. Đã mở Messenger");
             return;
         }
-        launchShortcut(la, e.info);
+        launchShortcut(la, e.info, a);
     }
 
     // =====================================================================
@@ -5743,9 +5859,9 @@ public class LauncherActivity extends ContextWrapper {
         if (!LauncherPinnedShortcutHelper.shouldUnpinHomeShortcut(
                 key, homeLayoutLoaded, isKeyPlacedAnywhere(key), isKeyPendingPlacement(key))) return;
         String[] parsed = LauncherPinnedShortcutHelper.parseHomeShortcutKey(key);
-        String pkg = parsed[0];
+        String pkg = LauncherShortcutProfile.packageOf(parsed[0]);
         String shortcutId = parsed[1];
-        shortcutCache.remove(pkg);
+        shortcutCache.remove(parsed[0]);
         appsByKey.remove(key);
         if (Build.VERSION.SDK_INT < 25) return;
         try {
@@ -5754,10 +5870,13 @@ public class LauncherActivity extends ContextWrapper {
             LauncherApps.ShortcutQuery q = new LauncherApps.ShortcutQuery();
             q.setPackage(pkg);
             q.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
-            List<ShortcutInfo> infos = la.getShortcuts(q, android.os.Process.myUserHandle());
+            android.os.UserHandle user = LauncherShortcutProfile.resolve(this, parsed[0]);
+            if (user == null) return;
+            List<ShortcutInfo> infos = la.getShortcuts(q, user);
             if (infos == null) return;
             List<String> pinnedIds = new ArrayList<>();
             for (ShortcutInfo s : infos) {
+                if (!LauncherShortcutProfile.matches(s, pkg, user)) return;
                 if (s.isPinned() && s.getId() != null && !pinnedIds.contains(s.getId())) {
                     pinnedIds.add(s.getId());
                 }
@@ -5765,7 +5884,7 @@ public class LauncherActivity extends ContextWrapper {
             List<String> remaining = LauncherPinnedShortcutHelper.computeRemainingPinnedIds(
                     pinnedIds, shortcutId);
             if (remaining != null) {
-                la.pinShortcuts(pkg, remaining, android.os.Process.myUserHandle());
+                la.pinShortcuts(pkg, remaining, user);
             }
             prefs.edit()
                     .remove("pin_label_" + key)
@@ -5798,7 +5917,16 @@ public class LauncherActivity extends ContextWrapper {
             int slash = rest.indexOf('/');
             if (slash <= 0) continue;
             AppItem a = new AppItem();
-            a.packageName = rest.substring(0, slash);
+            String owner = rest.substring(0, slash);
+            a.packageName = LauncherShortcutProfile.packageOf(owner);
+            a.userHandle = LauncherShortcutProfile.resolve(this, owner);
+            if (a.userHandle == null) {
+                appsByKey.remove(k);
+                continue;
+            }
+            if (!LauncherShortcutProfile.personal(a.userHandle)) {
+                a.userSerial = Long.parseLong(owner.substring(owner.indexOf("#u") + 2));
+            }
             a.shortcutId = rest.substring(slash + 1);
             a.key = k;
             a.origLabel = prefs.getString("pin_label_" + k, "Lối tắt");
@@ -5817,10 +5945,8 @@ public class LauncherActivity extends ContextWrapper {
         for (String k : raw.split("\n")) {
             k = k.trim();
             if (k.length() == 0) continue;
-            boolean exists = false;
-            for (List<String> p : screens.pages) if (p.contains(k)) exists = true;
-            for (List<String> p : docks.pages) if (p.contains(k)) exists = true;
-            if (exists) continue;
+            // Automatic app placement now uses its own policy. Only user-pinned shortcuts belong here.
+            if (!k.startsWith(SHORTCUT_PREFIX) || isKeyPlacedAnywhere(k)) continue;
             int target = -1;
             for (int i = 0; i < screens.pages.size(); i++) {
                 if (filled(screens.pages.get(i)) < screens.max) { target = i; break; }
@@ -5856,7 +5982,8 @@ public class LauncherActivity extends ContextWrapper {
     private void launchPinnedShortcut(AppItem a) {
         try {
             LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
-            la.startShortcut(a.packageName, a.shortcutId, null, allowStartOptions(), android.os.Process.myUserHandle());
+            if (!checkShortcutProfile(a)) return;
+            la.startShortcut(a.packageName, a.shortcutId, null, allowStartOptions(), a.userHandle);
         } catch (Exception e) {
             say("Lối tắt " + a.label + " không còn dùng được. Bạn có thể bỏ nó khỏi màn hình");
         }
@@ -5886,12 +6013,13 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     /** Lọc danh sách thông báo tin nhắn đang có của một ứng dụng (bỏ ongoing, non-clearable và summary dư). */
-    private List<android.service.notification.StatusBarNotification> activePackageChatNotifications(String pkg) {
+    private List<android.service.notification.StatusBarNotification> activePackageChatNotifications(AppItem item) {
+        String pkg = item.packageName;
         List<android.service.notification.StatusBarNotification> raw = new ArrayList<>();
         if (pkg == null || pkg.isEmpty()) return raw;
         boolean hasChild = false;
         for (android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
-            if (sbn == null || !pkg.equals(sbn.getPackageName()) || sbn.isOngoing() || !sbn.isClearable()) continue;
+            if (!LauncherShortcutProfile.matches(sbn, pkg, item.userHandle) || sbn.isOngoing() || !sbn.isClearable()) continue;
             android.app.Notification n = sbn.getNotification();
             if (n == null) continue;
             raw.add(sbn);
@@ -5982,9 +6110,9 @@ public class LauncherActivity extends ContextWrapper {
      *  3. Lối tắt cố định của ứng dụng ("Chat mới"...).
      * Cuộc trò chuyện trùng tên (Zalo hay đăng 2 bản) chỉ giữ 1.
      */
-    private List<ShortcutEntry> orderShortcuts(String pkg, List<ShortcutInfo> infos) {
+    private List<ShortcutEntry> orderShortcuts(AppItem item, List<ShortcutInfo> infos) {
         // Thông báo đang có của ứng dụng này (đã lọc bỏ ongoing và group summary thừa)
-        List<android.service.notification.StatusBarNotification> notifs = activePackageChatNotifications(pkg);
+        List<android.service.notification.StatusBarNotification> notifs = activePackageChatNotifications(item);
 
         Map<String, ShortcutEntry> byId = new java.util.LinkedHashMap<>();
         int fallbackIdx = 0;
@@ -6076,25 +6204,25 @@ public class LauncherActivity extends ContextWrapper {
      *  3. Mở ứng dụng.
      * Lỗi được ghi lại để người dùng sao chép trong Cài đặt.
      */
-    private void launchShortcut(LauncherApps la, ShortcutInfo s) {
+    private void launchShortcut(LauncherApps la, ShortcutInfo s, AppItem item) {
         String label = String.valueOf(s.getShortLabel());
         Exception first = null;
         try {
             la.startShortcut(s.getPackage(), s.getId(), null, allowStartOptions(),
-                    android.os.Process.myUserHandle());
+                    item.userHandle);
             return;
         } catch (Exception e) {
             first = e;
         }
         // Thử lại không kèm tuỳ chọn
         try {
-            la.startShortcut(s.getPackage(), s.getId(), null, null, android.os.Process.myUserHandle());
+            la.startShortcut(s.getPackage(), s.getId(), null, null, item.userHandle);
             return;
         } catch (Exception ignored) {
         }
         // Dự phòng: thông báo đang có của đúng đoạn chat này
         if (Build.VERSION.SDK_INT >= 29) {
-            for (android.service.notification.StatusBarNotification sbn : MeridianNotificationService.active) {
+            for (android.service.notification.StatusBarNotification sbn : activePackageChatNotifications(item)) {
                 android.app.Notification n = sbn.getNotification();
                 if (sbn.getPackageName().equals(s.getPackage()) && s.getId().equals(n.getShortcutId())
                         && n.contentIntent != null) {
@@ -6116,6 +6244,10 @@ public class LauncherActivity extends ContextWrapper {
                     .putBoolean(MeridianInit.KEY_CRASH + "_notified", true)
                     .apply();
         } catch (Exception ignored) {
+        }
+        if (!LauncherShortcutProfile.personal(item.userHandle)) {
+            say("Không mở được " + label + " trong hồ sơ này");
+            return;
         }
         Intent li = getPackageManager().getLaunchIntentForPackage(s.getPackage());
         if (li != null) {
@@ -6246,7 +6378,7 @@ public class LauncherActivity extends ContextWrapper {
         docks.save();
         renderDock();
         say("Đã thêm " + docks.title() + " cho thanh dưới. Hãy thêm ứng dụng từ danh sách");
-        focusLater(dockButtons[0]);
+        focusLater(firstDockButton());
     }
 
     // ----- Xoá trang (dùng trong Thao tác nhanh và Cài đặt) -----
@@ -6321,7 +6453,7 @@ public class LauncherActivity extends ContextWrapper {
         addPinnedShortcutItems();
         renderDock();
         say("Đã xoá " + removed + ". Thanh dưới còn " + docks.pages.size() + " trang.");
-        focusLater(dockButtons[0]);
+        focusLater(firstDockButton());
     }
 
     // =====================================================================
@@ -7159,9 +7291,9 @@ public class LauncherActivity extends ContextWrapper {
             applyFilter();
             say(showUnread ? "Đã tắt đọc số thông báo chưa đọc" : "Đã bật đọc số thông báo chưa đọc");
         }));
-        final boolean autoAdd = prefs.getBoolean("auto_add_new", true);
+        final boolean autoAdd = autoAddEnabled();
         acts.add(new QuickAction("Tự thêm ứng dụng mới: " + (autoAdd ? "Bật" : "Tắt"), () -> {
-            prefs.edit().putBoolean("auto_add_new", !autoAdd).apply();
+            setAutoAddEnabled(!autoAdd);
             say(autoAdd ? "Đã tắt tự thêm ứng dụng mới" : "Đã bật tự thêm ứng dụng mới");
         }));
         final boolean univSearch = prefs.getBoolean("universal_search", true);
@@ -7261,28 +7393,10 @@ public class LauncherActivity extends ContextWrapper {
         return acts;
     }
 
-    private static boolean isLayoutBackupKey(String key) {
-        return "screen".equals(key) || "screen_names".equals(key)
-                || "dock".equals(key) || "dock_names".equals(key)
-                || "folders".equals(key) || "screen_name".equals(key)
-                || KEY_GREETING.equals(key) || key.startsWith("folder_name_")
-                || key.startsWith("folder_items_") || key.startsWith(KEY_NAME_PREFIX)
-                || key.startsWith("w_");
-    }
-
     private void exportLayoutBackup(Uri uri) {
         new Thread(() -> {
             try {
-                org.json.JSONObject entries = new org.json.JSONObject();
-                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
-                    if (isLayoutBackupKey(entry.getKey()) && entry.getValue() instanceof String) {
-                        entries.put(entry.getKey(), entry.getValue());
-                    }
-                }
-                org.json.JSONObject backup = new org.json.JSONObject()
-                        .put("format", "meridian-launcher-layout")
-                        .put("version", 1)
-                        .put("layout", entries);
+                org.json.JSONObject backup = LauncherLayoutBackup.export(prefs.getAll());
                 byte[] bytes = backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 if (bytes.length > MAX_LAYOUT_BACKUP_BYTES) throw new java.io.IOException("Backup too large");
                 try (java.io.OutputStream stream = getContentResolver().openOutputStream(uri, "wt")) {
@@ -7313,28 +7427,12 @@ public class LauncherActivity extends ContextWrapper {
                 }
                 org.json.JSONObject backup = new org.json.JSONObject(
                         new String(contents.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
-                if (!"meridian-launcher-layout".equals(backup.optString("format")) || backup.optInt("version") != 1) {
-                    throw new org.json.JSONException("Unsupported layout backup");
-                }
-                org.json.JSONObject entries = backup.getJSONObject("layout");
-                if (!(entries.opt("screen") instanceof String) || !(entries.opt("dock") instanceof String)) {
-                    throw new org.json.JSONException("Missing layout");
-                }
-                Map<String, String> layout = new HashMap<>();
-                java.util.Iterator<String> keys = entries.keys();
-                while (keys.hasNext()) {
-                    String key = keys.next();
-                    Object value = entries.get(key);
-                    if (!isLayoutBackupKey(key) || !(value instanceof String)) {
-                        throw new org.json.JSONException("Invalid layout entry");
-                    }
-                    layout.put(key, (String) value);
-                }
+                Map<String,Object> layout = LauncherLayoutBackup.read(backup);
                 runOnUiThread(() -> {
                     if (destroyed) return;
                     new AlertDialog.Builder(this)
                             .setTitle("Khôi phục bố cục?")
-                            .setMessage("Tệp sẽ thay thế các trang, thanh dưới, tên ứng dụng và thư mục hiện tại.")
+                            .setMessage("Tệp sẽ thay thế các trang, thanh dưới, thư mục, tên và thông số hiển thị đã sao lưu. Ghi chú, liên hệ và dữ liệu riêng tư của tiện ích trên máy vẫn được giữ lại.")
                             .setPositiveButton("Khôi phục", (dialog, button) -> applyLayoutBackup(layout))
                             .setNegativeButton(android.R.string.cancel, null)
                             .show();
@@ -7345,24 +7443,30 @@ public class LauncherActivity extends ContextWrapper {
         }, "meridian-launcher-restore").start();
     }
 
-    private void applyLayoutBackup(Map<String, String> layout) {
-        SharedPreferences.Editor edit = prefs.edit();
-        for (String key : prefs.getAll().keySet()) {
-            if (isLayoutBackupKey(key) && !layout.containsKey(key)) edit.remove(key);
-        }
-        layout.forEach(edit::putString);
-        edit.apply();
-        homeLayoutLoaded = false;
-        loadApps();
-        loadFolders();
-        screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
-        docks.load(defaultDockPage(), "");
-        homeLayoutLoaded = true;
-        addPinnedShortcutItems();
-        renderScreen();
-        renderDock();
-        say("Đã khôi phục bố cục");
+    private void applyLayoutBackup(Map<String,Object> layout) {
+        boolean restored = LauncherLayoutBackup.replace(prefs, layout, this::reloadRestoredLayout);
+        if (restored) {
+            prefs.edit().remove(HOME_SEED).remove(HOME_PENDING).apply();
+            say("Đã khôi phục bố cục");
+        } else say("Không khôi phục được bố cục. Đã huỷ thay đổi.");
     }
+
+    private void reloadRestoredLayout() {
+        homeLayoutLoaded = false;
+        try {
+            screens.max = screenCap();
+            screens.load(new ArrayList<String>(), prefs.getString("screen_name", ""));
+            docks.load(new ArrayList<String>(), "");
+            loadFolders();
+            loadApps();
+            syncDrawerGrid();
+            renderScreen();
+            renderDock();
+        } finally {
+            homeLayoutLoaded = true;
+        }
+    }
+
 
     private void addPinnedCommandItems() {
         for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
@@ -7663,7 +7767,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void focusFirstOnHome() {
-        View target = !screenCells.isEmpty() ? screenCells.get(0) : dockButtons[0];
+        View target = !screenCells.isEmpty() ? screenCells.get(0) : firstDockButton();
         focusLater(target);
     }
 
@@ -7732,8 +7836,12 @@ public class LauncherActivity extends ContextWrapper {
                         edit.putInt(key, number);
                     } else if (key.equals("home_greeting")) edit.putString(key, args.getString("value"));
                     else { if (!(value instanceof Boolean)) throw new IllegalArgumentException("Cần trạng thái bật hoặc tắt"); edit.putBoolean(key, (Boolean)value); }
-                    edit.apply();
-                    applyGridSettings("");
+                    if (key.equals("auto_add_new")) setAutoAddEnabled((Boolean)value);
+                    else if (key.equals("layout_locked")) setLayoutLocked((Boolean)value);
+                    else {
+                        edit.apply();
+                        applyGridSettings("");
+                    }
                 }
             }
             output = assistantSettings();
@@ -7788,7 +7896,17 @@ public class LauncherActivity extends ContextWrapper {
                 String key = args.getString("key");
                 if (!appsByKey.containsKey(key) && !(key.startsWith(FOLDER_PREFIX) && folders.containsKey(key.substring(FOLDER_PREFIX.length()))) && !widgets.isWidgetKey(key)) throw new IllegalArgumentException("Không tìm thấy mục cần di chuyển");
                 PageSet set = assistantPageSet(args.getString("area"));
+                if (set == docks && (key.startsWith(FOLDER_PREFIX) || LauncherWidgets.isWidgetKey(key)
+                        || !appsByKey.containsKey(key)))
+                    throw new IllegalArgumentException("Chỉ ứng dụng hoặc lối tắt mới đặt được ở thanh dưới");
                 int page = assistantPage(args, set), position = args.optInt("position", 0) - 1;
+                if (set == docks && args.has("move") && !(args.opt("move") instanceof Boolean))
+                    throw new IllegalArgumentException("Cần chọn thêm hoặc di chuyển");
+                if (set == docks && args.has("position") && (!(args.opt("position") instanceof Integer)
+                        || position < 0 || position >= DOCK_MAX))
+                    throw new IllegalArgumentException("Vị trí trên thanh dưới phải từ 1 đến 5");
+                if (set == docks && position < 0 && args.optBoolean("move", true))
+                    position = set.pages.get(page).indexOf(key);
                 LauncherLayoutPlacement.Result plan = LauncherLayoutPlacement.plan(set.pages, key, page, position, set.max, args.optBoolean("move", true), EMPTY);
                 if (plan.error != null) throw new IllegalArgumentException(plan.error);
                 if (args.optBoolean("move", true)) removeEverywhere(key);
@@ -7826,6 +7944,16 @@ public class LauncherActivity extends ContextWrapper {
                 else throw new IllegalArgumentException("Loại mục cần xóa không hợp lệ");
                 screens.save(); docks.save(); saveFolders(); output = assistantState();
             } else throw new IllegalArgumentException("Không có lệnh Launcher này");
+            // onNewIntent may be followed by onResume. Never let a saved focus on
+            // a different page or an already posted restore undo explicit navigation.
+            if ("page".equals(tool) || "place".equals(tool)
+                    || ("widget".equals(tool) && "add".equals(args.optString("operation")))
+                    || ("delete".equals(tool) && "page".equals(args.optString("kind")))) {
+                home.removeCallbacks(restoreFocusRunnable);
+                restorePending = false;
+                pendingRestoreFocus = null;
+                setLastFocus(null);
+            }
             addPinnedShortcutItems();
             closeDrawer(false); renderScreen(); renderDock(); applyFilter();
         }

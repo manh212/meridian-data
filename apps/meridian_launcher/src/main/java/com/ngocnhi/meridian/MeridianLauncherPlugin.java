@@ -87,11 +87,11 @@ public class MeridianLauncherPlugin implements MeridianLauncherHost {
                 if (req != null && req.isValid()
                         && req.getRequestType() == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) {
                     ShortcutInfo si = req.getShortcutInfo();
-                    if (si != null && req.accept()) {
+                    String key = si == null ? null : LauncherShortcutProfile.pinKey(host, si);
+                    if (key != null && req.accept()) {
                         CharSequence l = si.getShortLabel();
                         if (l == null || l.length() == 0) l = si.getLongLabel();
                         String label = l == null ? "Lối tắt" : l.toString();
-                        String key = LauncherActivity.SHORTCUT_PREFIX + si.getPackage() + "/" + si.getId();
                         host.getSharedPreferences(LauncherActivity.PREFS, Context.MODE_PRIVATE).edit()
                                 .putString("pin_label_" + key, label).apply();
                         LauncherActivity.addPending(host, key);
