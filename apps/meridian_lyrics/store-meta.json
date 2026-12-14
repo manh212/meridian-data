@@ -5,7 +5,7 @@
   "showOnHome": true,
   "showInTools": true,
   "name": "Nhắc lời Meridian",
-  "minHostApi": 20,
+  "minHostApi": 21,
   "entryClass": "com.loibaihat.LyricsPlugin",
   "summary": "Lưu và chỉnh sửa lời bài hát, mở cửa sổ nhắc từng câu bằng lệnh Meridian.",
   "description": "Dán lời bài hát hoặc nhập tệp văn bản. Khi tìm bằng giọng nói mà không có kết quả trong máy, tên bài được gửi tới Zing MP3 để tìm trực tuyến. Tìm theo tên bài, ca sĩ hoặc tác giả. Dùng các thao tác trên từng câu để sửa, gộp và xóa. Gán lệnh bật hoặc tắt cửa sổ nhắc lời trong Meridian để sử dụng ngay trên ứng dụng khác. Chuyển câu thủ công. Không cần cấp thêm quyền.",

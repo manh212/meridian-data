@@ -14,8 +14,6 @@ import com.google.android.accessibility.talkback.appstore.PluginAppHost;
 import com.google.android.accessibility.talkback.appstore.PluginCommandHost;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import java.lang.ref.WeakReference;
-import com.google.android.accessibility.talkback.TalkBackService;
-import com.google.android.accessibility.talkback.appstore.RecorderHostBridge;
 
 public final class LyricsPlugin implements PluginAppHost {
     static final String ID = "meridian_lyrics";
@@ -68,19 +66,16 @@ public final class LyricsPlugin implements PluginAppHost {
         }
     }
 
-    private static void toggle(Context context) {
+    private static void toggle(Context context, Command command) {
         if (panel != null && panel.isShowing()) {
             panel.dismiss();
             return;
         }
-        TalkBackService reader = TalkBackService.getInstance();
-        if (reader == null || !RecorderHostBridge.isScreenReaderActive()) {
+        Dialog dialog = PluginHostBridge.createLyricsPanel(command);
+        if (dialog == null) {
             PluginHostBridge.speak(context, "Cần bật Meridian để nhắc lời", false);
             return;
         }
-        Dialog dialog = new Dialog(reader, android.R.style.Theme_DeviceDefault_NoActionBar);
-        if (dialog.getWindow() == null) return;
-        dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
         LyricsScreen screen = new LyricsScreen(dialog.getContext(), null, dialog::dismiss);
         dialog.setContentView(screen.root);
         dialog.setOnKeyListener((d, key, event) -> {
@@ -90,7 +85,6 @@ public final class LyricsPlugin implements PluginAppHost {
             return true;
         });
         dialog.setOnDismissListener(d -> {
-            reader.unregisterDialog(dialog);
             screen.dispose();
             if (dialog == panel) {
                 panel = null;
@@ -101,7 +95,6 @@ public final class LyricsPlugin implements PluginAppHost {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             dialog.show();
-            reader.registerDialog(dialog, true);
             dialog.getWindow().setLayout(-1, -1);
             panel = dialog;
             overlay = screen;
@@ -119,7 +112,7 @@ public final class LyricsPlugin implements PluginAppHost {
         @Override public String execute(Context context, String focused, String clipboard) {
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (step() == 2) {
-                    toggle(context);
+                    toggle(context, this);
                     return;
                 }
                 LyricsScreen screen = overlay == null ? visible.get() : overlay;

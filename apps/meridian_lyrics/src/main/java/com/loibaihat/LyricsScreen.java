@@ -21,9 +21,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import com.loibaihat.LyricsStore.Song;
-import com.google.android.accessibility.talkback.appstore.RecorderHostBridge;
-import com.google.android.accessibility.talkback.dictation.SandflyDictation;
-import android.media.AudioManager;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -49,8 +46,7 @@ final class LyricsScreen {
     private boolean disposed, busy, reading, refreshed;
     private long lastId;
     private String query = "";
-    private Runnable up;
-    private boolean listening;
+    private Runnable up, stopListening;
     private ListView rows;
     private TextView status;
     private EditText search;
@@ -102,8 +98,9 @@ final class LyricsScreen {
 
     void cancelSpeech() {
         speechId++;
-        if (listening && SandflyDictation.isListening()) PluginHostBridge.cancelSpeechListening();
-        listening = false;
+        Runnable cancel = stopListening;
+        stopListening = null;
+        if (cancel != null) cancel.run();
     }
 
     void dispose() {
@@ -343,31 +340,13 @@ final class LyricsScreen {
         status.setText(library.isEmpty() ? "Chưa có bài hát" : "Không tìm thấy bài trong máy");
     }
 
-    private boolean canListen() {
-        if (!PluginHostBridge.hasPermission(context, android.Manifest.permission.RECORD_AUDIO)
-                || !RecorderHostBridge.isScreenReaderActive() || RecorderHostBridge.isRecordingOrStarting()
-                || !SandflyDictation.isAvailable() || SandflyDictation.isListening()
-                || SandflyDictation.isTextRecording()) return false;
-        AudioManager audio = context.getSystemService(AudioManager.class);
-        try {
-            return audio != null && !audio.isMicrophoneMute() && audio.getMode() == AudioManager.MODE_NORMAL
-                && audio.getActiveRecordingConfigurations().isEmpty();
-        } catch (RuntimeException unavailable) {
-            return false;
-        }
-    }
-
     private void voice() {
         cancelSpeech();
         hideKeyboard();
         int ticket = speechId;
-        if (!canListen()) {
-            notice("Nhập giọng nói chưa sẵn sàng. Hãy nhập tên bài.");
-            return;
-        }
-        listening = PluginHostBridge.listenForSpeech(text -> {
+        stopListening = PluginHostBridge.listenForLyricsQuery(this, text -> {
             if (disposed || ticket != speechId || search == null) return;
-            listening = false;
+            stopListening = null;
             if (text == null || text.trim().isEmpty()) {
                 notice("Không nghe rõ. Hãy thử lại hoặc nhập tên bài.");
                 return;
@@ -377,7 +356,7 @@ final class LyricsScreen {
             if (matches.isEmpty()) online(query);
             else focusRow(0);
         });
-        if (!listening) {
+        if (stopListening == null) {
             speechId++;
             notice("Nhập giọng nói chưa sẵn sàng. Hãy nhập tên bài.");
         }
@@ -402,6 +381,7 @@ final class LyricsScreen {
                 row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
                     @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo node) {
                         super.onInitializeAccessibilityNodeInfo(view, node);
+                        if (token != generation || disposed || index >= getCount()) return;
                         String[] labels = lines ? lineActions(index) : SONG_ACTIONS;
                         for (int i = 0; i < labels.length; i++)
                             node.addAction(new AccessibilityNodeInfo.AccessibilityAction(0x7f0e5000 + i, labels[i]));
@@ -471,7 +451,7 @@ final class LyricsScreen {
         work(() -> db.read(id), saved -> {
             lastId = saved.id;
             song = saved;
-            position = Math.min(line, saved.lines.size() - 1);
+            position = Math.max(0, Math.min(line, saved.lines.size() - 1));
             read();
         });
     }

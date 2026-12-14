@@ -16,7 +16,8 @@ import org.json.JSONObject;
 
 final class ZingSource implements ZingMp3.Source {
     private static final String SITE = "https://zingmp3.vn";
-    private static final String API = SITE + "/api/v2";
+    private static final String PARTNER_ORIGIN = "";
+    private static final String API = (PARTNER_ORIGIN.isEmpty() ? SITE : PARTNER_ORIGIN) + "/api/v2";
     private static final ExecutorService NETWORK = Executors.newFixedThreadPool(2);
     private volatile Future<?> pending;
 
@@ -64,7 +65,7 @@ final class ZingSource implements ZingMp3.Source {
             String lrc = null;
             if (payload != null && ZingMp3.parseLines(payload, null).isEmpty()) {
                 String url = payload.optString("file", "");
-                if (url.startsWith("https://")) lrc = read(new URL(url));
+                if (url.startsWith("https://")) lrc = read(new URL(url), false);
             }
             String path = song.json.optString("link", "");
             String source = path.startsWith("/") && !path.startsWith("//")
@@ -88,17 +89,18 @@ final class ZingSource implements ZingMp3.Source {
     }
 
     private static JSONObject data(String path) throws Exception {
-        JSONObject response = new JSONObject(read(new URL(API + path)));
+        JSONObject response = new JSONObject(read(new URL(API + path), true));
         if (response.optInt("err", 0) != 0) throw new Refused();
         return response.optJSONObject("data");
     }
 
-    private static String read(URL url) throws IOException {
+    private static String read(URL url, boolean apiRequest) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
         String host = url.getHost().toLowerCase(Locale.ROOT);
         if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null
                 || (url.getPort() != -1 && url.getPort() != 443)
-                || !(host.equals("zingmp3.vn") || host.endsWith(".zingmp3.vn")
+                || !((apiRequest && ("https://" + host).equals(PARTNER_ORIGIN))
+                    || host.equals("zingmp3.vn") || host.endsWith(".zingmp3.vn")
                     || host.endsWith(".zmdcdn.me") || host.endsWith(".zadn.vn"))) throw new Refused();
         HttpsURLConnection request = (HttpsURLConnection) url.openConnection();
         request.setConnectTimeout(15000);
