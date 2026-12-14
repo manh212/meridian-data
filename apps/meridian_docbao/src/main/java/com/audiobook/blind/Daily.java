@@ -1322,6 +1322,8 @@ final class Daily {
 
     /** Lối tắt khi nhấn giữ biểu tượng Đọc Báo: "Bản tin chưa nghe" (kèm số bản tin). */
     static void shortcuts(Context c) {
+        // PluginProxyActivity là thành phần nội bộ (exported=false) nên không đăng ký lối tắt launcher trực tiếp.
+        if (true) return;
         try {
             android.content.pm.ShortcutManager sm = c.getSystemService(android.content.pm.ShortcutManager.class);
             if (sm == null) return;

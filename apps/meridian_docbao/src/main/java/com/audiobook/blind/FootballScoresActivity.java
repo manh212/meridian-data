@@ -79,8 +79,6 @@ public final class FootballScoresActivity extends DocBaoScreen {
         build();
         if (Build.VERSION.SDK_INT >= 33) {
             systemBack = this::back;
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, systemBack);
         }
         open(LIVE, null, "");
         consume(getIntent());
@@ -1291,8 +1289,21 @@ public final class FootballScoresActivity extends DocBaoScreen {
                     Math.max(100, FootballTracking.REFRESH_MS - (SystemClock.elapsedRealtime() - liveRequestStarted)));
     }
 
-    @Override protected void onResume() { super.onResume(); detailPlayback.attach(); }
-    @Override protected void onPause() { detailPlayback.detach(); super.onPause(); }
+    @Override protected void onResume() {
+        super.onResume();
+        detailPlayback.attach();
+        if (Build.VERSION.SDK_INT >= 33 && systemBack != null) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, systemBack);
+        }
+    }
+    @Override protected void onPause() {
+        if (Build.VERSION.SDK_INT >= 33 && systemBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
+        }
+        detailPlayback.detach();
+        super.onPause();
+    }
 
     @Override protected void onStart() { super.onStart(); active = true; scheduleRefresh(); }
     @Override protected void onStop() { stopReading(); active = false; handler.removeCallbacks(liveRefresh); super.onStop(); }
@@ -1300,8 +1311,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
     @Override protected void onDestroy() {
         PlaybackSessions.release(this);
         detailPlayback.clear();
-        if (Build.VERSION.SDK_INT >= 33 && systemBack != null)
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
+
         ticket++;
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();

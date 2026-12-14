@@ -63,8 +63,14 @@ public abstract class DocBaoScreen extends ContextWrapper {
     }
 
     public void setContentView(View view) {
+        if (view != null) {
+            view.setFitsSystemWindows(true);
+        }
         this.contentView = view;
         host.setContentView(view);
+        if (view != null) {
+            view.requestApplyInsets();
+        }
     }
 
     final View contentView() {
