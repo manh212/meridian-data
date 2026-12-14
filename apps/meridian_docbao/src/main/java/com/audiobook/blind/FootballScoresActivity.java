@@ -1242,7 +1242,7 @@ public final class FootballScoresActivity extends DocBaoScreen {
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói lịch thi đấu, tỷ số, kết quả hoặc tên đội");
         try { startActivityForResult(input, SPEAK_REQUEST); }
         catch (android.content.ActivityNotFoundException unavailable) {
-            android.widget.Toast.makeText(this, "Máy chưa có nhận dạng giọng nói. Hãy tìm bằng văn bản.", android.widget.Toast.LENGTH_SHORT).show();
+            if (!com.google.android.accessibility.talkback.appstore.PluginHostBridge.speak(this, "Máy chưa có nhận dạng giọng nói. Hãy tìm bằng văn bản.", true)) android.widget.Toast.makeText(this, "Máy chưa có nhận dạng giọng nói. Hãy tìm bằng văn bản.", android.widget.Toast.LENGTH_SHORT).show();
         }
     }
 

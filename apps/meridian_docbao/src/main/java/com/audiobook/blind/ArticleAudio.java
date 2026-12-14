@@ -35,7 +35,9 @@ final class ArticleAudio {
         AiDancingClient ai=null;
         Online.Call call = new Online.Call();
         try{
-            if (online != null) call.check();
+            Online.init(context);
+            boolean assistant = online == null && Online.ASSISTANT.equals(profile.androidEngine());
+            if (online != null || assistant) call.check();
             else if(profile.isAi())ai=new AiDancingClient(context);
             else{
                 CompletableFuture<Integer> ready=new CompletableFuture<>();
@@ -50,11 +52,13 @@ final class ArticleAudio {
                     progress.accept("Đang tạo âm thanh đoạn "+(i+1)+"/"+article.paragraphs.size());
                     for(int start=0;start<paragraph.length();){
                         call.check();
-                        int limit = online == null ? Math.min(TextToSpeech.getMaxSpeechInputLength(),1800) : Online.chunk(online.service);
+                        int limit = online != null ? Online.chunk(online.service)
+                                : (assistant ? Online.chunk(Online.ASSISTANT) : Math.min(TextToSpeech.getMaxSpeechInputLength(), 1800));
                         int end=VoiceProfile.chunkEnd(paragraph,start,limit);
                         String text=paragraph.substring(start,end);
                         byte[] wav;
                         if (online != null) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), online.service, online.id, text, call));
+                        else if (assistant) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), Online.ASSISTANT, "default", text, call));
                         else if(ai!=null)wav=DancingSpeechCache.getOrCreate(context,profile.aiVoice(i),text,ai);
                         else{
                             synthesize(tts,text,part);

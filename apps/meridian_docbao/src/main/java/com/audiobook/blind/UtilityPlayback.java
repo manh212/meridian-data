@@ -5,6 +5,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+
 import java.util.AbstractList;
 import java.util.Collections;
 import java.util.List;
@@ -108,7 +110,7 @@ public final class UtilityPlayback {
         } else {
             program.startSegment = startAt;
             try { NewsService.start(activity, program); }
-            catch (RuntimeException error) { Toast.makeText(activity, "Chưa mở được trình phát.", Toast.LENGTH_SHORT).show(); }
+            catch (RuntimeException error) { if (!PluginHostBridge.speak(activity, "Chưa mở được trình phát.", true)) Toast.makeText(activity, "Chưa mở được trình phát.", Toast.LENGTH_SHORT).show(); }
         }
         refresh();
     }
@@ -117,14 +119,18 @@ public final class UtilityPlayback {
 
     private void refresh() {
         if (play != null) {
-            String label = playing() ? "Tạm dừng" : "Phát";
+            boolean isPlaying = playing();
+            String label = isPlaying ? "Tạm dừng" : "Phát";
+            String desc = isPlaying ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
             if (!label.contentEquals(play.getText())) play.setText(label);
+            if (!desc.contentEquals(play.getContentDescription())) play.setContentDescription(desc);
             play.setEnabled(hasContent());
         }
         if (speed != null) {
             String label = String.format(Locale.ROOT, "%s×", prefs.playSpeed());
+            String desc = "Tốc độ " + label + ", bấm để đổi";
             if (!label.contentEquals(speed.getText())) speed.setText(label);
-            speed.setContentDescription("Tốc độ " + label);
+            if (!desc.contentEquals(speed.getContentDescription())) speed.setContentDescription(desc);
         }
         positionChanged.run();
     }

@@ -597,15 +597,15 @@ final class Daily {
         boolean ordered;
         AtomicBoolean stop = new AtomicBoolean();
         /** Vị trí cho dự báo thời tiết; null: không đọc thời tiết. */
-        double[] place;
-        String placeName = "";
+        Context context;
+        boolean includeWeather;
         /** Câu thời tiết (tải một lần cho mọi bản tin của lượt này). */
         String weather;
     }
 
     static String weatherOf(Plan plan) {
-        if (plan.place == null) return "";
-        if (plan.weather == null) plan.weather = Weather.sentence(plan.place[0], plan.place[1], plan.placeName, plan.now);
+        if (!plan.includeWeather || plan.context == null) return "";
+        if (plan.weather == null) plan.weather = Weather.sentenceFromLauncher(plan.context);
         return plan.weather;
     }
 
@@ -1006,17 +1006,10 @@ final class Daily {
         plan.name = prefs.briefName();
         plan.pool = pool(prefs);
         plan.stop = stop;
-        Translate.use(prefs);
-        if (prefs.weather()) {
-            String chosen = prefs.weatherPlace();
-            double[] loc = prefs.lastLocation();
-            if (!chosen.isEmpty()) { plan.place = Weather.center(chosen); plan.placeName = chosen; }
-            else if (loc != null) {
-                plan.place = new double[]{loc[0], loc[1]};
-                String n = Weather.nearest(loc[0], loc[1]);
-                plan.placeName = n == null ? "" : n;
-            }
-        }
+        plan.context = c.getApplicationContext();
+        plan.includeWeather = prefs.weather();
+        Online.init(c);
+        Translate.init(c);
         for (Bulletin b : list(c, plan.date)) plan.used.addAll(b.stories);
         for (Bulletin b : list(c, today(now - 24 * 3600_000L))) if (b.slot == Slot.NIGHT || b.slot == Slot.EVENING || b.slot == null) plan.used.addAll(b.stories);
         return plan;
@@ -1415,6 +1408,7 @@ final class Daily {
         File raw = new File(audio, target.getName() + ".pcm"), part = new File(audio, target.getName() + ".part");
         try {
             if (stop.get()) return null;
+            Online.init(c);
             File wav = Online.speak(c.getCacheDir(), v.service, v.id, text, new Online.Call());
             byte[] pcm = WavAudio.normalize(Files.readAllBytes(wav.toPath()));
             try (OutputStream o = new FileOutputStream(raw)) { o.write(pcm); }

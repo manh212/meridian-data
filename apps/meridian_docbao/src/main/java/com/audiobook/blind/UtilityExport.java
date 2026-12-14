@@ -10,6 +10,8 @@ import android.os.Build;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -38,12 +40,19 @@ public final class UtilityExport {
 
     public void share(String title, String source, String url, List<String> rows) {
         new AlertDialog.Builder(activity).setTitle("Chia sẻ")
-                .setItems(new String[]{"Chia sẻ đường link gốc", "Chia sẻ nội dung dưới dạng tệp"}, (dialog, index) -> {
+                .setItems(new String[]{"Chia sẻ đường link gốc", "Chia sẻ nội dung dưới dạng tệp", "Mở trong Trình soạn thảo Meridian"}, (dialog, index) -> {
                     if (index == 0) {
                         if (url.isEmpty()) { notifyUser("Nguồn chưa cung cấp đường link gốc."); return; }
                         openShare(new Intent(Intent.ACTION_SEND).setType("text/plain")
                                 .putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, url));
-                    } else formats(title, source, url, rows, true);
+                    } else if (index == 1) {
+                        formats(title, source, url, rows, true);
+                    } else {
+                        ArticleFiles file = new ArticleFiles(title, source, url, "", rows);
+                        if (!PluginHostBridge.openTextInEditor(activity, title, file.plain())) {
+                            notifyUser("Chưa mở được Trình soạn thảo Meridian.");
+                        }
+                    }
                 }).setNegativeButton("Đóng", null).show();
     }
 
@@ -142,7 +151,11 @@ public final class UtilityExport {
         catch (RuntimeException error) { notifyUser("Máy chưa có ứng dụng phù hợp để chia sẻ."); }
     }
 
-    private void notifyUser(String message) { Toast.makeText(activity, message, Toast.LENGTH_SHORT).show(); }
+    private void notifyUser(String message) {
+        if (!PluginHostBridge.speak(activity, message, true)) {
+            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+        }
+    }
 
     public void cancel() {
         if (job != null) job.cancel(true);

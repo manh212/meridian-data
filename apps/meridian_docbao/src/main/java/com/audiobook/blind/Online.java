@@ -1,5 +1,9 @@
 package com.audiobook.blind;
 
+import android.content.Context;
+
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -31,11 +35,27 @@ import java.util.Map;
 final class Online {
     private Online() {}
 
-    static final String AIDANCING = "aidancing", ZERO = "zerotts";
+    static final String AIDANCING = "aidancing", ZERO = "zerotts", ASSISTANT = "meridian_assistant";
     static final String AID_BASE = "https://audio.aidancing.net";
     static final String ZERO_BASE = "https://hugging-apps-zerotts-vietnamese-demo.hf.space";
+    private static volatile Context appContext;
+
+    static void init(Context c) {
+        if (c != null) appContext = c.getApplicationContext();
+    }
+
+    static boolean isAssistantAvailable(Context c) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null) return false;
+        try {
+            return PluginHostBridge.isAssistantVoiceAvailable(ctx);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     static String serviceName(String id) {
+        if (ASSISTANT.equals(id)) return "Giọng Trợ lý Meridian";
         return ZERO.equals(id) ? "ZeroTTS" : "AI Dancing";
     }
 
@@ -74,7 +94,10 @@ final class Online {
     }
 
     /** Độ dài tối đa một đoạn gửi đi. */
-    static int chunk(String service) { return ZERO.equals(service) ? 700 : 1800; }
+    static int chunk(String service) {
+        if (ASSISTANT.equals(service)) return 1200;
+        return ZERO.equals(service) ? 700 : 1800;
+    }
 
     // ---------- tạo âm thanh ----------
 
@@ -95,16 +118,29 @@ final class Online {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Không tạo được thư mục tạm.");
         File out = new File(dir, digest(service + "|" + voice + "|" + text) + ".wav");
         if (out.isFile() && out.length() > 100) { out.setLastModified(System.currentTimeMillis()); return out; }
-        byte[] audio;
-        if (ZERO.equals(service)) audio = zero(voice, text, call);
-        else synchronized (AID_LOCK) {
-            // có thể việc nền vừa tạo xong đúng đoạn này trong lúc chờ
-            if (out.isFile() && out.length() > 100) return out;
-            audio = aidancing(voice, text, call);
-        }
-        if (audio.length < 100) throw new IOException("Trang giọng online trả âm thanh rỗng.");
         File part = new File(dir, out.getName() + ".part");
-        try (OutputStream o = new FileOutputStream(part)) { o.write(audio); }
+        if (ASSISTANT.equals(service)) {
+            call.check();
+            Context c = appContext;
+            if (c == null) throw new IOException("Chưa khởi tạo giọng Trợ lý Meridian.");
+            if (!isAssistantAvailable(c)) throw new IOException("Chưa tải gói Giọng Trợ lý trong Meridian.");
+            if (!PluginHostBridge.synthesizeAssistantVoiceToWav(c, text, part, 1.0f)
+                    || !part.isFile() || part.length() < 100) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+                throw new IOException("Giọng Trợ lý Meridian chưa tạo được âm thanh.");
+            }
+        } else {
+            byte[] audio;
+            if (ZERO.equals(service)) audio = zero(voice, text, call);
+            else synchronized (AID_LOCK) {
+                // có thể việc nền vừa tạo xong đúng đoạn này trong lúc chờ
+                if (out.isFile() && out.length() > 100) return out;
+                audio = aidancing(voice, text, call);
+            }
+            if (audio.length < 100) throw new IOException("Trang giọng online trả âm thanh rỗng.");
+            try (OutputStream o = new FileOutputStream(part)) { o.write(audio); }
+        }
         if (!part.renameTo(out)) throw new IOException("Không lưu được âm thanh.");
         trim(dir);
         return out;

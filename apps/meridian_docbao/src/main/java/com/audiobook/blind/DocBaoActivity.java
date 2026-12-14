@@ -28,6 +28,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -78,7 +80,8 @@ public class DocBaoActivity extends DocBaoScreen {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = new Prefs(this);
-        Translate.use(prefs);
+        Online.init(this);
+        Translate.init(this);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
@@ -202,83 +205,6 @@ public class DocBaoActivity extends DocBaoScreen {
         Daily.listen(this::dailyChanged);
         serviceChanged();
         if (current == briefR && history.isEmpty()) dailyChanged();
-        updateLocation();
-    }
-
-    // ------------------------------------------------------------------ vị trí cho dự báo thời tiết
-
-    private boolean hasLocation() {
-        return checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                || checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    /** Xin quyền vị trí (một lần) để đọc dự báo thời tiết nơi bạn ở sau lời giới thiệu bản tin. */
-    private void askLocation() {
-        prefs.askedLocation(true);
-        if (hasLocation() || !prefs.weatherPlace().isEmpty()) return;
-        new AlertDialog.Builder(this).setTitle("Dự báo thời tiết nơi bạn ở")
-                .setMessage("Sau lời giới thiệu, mỗi bản tin sẽ đọc dự báo thời tiết: trời nắng hay mưa, nhiệt độ, khả năng mưa và lời nhắc mang áo mưa, giữ ấm. "
-                        + "Cho phép Đọc Báo biết vị trí gần đúng (mức tỉnh, thành) để đọc đúng nơi bạn ở. Bạn cũng có thể tự chọn tỉnh, thành trong Cài đặt bản tin.")
-                .setPositiveButton("Cho phép", (d, w) -> requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, 11))
-                .setNeutralButton("Chọn tỉnh, thành", (d, w) -> pickPlace())
-                .setNegativeButton("Để sau", null).show();
-    }
-
-    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(request, permissions, results);
-        if (request == 11) {
-            if (hasLocation()) { prefs.weather(true); updateLocation(); say("Đã cho phép. Bản tin sẽ đọc dự báo thời tiết nơi bạn ở."); }
-            else say("Chưa có quyền vị trí. Bạn có thể tự chọn tỉnh, thành trong Cài đặt bản tin.");
-            if (current == dailySettingsR) dailySettings();
-        }
-    }
-
-    /** Lấy vị trí gần đúng khi đang mở ứng dụng (bản tin tổng hợp ở nền dùng vị trí đã lưu). */
-    private void updateLocation() {
-        if (!prefs.weather() || !prefs.weatherPlace().isEmpty() || !hasLocation()) return;
-        double[] last = prefs.lastLocation();
-        if (last != null && System.currentTimeMillis() - (long) last[2] < 3 * 3600_000L) return;
-        try {
-            android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
-            android.location.Location best = null;
-            for (String p : lm.getProviders(true)) {
-                android.location.Location l = lm.getLastKnownLocation(p);
-                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
-            }
-            if (best != null) prefs.lastLocation(best.getLatitude(), best.getLongitude(), System.currentTimeMillis());
-            if (best != null && System.currentTimeMillis() - best.getTime() < 6 * 3600_000L) return;
-            String provider = lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) ? android.location.LocationManager.NETWORK_PROVIDER
-                    : lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ? android.location.LocationManager.GPS_PROVIDER : null;
-            if (provider == null) return;
-            if (Build.VERSION.SDK_INT >= 30) {
-                lm.getCurrentLocation(provider, new android.os.CancellationSignal(), getMainExecutor(), l -> {
-                    if (l != null) prefs.lastLocation(l.getLatitude(), l.getLongitude(), System.currentTimeMillis());
-                });
-            } else {
-                //noinspection deprecation
-                lm.requestSingleUpdate(provider, new android.location.LocationListener() {
-                    @Override public void onLocationChanged(android.location.Location l) { prefs.lastLocation(l.getLatitude(), l.getLongitude(), System.currentTimeMillis()); }
-                    @Override public void onStatusChanged(String p, int s, Bundle e) { }
-                    @Override public void onProviderEnabled(String p) { }
-                    @Override public void onProviderDisabled(String p) { }
-                }, Looper.getMainLooper());
-            }
-        } catch (RuntimeException ignored) { }
-    }
-
-    private void pickPlace() {
-        String[] provinces = Weather.provinces();
-        String[] names = new String[provinces.length + 1];
-        names[0] = "Tự động theo vị trí của tôi";
-        System.arraycopy(provinces, 0, names, 1, provinces.length);
-        new AlertDialog.Builder(this).setTitle("Nơi đọc dự báo thời tiết").setItems(names, (d, w) -> {
-            prefs.weatherPlace(w == 0 ? "" : provinces[w - 1]);
-            prefs.weather(true);
-            if (w == 0 && !hasLocation()) requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, 11);
-            else updateLocation();
-            say(w == 0 ? "Đọc thời tiết theo vị trí của bạn." : "Đọc thời tiết " + provinces[w - 1] + ".");
-            if (current == dailySettingsR) dailySettings();
-        }).setNegativeButton("Hủy", null).show();
     }
 
     @Override protected void onPause() {
@@ -401,25 +327,44 @@ public class DocBaoActivity extends DocBaoScreen {
         nowBarUpdate();
     }
 
+    private TextView nowLine;
+    private Button nowPrev, nowBack, nowPlay, nowFwd, nowNext, nowSpeed;
+
     private void nowBarUpdate() {
-        nowBar.removeAllViews();
         NewsService s = NewsService.get();
         if (!rootScreen() || s == null || s.program() == null) { nowBar.setVisibility(View.GONE); return; }
         nowBar.setVisibility(View.VISIBLE);
+        if (nowBar.getChildCount() == 0) {
+            nowLine = text(nowBar, "", 14, INK);
+            nowLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+            LinearLayout r = row();
+            nowPrev = small(r, "Bài trước", () -> NewsService.command(this, NewsService.PREV));
+            nowPrev.setContentDescription("Bài trước");
+            nowBack = small(r, "Lùi", () -> NewsService.command(this, NewsService.BACK));
+            nowBack.setContentDescription("Tua lùi một đoạn");
+            nowPlay = small(r, "Phát", () -> NewsService.command(this, NewsService.TOGGLE));
+            nowFwd = small(r, "Tới", () -> NewsService.command(this, NewsService.FORWARD));
+            nowFwd.setContentDescription("Tua tới một đoạn");
+            nowNext = small(r, "Bài sau", () -> NewsService.command(this, NewsService.NEXT));
+            nowNext.setContentDescription("Bài sau");
+            nowBar.addView(r);
+            LinearLayout r2 = row();
+            nowSpeed = small(r2, "Tốc độ " + speedText(), () -> { cycleSpeed(); nowBarUpdate(); });
+            nowBar.addView(r2);
+        }
         Feed.Story st = s.story();
         String sleep = NewsService.sleepAt > 0 ? " Hẹn tắt lúc " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(NewsService.sleepAt)) + "." : "";
-        TextView line = text(nowBar, (st != null ? st.title + ". " : "") + NewsService.status + "." + sleep, 14, INK);
-        line.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
-        LinearLayout r = row();
-        small(r, "Bài trước", () -> NewsService.command(this, NewsService.PREV));
-        small(r, "Lùi", () -> NewsService.command(this, NewsService.BACK));
-        small(r, s.playing() ? "Tạm dừng" : "Phát", () -> NewsService.command(this, NewsService.TOGGLE));
-        small(r, "Tới", () -> NewsService.command(this, NewsService.FORWARD));
-        small(r, "Bài sau", () -> NewsService.command(this, NewsService.NEXT));
-        nowBar.addView(r);
-        LinearLayout r2 = row();
-        small(r2, "Tốc độ " + speedText(), () -> { cycleSpeed(); nowBarUpdate(); });
-        nowBar.addView(r2);
+        String lineText = (st != null ? st.title + ". " : "") + NewsService.status + "." + sleep;
+        if (!lineText.contentEquals(nowLine.getText())) nowLine.setText(lineText);
+        boolean playing = s.playing();
+        String playText = playing ? "Tạm dừng" : "Phát";
+        String playDesc = playing ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
+        if (!playText.contentEquals(nowPlay.getText())) nowPlay.setText(playText);
+        if (!playDesc.contentEquals(nowPlay.getContentDescription())) nowPlay.setContentDescription(playDesc);
+        String spText = "Tốc độ " + speedText();
+        String spDesc = "Tốc độ " + times(prefs.playSpeed()) + ", bấm để đổi";
+        if (!spText.contentEquals(nowSpeed.getText())) nowSpeed.setText(spText);
+        if (!spDesc.contentEquals(nowSpeed.getContentDescription())) nowSpeed.setContentDescription(spDesc);
     }
 
     // ------------------------------------------------------------------ thanh trình phát (bài báo, bản tin)
@@ -447,8 +392,8 @@ public class DocBaoActivity extends DocBaoScreen {
         for (int i = 0; i < r1.getChildCount(); i++) ((Button) r1.getChildAt(i)).setTextSize(12.5f);
         player.addView(r1);
         LinearLayout r2 = row();
-        action(r2, prevLabel, prev, 1);
-        action(r2, nextLabel, next, 1);
+        action(r2, prevLabel, prev, 1).setContentDescription(prevLabel);
+        action(r2, nextLabel, next, 1).setContentDescription(nextLabel);
         player.addView(r2);
         refreshPlayer();
     }
@@ -476,11 +421,15 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void refreshPlayer() {
         if (pPlay == null || player.getVisibility() != View.VISIBLE) return;
-        String label = playerPlaying() ? "Tạm dừng" : "Phát";
+        boolean playing = playerPlaying();
+        String label = playing ? "Tạm dừng" : "Phát";
+        String desc = playing ? "Tạm dừng, đang phát" : "Phát, đang tạm dừng";
         if (!label.contentEquals(pPlay.getText())) pPlay.setText(label);
+        if (!desc.contentEquals(pPlay.getContentDescription())) pPlay.setContentDescription(desc);
         if (pSpeed != null) {
             if (!speedText().contentEquals(pSpeed.getText())) pSpeed.setText(speedText());
-            pSpeed.setContentDescription("Tốc độ " + times(prefs.playSpeed()) + ", bấm để đổi");
+            String spDesc = "Tốc độ " + times(prefs.playSpeed()) + ", bấm để đổi";
+            if (!spDesc.contentEquals(pSpeed.getContentDescription())) pSpeed.setContentDescription(spDesc);
         }
     }
 
@@ -504,7 +453,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     // ------------------------------------------------------------------ trình đơn
 
-    private final Runnable menuR = this::menuScreen, intlR = this::intlScreen, apiR = this::apiScreen, generalR = this::generalScreen;
+    private final Runnable menuR = this::menuScreen, intlR = this::intlScreen, generalR = this::generalScreen;
 
     private void menu() { if (current != menuR) show(menuR); }
 
@@ -517,7 +466,6 @@ public class DocBaoActivity extends DocBaoScreen {
         actions(button(content, "Cài đặt chung", () -> show(generalR)), this::generalActs);
         actions(button(content, "Cài đặt bản tin", () -> show(dailySettingsR)), this::dailyActs);
         if (!settingsOnly()) button(content, "Làm mới tin", () -> { tab(false); loadFeed(); });
-        actions(button(content, "Khóa API" + (prefs.apiKey().isEmpty() ? " (chưa nhập, đang dịch bằng Google Dịch)" : " (đã nhập)"), () -> { apiKeyDraft = null; show(apiR); }), this::apiActs);
         button(content, "Hướng dẫn", () -> show(this::helpScreen));
     }
 
@@ -569,7 +517,6 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(new Act("Báo quốc tế", () -> { menu(); show(generalR); dTool = -1; show(intlR); }));
         out.add(new Act("Cài đặt bản tin", () -> { menu(); show(dailySettingsR); }));
         out.add(new Act("Làm mới tin", () -> { tab(false); loadFeed(); }));
-        out.add(new Act("Khóa API", () -> { menu(); apiKeyDraft = null; show(apiR); }));
         out.add(new Act("Hướng dẫn", () -> { menu(); show(this::helpScreen); }));
     }
 
@@ -649,18 +596,7 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(new Act("Tắt hẹn giờ", () -> { NewsService n = NewsService.get(); if (n != null) n.sleepIn(0); tell("Đã tắt hẹn giờ"); }));
     }
 
-    private void apiActs(List<Act> out) {
-        out.add(new Act("Dán khóa API từ bộ nhớ tạm và lưu", () -> {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            CharSequence t = cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0 ? cm.getPrimaryClip().getItemAt(0).coerceToText(this) : null;
-            String k = t == null ? "" : t.toString().trim();
-            if (k.isEmpty() || k.contains(" ")) { tell("Bộ nhớ tạm chưa có khóa API."); return; }
-            prefs.api(k, prefs.apiModel());
-            Translate.use(prefs);
-            tell("Đã lưu khóa API. Báo quốc tế sẽ được dịch bằng Gemini.");
-        }));
-        if (!prefs.apiKey().isEmpty()) out.add(new Act("Xóa khóa API, dịch bằng Google Dịch", () -> { prefs.api("", ""); Translate.use(prefs); tell("Đã xóa khóa API."); }));
-    }
+
 
     // ------------------------------------------------------------------ trang chủ (sắp xếp như bản 1.1)
 
@@ -1290,13 +1226,19 @@ public class DocBaoActivity extends DocBaoScreen {
     // ------------------------------------------------------------------ chia sẻ, tải xuống (giữ từ bản 1.1)
 
     private void shareMenu(Feed.Story s) {
-        new AlertDialog.Builder(this).setTitle("Chia sẻ bài báo").setItems(new String[]{"Chia sẻ link gốc", "Chia sẻ nội dung"}, (d, i) -> {
+        new AlertDialog.Builder(this).setTitle("Chia sẻ bài báo").setItems(
+                new String[]{"Chia sẻ link gốc", "Chia sẻ nội dung", "Mở trong Trình soạn thảo Meridian"}, (d, i) -> {
             if (i == 0) { share(s.title, s.url); return; }
             Extract.Article a = Extract.cached(s.url);
             if (a == null) { say("Hãy chờ ứng dụng tải được toàn văn."); return; }
-            ArticleFiles f = new ArticleFiles(a.title.isEmpty() ? s.title : a.title, s.source, s.url, s.time > 0 ? dayClock.format(new Date(s.time)) : "", a.paragraphs);
+            String title = a.title.isEmpty() ? s.title : a.title;
+            ArticleFiles f = new ArticleFiles(title, s.source, s.url, s.time > 0 ? dayClock.format(new Date(s.time)) : "", a.paragraphs);
             if (i == 1) share(s.title, f.plain());
-            else downloadMenu(f, s.english);
+            else if (i == 2) {
+                if (!PluginHostBridge.openTextInEditor(this, title, f.plain())) {
+                    say("Chưa mở được Trình soạn thảo Meridian.");
+                }
+            } else downloadMenu(f, s.english);
         }).setNegativeButton("Đóng", null).show();
     }
 
@@ -1353,7 +1295,6 @@ public class DocBaoActivity extends DocBaoScreen {
         screen("Đọc Báo · Điểm tin nhanh");
         dailyShown = Daily.version;
         if (!prefs.askedBackground()) main.postDelayed(this::askBackground, 600);
-        else if (!prefs.askedLocation() && prefs.weather()) main.postDelayed(this::askLocation, 600);
         long now = System.currentTimeMillis();
         dailyStatus = text(content, "", 15, ACCENT);
         showDailyStatus();
@@ -2152,11 +2093,22 @@ public class DocBaoActivity extends DocBaoScreen {
         toggle(content, "Tạo sẵn giọng đọc ngay sau khi tổng hợp, để nghe liền mạch (cần mạng)", prefs.dailyPrepare(), v -> { prefs.dailyPrepare(v); if (v) Daily.kick(this); });
         toggle(content, "Báo trên thanh thông báo khi có bản tin mới", prefs.dailyNotify(), v -> prefs.dailyNotify(v));
         heading("Thời tiết và bản tin tuần");
-        toggle(content, "Đọc dự báo thời tiết sau lời giới thiệu bản tin", prefs.weather(), v -> { prefs.weather(v); if (v && prefs.weatherPlace().isEmpty() && !hasLocation()) askLocationNow(); });
-        String place = prefs.weatherPlace();
-        double[] loc = prefs.lastLocation();
-        String auto = loc == null ? "chưa có vị trí" : "hiện là " + (Weather.nearest(loc[0], loc[1]) == null ? "ngoài Việt Nam" : Weather.nearest(loc[0], loc[1]));
-        button(content, "Nơi dự báo: " + (place.isEmpty() ? "tự động theo vị trí (" + (hasLocation() ? auto : "chưa cho phép vị trí") + ")" : place), this::pickPlace);
+        boolean launcherInstalled = Weather.isLauncherInstalled(this);
+        toggle(content, "Đọc dự báo thời tiết sau lời giới thiệu bản tin", prefs.weather(), v -> {
+            prefs.weather(v);
+            if (v && !Weather.isLauncherInstalled(this)) {
+                say("Không lấy được thông tin thời tiết vì Meridian Launcher chưa được cài đặt.");
+            }
+            dailySettings();
+        });
+        if (launcherInstalled) {
+            String summary = Weather.sentenceFromLauncher(this);
+            text(content, summary.isEmpty()
+                    ? "Đang lấy thời tiết từ Meridian Launcher (mở Meridian Launcher để cập nhật dữ liệu)."
+                    : "Thời tiết từ Meridian Launcher: " + summary, 14, MUTED);
+        } else {
+            text(content, "Cảnh báo: Không lấy được thông tin thời tiết vì Meridian Launcher chưa được cài đặt.", 14, ACCENT);
+        }
         toggle(content, "Bản tin đặc biệt \"" + Daily.WEEK_TITLE + "\" lúc 20 giờ tối Chủ nhật", prefs.weekOn(), v -> { prefs.weekOn(v); Daily.schedule(this); Hot.schedule(this); });
         button(content, "Tổng hợp bản tin " + Daily.WEEK_TITLE + " ngay", this::buildWeekNow);
         heading("Âm thanh và lời chào");
@@ -2201,32 +2153,58 @@ public class DocBaoActivity extends DocBaoScreen {
     private float vRate, vPitch;
     private boolean vEnglish;
 
+    private static List<Voice> voicesForLang(TextToSpeech engine, boolean vietnamese) {
+        List<Voice> list = new ArrayList<>();
+        if (engine == null) return list;
+        try {
+            for (Voice v : engine.getVoices()) {
+                String lang = v.getLocale().getLanguage();
+                if (vietnamese ? lang.equals("vi") : lang.equals("en")) list.add(v);
+            }
+        } catch (RuntimeException ignored) { }
+        Collections.sort(list, (a, b) -> a.getName().compareTo(b.getName()));
+        return list;
+    }
+
     private void systemVoiceScreen() {
         screen("Cài đặt giọng nói hệ thống");
         if (vEngine == null) { vEngine = prefs.engine(); vVi = prefs.voiceVi(); vEn = prefs.voiceEn(); vRate = prefs.rate(); vPitch = prefs.pitch(); vEnglish = prefs.englishVoice(); }
-        if (tts == null || !vEngine.equals(ttsFor)) {
+        boolean isAssistant = Online.ASSISTANT.equals(vEngine);
+        String targetEngine = isAssistant ? "" : vEngine;
+        if (tts == null || !targetEngine.equals(ttsFor)) {
             text(content, "Đang mở công cụ giọng nói…", 16, MUTED);
             if (tts != null) tts.shutdown();
-            ttsFor = vEngine;
+            ttsFor = targetEngine;
             TextToSpeech.OnInitListener ready = s -> main.post(() -> { if (titleView.getText().toString().equals("Cài đặt giọng nói hệ thống")) systemVoiceScreen(); });
-            tts = vEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, vEngine);
+            tts = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
             return;
         }
         List<TextToSpeech.EngineInfo> engines = tts.getEngines();
-        String engineName = "mặc định của máy";
-        for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(vEngine)) engineName = e.label;
+        String engineName = isAssistant ? "Giọng Trợ lý Meridian" : "mặc định của máy";
+        if (!isAssistant) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(vEngine)) engineName = e.label;
         button(content, "Công cụ: " + engineName, () -> {
-            String[] names = new String[engines.size() + 1];
+            String[] names = new String[engines.size() + 2];
             names[0] = "Mặc định của máy";
-            for (int i = 0; i < engines.size(); i++) names[i + 1] = engines.get(i).label;
+            names[1] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
+            for (int i = 0; i < engines.size(); i++) names[i + 2] = engines.get(i).label;
             new AlertDialog.Builder(this).setTitle("Công cụ giọng nói").setItems(names, (d, w) -> {
-                vEngine = w == 0 ? "" : engines.get(w - 1).name;
+                vEngine = w == 0 ? "" : (w == 1 ? Online.ASSISTANT : engines.get(w - 2).name);
                 vVi = ""; vEn = "";
                 systemVoiceScreen();
             }).show();
         });
-        button(content, "Giọng tiếng Việt: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
-        button(content, "Giọng tiếng Anh (báo quốc tế): " + (vEn.isEmpty() ? "mặc định" : vEn), () -> pickVoice(false));
+        if (isAssistant) {
+            text(content, Online.isAssistantAvailable(this)
+                    ? "Giọng Trợ lý Meridian chỉ có một giọng duy nhất nên không cần chọn giọng con."
+                    : "Chưa tải gói Giọng Trợ lý trong cài đặt Meridian.", 14, Online.isAssistantAvailable(this) ? MUTED : ACCENT);
+        } else {
+            if (!voicesForLang(tts, true).isEmpty()) {
+                button(content, "Giọng tiếng Việt: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
+            }
+            if (!voicesForLang(tts, false).isEmpty()) {
+                button(content, "Giọng tiếng Anh (báo quốc tế): " + (vEn.isEmpty() ? "mặc định" : vEn), () -> pickVoice(false));
+            }
+        }
         TextView rateLabel = text(content, "Tốc độ đọc: " + fmt(vRate), 16, INK);
         seek(content, 25, 300, (int) (vRate * 100), v -> { vRate = v / 100f; rateLabel.setText("Tốc độ đọc: " + fmt(vRate)); }, "Tốc độ đọc");
         TextView pitchLabel = text(content, "Cao độ giọng: " + fmt(vPitch), 16, INK);
@@ -2273,6 +2251,10 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void preview(boolean english) {
+        if (!english && Online.ASSISTANT.equals(vEngine)) {
+            previewOnline(Online.ASSISTANT, "default");
+            return;
+        }
         if (tts == null) return;
         tts.setSpeechRate(vRate);
         tts.setPitch(vPitch);
@@ -2438,9 +2420,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private void intlScreen() {
         screen("Báo quốc tế");
         if (dTool < 0) { dTool = prefs.trTool(); dEngine = prefs.trEngine(); dVoice = prefs.trVoiceName(); dRate = prefs.trRate(); dOnline = prefs.trOnline(); }
-        text(content, prefs.apiKey().isEmpty() ? "Đang dịch bằng Google Dịch. Nhập khóa API Google ở mục Khóa API trong Cài đặt để dịch bằng Gemini."
-                : Translate.usingFallback() ? "Khóa API đang lỗi (" + Translate.geminiProblem + "), tạm dịch bằng Google Dịch; ứng dụng sẽ tự thử lại Gemini sau."
-                : "Đang dịch bằng Gemini " + (prefs.apiModel().isEmpty() ? "" : prefs.apiModel() + " ") + "(khóa hết hạn hoặc lỗi thì tự chuyển sang Google Dịch).", 14, MUTED);
+        text(content, "Báo quốc tế sử dụng công cụ dịch được chọn trong Cài đặt dịch thuật của Trình đọc màn hình Meridian (Google Dịch, Trên thiết bị, AI…).", 14, MUTED);
         toggle(content, "Dịch tiêu đề bài báo", prefs.trTitle(), on -> { prefs.trTitle(on); if (adapter != null) adapter.notifyDataSetChanged(); });
         toggle(content, "Dịch nội dung bài báo", prefs.trContent(), on -> prefs.trContent(on));
         button(content, "Chế độ đọc: " + READ_MODES[prefs.readMode()], () -> new AlertDialog.Builder(this).setTitle("Chế độ đọc báo quốc tế")
@@ -2465,27 +2445,36 @@ public class DocBaoActivity extends DocBaoScreen {
         button(content, "Công cụ đọc bản dịch: " + tools[dTool == 1 ? 1 : 0], () -> new AlertDialog.Builder(this).setTitle("Công cụ đọc bản dịch")
                 .setSingleChoiceItems(tools, dTool == 1 ? 1 : 0, (d, w) -> { d.dismiss(); dTool = w; intlScreen(); }).setNegativeButton("Đóng", null).show());
         if (dTool != 1) {
-            if (trPreview == null || !dEngine.equals(trPreviewFor)) {
+            boolean isAssistant = Online.ASSISTANT.equals(dEngine);
+            String targetEngine = isAssistant ? "" : dEngine;
+            if (trPreview == null || !targetEngine.equals(trPreviewFor)) {
                 text(content, "Đang mở công cụ giọng nói…", 16, MUTED);
                 if (trPreview != null) trPreview.shutdown();
-                trPreviewFor = dEngine;
+                trPreviewFor = targetEngine;
                 TextToSpeech.OnInitListener ready = st -> main.post(() -> { if (current == intlR) intlScreen(); });
-                trPreview = dEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, dEngine);
+                trPreview = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
             } else {
                 List<TextToSpeech.EngineInfo> engines = trPreview.getEngines();
-                String engineName = "mặc định của máy";
-                for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
+                String engineName = isAssistant ? "Giọng Trợ lý Meridian" : "mặc định của máy";
+                if (!isAssistant) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
                 button(content, "Công cụ giọng nói: " + engineName, () -> {
-                    String[] names = new String[engines.size() + 1];
+                    String[] names = new String[engines.size() + 2];
                     names[0] = "Mặc định của máy";
-                    for (int i = 0; i < engines.size(); i++) names[i + 1] = engines.get(i).label;
+                    names[1] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
+                    for (int i = 0; i < engines.size(); i++) names[i + 2] = engines.get(i).label;
                     new AlertDialog.Builder(this).setTitle("Công cụ giọng nói").setItems(names, (d, w) -> {
-                        dEngine = w == 0 ? "" : engines.get(w - 1).name;
+                        dEngine = w == 0 ? "" : (w == 1 ? Online.ASSISTANT : engines.get(w - 2).name);
                         dVoice = "";
                         intlScreen();
                     }).show();
                 });
-                button(content, "Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
+                if (isAssistant) {
+                    text(content, Online.isAssistantAvailable(this)
+                            ? "Giọng Trợ lý Meridian chỉ có một giọng duy nhất nên không cần chọn giọng con."
+                            : "Chưa tải gói Giọng Trợ lý trong cài đặt Meridian.", 14, Online.isAssistantAvailable(this) ? MUTED : ACCENT);
+                } else if (!voicesForLang(trPreview, true).isEmpty()) {
+                    button(content, "Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
+                }
                 TextView rate = text(content, "Tốc độ giọng dịch: " + fmt(dRate), 16, INK);
                 seek(content, 25, 300, (int) (dRate * 100), v -> { dRate = v / 100f; rate.setText("Tốc độ giọng dịch: " + fmt(dRate)); }, "Tốc độ giọng dịch");
             }
@@ -2543,6 +2532,10 @@ public class DocBaoActivity extends DocBaoScreen {
             previewOnline(dOnline.service, dOnline.id);
             return;
         }
+        if (Online.ASSISTANT.equals(dEngine)) {
+            previewOnline(Online.ASSISTANT, "default");
+            return;
+        }
         if (trPreview == null) return;
         trPreview.setSpeechRate(dRate);
         boolean set = false;
@@ -2553,70 +2546,7 @@ public class DocBaoActivity extends DocBaoScreen {
         trPreview.speak("Đây là giọng đọc bản dịch của báo quốc tế.", TextToSpeech.QUEUE_FLUSH, params, "thu-dich");
     }
 
-    // ------------------------------------------------------------------ khóa API Google
-
-    private String apiKeyDraft, apiModelDraft;
-
-    private void apiScreen() {
-        screen("Khóa API");
-        if (apiKeyDraft == null) { apiKeyDraft = prefs.apiKey(); apiModelDraft = prefs.apiModel(); }
-        text(content, "Nhập khóa API Google để dịch báo quốc tế bằng Gemini, câu văn tự nhiên hơn. Chưa có khóa, hoặc khóa hết hạn, sai, hết lượt dùng "
-                + "thì ứng dụng tự dịch bằng Google Dịch, không bị gián đoạn.", 15, MUTED);
-        if (Translate.usingFallback()) text(content, "Khóa hiện tại đang lỗi: " + Translate.geminiProblem + " Đang tạm dịch bằng Google Dịch.", 15, ACCENT);
-        EditText key = new EditText(this);
-        key.setText(apiKeyDraft);
-        key.setHint("Dán khóa API Google vào đây");
-        key.setContentDescription("Khóa API Google");
-        key.setSingleLine(true);
-        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        key.setMinHeight(dp(52));
-        key.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence x, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence x, int a, int b, int c) { apiKeyDraft = x.toString().trim(); }
-            @Override public void afterTextChanged(android.text.Editable e) { }
-        });
-        content.addView(key, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        button(content, "Lấy khóa (mở trang Google AI Studio)", () -> {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Translate.KEY_PAGE))); } catch (Exception e) { say("Điện thoại chưa có trình duyệt."); }
-        });
-        Button[] model = new Button[1];
-        model[0] = button(content, "Mô hình: " + (apiModelDraft.isEmpty() ? "mặc định (gemini-2.5-flash)" : apiModelDraft), () -> say("Bấm Tải danh sách mô hình để chọn."));
-        button(content, "Tải danh sách mô hình", () -> {
-            String k = apiKeyDraft == null ? "" : apiKeyDraft.trim();
-            if (k.isEmpty()) { say("Hãy nhập khóa API trước."); return; }
-            say("Đang tải danh sách mô hình…");
-            work.submit(() -> {
-                try {
-                    List<String> models = Translate.models(k);
-                    main.post(() -> {
-                        if (current != apiR) return;
-                        if (models.isEmpty()) { say("Khóa này chưa có mô hình nào dùng được để dịch."); return; }
-                        String[] names = models.toArray(new String[0]);
-                        new AlertDialog.Builder(this).setTitle("Chọn mô hình (" + names.length + ")").setSingleChoiceItems(names, models.indexOf(apiModelDraft), (d, w) -> {
-                            d.dismiss();
-                            apiModelDraft = names[w];
-                            model[0].setText("Mô hình: " + apiModelDraft);
-                            say("Đã chọn " + apiModelDraft + ". Bấm Lưu để dùng.");
-                        }).setNegativeButton("Đóng", null).show();
-                    });
-                } catch (Exception e) {
-                    main.post(() -> say(e.getMessage() == null ? "Chưa tải được danh sách mô hình." : e.getMessage()));
-                }
-            });
-        });
-        Button save = button(content, "Lưu", () -> {
-            String k = apiKeyDraft == null ? "" : apiKeyDraft.trim();
-            prefs.api(k, k.isEmpty() ? "" : apiModelDraft);
-            Translate.use(prefs);
-            say(k.isEmpty() ? "Đã lưu. Không có khóa nên ứng dụng dịch bằng Google Dịch." : "Đã lưu khóa API. Báo quốc tế sẽ được dịch bằng Gemini.");
-        });
-        save.setTypeface(Typeface.DEFAULT_BOLD);
-        text(content, "Khóa chỉ lưu trên điện thoại này và chỉ gửi tới máy chủ Google khi dịch.", 14, MUTED);
-    }
-
     private static String gapName(int minutes) { return minutes < 60 ? minutes + " phút" : minutes / 60 + " giờ"; }
-
-    private void askLocationNow() { prefs.askedLocation(false); askLocation(); }
 
     private void sleepDialog() {
         String[] items = {"15 phút", "30 phút", "60 phút", "90 phút", "120 phút", "Theo giờ cụ thể trong ngày…", "Tắt hẹn giờ"};
@@ -2677,7 +2607,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "Cài đặt giọng nói hệ thống (công cụ, giọng, tốc độ, cao độ, nghe thử, lưu); "
                 + "Cài đặt giọng nói online (bật tắt, chọn trang AI Dancing hoặc ZeroTTS, chọn nhiều giọng và xoay vòng); "
                 + "Cài đặt chung; Cài đặt bản tin (khung giờ, số tin, giọng, thời tiết, bản tin tuần, âm thanh, nhật ký chạy nền); "
-                + "Làm mới tin; Khóa API; Hướng dẫn."},
+                + "Làm mới tin; Hướng dẫn."},
             {"8. Cài đặt chung", "Tự động đọc khi mở bài; Đọc liên tục; Hiệu ứng chuyển bài; Tự tăng tốc giọng online đọc chậm; "
                 + "Âm lượng hiệu ứng âm thanh (0 đến 100 phần trăm, mỗi nấc 10, áp dụng cho nhạc mở đầu, tiếng chuyển tin, nhạc kết thúc và hiệu ứng chuyển bài, cả trong tệp MP3; 0 là tắt); "
                 + "Cỡ chữ; Báo quốc tế; Thông báo tin nóng (số tin mỗi ngày, khoảng cách, không báo ban đêm); "
@@ -2687,8 +2617,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "(giọng gốc đọc trước, sau 2 đến 10 giây giọng dịch đọc chồng lên) hoặc chỉ bản dịch; chỉnh âm lượng hai giọng; chọn giọng đọc bản dịch. "
                 + "Chế độ đọc này áp dụng cho mọi nơi có tin báo nước ngoài: khi nghe một bài, bản tin Điểm tin nhanh, bản tin theo sở thích, "
                 + "bản tin bạn tự tạo, và cả tệp MP3 tải về. "
-                + "Mục Khóa API trong Cài đặt: nhập khóa API Google để dịch bằng Gemini; chưa có khóa, hoặc khóa hết hạn, sai, hết lượt dùng "
-                + "thì ứng dụng tự dịch bằng Google Dịch."},
+                + "Việc dịch sử dụng trực tiếp công cụ dịch bạn đã chọn trong phần Dịch thuật của Trình đọc màn hình Meridian."},
             {"10. Thao tác nhanh với TalkBack", "Đặt chế độ đọc của TalkBack là Thao tác, vuốt một ngón lên hoặc xuống để chọn, chạm hai lần để làm. "
                 + "Ở nút Cài đặt: mở thẳng từng mục. Ở các mục trong Cài đặt: bật tắt, tăng giảm cài đặt bên trong mà không cần mở; "
                 + "riêng Cài đặt chung có thêm tăng giảm âm lượng hiệu ứng và hẹn giờ tắt. "
@@ -2790,7 +2719,9 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void say(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        if (!PluginHostBridge.speak(this, message, true)) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        }
     }
 
     private static String fmt(float v) { return String.format(Locale.ROOT, "%.2f", v).replace('.', ',') + " lần"; }

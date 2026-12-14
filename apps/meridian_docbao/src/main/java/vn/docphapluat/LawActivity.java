@@ -142,7 +142,7 @@ public class LawActivity extends DocBaoScreen {
     }
 
     private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        if (!com.google.android.accessibility.talkback.appstore.PluginHostBridge.speak(this, msg, true)) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
     // ------------------------------------------------------- màn hình tìm
