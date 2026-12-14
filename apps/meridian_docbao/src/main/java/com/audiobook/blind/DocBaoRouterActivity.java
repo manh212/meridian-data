@@ -20,6 +20,36 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
     private final List<DocBaoScreen> stack = new ArrayList<>();
     private boolean started;
     private boolean resumed;
+    // PluginProxyActivity dispatches legacy Back only. Use one callback for its whole
+    // virtual stack on Android 13+, never a separate callback per utility.
+    private Object backRegistration;
+
+    @android.annotation.TargetApi(33)
+    private static final class PlatformBack {
+        static Object register(Activity host, DocBaoRouterActivity router) {
+            android.window.OnBackInvokedCallback callback = new android.window.OnBackInvokedCallback() {
+                @Override public void onBackInvoked() {
+                    if (router.resumed && router.host == host && router.backRegistration == this
+                            && !host.isFinishing()) router.onBackPressed();
+                }
+            };
+            host.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return callback;
+        }
+        static void unregister(Activity host, Object callback) {
+            host.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (android.window.OnBackInvokedCallback) callback);
+        }
+    }
+
+    private void detachBack() {
+        resumed = false;
+        if (android.os.Build.VERSION.SDK_INT >= 33 && host != null && backRegistration != null) {
+            PlatformBack.unregister(host, backRegistration);
+            backRegistration = null;
+        }
+    }
 
     @Override
     public void onCreate(Activity host, Bundle savedInstanceState) {
@@ -54,13 +84,15 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
     @Override
     public void onResume() {
         resumed = true;
+        if (android.os.Build.VERSION.SDK_INT >= 33 && backRegistration == null)
+            backRegistration = PlatformBack.register(host, this);
         DocBaoScreen top = top();
         if (top != null) top.onResume();
     }
 
     @Override
     public void onPause() {
-        resumed = false;
+        detachBack();
         DocBaoScreen top = top();
         if (top != null) top.onPause();
     }
@@ -74,6 +106,7 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
 
     @Override
     public void onDestroy() {
+        detachBack();
         for (int i = stack.size() - 1; i >= 0; i--) {
             try {
                 stack.get(i).onDestroy();
@@ -86,7 +119,19 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
     @Override
     public void onNewIntent(Intent intent) {
         if (intent == null) return;
+        // Replace, rather than stack, repeated external shortcuts. Internal pushes
+        // (a tool opening its settings) still retain their actual parent.
+        DocBaoScreen previous = top();
+        String destination = resolveTarget(intent);
         navigate(intent);
+        if (previous != null && top() != previous && stack.contains(previous)
+                && !UtilitySettingsActivity.class.getName().equals(destination)) {
+            while (stack.size() > 1) {
+                DocBaoScreen parent = stack.get(stack.size() - 2);
+                if (parent.getClass() == DocBaoActivity.class) break;
+                finishScreen(parent);
+            }
+        }
     }
 
     @Override
@@ -174,6 +219,13 @@ public final class DocBaoRouterActivity implements PluginActivityDelegate {
         int idx = stack.indexOf(screen);
         if (idx < 0) return;
         if (stack.size() <= 1) {
+            // A direct tool shortcut has no previous DocBaoActivity. Replace that
+            // single screen, rather than exiting or keeping the shortcut below Home.
+            if (screen.getClass() != DocBaoActivity.class) {
+                navigate(DocBaoHost.activityIntent(host, DocBaoActivity.class));
+                finishScreen(screen);
+                return;
+            }
             host.finish();
             return;
         }

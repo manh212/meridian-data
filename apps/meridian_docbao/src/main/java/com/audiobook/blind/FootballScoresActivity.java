@@ -57,7 +57,6 @@ public final class FootballScoresActivity extends DocBaoScreen {
     private String league = "", team = "", region = "", fixture = "";
     private List<String> standingsLeagues = Collections.emptyList();
     private String detailSection = "";
-    private android.window.OnBackInvokedCallback systemBack;
     private final Deque<Runnable> boardHistory = new ArrayDeque<>();
     private DigitalFootballData.Detail detail;
     private List<Match> rows = Collections.emptyList();
@@ -88,9 +87,6 @@ public final class FootballScoresActivity extends DocBaoScreen {
             queryInput.setText(text);
             submitSearch(text);
         });
-        if (Build.VERSION.SDK_INT >= 33) {
-            systemBack = this::back;
-        }
         int kind = UtilityChrome.requested(this, UtilityChrome.FOOTBALL);
         if (kind == UtilityChrome.FOOTBALL) openToday("");
         else open(kind - UtilityChrome.FOOTBALL - 1, null, "");
@@ -1311,15 +1307,8 @@ public final class FootballScoresActivity extends DocBaoScreen {
         boardPlayback.attach();
         cuePlayback.attach();
         detailPlayback.attach();
-        if (Build.VERSION.SDK_INT >= 33 && systemBack != null) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, systemBack);
-        }
     }
     @Override protected void onPause() {
-        if (Build.VERSION.SDK_INT >= 33 && systemBack != null) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
-        }
         voice.pause();
         boardPlayback.detach();
         cuePlayback.detach();

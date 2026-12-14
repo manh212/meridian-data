@@ -245,7 +245,8 @@ public class SettingsScreenTest {
         shadowOf(Looper.getMainLooper()).idle();
         content = getField(screen, "content");
         check("Cài đặt");
-        assertEquals(8, content.getChildCount());
+        assertEquals(9, content.getChildCount());
+        assertNotNull(item("Quay lại"));
         assertNotNull(item("Tủ bài"));
         assertNotNull(item("Đọc từ liên kết"));
         assertNotNull(item("Đọc từ bảng nhớ"));

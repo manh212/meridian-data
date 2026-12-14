@@ -18,4 +18,18 @@ public final class PluginHostBridge {
     public static List<String> getInstalledPluginIds(Context c) {
         return installed ? Collections.singletonList("meridian_launcher") : Collections.emptyList();
     }
+    public static int remoteCalls, localCalls;
+    public static String prompt, answer, error;
+    public static java.util.function.BiConsumer<String, String> pending;
+    public static void askAiText(Context c, String input, java.util.function.BiConsumer<String, String> result) {
+        remoteCalls++;
+        prompt = input;
+        if (answer == null && error == null) pending = result;
+        else result.accept(answer, error);
+    }
+    public static void askLocalLlm(Context c, String input, java.util.function.Consumer<String> result) {
+        localCalls++;
+        prompt = input;
+        result.accept("");
+    }
 }
