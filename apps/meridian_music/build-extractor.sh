@@ -2,6 +2,11 @@
 set -euo pipefail
 work="$1"
 libs="$work/npe-libs"
+curl -fsSL --retry 3 -o "$libs/jsoup.jar" "https://repo.maven.apache.org/maven2/org/jsoup/jsoup/1.24.1/jsoup-1.24.1.jar"
+curl -fsSL --retry 3 -o "$libs/jsr305.jar" "https://repo.maven.apache.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar"
+curl -fsSL --retry 3 -o "$libs/protobuf-javalite.jar" "https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar"
+curl -fsSL --retry 3 -o "$libs/rhino.jar" "https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.8.1/rhino-1.8.1.jar"
+curl -fsSL --retry 3 -o "$libs/rhino-engine.jar" "https://repo.maven.apache.org/maven2/org/mozilla/rhino-engine/1.8.1/rhino-engine-1.8.1.jar"
 src="$work/extractor-src"
 nano="$work/nanojson-src"
 mkdir -p "$src" "$nano" "$work/generated" "$work/extractor-classes"

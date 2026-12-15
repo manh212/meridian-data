@@ -108,6 +108,11 @@ jobs:
               if pid not in targets:
                 targets.append(pid)
 
+            if "apps/meridian_music/build-extractor.sh" in changed:
+              for related in ("meridian_music", "meridian_file_manager", "meridian_lyrics"):
+                if related not in targets:
+                  targets.append(related)
+
           valid = [t for t in targets if re.fullmatch(r"[a-z0-9_-]{2,64}", t)]
           print("targets=" + " ".join(valid))
           print("has_targets=" + ("true" if valid else "false"))
@@ -600,11 +605,6 @@ jobs:
                 fi
                 echo "Bundling NewPipeExtractor v0.27.1 (YouTube + SoundCloud) in meridian_music"
                 mkdir -p "$work/npe-libs"
-                curl -fsSL --retry 3 -o "$work/npe-libs/jsoup.jar" "https://repo1.maven.org/maven2/org/jsoup/jsoup/1.24.1/jsoup-1.24.1.jar"
-                curl -fsSL --retry 3 -o "$work/npe-libs/jsr305.jar" "https://repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar"
-                curl -fsSL --retry 3 -o "$work/npe-libs/protobuf-javalite.jar" "https://repo1.maven.org/maven2/com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar"
-                curl -fsSL --retry 3 -o "$work/npe-libs/rhino.jar" "https://repo1.maven.org/maven2/org/mozilla/rhino/1.8.1/rhino-1.8.1.jar"
-                curl -fsSL --retry 3 -o "$work/npe-libs/rhino-engine.jar" "https://repo1.maven.org/maven2/org/mozilla/rhino/rhino-engine/1.8.1/rhino-engine-1.8.1.jar"
                 bash apps/meridian_music/build-extractor.sh "$work"
                 for npe_jar in "$work/npe-libs"/*.jar; do
                   [ -f "$npe_jar" ] && stub_cp="$npe_jar:$stub_cp"
