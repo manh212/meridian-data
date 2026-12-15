@@ -2790,10 +2790,10 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     private void askDelete(String path) {
         if (!isLocalFile(path)) return;
-        confirm("Xoá hẳn tệp " + Mm.title(path) + " khỏi máy?", "Xoá", () -> deleteFile(path));
+        confirm("Xoá hẳn tệp " + Mm.title(path) + " khỏi máy?", "Xoá", () -> removeTrackFile(path));
     }
 
-    private void deleteFile(String path) {
+    private void removeTrackFile(String path) {
         if (new File(path).delete()) {
             afterDeleted(path);
             finishDelete(1);
