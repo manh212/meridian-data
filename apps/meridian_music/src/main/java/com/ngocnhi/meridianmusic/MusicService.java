@@ -69,6 +69,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     static final String ACT_SEEK = "com.ngocnhi.meridianmusic.SEEK";
     private static final String EXTRA_FOREGROUND = "meridian.music.foreground";
     private boolean preparingPlayback;
+    private long preparingSeekMs = -1L, cancelledSeekMs = -1L;
+
+    boolean playbackRequested() { return playing || preparingPlayback; }
+
+    String playbackAction() {
+        return preparingPlayback ? "Hủy phát" : playing ? "Tạm dừng" : "Phát";
+    }
     static final String EXTRA_SEEK_MS = "seek_ms";
 
     public static final int REPEAT_OFF = 0, REPEAT_ONE = 1, REPEAT_ALL = 2, REPEAT_STOP = 3;
@@ -450,16 +457,19 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             }
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                public void onCompletion(MediaPlayer m) { onTrackEnd(); }
+                public void onCompletion(MediaPlayer m) { if (m == mp && playing && prepared) onTrackEnd(); }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 public boolean onError(MediaPlayer m, int what, int extra) {
                     // Synchronous prepare failures already have one owner: the worker below.
                     if (m != mp || host == null || !prepared) return true;
                     prepared = false;
+                    // Pausing during a fade must not re-arm playback on a late decoder error.
+                    if (!playing) return true;
                     final int failedGeneration = playGen;
                     if (directStream) {
                         playing = false;
+                        preparingPlayback = index + 1 < queue.size();
                         MmInit.log(MusicService.this, "Phát luồng trực tuyến", what + "/" + extra, false);
                         say("Không phát được luồng nhạc trực tuyến");
                         detachIfIdle();
@@ -471,6 +481,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         }, 800);
                         return true;
                     }
+                    playing = false;
+                    preparingPlayback = true;
+                    changed();
                     if (!(m instanceof MmFF) && MmFF.available() && index >= 0) {
                         // Máy không phát được: thử lại bằng FFmpeg
                         useFF = true;
@@ -485,7 +498,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     say("Máy không phát được định dạng " + (cur == null ? "này" : Mm.extName(cur)) + ", chuyển bài tiếp");
                     h.postDelayed(new Runnable() {
                         public void run() {
-                            if (failedGeneration == playGen && m == mp) next(true);
+                            if (failedGeneration != playGen || m != mp) return;
+                            preparingPlayback = false;
+                            next(true);
                         }
                     }, 800);
                     return true;
@@ -541,12 +556,28 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         dspBlocked = platformStream != null;
         directStream = false;
         final int gen = ++playGen;
+        // No delayed fade, end-of-track or crossfade may start a different song
+        // while this request is preparing or after the user has cancelled it.
+        h.removeCallbacks(crossfadeOutJob);
+        if (fadeJob != null) { h.removeCallbacks(fadeJob); fadeJob = null; }
+        if (prepared && mp != null) {
+            try { if (mp.isPlaying()) mp.pause(); } catch (IllegalStateException ignored) {}
+        }
+        playing = false;
         final MediaPlayer m = player();
         forceDspOnce = false;
         preparingPlayback = play;
         final long explicitSeek = pendingSeekMs;
+        preparingSeekMs = explicitSeek;
+        cancelledSeekMs = -1L;
         pendingSeekMs = -1L;
         prepared = false;
+        if (play) {
+            title = Mm.title(path);
+            artist = "";
+            coverArt = null;
+            changed();
+        }
         final boolean autoPlay = play;
         final boolean usedFf = ff;
         final int trackIdx = i;
@@ -630,6 +661,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         consecutiveErrors = 0;
                         preparingPlayback = false;
                         prepared = true;
+                        preparingSeekMs = -1L;
                         directStream = remote;
                         rgLinear = gain;
                         title = (String) tagData[0];
@@ -741,8 +773,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     /** Bắt đầu hoặc tiếp tục phát. */
     void start(boolean fade) {
+        if (preparingPlayback) return;
         if (!prepared) {
             if (current() != null) {
+                if (cancelledSeekMs >= 0L) pendingSeekMs = cancelledSeekMs;
                 playIndex(index, true);
             } else {
                 say("Chưa chọn bài nào. Vào tab Thư mục hoặc Thư viện để chọn");
@@ -779,9 +813,30 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     void pause() {
-        if (!playing) return;
-        playing = false;
+        if (!playbackRequested()) return;
         h.removeCallbacks(crossfadeOutJob);
+        clearGaplessNext();
+        if (preparingPlayback) {
+            // Stop selection/retry callbacks immediately. Serialize cleanup behind
+            // prepare(), rather than resetting a decoder while its worker uses it.
+            final int cancelled = ++playGen;
+            final MediaPlayer pending = mp;
+            preparingPlayback = false;
+            playing = false;
+            prepared = false;
+            cancelledSeekMs = preparingSeekMs;
+            preparingSeekMs = -1L;
+            consecutiveErrors = 0;
+            if (pending != null && !prepExec.isShutdown()) prepExec.execute(() -> {
+                if (cancelled != playGen || pending != mp) return;
+                try { pending.reset(); } catch (IllegalStateException ignored) {}
+            });
+            detachIfIdle();
+            updateSession();
+            changed();
+            return;
+        }
+        playing = false;
         saveResume();
         final boolean doFade = Mm.prefs(this).getBoolean("fade", true);
         Runnable stop = new Runnable() {
@@ -803,7 +858,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     void toggle() {
-        if (playing) pause();
+        if (playbackRequested()) pause();
         else start(true);
     }
 
@@ -825,11 +880,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     void next(boolean auto) {
         if (queue.isEmpty()) return;
         if (index + 1 < queue.size()) {
-            playIndex(index + 1, auto || playing);
+            playIndex(index + 1, auto || playbackRequested());
             return;
         }
         if (repeat == REPEAT_ALL) {
-            playIndex(0, auto || playing);
+            playIndex(0, auto || playbackRequested());
             return;
         }
         if (auto && sleepEndOfFolder) {
@@ -864,8 +919,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             say("Về đầu bài");
             return;
         }
-        if (index > 0) playIndex(index - 1, playing);
-        else if (repeat == REPEAT_ALL) playIndex(queue.size() - 1, playing);
+        if (index > 0) playIndex(index - 1, playbackRequested());
+        else if (repeat == REPEAT_ALL) playIndex(queue.size() - 1, playbackRequested());
         else { feedback("scroll_end", 35); say("Đang ở bài đầu"); }
     }
 
@@ -1000,7 +1055,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                             }
                             try {
                                 ready.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                                    public void onCompletion(MediaPlayer m) { onTrackEnd(); }
+                                    public void onCompletion(MediaPlayer m) { if (m == mp && playing && prepared) onTrackEnd(); }
                                 });
                                 curMp.setNextMediaPlayer(ready);
                                 nextMp = ready;
@@ -1326,7 +1381,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             sleepAt = 0L;
             sleepFadeStarted = false;
             unregisterShake();
-            if (playing) {
+            if (playbackRequested()) {
                 pause();
                 setVol(1f);
                 feedback("sleep_end", 60);
@@ -1610,7 +1665,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         public void onReceive(Context c, Intent i) {
             String act = i == null ? null : i.getAction();
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(act)) {
-                if (playing && Mm.prefs(c).getBoolean("pause_unplug", true)) {
+                if (playbackRequested() && Mm.prefs(c).getBoolean("pause_unplug", true)) {
                     pause();
                     say("Đã rút tai nghe, tạm dừng");
                 }
@@ -1895,11 +1950,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 .setContentText(artist.length() > 0 ? artist : queueName)
                 .setContentIntent(PendingIntent.getActivity(this, 17001, open, PendingIntent.FLAG_UPDATE_CURRENT | immutable()))
                 .setDeleteIntent(cmd(ACT_STOP, 13))
-                .setOngoing(playing)
+                .setOngoing(playbackRequested())
                 .setShowWhen(false)
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Bài trước", cmd(ACT_PREV, 10)).build())
-                .addAction(new Notification.Action.Builder(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                        playing ? "Tạm dừng" : "Phát", cmd(ACT_TOGGLE, 11)).build())
+                .addAction(new Notification.Action.Builder(playbackRequested() ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                        playbackAction(), cmd(ACT_TOGGLE, 11)).build())
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Bài tiếp", cmd(ACT_NEXT, 12)).build());
         if (Build.VERSION.SDK_INT >= 21) {
             b.setVisibility(Notification.VISIBILITY_PUBLIC);

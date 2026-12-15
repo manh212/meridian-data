@@ -7,7 +7,6 @@ import android.media.MediaFormat;
 import android.net.Uri;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -229,6 +228,7 @@ public final class MmStemSeparator {
         CANCEL.set(false);
         new Thread(() -> {
             Object ortSession = null;
+            Object opts = null;
             try {
                 if (!isOnnxRuntimeAvailable()) {
                     throw new Exception("Gói plugin chưa chứa thư viện ONNX Runtime Android. Hãy cập nhật bản phát hành mới nhất.");
@@ -271,7 +271,7 @@ public final class MmStemSeparator {
                 Class<?> valCls = Class.forName("ai.onnxruntime.OnnxValue");
 
                 Object env = envCls.getMethod("getEnvironment").invoke(null);
-                Object opts = optsCls.getDeclaredConstructor().newInstance();
+                opts = optsCls.getDeclaredConstructor().newInstance();
                 int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
                 try {
                     optsCls.getMethod("setIntraOpNumThreads", int.class).invoke(opts, threads);
@@ -285,98 +285,107 @@ public final class MmStemSeparator {
                 Method closeMethod = AutoCloseable.class.getMethod("close");
 
                 // Chuẩn bị mảng đầu ra 4 lớp (Vocals, Drums, Bass, Other)
-                float[][] outStems = new float[4][totalFrames * 2];
-                float[] weightSum = new float[totalFrames];
+                float[][] outStems = new float[4][CHUNK_FRAMES * 2];
+                float[] weightSum = new float[CHUNK_FRAMES];
                 float[] chunkIn = new float[2 * CHUNK_FRAMES];
                 long[] shape = new long[]{1L, 2L, CHUNK_FRAMES};
 
                 int numChunks = Math.max(1, (int) Math.ceil((double) Math.max(0, totalFrames - OVERLAP_FRAMES) / STEP_FRAMES));
-                for (int cIdx = 0; cIdx < numChunks; cIdx++) {
-                    if (CANCEL.get()) throw new InterruptedException("Đã hủy tách nhạc cụ.");
-                    int start = cIdx * STEP_FRAMES;
-                    if (start >= totalFrames) break;
-                    int valid = Math.min(CHUNK_FRAMES, totalFrames - start);
-
-                    // Nạp [1, 2, CHUNK_FRAMES] đã chuẩn hóa GLOBAL_MONO_MEAN_STD
-                    for (int i = 0; i < valid; i++) {
-                        chunkIn[i] = (float) ((stereo44k[(start + i) * 2] - mean) / std);
-                        chunkIn[CHUNK_FRAMES + i] = (float) ((stereo44k[(start + i) * 2 + 1] - mean) / std);
-                    }
-                    for (int i = valid; i < CHUNK_FRAMES; i++) {
-                        chunkIn[i] = 0f;
-                        chunkIn[CHUNK_FRAMES + i] = 0f;
-                    }
-
-                    int pct = 10 + (int) ((cIdx * 82.0) / numChunks);
-                    if (cb != null) {
-                        cb.onProgress(pct, String.format(Locale.US,
-                                "AI đang tách 4 nhạc cụ: đoạn %d/%d (%d%%)...", cIdx + 1, numChunks, pct));
-                    }
-
-                    Object inTensor = createTensor.invoke(null, env, FloatBuffer.wrap(chunkIn), shape);
-                    Object res = null;
-                    try {
-                        res = runMethod.invoke(ortSession, Collections.singletonMap("input", inTensor));
-                        Method get0 = resultCls.getMethod("get", int.class);
-                        Object outVal = get0.invoke(res, 0);
-                        // Output tensor shape: [1, 4, 2, CHUNK_FRAMES]
-                        Object rawObj = valCls.getMethod("getValue").invoke(outVal);
-                        float[][][][] arr4 = (float[][][][]) rawObj;
-
-                        for (int i = 0; i < valid; i++) {
-                            float w = 1f;
-                            if (cIdx > 0 && i < OVERLAP_FRAMES) {
-                                double pos = (double) i / Math.max(1, OVERLAP_FRAMES - 1);
-                                double s = Math.sin(pos * Math.PI * 0.5);
-                                w = (float) (s * s);
-                            } else if (cIdx < numChunks - 1 && i >= CHUNK_FRAMES - OVERLAP_FRAMES) {
-                                int tailIdx = i - (CHUNK_FRAMES - OVERLAP_FRAMES);
-                                double pos = (double) tailIdx / Math.max(1, OVERLAP_FRAMES - 1);
-                                double s = Math.sin(pos * Math.PI * 0.5);
-                                w = (float) (1.0 - s * s);
-                            }
-                            int dst = start + i;
-                            weightSum[dst] += w;
-                            for (int layer = 0; layer < 4; layer++) {
-                                int srcIdx = LAYER_TO_DEMUCS_SRC[layer];
-                                float l = (float) (arr4[0][srcIdx][0][i] * std + mean);
-                                float r = (float) (arr4[0][srcIdx][1][i] * std + mean);
-                                outStems[layer][dst * 2] += l * w;
-                                outStems[layer][dst * 2 + 1] += r * w;
-                            }
-                        }
-                    } finally {
-                        try { if (res != null) closeMethod.invoke(res); } catch (Throwable ignored) {}
-                        try { if (inTensor != null) closeMethod.invoke(inTensor); } catch (Throwable ignored) {}
-                    }
-                }
-
-                // Chia lại trọng số overlap và ghi 4 tệp stem 48 kHz stereo float32 LE
-                if (cb != null) cb.onProgress(93, "Đang lưu 4 tệp nhạc cụ 48 kHz vào bộ nhớ đệm...");
                 File outDir = stemDirForTrack(ctx, trackPath);
-                if (!outDir.exists()) outDir.mkdirs();
-                for (int layer = 0; layer < 4; layer++) {
-                    float[] st = outStems[layer];
-                    for (int i = 0; i < totalFrames; i++) {
-                        float ws = weightSum[i];
-                        if (ws > 1e-6f) {
-                            st[i * 2] /= ws;
-                            st[i * 2 + 1] /= ws;
+                if (!outDir.isDirectory() && !outDir.mkdirs()) throw new java.io.IOException("Không tạo được thư mục tách nhạc.");
+                // Keep only the unfinished overlap in RAM; each finished frame
+                // is written exactly once, in original track coordinates.
+                try (StemWriter output = new StemWriter(outDir, totalFrames)) {
+                    for (int cIdx = 0; cIdx < numChunks; cIdx++) {
+                        if (CANCEL.get()) throw new InterruptedException("Đã hủy tách nhạc cụ.");
+                        int start = cIdx * STEP_FRAMES;
+                        if (start >= totalFrames) break;
+                        int valid = Math.min(CHUNK_FRAMES, totalFrames - start);
+
+                        // Nạp [1, 2, CHUNK_FRAMES] đã chuẩn hóa GLOBAL_MONO_MEAN_STD
+                        for (int i = 0; i < valid; i++) {
+                            chunkIn[i] = (float) ((stereo44k[(start + i) * 2] - mean) / std);
+                            chunkIn[CHUNK_FRAMES + i] = (float) ((stereo44k[(start + i) * 2 + 1] - mean) / std);
                         }
+                        for (int i = valid; i < CHUNK_FRAMES; i++) {
+                            chunkIn[i] = 0f;
+                            chunkIn[CHUNK_FRAMES + i] = 0f;
+                        }
+
+                        int pct = 10 + (int) ((cIdx * 82.0) / numChunks);
+                        if (cb != null) {
+                            cb.onProgress(pct, String.format(Locale.US,
+                                    "AI đang tách 4 nhạc cụ: đoạn %d/%d (%d%%)...", cIdx + 1, numChunks, pct));
+                        }
+
+                        Object inTensor = createTensor.invoke(null, env, FloatBuffer.wrap(chunkIn), shape);
+                        Object res = null;
+                        try {
+                            res = runMethod.invoke(ortSession, Collections.singletonMap("input", inTensor));
+                            Method get0 = resultCls.getMethod("get", int.class);
+                            Object outVal = get0.invoke(res, 0);
+                            // Output tensor shape: [1, 4, 2, CHUNK_FRAMES]
+                            Object rawObj = valCls.getMethod("getValue").invoke(outVal);
+                            float[][][][] arr4 = (float[][][][]) rawObj;
+
+                            for (int i = 0; i < valid; i++) {
+                                float w = 1f;
+                                if (cIdx > 0 && i < OVERLAP_FRAMES) {
+                                    double pos = (double) i / Math.max(1, OVERLAP_FRAMES - 1);
+                                    double s = Math.sin(pos * Math.PI * 0.5);
+                                    w = (float) (s * s);
+                                } else if (cIdx < numChunks - 1 && i >= CHUNK_FRAMES - OVERLAP_FRAMES) {
+                                    int tailIdx = i - (CHUNK_FRAMES - OVERLAP_FRAMES);
+                                    double pos = (double) tailIdx / Math.max(1, OVERLAP_FRAMES - 1);
+                                    double s = Math.sin(pos * Math.PI * 0.5);
+                                    w = (float) (1.0 - s * s);
+                                }
+                                int dst = i;
+                                weightSum[dst] += w;
+                                for (int layer = 0; layer < 4; layer++) {
+                                    int srcIdx = LAYER_TO_DEMUCS_SRC[layer];
+                                    float l = (float) (arr4[0][srcIdx][0][i] * std + mean);
+                                    float r = (float) (arr4[0][srcIdx][1][i] * std + mean);
+                                    outStems[layer][dst * 2] += l * w;
+                                    outStems[layer][dst * 2 + 1] += r * w;
+                                }
+                            }
+                        } finally {
+                            try { if (res != null) closeMethod.invoke(res); } catch (Throwable ignored) {}
+                            try { if (inTensor != null) closeMethod.invoke(inTensor); } catch (Throwable ignored) {}
+                        }
+
+                        int finished = cIdx == numChunks - 1 ? valid : STEP_FRAMES;
+                        output.write(outStems, weightSum, start, finished);
                     }
-                    writeResampled48kPcm(st, totalFrames, new File(outDir, STEM_FILES[layer]));
+                    if (CANCEL.get()) throw new InterruptedException("Đã hủy tách nhạc cụ.");
+                    if (cb != null) cb.onProgress(93, "Đang lưu 4 tệp nhạc cụ 48 kHz vào bộ nhớ đệm...");
+                    output.finish();
                 }
-                new FileOutputStream(new File(outDir, ".ready")).close();
                 if (cb != null) cb.onDone(true, "Đã tách xong 4 nhạc cụ bằng AI Demucs! Sân khấu Đa lớp 3D đã sẵn sàng.");
             } catch (Throwable t) {
-                if (cb != null) cb.onDone(false, t.getMessage() != null ? t.getMessage() : "Tách nhạc cụ AI thất bại.");
+                if (cb != null) cb.onDone(false, failureMessage(t));
             } finally {
                 if (ortSession != null) {
                     try { ortSession.getClass().getMethod("close").invoke(ortSession); } catch (Throwable ignored) {}
                 }
+                if (opts instanceof AutoCloseable) {
+                    try { ((AutoCloseable) opts).close(); } catch (Exception ignored) {}
+                }
                 BUSY.set(false);
             }
         }, "MmStemSeparate").start();
+    }
+
+    static String failureMessage(Throwable error) {
+        Throwable why = error instanceof java.lang.reflect.InvocationTargetException && error.getCause() != null
+                ? error.getCause() : error;
+        if (why instanceof OutOfMemoryError) return "Không đủ bộ nhớ để tách bài này. Hãy thử một bài ngắn hơn.";
+        if (why instanceof java.io.FileNotFoundException || why instanceof SecurityException)
+            return "Không đọc được tệp. Hãy chọn lại bài trên máy.";
+        if (error instanceof java.lang.reflect.InvocationTargetException)
+            return "Không chạy được mô hình tách nhạc. Kiểm tra mô hình Demucs 4 lớp.";
+        return why.getMessage() != null ? why.getMessage() : "Tách nhạc cụ AI thất bại.";
     }
 
     /** Giải mã tệp nhạc bằng MediaCodec và resample tuyến tính về 44.1 kHz stereo float32. */
@@ -488,30 +497,97 @@ public final class MmStemSeparator {
         }
     }
 
-    /** Resample 44.1 kHz -> 48 kHz và ghi PCM stereo float32 little-endian. */
-    private static void writeResampled48kPcm(float[] stereo44k, int srcFrames, File dest) throws Exception {
-        if (srcFrames <= 0) return;
-        int dstFrames = (int) Math.round((double) srcFrames * OUT_SR / MODEL_SR);
-        double ratio = (double) MODEL_SR / OUT_SR;
-        ByteBuffer bb = ByteBuffer.allocate(8192 * 8).order(ByteOrder.LITTLE_ENDIAN);
-        try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dest), 65536)) {
-            for (int i = 0; i < dstFrames; i++) {
-                double pos = i * ratio;
-                int i0 = Math.min(srcFrames - 1, (int) pos);
-                int i1 = Math.min(srcFrames - 1, i0 + 1);
-                float frac = (float) (pos - i0);
-                float l = stereo44k[i0 * 2] + frac * (stereo44k[i1 * 2] - stereo44k[i0 * 2]);
-                float r = stereo44k[i0 * 2 + 1] + frac * (stereo44k[i1 * 2 + 1] - stereo44k[i0 * 2 + 1]);
-                bb.putFloat(l);
-                bb.putFloat(r);
-                if (!bb.hasRemaining()) {
-                    out.write(bb.array(), 0, bb.position());
-                    bb.clear();
+    /** Accumulate overlap on the next pass, not in four full-length stereo arrays. */
+    static final class StemWriter implements java.io.Closeable {
+        private final File root;
+        private final int total, outFrames;
+        private final File[] pending = new File[4];
+        private final float[][] last = new float[4][2];
+        private final ByteBuffer buffer = ByteBuffer.allocate(65536).order(ByteOrder.LITTLE_ENDIAN);
+        private int written;
+
+        StemWriter(File root, int total) throws java.io.IOException {
+            this.root = root;
+            this.total = total;
+            outFrames = (int) Math.round((double) total * OUT_SR / MODEL_SR);
+            try {
+                for (int i = 0; i < 4; i++) pending[i] = File.createTempFile(STEM_FILES[i], ".part", root);
+            } catch (java.io.IOException e) {
+                close();
+                throw e;
+            }
+        }
+
+        void write(float[][] stems, float[] weights, int first, int count) throws java.io.IOException {
+            final int end = first + count;
+            final double ratio = (double) MODEL_SR / OUT_SR;
+            int next = written;
+            for (int layer = 0; layer < 4; layer++) {
+                float[] st = stems[layer];
+                for (int i = 0; i < count; i++) {
+                    float ws = weights[i];
+                    if (ws > 1e-6f) {
+                        st[i * 2] /= ws;
+                        st[i * 2 + 1] /= ws;
+                    }
                 }
+                // Delay the last fraction of a sample until the next block's first frame.
+                next = written;
+                try (FileOutputStream out = new FileOutputStream(pending[layer], true)) {
+                    buffer.clear();
+                    while (next < outFrames) {
+                        double pos = next * ratio;
+                        int left = Math.min(total - 1, (int) pos);
+                        int right = Math.min(total - 1, left + 1);
+                        if (right >= end) break;
+                        float frac = (float) (pos - left);
+                        int i0 = (left - first) * 2;
+                        int i1 = (right - first) * 2;
+                        for (int ch = 0; ch < 2; ch++) {
+                            float v = i0 < 0 ? last[layer][ch] : st[i0 + ch];
+                            buffer.putFloat(v + frac * (st[i1 + ch] - v));
+                        }
+                        if (!buffer.hasRemaining()) {
+                            out.write(buffer.array(), 0, buffer.position());
+                            buffer.clear();
+                        }
+                        next++;
+                    }
+                    if (buffer.position() > 0) out.write(buffer.array(), 0, buffer.position());
+                }
+                last[layer][0] = st[count * 2 - 2];
+                last[layer][1] = st[count * 2 - 1];
+                shift(st, count * 2);
             }
-            if (bb.position() > 0) {
-                out.write(bb.array(), 0, bb.position());
+            shift(weights, count);
+            written = next;
+        }
+
+        private static void shift(float[] data, int count) {
+            int tail = data.length - count;
+            System.arraycopy(data, count, data, 0, tail);
+            java.util.Arrays.fill(data, tail, data.length, 0f);
+        }
+
+        void finish() throws java.io.IOException {
+            for (File f : pending) {
+                if (written != outFrames || f.length() != outFrames * 8L)
+                    throw new java.io.IOException("Chưa ghi đủ âm thanh đã tách.");
             }
+            File marker = new File(root, ".ready");
+            // A previous interrupted or externally damaged cache may still have
+            // a marker. A complete cache was already returned by hasStems().
+            if (marker.exists() && !marker.delete())
+                throw new java.io.IOException("Không cập nhật được trạng thái nhạc cụ.");
+            for (int i = 0; i < 4; i++) {
+                if (!pending[i].renameTo(new File(root, STEM_FILES[i])))
+                    throw new java.io.IOException("Không lưu được lớp nhạc cụ.");
+            }
+            if (!marker.createNewFile()) throw new java.io.IOException("Không xác nhận được bản đã tách.");
+        }
+
+        public void close() {
+            for (File f : pending) if (f != null && f.exists()) f.delete();
         }
     }
 

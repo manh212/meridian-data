@@ -262,14 +262,14 @@ public final class MusicToolProvider implements PluginToolProvider {
             return PluginToolProvider.result("success", "Đã gửi lệnh phát nhạc.", null);
         }
         if ("play".equals(action)) {
-            if (!m.playing) MAIN.post(m::toggle);
+            MAIN.post(() -> { if (!m.playbackRequested()) m.start(true); });
             return PluginToolProvider.result("success", "Đã tiếp tục phát nhạc.", null);
         }
         if ("pause".equals(action)) {
-            if (m.playing) MAIN.post(m::pause);
+            MAIN.post(m::pause);
             return PluginToolProvider.result("success", "Đã tạm dừng nhạc.", null);
         }
-        boolean wasPlaying = m.playing;
+        boolean wasPlaying = m.playbackRequested();
         MAIN.post(m::toggle);
         return PluginToolProvider.result("success", wasPlaying ? "Đã tạm dừng nhạc." : "Đã tiếp tục phát nhạc.", null);
     }

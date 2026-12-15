@@ -782,4 +782,73 @@ public class MeridianMusicTest {
             f.delete();
         }
     }
+
+    @Test public void stemWriterPreservesSamplesAcrossOverlapAndFinalShortBlock() throws Exception {
+        File dir = Files.createTempDirectory("music-layers").toFile();
+        final int total = 29, chunk = 9, step = 6;
+        try {
+            try (MmStemSeparator.StemWriter writer = new MmStemSeparator.StemWriter(dir, total)) {
+                float[][] layers = new float[4][chunk * 2];
+                float[] weights = new float[chunk];
+                for (int start = 0; start < total; start += step) {
+                    int valid = Math.min(chunk, total - start);
+                    for (int i = 0; i < valid; i++) {
+                        float w = i < step ? 0.75f : 0.25f;
+                        weights[i] += w;
+                        for (int k = 0; k < 4; k++) {
+                            float v = k * 100 + start + i;
+                            layers[k][2 * i] += w * v;
+                            layers[k][2 * i + 1] -= w * v;
+                        }
+                    }
+                    writer.write(layers, weights, start, Math.min(valid, step));
+                    assertFalse(new File(dir, ".ready").exists());
+                }
+                writer.finish();
+            }
+            assertTrue(new File(dir, ".ready").isFile());
+            for (int k = 0; k < 4; k++) {
+                byte[] data = Files.readAllBytes(new File(dir, MmStemSeparator.STEM_FILES[k]).toPath());
+                ByteBuffer samples = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+                int frames = (int) Math.round(total * 48000.0 / 44100.0);
+                assertEquals(frames * 8, data.length);
+                for (int i = 0; i < frames; i++) {
+                    double pos = i * (44100.0 / 48000.0);
+                    int left = Math.min(total - 1, (int) pos);
+                    int right = Math.min(total - 1, left + 1);
+                    float v = (k * 100 + left) + (float) (pos - left) * (right - left);
+                    assertEquals(v, samples.getFloat(), 0f);
+                    assertEquals(-v, samples.getFloat(), 0f);
+                }
+            }
+        } finally {
+            for (File f : dir.listFiles()) f.delete();
+            dir.delete();
+        }
+    }
+
+    @Test public void incompleteStemWriterDoesNotPublishOrRemoveOldOutput() throws Exception {
+        File dir = Files.createTempDirectory("music-abort").toFile();
+        File original = new File(dir, MmStemSeparator.STEM_FILES[0]);
+        try {
+            Files.write(original.toPath(), new byte[]{1, 2, 3});
+            try (MmStemSeparator.StemWriter writer = new MmStemSeparator.StemWriter(dir, 30)) {
+                writer.write(new float[4][8], new float[]{1,1,1,1}, 0, 4);
+                try { writer.finish(); fail("incomplete output"); } catch (java.io.IOException expected) {}
+            }
+            assertEquals(1, dir.listFiles().length);
+            assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(original.toPath()));
+        } finally {
+            for (File f : dir.listFiles()) f.delete();
+            dir.delete();
+        }
+    }
+
+    @Test public void separationFailureReportsMemoryAndAccessInsteadOfGenericError() {
+        assertTrue(MmStemSeparator.failureMessage(new OutOfMemoryError()).contains("bộ nhớ"));
+        assertTrue(MmStemSeparator.failureMessage(new SecurityException()).contains("chọn lại"));
+        Throwable wrapped = new java.lang.reflect.InvocationTargetException(new Exception("private path"));
+        assertTrue(MmStemSeparator.failureMessage(wrapped).contains("Demucs"));
+        assertFalse(MmStemSeparator.failureMessage(wrapped).contains("private path"));
+    }
 }
