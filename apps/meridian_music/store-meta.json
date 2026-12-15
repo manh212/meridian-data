@@ -6,13 +6,13 @@
   "showInTools": true,
   "name": "Meridian Music",
   "author": null,
-  "versionCode": 9,
-  "versionName": "1.2.5",
+  "versionCode": 10,
+  "versionName": "1.2.6",
   "minHostApi": 23,
   "entryClass": "com.ngocnhi.meridianmusic.MusicPlugin",
   "summary": "Nghe nhạc, quản lý thư viện, tìm kiếm trực tuyến, tách nhạc và chỉnh âm thanh không gian trong Meridian.",
   "description": "Meridian Music mở thẳng vào Thư viện, với ba thẻ Thư viện, Thư mục và Danh sách. Chọn bài để nghe ngay tại chỗ. Chạm tên bài trên thanh phát để mở trình phát đầy đủ. Tìm trong mục hiện tại, toàn bộ thư viện hoặc trực tuyến; mở Tùy chọn khác để vào Cài đặt.\n\nTrên Meridian có bộ xử lý mới, mở Tùy chọn khác → Âm thanh không gian và tách nhạc. Chọn Toàn bản nhạc hoặc Phòng thu thật (BRIR) để nghe trực tiếp tệp trong máy. Với Đa lớp, Phòng nhiều loa và Môi trường 3D, hãy dựng cảnh, nghe thử rồi xuất để nghe trong hàng đợi. Không thay đổi bản gốc. Trên Meridian cũ, bạn vẫn nghe được các bản đã tách. Hãy cập nhật Meridian để tách bài mới bằng mô hình gốc.\n\n• Giải mã đa định dạng (FFmpeg tích hợp): phát nhạc lossless/hiếm (FLAC, APE, DSD, WavPack, AC3, DTS...) và phần tiếng từ tệp video, cân bằng âm lượng ReplayGain, nối bài mượt Crossfade (0/2/4 giây).\n• Thư viện, dấu trang & hẹn giờ thông minh: duyệt Bộ nhớ trong/Thẻ nhớ/USB OTG, lọc Đang nghe dở/Có dấu trang/Bài dài >10 phút/Định dạng, tới 100 dấu trang có tên mỗi bài, hẹn tắt sau N bài hoặc hết thư mục (lắc máy gia hạn +10 phút), mở trực tiếp lời bài hát sang Meridian Lyrics.\n• Tích hợp trọn vẹn hệ sinh thái Meridian: dùng chung giọng đọc/rung/âm phản hồi của Meridian, 19 lệnh nhanh, phím tắt bàn phím rời, 21 công cụ Trợ lý giọng nói và liên thông Quản lý tệp Meridian.",
-  "highlights": "• Năm chế độ âm thanh không gian trên bản Meridian tương thích.\n• Chạm vào Âm thanh không gian và tách nhạc để chọn chế độ và điều chỉnh.\n• Các bản đã tách vẫn nằm ở vị trí cũ. Cài mới mặc định tắt hiệu ứng.",
+  "highlights": "• Giao diện âm thanh gọn, 10 băng EQ, tông và tốc độ riêng khi dùng Meridian tương thích. Thêm loa dùng ngay bài đang nghe.\n• Chạm vào Âm thanh không gian và tách nhạc để chọn chế độ và điều chỉnh.\n• Các bản đã tách vẫn nằm ở vị trí cũ. Cài mới mặc định tắt hiệu ứng.",
   "commands": [
     {
       "id": "toggle",

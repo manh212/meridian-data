@@ -600,19 +600,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             mp.release();
             mp = null;
         }
-        if (spatialBridge.paired()) {
-            speed = Mm.prefs(this).getFloat("speed", 1f);
-            pitch = Mm.prefs(this).getFloat("pitch", 1f);
-        }
+        if (!useFF && !dspBlocked && spatialBridge.canUseControls(path)) readOriginalTransport();
+        else if (spatialBridge.paired()) readLegacyTransport();
         final MediaPlayer m = player();
         if (m == null) {
             spatialFailure();
             return;
         }
-        if (spatialBridge.owns(m)) {
-            speed = spatialBridge.speed();
-            pitch = spatialBridge.pitch();
-        }
+        if (spatialBridge.owns(m)) readOriginalTransport();
         forceDspOnce = false;
         preparingPlayback = play;
         final long explicitSeek = pendingSeekMs;
@@ -866,6 +861,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         try {
             setVol(doFade ? 0f : 1f);
             mp.start();
+            if (spatialBridge.owns(mp)) readOriginalTransport();
             applyParams();
         } catch (Exception e) {
             if (spatialBridge.owns(mp)) spatialFailure();
@@ -1246,21 +1242,35 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     //  TỐC ĐỘ, TONE, ÂM LƯỢNG DẦN
     // =====================================================================
 
-    void setSpeed(float s) {
-        speed = Math.round(Math.max(0.5f, Math.min(3.0f, s)) * 10) / 10f;
-        if (spatialBridge.owns(mp)) {
-            speed = Math.min(2f, speed);
-            spatialBridge.speed(speed);
-        } else Mm.prefs(this).edit().putFloat("speed", speed).apply();
-        checkEngine();
-        applyParams();
-        changed();
+    boolean usesOriginalTransport() {
+        return spatialBridge.owns(mp) || (!useFF && !dspBlocked && spatialBridge.canUseControls(current()));
     }
 
-    void setPitch(float pt) {
-        pitch = Math.round(Math.max(0.5f, Math.min(2.0f, pt)) * 100) / 100f;
-        if (spatialBridge.owns(mp)) spatialBridge.pitch(pitch);
-        else Mm.prefs(this).edit().putFloat("pitch", pitch).apply();
+    private void readLegacyTransport() {
+        speed = Mm.prefs(this).getFloat("speed", 1f);
+        pitch = Mm.prefs(this).getFloat("pitch", 1f);
+    }
+
+    private void readOriginalTransport() {
+        speed = spatialBridge.speed();
+        pitch = spatialBridge.pitch();
+    }
+
+    float selectedSpeed() { return usesOriginalTransport() ? spatialBridge.speed() : speed; }
+
+    float selectedPitchSemitones() {
+        return usesOriginalTransport() ? spatialBridge.semitones() : MmSonicPitch.semitonesFromPitch(pitch);
+    }
+
+    void setSpeed(float s) {
+        if (!Float.isFinite(s)) return;
+        if (usesOriginalTransport()) {
+            spatialBridge.speed(Math.max(.5f, Math.min(2f, s)));
+            readOriginalTransport();
+        } else {
+            speed = Math.round(Math.max(.5f, Math.min(3f, s)) * 10) / 10f;
+            Mm.prefs(this).edit().putFloat("speed", speed).apply();
+        }
         checkEngine();
         applyParams();
         changed();
@@ -1268,7 +1278,28 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     void setPitchSemitones(int semitones) {
         int cl = Math.max(-12, Math.min(12, semitones));
-        setPitch((float) Math.pow(2.0, cl / 12.0));
+        setPitchControl(cl, (float) Math.pow(2.0, cl / 12.0));
+    }
+
+    /** Existing Voice Assistant contract: accept a pitch ratio without changing speed. */
+    void setPitch(float ratio) {
+        if (!Float.isFinite(ratio)) return;
+        float cl = Math.max(.5f, Math.min(2f, ratio));
+        setPitchControl(MmSonicPitch.semitonesFromPitch(cl), cl);
+    }
+
+    private void setPitchControl(float semitones, float legacyRatio) {
+        if (usesOriginalTransport()) {
+            // Persist the exact semitone before deriving the factor; do not quantize 2^(1/12).
+            spatialBridge.pitch(semitones);
+            readOriginalTransport();
+        } else {
+            pitch = Math.round(legacyRatio * 100) / 100f;
+            Mm.prefs(this).edit().putFloat("pitch", pitch).apply();
+        }
+        checkEngine();
+        applyParams();
+        changed();
     }
 
     void updateSpatialConfig(MmSpatialConfig next) {
@@ -1325,7 +1356,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     /** Cần trình phát DSP thống nhất (Steam Audio 3D / BRIR / Multi-Layer AI / AutoEQ 10 băng / Sonic WSOLA Speed & Pitch). */
     boolean needDsp() {
-        if (dspBlocked) return false;
+        if (dspBlocked || spatialBridge.canUseControls(current())) return false;
         if (Math.abs(speed - 1.0f) > 0.01f || Math.abs(pitch - 1.0f) > 0.01f) return true;
         return spatialConfig != null && spatialConfig.needsDspEngine();
     }
@@ -1368,6 +1399,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return;
         }
         try {
+            if (spatialBridge.canUseControls(path)) readOriginalTransport();
+            else if (spatialBridge.hasControls()) readLegacyTransport();
             MediaPlayer m = player();
             if (path.startsWith("content:")) m.setDataSource(this, Uri.parse(path));
             else m.setDataSource(path);
@@ -1388,13 +1421,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     /** Đưa mọi hiệu ứng âm thanh về mặc định. */
-    void resetSound() {
-        Mm.prefs(this).edit().remove("boost").remove("eq_preset").remove("eq_custom").apply();
-        setSpeed(1f);
-        setPitch(1f);
+    boolean resetSound() {
+        if (!spatialBridge.reset()) return false;
+        Mm.prefs(this).edit().remove("boost").remove("eq_preset").remove("eq_custom")
+                .remove("speed").remove("pitch").apply();
+        speed = pitch = 1f;
         updateSpatialConfig(new MmSpatialConfig());
+        applyParams();
         attachEffects();
         changed();
+        return true;
     }
 
     private Runnable fadeJob;

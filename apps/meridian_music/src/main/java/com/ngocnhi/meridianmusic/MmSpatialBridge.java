@@ -24,6 +24,7 @@ final class MmSpatialBridge {
     private final Context app;
     private final Constructor<? extends MediaPlayer> factory;
     private final SharedPreferences config;
+    private final java.lang.reflect.Method resetControls;
 
     MmSpatialBridge(Context context) {
         app = context.getApplicationContext();
@@ -38,6 +39,13 @@ final class MmSpatialBridge {
             // No host module on old Meridian builds. Preserve the installed plugin's original path.
         }
         factory = found;
+        java.lang.reflect.Method optional = null;
+        if (factory != null) {
+            try {
+                optional = factory.getDeclaringClass().getMethod("resetSoundstageControls", Context.class);
+            } catch (NoSuchMethodException | SecurityException unavailable) { /* Matching earlier host. */ }
+        }
+        resetControls = optional;
         config = app.getSharedPreferences("soundstage_3d_prefs", Context.MODE_PRIVATE);
     }
 
@@ -67,9 +75,41 @@ final class MmSpatialBridge {
         return "FULL_MIX".equals(mode) || "BRIR_ROOM".equals(mode);
     }
 
+    boolean hasControls() { return resetControls != null; }
+
+    static boolean controlSource(String path, boolean rendered) {
+        return !rendered && (path == null || path.startsWith("/") || path.startsWith("content://"));
+    }
+
+    boolean canUseControls(String path) { return hasControls() && controlSource(path, rendered(path)); }
+
+    boolean reset() {
+        if (!hasControls()) return !paired();
+        try {
+            resetControls.invoke(null, app);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     boolean wants(String path) {
-        return paired() && supports(config.getBoolean("enabled", false), config.getString("mode", null),
-                path, rendered(path));
+        if (!paired() || path == null) return false;
+        if (supports(config.getBoolean("enabled", false), config.getString("mode", null), path, rendered(path)))
+            return true;
+        if (!canUseControls(path)) return false;
+        if (Math.abs(speed() - 1f) > 0.001f || Math.abs(semitones()) > 0.001f ||
+                Math.abs(config.getFloat("bass_boost_db", 0f)) >= .05f ||
+                Math.abs(config.getFloat("treble_boost_db", 0f)) >= .05f) return true;
+        if (!config.getBoolean("graphic_eq_enabled", false))
+            return !"OFF".equals(config.getString("headphone_eq_preset", "OFF"));
+        String gains = config.getString("graphic_eq_gains_db", "");
+        if (gains == null || gains.length() > 128) return false;
+        for (String v : gains.split(",")) {
+            try { if (Math.abs(Integer.parseInt(v)) > 0) return true; }
+            catch (NumberFormatException invalid) { /* Safe neutral band. */ }
+        }
+        return false;
     }
 
     boolean rendered(String path) {
@@ -93,7 +133,8 @@ final class MmSpatialBridge {
     }
 
     float speed() { return config.getFloat("playback_speed", 1f); }
-    float pitch() { return (float) Math.pow(2.0, config.getFloat("pitch_semitones", 0f) / 12.0); }
+    float semitones() { return config.getFloat("pitch_semitones", 0f); }
+    float pitch() { return (float) Math.pow(2.0, semitones() / 12.0); }
     void speed(float value) { config.edit().putFloat("playback_speed", Math.min(2f, value)).apply(); }
-    void pitch(float value) { config.edit().putFloat("pitch_semitones", (float) (12 * Math.log(value) / Math.log(2))).apply(); }
+    void pitch(float semitones) { config.edit().putFloat("pitch_semitones", semitones).apply(); }
 }

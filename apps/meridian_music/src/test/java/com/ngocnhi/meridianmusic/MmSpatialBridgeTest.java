@@ -34,6 +34,17 @@ public final class MmSpatialBridgeTest {
         }
     }
 
+    @Test public void originalControlsOnlyOnLocalUnrenderedMedia() {
+        assertTrue(MmSpatialBridge.controlSource(null, false)); // Safe preferences before selecting a track.
+        assertTrue(MmSpatialBridge.controlSource("/music/a.wav", false));
+        assertTrue(MmSpatialBridge.controlSource("content://library/a", false));
+        assertFalse(MmSpatialBridge.controlSource("/music/already-processed.wav", true));
+        assertFalse(MmSpatialBridge.controlSource("content://media/already-processed", true));
+        assertFalse(MmSpatialBridge.controlSource("yt://abc", false));
+        assertFalse(MmSpatialBridge.controlSource("sc://abc", false));
+        assertFalse(MmSpatialBridge.controlSource("https://example.invalid/input.m3u", false));
+    }
+
     @Test public void outputMustBeAnActualLocalRender() throws Exception {
         assertNull(MmSpatialBridge.validOutput(null));
         assertNull(MmSpatialBridge.validOutput("https://example.invalid/result.mp3"));

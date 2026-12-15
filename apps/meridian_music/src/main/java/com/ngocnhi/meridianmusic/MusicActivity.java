@@ -1362,8 +1362,10 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     private void speedMenu() {
         MmOptionSheet.open(this, "Tốc độ phát", s -> {
-            int current = Math.round(svc().speed * 10);
-            for (int i = 5; i <= 30; i++) {
+            MusicService music = svc();
+            int current = Math.round(music.selectedSpeed() * 10);
+            int max = music.usesOriginalTransport() ? 20 : 30;
+            for (int i = 5; i <= max; i++) {
                 int k = i;
                 s.radio(k == 10 ? "Bình thường" : k / 10f + "×", k == current, () -> {
                     if (k != current) svc().setSpeed(k / 10f);
@@ -2154,24 +2156,31 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
         } else if (settingsGroup == 1) {
             final MusicService msSet = MusicService.inst;
-            String pitchLbl = msSet != null ? String.format(Locale.US, "%.2fx", msSet.pitch) : "1.00x";
-            String eqLbl = MmSpatialMenus.eqLabel(this);
             addSettingAct(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
                 public void run() { boostMenu(); }
             }));
             addSwitch("Cân bằng âm lượng giữa các bài (ReplayGain)", "replay_gain", true);
-            addSettingAct(new Act("Cao độ (Pitch Sonic): " + pitchLbl, new Runnable() {
-                public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
-            }));
-            addSettingAct(new Act("Bộ chỉnh âm & Bù tai nghe (10 băng): " + eqLbl, new Runnable() {
-                public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
-            }));
+            if (MmSpatialMenus.canOpenAudioControls(this)) {
+                addSettingAct(new Act("Bộ chỉnh âm, tốc độ và cao độ", new Runnable() {
+                    public void run() { MmSpatialMenus.openAudioControls(MusicActivity.this); }
+                }));
+            } else {
+                int pitch = msSet == null ? 0 : Math.round(msSet.selectedPitchSemitones());
+                String pitchLabel = pitch == 0 ? "Bình thường" : (pitch > 0 ? "+" : "") + pitch + " nửa cung";
+                addSettingAct(new Act("Cao độ: " + pitchLabel, new Runnable() {
+                    public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
+                }));
+                addSettingAct(new Act("Bù tai nghe: " + MmSpatialMenus.eqLabel(this), new Runnable() {
+                    public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
+                }));
+            }
             addSettingAct(new Act("Đưa âm thanh về mặc định: Tốc độ, cao độ, 3D, EQ", new Runnable() {
                 public void run() {
                     confirm("Đưa tốc độ, cao độ, tăng âm lượng, bộ chỉnh âm, phòng âm thanh 3D và tư thế nghe về mặc định?", "Đồng ý", new Runnable() {
                         public void run() {
-                            svc().resetSound();
-                            say("Đã đưa âm thanh về mặc định");
+                            say(svc().resetSound()
+                                    ? "Đã đưa âm thanh về mặc định"
+                                    : "Không đưa được âm thanh về mặc định");
                             reloadList(lastRow);
                         }
                     });
