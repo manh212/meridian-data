@@ -104,6 +104,61 @@ public class LauncherDrawerTraversalTest {
         for (int i=ordered.size()-1;i>=0;i--) reveal(surface().cells().get(i));
     }
 
+    @Test public void launchedAppReturnsToScrolledDrawerThenBackShowsHome() {
+        setup(true,84);
+        LauncherDrawerSurface.Cell app=surface().cells().get(46);
+        reveal(app);
+        int scroll=surface().getScrollY();
+        assertTrue(scroll>0);
+        assertTrue(app.performClick());
+        assertNotNull(fixture.host.last);
+        launcher.onPause();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+        launcher.onResume();
+        layout();
+        assertEquals(View.VISIBLE,((View)getField(launcher,"drawer")).getVisibility());
+        assertEquals(scroll,surface().getScrollY());
+        assertTrue(visible(surface().cells().get(46)));
+        assertEquals(app.getTag(),surface().cells().get(46).getTag());
+        launcher.onBackPressed();
+        assertEquals(View.GONE,((View)getField(launcher,"drawer")).getVisibility());
+    }
+
+    @Test public void explicitHomeAfterLaunchDoesNotReopenDrawer() {
+        setup(false,32);
+        for (View item : surface().cells()) {
+            if (item.isClickable()) {
+                item.performClick();
+                break;
+            }
+        }
+        assertNotNull(fixture.host.last);
+        launcher.onPause();
+        launcher.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+        launcher.onResume();
+        assertEquals(View.GONE,((View)getField(launcher,"drawer")).getVisibility());
+        assertNull(((LauncherDrawerReturn)getField(launcher,"drawerReturn")).target(true,true));
+    }
+
+    @Test public void filteredResultRetainsSearchUntilBackClearsIt() {
+        setup(true,44);
+        EditText search=getField(launcher,"search");
+        search.setText("cai dat");
+        layout();
+        GridView grid=getField(launcher,"list");
+        assertEquals(1,grid.getCount());
+        grid.performItemClick(grid.getAdapter().getView(0,null,grid),0,0L);
+        assertNotNull(fixture.host.last);
+        launcher.onPause();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+        launcher.onResume();
+        assertEquals("cai dat",search.getText().toString());
+        assertEquals(View.VISIBLE,grid.getVisibility());
+        launcher.onBackPressed();
+        assertEquals("",search.getText().toString());
+        assertEquals(View.VISIBLE,surface().getVisibility());
+    }
+
     @Test public void searchAndSwipeUpNeverMixHomeWithTheActiveDrawer() {
         setup(true,44);
         EditText search=getField(launcher,"search");

@@ -51,6 +51,7 @@ public class FakeCallEditActivity extends Activity {
     private PhoneAppearance ui;
     private FakeCalls.Call draft;
     private boolean dirty, isNew;
+    private final PhoneBackNavigation draftBack = new PhoneBackNavigation();
     private LinearLayout list;
     private String focusAfter;
     private boolean showAdvanced;
@@ -73,7 +74,7 @@ public class FakeCallEditActivity extends Activity {
         if (saved == null) { draft = new FakeCalls.Call(); isNew = true; }
         else if (getIntent().getBooleanExtra(EXTRA_COPY, false)) {
             draft = saved.copy(); draft.id = 0; draft.logIds.clear(); draft.contactSaved = false; draft.attempts = 0;
-            draft.name = draft.name + " (bản sao)"; isNew = true; dirty = true;
+            draft.name = draft.name + " (bản sao)"; isNew = true; setDirty(true);
         } else draft = saved.copy();
         draft.talk = FakeScript.SCRIPT;
 
@@ -145,7 +146,7 @@ public class FakeCallEditActivity extends Activity {
         ui.styleSwitch(s);
         s.setTag(label);
         s.setChecked(on);
-        s.setOnCheckedChangeListener((v, value) -> { set.accept(value); dirty = true; focusAfter = label; render(); });
+        s.setOnCheckedChangeListener((v, value) -> { set.accept(value); setDirty(true); focusAfter = label; render(); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(0, dp(4), 0, dp(4));
         list.addView(s, lp);
@@ -167,7 +168,12 @@ public class FakeCallEditActivity extends Activity {
 
     private void say(String t) { PhoneHost.speak(this, list, t, true); }
 
-    private void changed(String focus) { dirty = true; focusAfter = focus; render(); }
+    private void setDirty(boolean value) {
+        dirty = value;
+        draftBack.update(value, () -> PhonePlatformBack.register(this, this::onBackPressed));
+    }
+
+    private void changed(String focus) { setDirty(true); focusAfter = focus; render(); }
 
     private void pick(String title, String[] names, int selected, java.util.function.IntConsumer chosen) {
         new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(names, selected, (d, w) -> { d.dismiss(); chosen.accept(w); })
@@ -572,7 +578,7 @@ public class FakeCallEditActivity extends Activity {
         FakeCalls.put(this, d);
         FakeCalls.cancelRedial(this, d.id);
         long at = FakeCalls.schedule(this, d);
-        dirty = false;
+        setDirty(false);
         isNew = false;
         String msg = "Đã lưu. " + (at > 0 ? d.who() + " sẽ gọi lúc " + FakeSchedule.when(at) + "." : "Lịch gọi đang tắt.");
         if (d.redial > 0) msg += " Từ chối thì gọi lại sau " + d.redial + " phút" + (d.redialMax > 0 ? ", tối đa " + d.redialMax + " lần." : ", đến khi nghe máy.");
@@ -602,18 +608,23 @@ public class FakeCallEditActivity extends Activity {
         FakeCalls.Call d = FakeCalls.call(this, draft.id);
         if (d == null) { finish(); return; }
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Xóa cuộc gọi " + d.who() + "?")
-                .setPositiveButton("Xóa", (x, w) -> { FakeCalls.delete(this, d, false); say("Đã xóa"); dirty = false; finish(); })
+                .setPositiveButton("Xóa", (x, w) -> { FakeCalls.delete(this, d, false); say("Đã xóa"); setDirty(false); finish(); })
                 .setNegativeButton("Hủy", null);
-        if (!d.logIds.isEmpty()) b.setNeutralButton("Xóa cả nhật ký", (x, w) -> { FakeCalls.delete(this, d, true); dirty = false; finish(); })
+        if (!d.logIds.isEmpty()) b.setNeutralButton("Xóa cả nhật ký", (x, w) -> { FakeCalls.delete(this, d, true); setDirty(false); finish(); })
                 .setMessage("Cuộc gọi này đã ghi " + d.logIds.size() + " dòng vào nhật ký cuộc gọi. Chọn Xóa cả nhật ký để xóa luôn các dòng đó.");
         b.show();
     }
 
+    @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (!dirty) { super.onBackPressed(); return; }
+        if (isFinishing() || isDestroyed()) return;
+        PhoneBackNavigation.dispatch(dirty, this::confirmDiscard, super::onBackPressed);
+    }
+
+    private void confirmDiscard() {
         new AlertDialog.Builder(this).setTitle("Lưu thay đổi?")
                 .setPositiveButton("Lưu", (x, w) -> { save(); if (!dirty) finish(); })
-                .setNeutralButton("Không lưu", (x, w) -> { dirty = false; finish(); })
+                .setNeutralButton("Không lưu", (x, w) -> { setDirty(false); finish(); })
                 .setNegativeButton("Hủy", null).show();
     }
 
@@ -939,6 +950,7 @@ public class FakeCallEditActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        draftBack.clear();
         if (stopReaderWatch != null) stopReaderWatch.run();
         stopPreview();
         if (pairVoice != null) pairVoice.shutdown();

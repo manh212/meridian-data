@@ -284,6 +284,8 @@ public class LauncherActivity extends ContextWrapper {
     private LinearLayout drawer;
     private EditText search;
     private LauncherDrawerSurface appSurface;
+    private final LauncherDrawerReturn drawerReturn = new LauncherDrawerReturn();
+    private int drawerRestoreFrames;
     private GridView list;
     private ListView drawerListView;
     private ScrollView folderScroll;
@@ -1026,6 +1028,7 @@ public class LauncherActivity extends ContextWrapper {
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
                 final AppItem item = shown.get(position);
+                tv.setTag(drawerItemKey(item));
                 if (item.isSectionHeader) {
                     tv.setLayoutParams(new AbsListView.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1176,6 +1179,7 @@ public class LauncherActivity extends ContextWrapper {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
             public void afterTextChanged(Editable s) {
+                cancelDrawerReturn();
                 if (clearSearchBtn != null) {
                     clearSearchBtn.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
                     updateDrawerTraversal();
@@ -1300,6 +1304,7 @@ public class LauncherActivity extends ContextWrapper {
             renderDock();
         }
         placePendingItems();
+        scheduleDrawerReturn();
         if (widgets != null) widgets.onResume();
         refreshInfoViews();
         updateSelectionTexts(); // cập nhật số thông báo
@@ -1327,6 +1332,9 @@ public class LauncherActivity extends ContextWrapper {
 
     void onPause() {
         resumed = false;
+        drawerReturn.onPause();
+        if (drawer != null) drawer.removeCallbacks(restoreDrawerItem);
+        if (search != null) search.removeCallbacks(focusDrawerSearch);
         if (home != null) home.removeCallbacks(restoreFocusRunnable);
         restorePending = false;
         pendingRestoreFocus = null;
@@ -1342,6 +1350,7 @@ public class LauncherActivity extends ContextWrapper {
         if (home == null) return;
         home.removeCallbacks(restoreFocusRunnable);
         if (hasFocus && restorePending) scheduleRestoreFocus();
+        if (hasFocus) scheduleDrawerReturn();
     }
 
     private int restoreFrames;
@@ -1567,6 +1576,7 @@ public class LauncherActivity extends ContextWrapper {
     void onDestroy() {
         resumed = false;
         destroyed = true;
+        cancelDrawerReturn();
         closeSettingsMenus();
         runtimeHandler.removeCallbacksAndMessages(null);
         if (widgets != null) widgets.onDestroy();
@@ -2226,6 +2236,77 @@ public class LauncherActivity extends ContextWrapper {
         }
     }
 
+    private static String drawerItemKey(AppItem item) {
+        return item.filePath == null ? item.key : "file:" + item.filePath;
+    }
+
+    private void launchedFromDrawer(AppItem item) {
+        if (search != null) search.removeCallbacks(focusDrawerSearch);
+        if (drawerReturn.closeAfterLaunch(drawer != null && drawer.getVisibility() == View.VISIBLE,
+                openFolderId != null, drawerItemKey(item))) closeDrawer(false);
+    }
+
+    private void cancelDrawerReturn() {
+        drawerReturn.clear();
+        if (drawer != null) drawer.removeCallbacks(restoreDrawerItem);
+        if (search != null) search.removeCallbacks(focusDrawerSearch);
+    }
+
+    private void scheduleDrawerReturn() {
+        if (drawer == null || drawerReturn.target(resumed, host.hasWindowFocus()) == null) return;
+        drawer.removeCallbacks(restoreDrawerItem);
+        drawerRestoreFrames = 0;
+        drawer.post(restoreDrawerItem);
+    }
+
+    private final Runnable restoreDrawerItem = new Runnable() {
+        @Override public void run() {
+            String key = drawerReturn.target(resumed, host.hasWindowFocus());
+            if (key == null || destroyed) return;
+            if (drawer.getVisibility() != View.VISIBLE || openFolderId != null
+                    || settingsNavigation.current() != null) {
+                drawerReturn.clear();
+                return;
+            }
+            View target = null;
+            if (showingAllApps()) {
+                for (View cell : appSurface.cells()) {
+                    if (key.equals(cell.getTag())) {
+                        target = cell;
+                        break;
+                    }
+                }
+            } else {
+                AbsListView active = activeDrawerList();
+                for (int i = 0; i < shown.size(); i++) {
+                    if (!key.equals(drawerItemKey(shown.get(i)))) continue;
+                    View row = active.getChildAt(i - active.getFirstVisiblePosition());
+                    if (row != null && key.equals(row.getTag())) target = row;
+                    else if (drawerRestoreFrames == 0) active.setSelection(i);
+                    break;
+                }
+            }
+            if (target != null && target.isShown() && target.isLaidOut() && !target.isLayoutRequested()) {
+                drawerReturn.clear();
+                if (!target.isAccessibilityFocused()) focus(target);
+            } else if (++drawerRestoreFrames < 8) {
+                drawer.postOnAnimation(this);
+            } else {
+                drawerReturn.clear();
+            }
+        }
+    };
+
+    private final Runnable focusDrawerSearch = this::focusDrawerSearchIfVisible;
+
+    private void focusDrawerSearchIfVisible() {
+        if (!destroyed && resumed && drawer.getVisibility() == View.VISIBLE && openFolderId == null
+                && settingsNavigation.current() == null) {
+            for (View cell : appSurface.cells()) if (cell.isAccessibilityFocused()) return;
+            focus(search);
+        }
+    }
+
     private void launchUnlockedApp(final AppItem a) {
         if (a.pluginId != null) {
             try {
@@ -2235,7 +2316,7 @@ public class LauncherActivity extends ContextWrapper {
                     return;
                 }
                 startActivity(storeIntent(a.pluginId));
-                if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
+                launchedFromDrawer(a);
             } catch (Exception e) {
                 say("Không mở được " + a.origLabel);
             }
@@ -2254,7 +2335,7 @@ public class LauncherActivity extends ContextWrapper {
                 }
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 startActivity(i);
-                if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer(false);
+                launchedFromDrawer(a);
             } catch (Exception e) {
                 say("Không mở được " + a.origLabel + " trong Quản lý tệp");
             }
@@ -2277,9 +2358,8 @@ public class LauncherActivity extends ContextWrapper {
         try {
             if (a.userHandle != null && !android.os.Process.myUserHandle().equals(a.userHandle)) {
                 LauncherApps la = (LauncherApps) getSystemService(Context.LAUNCHER_APPS_SERVICE);
-                if (la != null) {
-                    la.startMainActivity(new ComponentName(a.packageName, a.className), a.userHandle, null, null);
-                }
+                if (la == null) return;
+                la.startMainActivity(new ComponentName(a.packageName, a.className), a.userHandle, null, null);
             } else {
                 Intent i = a.systemSettingsAction ? new Intent(Settings.ACTION_SETTINGS)
                         : new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -2288,9 +2368,7 @@ public class LauncherActivity extends ContextWrapper {
                 startActivity(i);
                 appOpened(a);
             }
-            if (drawer.getVisibility() == View.VISIBLE) {
-                drawer.postDelayed(() -> closeDrawer(false), 400);
-            }
+            launchedFromDrawer(a);
         } catch (Exception e) {
             say("Không mở được " + a.label);
         }
@@ -2358,6 +2436,7 @@ public class LauncherActivity extends ContextWrapper {
 
     private void openDrawer() {
         if (drawer == null) return;
+        cancelDrawerReturn();
         openFolderId = null;
         syncDrawerGrid();
         if (search.getText().length() > 0) search.setText("");
@@ -2369,13 +2448,7 @@ public class LauncherActivity extends ContextWrapper {
         if (opening) renderAllApps();
         home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         resetDrawerScrollToTop();
-        search.postDelayed(() -> {
-            if (!destroyed && drawer.getVisibility() == View.VISIBLE && openFolderId == null
-                    && settingsNavigation.current() == null) {
-                for (View cell : appSurface.cells()) if (cell.isAccessibilityFocused()) return;
-                focus(search);
-            }
-        }, 150);
+        search.postDelayed(focusDrawerSearch, 150);
     }
 
     private void resetDrawerScrollToTop() {
@@ -2461,6 +2534,7 @@ public class LauncherActivity extends ContextWrapper {
     }
 
     private void closeDrawer(boolean announce) {
+        cancelDrawerReturn();
         if (drawer == null || drawer.getVisibility() != View.VISIBLE) return;
         drawer.setVisibility(View.GONE);
         appSurface.clear();
@@ -3151,6 +3225,7 @@ public class LauncherActivity extends ContextWrapper {
     private void openFolderUnlocked(String id) {
         Folder f = folders.get(id);
         if (f == null) return;
+        cancelDrawerReturn();
         syncDrawerGrid();
         openFolderId = id;
         updateDrawerHeader();

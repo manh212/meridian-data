@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
+    private final PhoneBackNavigation selectionBack = new PhoneBackNavigation();
 
     private int tab = TAB_KEYPAD;
     private EditText search;
@@ -188,11 +189,12 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (isSelectModeForTab()) {
-            exitSelectMode(true);
-            return;
-        }
-        super.onBackPressed();
+        if (isFinishing() || isDestroyed()) return;
+        PhoneBackNavigation.dispatch(isSelectModeForTab(), () -> exitSelectMode(true), super::onBackPressed);
+    }
+
+    private void updateSelectionBack() {
+        selectionBack.update(isSelectModeForTab(), () -> PhonePlatformBack.register(this, this::onBackPressed));
     }
 
     @Override
@@ -222,6 +224,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        selectionBack.clear();
         CallRecordings.stop();
         if (observer != null) getContentResolver().unregisterContentObserver(observer);
         main.removeCallbacksAndMessages(null);
@@ -2058,6 +2061,7 @@ public class MainActivity extends Activity {
         boolean had = callSelectMode || contactSelectMode;
         callSelectMode = false;
         contactSelectMode = false;
+        updateSelectionBack();
         selectedCallIds.clear();
         selectedContactIds.clear();
         if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
@@ -2071,6 +2075,7 @@ public class MainActivity extends Activity {
 
     private void startCallSelectMode(CallEntry first) {
         callSelectMode = true;
+        updateSelectionBack();
         selectedCallIds.clear();
         if (first != null) rememberPickedCall(first);
         if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
@@ -2079,6 +2084,7 @@ public class MainActivity extends Activity {
 
     private void startContactSelectMode(Contact first) {
         contactSelectMode = true;
+        updateSelectionBack();
         selectedContactIds.clear();
         if (first != null) selectedContactIds.add(first.id);
         if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();

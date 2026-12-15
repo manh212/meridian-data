@@ -175,6 +175,17 @@ jobs:
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_lyrics ')
         run: bash apps/meridian_lyrics/test-lyrics.sh
 
+      - name: Test Phone Back navigation
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_phone ')
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phone-back-tests"
+          mkdir -p "$out"
+          javac --release 17 -d "$out" \
+            apps/meridian_phone/src/main/java/com/khiemthi/dienthoai/PhoneBackNavigation.java \
+            apps/meridian_phone/src/test/java/com/khiemthi/dienthoai/PhoneBackNavigationTest.java
+          java -cp "$out" com.khiemthi.dienthoai.PhoneBackNavigationTest
+
       - name: Test every Casio computation mode
         if: contains(steps.select.outputs.targets, 'casio_calculator')
         run: |
@@ -241,6 +252,10 @@ jobs:
             apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/PlaybackBackgroundPolicy.java \
             apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/PlaybackBackgroundPolicyTest.java
           java -cp "$out" vn.ghiam.cuocgoi.PlaybackBackgroundPolicyTest
+          javac --release 8 -d "$out" \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/RecorderNavigation.java \
+            apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/RecorderNavigationTest.java
+          java -cp "$out" vn.ghiam.cuocgoi.RecorderNavigationTest
 
       - name: Test Recorder file accessibility actions
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')

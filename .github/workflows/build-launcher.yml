@@ -59,6 +59,15 @@ jobs:
             apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherSettingsNavigation.java \
             apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherSettingsNavigationTest.java
           java -cp "$test_dir" com.ngocnhi.meridian.LauncherSettingsNavigationTest
+      - name: Test app drawer return after launch
+        run: |
+          set -euo pipefail
+          test_dir="$RUNNER_TEMP/launcher-drawer-return-tests"
+          mkdir -p "$test_dir"
+          javac --release 17 -d "$test_dir" \
+            apps/meridian_launcher/src/main/java/com/ngocnhi/meridian/LauncherDrawerReturn.java \
+            apps/meridian_launcher/src/test/java/com/ngocnhi/meridian/LauncherDrawerReturnTest.java
+          java -cp "$test_dir" com.ngocnhi.meridian.LauncherDrawerReturnTest
       - name: Test drawer search placement
         run: |
           set -euo pipefail

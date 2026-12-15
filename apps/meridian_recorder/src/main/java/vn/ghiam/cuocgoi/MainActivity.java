@@ -1,5 +1,6 @@
 package vn.ghiam.cuocgoi;
 
+import vn.ghiam.cuocgoi.RecorderNavigation.ScreenState;
 import com.google.android.accessibility.talkback.R;
 import com.google.android.accessibility.talkback.appstore.RecorderHostBridge;
 
@@ -46,13 +47,96 @@ public final class MainActivity extends Activity {
     private EffectPreview effectPreview;
     private TextView editProgress;private Button saveEditButton;private String editingId="";private EditOptions editing;private Uri exportGrant;private final java.util.Set<EditText> invalidEdits=new java.util.HashSet<>();
     private String backupId="";private RecordFeedback preview;private boolean pendingQuiet;
-    private static final class ScreenState{int screen,owner,group,page,scroll;String query;}
-    private Bundle stateBundle(ScreenState st){Bundle b=new Bundle();b.putInt("screen",st.screen);b.putInt("owner",st.owner);b.putInt("group",st.group);b.putInt("page",st.page);b.putInt("scroll",st.scroll);b.putString("query",st.query);return b;}
-    private ScreenState stateFrom(Bundle b){if(b==null)return null;ScreenState st=new ScreenState();st.screen=b.getInt("screen");st.owner=b.getInt("owner");st.group=b.getInt("group");st.page=b.getInt("page");st.scroll=b.getInt("scroll");st.query=b.getString("query","");return st;}
-    private ScreenState snapshot(){ScreenState st=new ScreenState();st.screen=tab;st.owner=ownerTab;st.group=group;st.page=page;st.query=filter;st.scroll=contentScroll==null?0:contentScroll.getScrollY();return st;}
-    private void restore(ScreenState st){if(st==null){show(ownerTab);return;}ownerTab=st.owner;group=st.group;page=st.page;filter=st.query;show(st.screen);if(contentScroll!=null)contentScroll.post(()->contentScroll.scrollTo(0,st.scroll));}
-    private void navigate(int screen){history.push(snapshot());show(screen);}
-    private void selectTab(int screen){if(fullPlayer)closePlayer();history.clear();searchExpanded=false;show(screen==1?captureScreen():screen);}
+    private Runnable unregisterBack;
+    private Bundle stateBundle(ScreenState st){Bundle b=new Bundle();b.putInt("screen",st.screen);b.putInt("owner",st.owner);b.putInt("group",st.group);b.putInt("page",st.page);b.putInt("scroll",st.scroll);b.putInt("focus",st.focus);b.putString("query",st.query);return b;}
+    private ScreenState stateFrom(Bundle b){if(b==null)return null;ScreenState st=new ScreenState();st.screen=b.getInt("screen");st.owner=b.getInt("owner");st.group=b.getInt("group");st.page=b.getInt("page");st.scroll=b.getInt("scroll");st.focus=b.getInt("focus",-1);st.query=b.getString("query","");return st;}
+    private ScreenState snapshot() {
+        ScreenState st = new ScreenState();
+        st.screen = tab;
+        st.owner = ownerTab;
+        st.group = group;
+        st.page = page;
+        st.query = filter;
+        st.scroll = contentScroll == null ? 0 : contentScroll.getScrollY();
+        if (body != null && tab != RecorderNavigation.LIBRARY) {
+            for (int i = 0; i < body.getChildCount(); i++) {
+                View child = body.getChildAt(i);
+                if (child.isAccessibilityFocused() || child.isFocused()) {
+                    st.focus = i;
+                    break;
+                }
+            }
+        }
+        return st;
+    }
+
+    private void restore(ScreenState st) {
+        if (st == null) { show(ownerTab); return; }
+        ownerTab = st.owner;
+        group = st.group;
+        page = st.page;
+        filter = st.query;
+        show(RecorderNavigation.isCapture(st.screen) ? captureScreen() : st.screen);
+        ScrollView scroll = contentScroll;
+        if (scroll == null) return;
+        scroll.post(() -> {
+            if (scroll != contentScroll || fullPlayer || isFinishing() || isDestroyed()) return;
+            if (!unlocked && prefs.contains("pin_hash")) return;
+            for (AlertDialog dialog : dialogs) if (dialog.isShowing()) return;
+            scroll.scrollTo(0, st.scroll);
+            if (tab == RecorderNavigation.LIBRARY) return;
+            View target = st.focus >= 0 && tab == st.screen ? body.getChildAt(st.focus) : null;
+            if (target == null && RecorderNavigation.isCapture(tab)) target = record != null ? record : pause;
+            if (target != null && target.isShown() && target.isEnabled()) {
+                if (!target.isInTouchMode()) target.requestFocus();
+                target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+            }
+        });
+    }
+
+    private void navigate(int screen) {
+        if (screen == tab) return;
+        history.push(snapshot());
+        show(screen);
+    }
+
+    private void selectTab(int screen) {
+        if (fullPlayer) closePlayer();
+        int destination = screen == RecorderNavigation.CAPTURE ? captureScreen() : screen;
+        RecorderNavigation.select(history, snapshot(), destination);
+        searchExpanded = false;
+        show(destination);
+    }
+
+    private RecorderNavigation.Back backAction() {
+        return RecorderNavigation.back(tab, fullPlayer, searchExpanded, !history.isEmpty());
+    }
+
+    private void syncBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (backAction() != RecorderNavigation.Back.EXIT) {
+            if (unregisterBack == null) unregisterBack = SystemBack.install(this);
+        } else {
+            clearBackCallback();
+        }
+    }
+
+    private void clearBackCallback() {
+        if (unregisterBack != null) {
+            unregisterBack.run();
+            unregisterBack = null;
+        }
+    }
+
+    @android.annotation.TargetApi(33)
+    private static final class SystemBack {
+        static Runnable install(MainActivity activity) {
+            android.window.OnBackInvokedDispatcher dispatcher = activity.getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback = activity::onBackPressed;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
+    }
 
     private boolean pendingScreen,pendingInternal;
     private boolean busy,unlocked;
@@ -87,7 +171,7 @@ public final class MainActivity extends Activity {
     private void addButton(String label,Runnable action){Button b=button(label,action);b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);body.addView(b,lp);}
     private int captureScreen(){if(RecordService.recording||RecordService.starting)return "video".equals(RecordService.activeKind)?2:"call".equals(RecordService.activeKind)?3:1;return prefs.getInt("recorder_mode",0)==1?2:prefs.getInt("recorder_mode",0)==2?3:1;}
     private int primaryTab(int screen){return screen>=1&&screen<=3?1:screen==0?0:4;}
-    private boolean mainScreen(int screen){return screen>=0&&screen<=4;}
+    private boolean mainScreen(int screen){return RecorderNavigation.isTab(screen);}
     private void switchTab(int direction){int[] screens={1,0,4};int current=primaryTab(ownerTab),at=current==1?0:current==0?1:2;selectTab(screens[(at+direction+3)%3]);}
 
     private AccessibleActions modeActions(AccessibleActions actions){return actions.add(R.id.action_next_tab,"Chuyển tab tiếp theo",()->switchTab(1)).add(R.id.action_previous_tab,"Chuyển tab trước",()->switchTab(-1));}
@@ -113,12 +197,13 @@ public final class MainActivity extends Activity {
     }
     private void show(int section){
         if(nextFileFocus!=null){focusedFile=nextFileFocus;nextFileFocus=null;}else rememberFileFocus();
-        DebugJournal.event("navigation.page","section="+section);tab=section;if(mainScreen(section))ownerTab=primaryTab(section);if(fullPlayer&&dock!=null&&dock.active()){showPlayer();return;}
+        DebugJournal.event("navigation.page","section="+section);tab=section;if(mainScreen(section))ownerTab=primaryTab(section);syncBackCallback();if(fullPlayer&&dock!=null&&dock.active()){showPlayer();return;}
         state=null;time=null;record=null;pause=null;arm=null;
         LinearLayout root=column();root.setBackgroundColor(appearance.background);root.setOnApplyWindowInsetsListener((view,insets)->{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
         LinearLayout toolbar=new LinearLayout(this);toolbar.setId(R.id.toolbar);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(20),dp(12),dp(20),dp(4));
-        if(!mainScreen(tab)){Button back=button("Trở về",this::onBackPressed);toolbar.addView(back,new LinearLayout.LayoutParams(-2,-2));}
-        TextView brand=text("MERIDIAN");brand.setTextSize(12);brand.setLetterSpacing(.15f);brand.setTextColor(appearance.green);appearance.decorative(brand);LinearLayout.LayoutParams brandLp=new LinearLayout.LayoutParams(0,-2,1);brandLp.leftMargin=mainScreen(tab)?0:dp(12);toolbar.addView(brand,brandLp);
+        boolean showBack = backAction() != RecorderNavigation.Back.EXIT;
+        if(showBack){Button back=button("Trở về",this::onBackPressed);toolbar.addView(back,new LinearLayout.LayoutParams(-2,-2));}
+        TextView brand=text("MERIDIAN");brand.setTextSize(12);brand.setLetterSpacing(.15f);brand.setTextColor(appearance.green);appearance.decorative(brand);LinearLayout.LayoutParams brandLp=new LinearLayout.LayoutParams(0,-2,1);brandLp.leftMargin=showBack?dp(12):0;toolbar.addView(brand,brandLp);
         Button help=button("Trợ giúp",()->navigate(6));toolbar.addView(help,new LinearLayout.LayoutParams(-2,-2));root.addView(toolbar);
         contentScroll=new ScrollView(this);body=column();body.setPadding(dp(24),0,dp(24),dp(24));contentScroll.setFillViewport(true);contentScroll.addView(body);root.addView(contentScroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=column();bottom.setId(R.id.bottom_tabs);bottom.setBackgroundColor(appearance.surface);
@@ -133,7 +218,7 @@ public final class MainActivity extends Activity {
     private void openSearch(){if(locked()||fullPlayer)return;searchExpanded=true;selectTab(0);searchExpanded=true;show(0);}
     private void expandPlayer(){if(dock==null||!dock.active())return;playerOrigin=snapshot();fullPlayer=true;showPlayer();}
 
-    private void showPlayer(){LinearLayout root=column();root.setBackgroundColor(appearance.background);root.setOnApplyWindowInsetsListener((view,insets)->{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});root.addView(button("Thu gọn trình phát",this::closePlayer));if(dock.video())root.addView(dock.preview(),new LinearLayout.LayoutParams(-1,0,1));root.addView(scrolling(dock.controls()),new LinearLayout.LayoutParams(-1,0,1));setContentView(root);}
+    private void showPlayer(){syncBackCallback();LinearLayout root=column();root.setBackgroundColor(appearance.background);root.setOnApplyWindowInsetsListener((view,insets)->{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});root.addView(button("Thu gọn trình phát",this::closePlayer));if(dock.video())root.addView(dock.preview(),new LinearLayout.LayoutParams(-1,0,1));root.addView(scrolling(dock.controls()),new LinearLayout.LayoutParams(-1,0,1));setContentView(root);}
     private void closePlayer(){boolean wasFull=fullPlayer;fullPlayer=false;if(dock!=null)dock.pause();ScreenState origin=playerOrigin;playerOrigin=null;if(wasFull)restore(origin);}
     private boolean locked(){if(!unlocked&&prefs.contains("pin_hash")){unlock();return true;}return false;}
     private void more(){if(locked())return;String[] names={"Tên từ A đến Z","Mới nhất","Cũ nhất","Yêu thích trước","Làm mới danh sách"};int current=prefs.getInt("library_sort",1);for(int i=0;i<4;i++)if(i==current)names[i]+=" — đã chọn";new SafeBuilder(this).setTitle("Sắp xếp bản ghi").setItems(names,(d,n)->{if(n<4)prefs.edit().putInt("library_sort",n).apply();else store.recover();page=0;nextFileFocus="";show(0);}).setNegativeButton("Đóng",null).show();}
@@ -172,7 +257,7 @@ public final class MainActivity extends Activity {
     private void launchVideo(Intent consent){if(!ReaderAccess.allow(this))return;int mode=MediaPrefs.videoMode(this);Intent request=new Intent(this,RecordService.class).setAction(RecordService.VIDEO).putExtra("video_mode",mode).putExtra("screen",mode!=1).putExtra("mic",MediaPrefs.videoAudio(this)!=0).putExtra("rotation",getWindowManager().getDefaultDisplay().getRotation());if(consent!=null)request.putExtra("projection",consent).putExtra("resultCode",RESULT_OK);startRecorder(request);}
     private void chooseRecorder(){if(!locked())chooseCaptureMode();}
     private void startSelected(){if(!ReaderAccess.allow(this))return;if(locked())return;if(busy){message("Hãy chờ thao tác tệp hoàn tất trước khi ghi");return;}int mode=prefs.getInt("recorder_mode",0);selectTab(1);if(RecordService.recording||RecordService.starting)return;if(mode==0)startAudio();else if(mode==1)startVideo();else withMicrophone(()->startRecorder(new Intent(this,RecordService.class).setAction(RecordService.START).putExtra("kind","call").putExtra("label","Ghi âm cuộc gọi")));}
-    private boolean shortcutAction(Intent intent){String action=intent==null?null:intent.getAction();if(action==null)return false;if(action.startsWith("record_choice_")){if(!ReaderAccess.allow(this))return true;int choice;try{choice=Integer.parseInt(action.substring("record_choice_".length()));}catch(Exception e){return false;}if(choice<0||choice>4)return false;intent.setAction("open");if(busy){message("Hãy chờ thao tác tệp hoàn tất");return true;}startActivity(new Intent(this,QuickRecordActivity.class).setAction("record_choice_"+choice));if(choice>=0)return true;final int selected=choice;Runnable work=()->{if(RecordService.recording||RecordService.starting){selectTab("video".equals(RecordService.activeKind)?2:"call".equals(RecordService.activeKind)?3:1);message("Đang có một phiên ghi. Hãy dừng phiên hiện tại trước.");return;}startRecorder(new Intent(this,RecordService.class).setAction(RecordService.CONTROL));RecordService.applyRecorderChoice(this,selected,true);startSelected();};intent.setAction("open");if(!unlocked&&prefs.contains("pin_hash")){pendingUnlockedAction=work;unlock();}else work.run();return true;}if("shortcut_files".equals(action)){intent.setAction("open");if(locked())return true;group=0;page=0;filter="";selectTab(0);return true;}if("shortcut_pause".equals(action)||"shortcut_stop".equals(action)){intent.setAction("open");if(locked())return true;if(RecordService.recording||RecordService.starting){int destination="video".equals(RecordService.activeKind)?2:"call".equals(RecordService.activeKind)?3:1;if("shortcut_stop".equals(action))command(RecordService.STOP);else if(RecordService.recording)command(RecordService.PAUSE);selectTab(destination);}else message("Hiện không có phiên ghi");LauncherShortcuts.update(this);return true;}return false;}
+    private boolean shortcutAction(Intent intent){String action=intent==null?null:intent.getAction();if(action==null)return false;if(action.startsWith("record_choice_")){if(!ReaderAccess.allow(this))return true;int choice;try{choice=Integer.parseInt(action.substring("record_choice_".length()));}catch(Exception e){return false;}if(choice<0||choice>4)return false;intent.setAction("open");if(busy){message("Hãy chờ thao tác tệp hoàn tất");return true;}startActivity(new Intent(this,QuickRecordActivity.class).setAction("record_choice_"+choice));if(choice>=0)return true;final int selected=choice;Runnable work=()->{if(RecordService.recording||RecordService.starting){selectTab("video".equals(RecordService.activeKind)?2:"call".equals(RecordService.activeKind)?3:1);message("Đang có một phiên ghi. Hãy dừng phiên hiện tại trước.");return;}startRecorder(new Intent(this,RecordService.class).setAction(RecordService.CONTROL));RecordService.applyRecorderChoice(this,selected,true);startSelected();};intent.setAction("open");if(!unlocked&&prefs.contains("pin_hash")){pendingUnlockedAction=work;unlock();}else work.run();return true;}if("shortcut_files".equals(action)){intent.setAction("open");if(locked())return true;if(fullPlayer)closePlayer();history.clear();searchExpanded=false;group=0;page=0;filter="";show(0);return true;}if("shortcut_pause".equals(action)||"shortcut_stop".equals(action)){intent.setAction("open");if(locked())return true;if(RecordService.recording||RecordService.starting){int destination="video".equals(RecordService.activeKind)?2:"call".equals(RecordService.activeKind)?3:1;if("shortcut_stop".equals(action))command(RecordService.STOP);else if(RecordService.recording)command(RecordService.PAUSE);selectTab(destination);}else message("Hiện không có phiên ghi");LauncherShortcuts.update(this);return true;}return false;}
     private void handleAction(Intent intent){if(intent==null)return;if(shortcutAction(intent))return;String action=intent.getAction();String recId=intent.getStringExtra("recording_id");if("play_recording".equals(action)&&RecordingStore.validId(recId)){startRecorder(new Intent(this,RecordService.class).setAction(RecordService.CONTROL));if(!unlocked&&prefs.contains("pin_hash")){pendingUnlockedAction=()->play(recId);unlock();}else play(recId);}else if("edit_recording".equals(action)&&RecordingStore.validId(recId)){startRecorder(new Intent(this,RecordService.class).setAction(RecordService.CONTROL));if(!unlocked&&prefs.contains("pin_hash")){pendingUnlockedAction=()->editAudio(recId);unlock();}else editAudio(recId);}else if("choose_recorder".equals(action))chooseRecorder();else if("start_recorder".equals(action))startSelected();else startRecorder(new Intent(this,RecordService.class).setAction(RecordService.CONTROL));intent.setAction("open");}
     protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String act=intent==null?null:intent.getAction();if(shortcutAction(intent))return;if("play_recording".equals(act)||"edit_recording".equals(act)){handleAction(intent);return;}if(locked())return;if(Intent.ACTION_MAIN.equals(act)){history.clear();searchExpanded=false;fullPlayer=false;show(captureScreen());}handleAction(intent);}
 
@@ -417,7 +502,7 @@ public final class MainActivity extends Activity {
     case EDIT_OUTPUT:heading("Đầu ra video và tách âm thanh");localSwitch("Tách riêng âm thanh ra tệp mới",editing.extract,n->editing.extract=n);localSwitch("Loại bỏ âm thanh khỏi video",editing.mute,n->editing.mute=n);localSwitch("Nén lại MP4 để chỉnh chất lượng đầu ra",editing.videoRender,n->{editing.videoRender=n;show(tab);});if(editing.videoRender){addButton("Độ cao xuất: "+(editing.videoHeight==0?"Theo nguồn":editing.videoHeight+"p"),()->editPick("Độ cao xuất",new String[]{"Theo nguồn","480p","720p","1080p"},java.util.Arrays.asList(0,480,720,1080).indexOf(editing.videoHeight),n->editing.videoHeight=new int[]{0,480,720,1080}[n]));addButton("FPS: "+editing.videoFps,()->editPick("FPS xuất",new String[]{"15","24","30","60"},java.util.Arrays.asList(15,24,30,60).indexOf(editing.videoFps),n->editing.videoFps=new int[]{15,24,30,60}[n]));addButton("Bitrate: "+editing.videoMbps+" Mbps",()->editPick("Bitrate video",new String[]{"2 Mbps","4 Mbps","8 Mbps","16 Mbps"},java.util.Arrays.asList(2,4,8,16).indexOf(editing.videoMbps),n->editing.videoMbps=new int[]{2,4,8,16}[n]));}break;}
     addButton("Áp dụng và trở về danh mục chỉnh sửa",this::onBackPressed);}
     private void saveEdited(){saveEdited(editing);}
-    private void saveEdited(EditOptions draft){if(!ReaderAccess.allow(this))return;if(busy)return;if(!invalidEdits.isEmpty()){message("Hãy nhập số hợp lệ trong các ô chỉnh sửa");return;}try{draft.validate(store.read(editingId).optLong("duration"));}catch(Exception e){message("Kiểm tra khoảng thời gian, tốc độ và mức âm");return;}String source=editingId;EditOptions options=draft.copy();busy=true;if(saveEditButton!=null)saveEditButton.setEnabled(false);if(editProgress!=null)setLabel(editProgress,"Đang chỉnh sửa, tệp gốc được giữ nguyên");io.execute(()->{String output=null,error=null;try{output=MediaEditor.save(this,source,options);}catch(Exception e){DebugJournal.failure("media_edit",e);error=e.getMessage();}String id=output,reason=error;runOnUiThread(()->{busy=false;if(!resumed)FileVault.lockAll();if(isFinishing())return;if(id==null){if(saveEditButton!=null)saveEditButton.setEnabled(true);if(editProgress!=null)setLabel(editProgress,"Chưa hoàn tất chỉnh sửa");message("Chưa chỉnh sửa được: "+reason+". Tệp gốc được giữ lại.");return;}if(!history.isEmpty())restore(history.pop());else show(ownerTab);new SafeBuilder(this).setTitle("Đã lưu tệp hiệu chỉnh mới").setItems(new String[]{"Nghe hoặc xem lại","Chia sẻ","Đóng"},(d,n)->{if(n==0)play(id);else if(n==1)shareFile(id);}).show();});});}
+    private void saveEdited(EditOptions draft){if(!ReaderAccess.allow(this))return;if(busy)return;if(!invalidEdits.isEmpty()){message("Hãy nhập số hợp lệ trong các ô chỉnh sửa");return;}try{draft.validate(store.read(editingId).optLong("duration"));}catch(Exception e){message("Kiểm tra khoảng thời gian, tốc độ và mức âm");return;}int submittedFrom=tab;String source=editingId;EditOptions options=draft.copy();busy=true;if(saveEditButton!=null)saveEditButton.setEnabled(false);if(editProgress!=null)setLabel(editProgress,"Đang chỉnh sửa, tệp gốc được giữ nguyên");io.execute(()->{String output=null,error=null;try{output=MediaEditor.save(this,source,options);}catch(Exception e){DebugJournal.failure("media_edit",e);error=e.getMessage();}String id=output,reason=error;runOnUiThread(()->{busy=false;if(!resumed)FileVault.lockAll();if(isFinishing())return;if(id==null){if(saveEditButton!=null)saveEditButton.setEnabled(true);if(editProgress!=null)setLabel(editProgress,"Chưa hoàn tất chỉnh sửa");message("Chưa chỉnh sửa được: "+reason+". Tệp gốc được giữ lại.");return;}if(tab==submittedFrom&&source.equals(editingId)&&!fullPlayer){if(!history.isEmpty())restore(history.pop());else show(ownerTab);}new SafeBuilder(this).setTitle("Đã lưu tệp hiệu chỉnh mới").setItems(new String[]{"Nghe hoặc xem lại","Chia sẻ","Đóng"},(d,n)->{if(n==0)play(id);else if(n==1)shareFile(id);}).show();});});}
     private void adbSetup(){if(!ReaderAccess.allow(this))return;
         if(RecordService.recording||RecordService.starting){message("Hãy dừng ghi trước khi kết nối nguồn thu.");return;}
         if(Build.VERSION.SDK_INT<31){message("Nguồn shell cần Android 12 trở lên; thu luồng VoIP cần Android 14 trở lên.");return;}
@@ -449,7 +534,7 @@ public final class MainActivity extends Activity {
     private void backupDestination(){new SafeBuilder(this).setTitle("Nơi lưu toàn bộ tệp tin").setItems(new String[]{"Chọn thư mục trên máy","Lưu ZIP vào máy hoặc đám mây"},(d,n)->{if(n==0)try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION),61);}catch(Exception e){message("Thiết bị chưa có trình chọn thư mục");}else backup();}).setNegativeButton("Đóng",null).show();}
     private void backupOne(String id){try{backupId=id;document("application/zip",CallNames.filename(store.read(id).optString("title","Bản ghi"),"zip"),62);}catch(Exception e){message("Chưa chuẩn bị được bản sao lưu");}}
     private void backupResult(int code,Uri uri){if(busy){message("Đang xử lý tệp, xin chờ");return;}if(code==60){if(RecordService.recording||RecordService.starting){message("Hãy dừng ghi trước khi khôi phục cài đặt");return;}new SafeBuilder(this).setTitle("Khôi phục các thiết lập?").setMessage("Áp dụng thiết lập từ tệp đã chọn. Các bản ghi và PIN của chúng được giữ nguyên.").setPositiveButton("Khôi phục",(d,n)->performBackupResult(code,uri)).setNegativeButton("Hủy",null).show();}else performBackupResult(code,uri);}
-    private void performBackupResult(int code,Uri uri){if(busy)return;busy=true;String selected=backupId;io.execute(()->{String answer;Uri created=null;try{if(code==60){try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Không mở được tệp");SettingsBackup.restore(this,in);}answer="Đã khôi phục cài đặt";}else{Uri destination=uri;if(code==61){String tree=android.provider.DocumentsContract.getTreeDocumentId(uri);Uri parent=android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,tree);String label="Ghi-am-sao-luu-"+new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.ROOT).format(new Date());Uri folder=android.provider.DocumentsContract.createDocument(getContentResolver(),parent,android.provider.DocumentsContract.Document.MIME_TYPE_DIR,label);if(folder==null)throw new IOException("Không tạo được thư mục");destination=android.provider.DocumentsContract.createDocument(getContentResolver(),folder,"application/zip",label+".zip");created=destination;if(destination==null)throw new IOException("Không tạo được ZIP");}try(OutputStream out=getContentResolver().openOutputStream(destination,"wt")){if(out==null)throw new IOException("Không mở được nơi lưu");store.backupSelected(out,code==62?java.util.Collections.singleton(selected):null);}answer="Đã sao lưu tệp tin. Bản có PIN vẫn giữ mã hóa trong ZIP.";}}catch(Exception e){if(created!=null)try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),created);}catch(Exception ignored){}answer="Chưa hoàn tất sao lưu hoặc khôi phục: "+e.getMessage();}String value=answer;runOnUiThread(()->{busy=false;if(!resumed)FileVault.lockAll();if(code==60){AutoRecording.restore(this);try{startService(new Intent(this,RecordService.class).setAction("schedule"));}catch(Exception ignored){}}if(!isFinishing()&&!isDestroyed()){show(BACKUP);message(value);}});});}
+    private void performBackupResult(int code,Uri uri){if(busy)return;busy=true;String selected=backupId;io.execute(()->{String answer;Uri created=null;try{if(code==60){try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Không mở được tệp");SettingsBackup.restore(this,in);}answer="Đã khôi phục cài đặt";}else{Uri destination=uri;if(code==61){String tree=android.provider.DocumentsContract.getTreeDocumentId(uri);Uri parent=android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,tree);String label="Ghi-am-sao-luu-"+new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.ROOT).format(new Date());Uri folder=android.provider.DocumentsContract.createDocument(getContentResolver(),parent,android.provider.DocumentsContract.Document.MIME_TYPE_DIR,label);if(folder==null)throw new IOException("Không tạo được thư mục");destination=android.provider.DocumentsContract.createDocument(getContentResolver(),folder,"application/zip",label+".zip");created=destination;if(destination==null)throw new IOException("Không tạo được ZIP");}try(OutputStream out=getContentResolver().openOutputStream(destination,"wt")){if(out==null)throw new IOException("Không mở được nơi lưu");store.backupSelected(out,code==62?java.util.Collections.singleton(selected):null);}answer="Đã sao lưu tệp tin. Bản có PIN vẫn giữ mã hóa trong ZIP.";}}catch(Exception e){if(created!=null)try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),created);}catch(Exception ignored){}answer="Chưa hoàn tất sao lưu hoặc khôi phục: "+e.getMessage();}String value=answer;runOnUiThread(()->{busy=false;if(!resumed)FileVault.lockAll();if(code==60){AutoRecording.restore(this);try{startService(new Intent(this,RecordService.class).setAction("schedule"));}catch(Exception ignored){}}if(!isFinishing()&&!isDestroyed()){if(tab==BACKUP&&!fullPlayer)show(BACKUP);message(value);}});});}
     private void backup(){document("application/zip","Ghi-am-cuoc-goi-sao-luu.zip",21);}
     private void restore(){if(RecordService.recording||RecordService.starting){message("Hãy dừng ghi trước khi nhập bản sao lưu");return;}try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"),22);}catch(Exception e){message("Chưa mở được trình chọn tệp");}}
     protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);if(code==20&&(result!=RESULT_OK||data==null||data.getData()==null)){ShareGrants.discard(exportGrant);exportGrant=null;return;}if(code==30){if(result!=RESULT_OK){finish();return;}show(0);handleAction(getIntent());return;}if(code>=60&&code<=65){if(code==63){prefs.edit().putBoolean("screen_brightness",ScreenLight.allowed(this)).apply();show(tab);}else if(code==64){if(ScreenLight.allowed(this))startVideo();else message("Chưa có quyền điều chỉnh độ sáng");}else if(result==RESULT_OK&&data!=null&&data.getData()!=null)backupResult(code,data.getData());return;}if(code==54){show(tab);return;}if(code==55){if(!ReaderAccess.allow(this))return;if(DailySchedule.exactAllowed(this)){prefs.edit().putBoolean("schedule_enabled",true).apply();DailySchedule.reconcile(this,true);}show(tab);return;}if(code==52){if(pendingQuiet&&QuietMode.allowed(this))prefs.edit().putBoolean("record_quiet_enabled",true).apply();pendingQuiet=false;show(tab);return;}if(code==41){if(Settings.canDrawOverlays(this))startVideo();else message("Chưa có quyền hiển thị camera trên ứng dụng khác");return;}if(code==40){if(result==RESULT_OK&&data!=null){if(pendingInternal)startRecorder(new Intent(this,RecordService.class).setAction(RecordService.INTERNAL).putExtra("kind","audio").putExtra("label","Ghi âm thiết bị").putExtra("mix",MediaPrefs.audioSource(this)==2).putExtra("projection",data).putExtra("resultCode",result));else launchVideo(data);}pendingInternal=pendingScreen=false;return;}if(result!=RESULT_OK||data==null||data.getData()==null)return;if(busy){message("Một thao tác tệp khác đang chạy; hãy chờ hoàn tất rồi thử lại.");return;}Uri uri=data.getData();String id=exportId;busy=true;message("Đang xử lý tệp, xin chờ…");io.execute(()->{String answer;try{
@@ -457,7 +542,7 @@ public final class MainActivity extends Activity {
         else if(code==21){OutputStream out=getContentResolver().openOutputStream(uri,"wt");if(out==null)throw new IOException("Không mở được tệp sao lưu");store.backup(out);answer="Đã sao lưu các bản ghi hoàn tất và ghi chú";}
         else if(code==22){try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Không mở được bản sao lưu");answer="Đã nhập "+store.restore(in)+" bản ghi. Các bản ghi cũ được giữ lại.";}}
         else return;
-    }catch(Exception e){answer="Chưa hoàn tất thao tác tệp: "+e.getMessage()+". Dữ liệu cũ được giữ lại.";}String text=answer;runOnUiThread(()->{busy=false;if(!resumed)FileVault.lockAll();if(!isFinishing()){show(0);message(text);}});});}
+    }catch(Exception e){answer="Chưa hoàn tất thao tác tệp: "+e.getMessage()+". Dữ liệu cũ được giữ lại.";}String text=answer;runOnUiThread(()->{busy=false;if(!resumed)FileVault.lockAll();if(!isFinishing()){if(tab==0&&!fullPlayer)show(0);message(text);}});});}
     private byte[] pinHash(String pin,byte[] salt)throws Exception{return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(new PBEKeySpec(pin.toCharArray(),salt,100000,256)).getEncoded();}
     private EditText pinInput(){EditText input=new EditText(this);input.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);input.setTextSize(24);input.setContentDescription("Mã PIN");return input;}
     private void setPin(){EditText input=pinInput();new SafeBuilder(this).setTitle("Đặt PIN ít nhất 4 chữ số").setMessage("PIN chỉ khóa giao diện, không mã hóa tệp đã xuất. Hãy ghi nhớ PIN; không có khôi phục qua máy chủ.").setView(input).setPositiveButton("Lưu",(d,w)->{String value=input.getText().toString();if(!value.matches("[0-9]{4,12}")){message("PIN cần từ 4 đến 12 chữ số");return;}try{byte[] salt=new byte[16];new java.security.SecureRandom().nextBytes(salt);if(dock!=null&&dock.active())stopPlayer();prefs.edit().putString("pin_salt",android.util.Base64.encodeToString(salt,2)).putString("pin_hash",android.util.Base64.encodeToString(pinHash(value,salt),2)).apply();unlocked=true;show(PRIVACY_SETTINGS);}catch(Exception e){message("Không đặt được PIN");}}).setNegativeButton("Hủy",null).show();}
@@ -471,6 +556,27 @@ public final class MainActivity extends Activity {
     protected void onPause(){closeEffects();foreground=false;super.onPause();}
     protected void onStop(){RecordService.closed(this);resumed=false;foreground=false;if(dock!=null&&dock.active()&&!PlaybackBackgroundPolicy.canContinue(dock.video(),FileVault.protectedFile(this,dock.id()),prefs.contains("pin_hash"))){if(dock.video())dock.pause();else stopPlayer();}if(!busy)FileVault.lockAll();backgroundAt=SystemClock.elapsedRealtime();super.onStop();}
     protected void onSaveInstanceState(Bundle state){state.putString("focused_file",focusedFile);state.putInt("library_scroll",libraryScroll);state.putBoolean("pendingQuiet",pendingQuiet);state.putInt("owner",ownerTab);state.putInt("group",group);state.putInt("page",page);state.putString("filter",searchExpanded&&searchInput!=null?searchInput.getText().toString():filter);state.putBoolean("searchExpanded",searchExpanded);state.putBoolean("player_full",fullPlayer);if(fullPlayer&&dock!=null){state.putString("player_id",dock.id());if(playerOrigin!=null)state.putBundle("player_origin",stateBundle(playerOrigin));}ArrayList<Bundle> previous=new ArrayList<>();for(ScreenState st:history)previous.add(stateBundle(st));state.putParcelableArrayList("history",previous);state.putBoolean("pending_internal",pendingInternal);state.putBoolean("pending_screen",pendingScreen);state.putInt("tab",tab);state.putString("backup_id",backupId);state.putString("export",exportId);state.putParcelable("export_grant",exportGrant);super.onSaveInstanceState(state);}
-    public void onBackPressed(){if(tab>=EDIT_TRIM&&tab<=EDIT_OUTPUT&&editorReady()&&!fullPlayer){if(!invalidEdits.isEmpty()){message("Hãy nhập số hợp lệ trước khi trở về");return;}try{editing.validate(store.read(editingId).optLong("duration"));}catch(Exception e){message("Kiểm tra thời gian và thông số trong mục chỉnh sửa");return;}}if(fullPlayer){closePlayer();return;}if(searchExpanded){searchExpanded=false;show(0);return;}if(!history.isEmpty()){restore(history.pop());return;}if(!mainScreen(tab)){show(ownerTab);return;}super.onBackPressed();}
-    protected void onDestroy(){if(unwatch!=null){unwatch.run();unwatch=null;}RecordService.closed(this);closeEffects();foreground=false;for(AlertDialog dialog:new ArrayList<>(dialogs))if(dialog.isShowing())dialog.dismiss();dialogs.clear();handler.removeCallbacksAndMessages(null);if(preview!=null)preview.close();if(dock!=null)dock.release();io.shutdown();try{unregisterReceiver(updates);}catch(Exception ignored){}super.onDestroy();}
+    @Override public void onBackPressed() {
+        if (tab >= EDIT_TRIM && tab <= EDIT_OUTPUT && editorReady() && !fullPlayer) {
+            if (!invalidEdits.isEmpty()) {
+                message("Hãy nhập số hợp lệ trước khi trở về");
+                return;
+            }
+            try {
+                editing.validate(store.read(editingId).optLong("duration"));
+            } catch (Exception e) {
+                message("Kiểm tra thời gian và thông số trong mục chỉnh sửa");
+                return;
+            }
+        }
+        switch (backAction()) {
+            case PLAYER: closePlayer(); break;
+            case SEARCH: searchExpanded = false; show(0); break;
+            case PREVIOUS: restore(history.pop()); break;
+            case CAPTURE: show(captureScreen()); break;
+            case OWNER: show(ownerTab); break;
+            case EXIT: super.onBackPressed(); break;
+        }
+    }
+    protected void onDestroy(){clearBackCallback();if(unwatch!=null){unwatch.run();unwatch=null;}RecordService.closed(this);closeEffects();foreground=false;for(AlertDialog dialog:new ArrayList<>(dialogs))if(dialog.isShowing())dialog.dismiss();dialogs.clear();handler.removeCallbacksAndMessages(null);if(preview!=null)preview.close();if(dock!=null)dock.release();io.shutdown();try{unregisterReceiver(updates);}catch(Exception ignored){}super.onDestroy();}
 }
