@@ -36,14 +36,7 @@ final class MmSpatialMenus {
     static String summaryLabel(MusicActivity a) {
         MmSpatialConfig c = config(a);
         if (!c.enabled) return "3D tắt";
-        if (c.mode == MmSpatialConfig.MODE_MULTI_LAYER) {
-            boolean ready = ready(a);
-            return ready ? "Đa lớp 3D, 4 nhạc cụ" : "Đa lớp 3D";
-        }
-        if (usesBrir(c)) {
-            return MmSpatialConfig.BRIR_NAMES[Math.max(0, Math.min(c.brirPreset, MmSpatialConfig.BRIR_NAMES.length - 1))];
-        }
-        return MmSpatialConfig.ROOM_NAMES[c.roomPreset] + ", " + MmSpatialConfig.TRAJ_NAMES[c.trajectory];
+        return c.mode == MODE_MULTI_LAYER ? "Đa lớp 3D" : "Toàn bản nhạc";
     }
 
     static String eqLabel(MusicActivity a) {
@@ -135,8 +128,8 @@ final class MmSpatialMenus {
         else s.child(label, selected ? name : "", page);
     }
 
-    static void soundstageMenu(MusicActivity a) {
-        MmOptionSheet.open(a, "Tách nhạc và chỉnh âm 3D", s -> spatial(a, s));
+    static void addEntry(MusicActivity a, MmOptionSheet options) {
+        options.child("Âm thanh không gian và tách nhạc", summaryLabel(a), s -> spatial(a, s));
     }
 
     private static boolean usesBrir(MmSpatialConfig c) {
@@ -151,37 +144,38 @@ final class MmSpatialMenus {
 
     private static void spatial(MusicActivity a, MmOptionSheet s) {
         MmSpatialConfig c = config(a);
-        boolean multi = c.mode == MODE_MULTI_LAYER;
-        boolean activeMix = c.enabled && (!multi || ready(a));
-        s.choice("Chế độ", new String[]{"Tắt", "Toàn bản nhạc", "Đa lớp 3D"},
-                c.enabled ? c.mode + 1 : 0, k -> change(a, x -> {
+        // No intermediate screen and no implicit enabling when the user merely opens
+        // this page. The selected mode and its controls share one live list.
+        String[] modes = {"Tắt", "Toàn bản nhạc", "Đa lớp 3D"};
+        int currentMode = c.enabled ? c.mode + 1 : 0;
+        for (int i = 0; i < modes.length; i++) {
+            final int k = i;
+            s.radio(modes[i], k == currentMode, () -> {
+                if (k == currentMode) return;
+                change(a, x -> {
                     x.enabled = k != 0;
                     if (x.enabled) x.mode = k - 1;
-                }));
-        String song = source(a);
-        String sourceName = song == null ? "Chọn bài trên máy" : Mm.title(song);
-        s.child("Tách nhạc", sourceName, sub -> separation(a, sub));
-        // Missing stems must not hide the normal 3D path. Switching is explicit,
-        // not a side effect of browsing the picker or receiving an AI callback.
-        String label = activeMix ? (multi ? "Đa lớp" : "Toàn bản nhạc")
-                : c.enabled ? "Chuyển sang toàn bản nhạc" : "Bật cho toàn bản nhạc";
-        s.child("Chỉnh âm 3D", label, () -> {
-            if (!activeMix) change(a, x -> { x.enabled = true; x.mode = MODE_FULL_MIX; });
-        }, sub -> adjust(a, sub));
-        if (MmStemSeparator.isBusy()) s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
-    }
+                });
+            });
+        }
 
-    private static void adjust(MusicActivity a, MmOptionSheet s) {
-        MmSpatialConfig c = config(a);
-        if (!c.enabled) return;
-        boolean multi = c.mode == MODE_MULTI_LAYER;
-        if (multi && !ready(a)) return;
-        if (multi) s.child("Các lớp nhạc cụ", "", sub -> layers(a, sub));
+        boolean multi = c.enabled && c.mode == MODE_MULTI_LAYER;
+        if (multi) {
+            separation(a, s, true);
+            if (!ready(a)) return;
+            s.child("Các lớp nhạc cụ", Mm.title(current()), sub -> layers(a, sub));
+        } else {
+            // Preparing a song is independent of enabling its spatial output.
+            String song = source(a);
+            s.child("Tách nhạc", song == null ? "Chọn bài trên máy" : Mm.title(song),
+                    sub -> separation(a, sub, false));
+            if (MmStemSeparator.isBusy()) s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
+            if (!c.enabled) return;
+        }
         s.range("Cường độ 3D", Math.round(c.spatialBlend * 100), 0, 100, 5, "%",
                 k -> change(a, x -> x.spatialBlend = k / 100f));
         if (c.spatialBlend > 0) {
-            String room = usesBrir(c) ? BRIR_NAMES[c.brirPreset] : ROOM_NAMES[c.roomPreset];
-            s.child("Phòng âm thanh", room, sub -> roomSettings(a, sub));
+            roomSettings(a, s);
             if (!multi) s.child("Sân khấu", TRAJ_NAMES[c.trajectory], sub -> stage(a, sub));
             s.child("Xử lý âm thanh", "", sub -> effects(a, sub));
         }
@@ -221,7 +215,7 @@ final class MmSpatialMenus {
         if (!spatialActive(a, c)) return;
         boolean brir = usesBrir(c);
         String room = brir ? BRIR_NAMES[c.brirPreset] : ROOM_NAMES[c.roomPreset];
-        s.child("Loại phòng", room, picker -> roomPicker(a, picker));
+        s.child("Phòng âm thanh", room, picker -> roomPicker(a, picker));
         if (brir || c.roomPreset == ROOM_OFF) return;
         s.range("Độ vang", Math.round(c.roomWet * 100), 0, 65, 5, "%",
                 k -> change(a, x -> x.roomWet = k / 100f));
@@ -327,11 +321,11 @@ final class MmSpatialMenus {
             return;
         }
         a.stemSource = path;
-        if (a.optionSheet == null) MmOptionSheet.open(a, "Tách nhạc", s -> separation(a, s));
+        if (a.optionSheet == null) MmOptionSheet.open(a, "Tách nhạc", s -> separation(a, s, false));
         else a.optionSheet.refresh(true);
     }
 
-    private static void separation(MusicActivity a, MmOptionSheet s) {
+    private static void separation(MusicActivity a, MmOptionSheet s, boolean inline) {
         if (MmStemSeparator.isBusy()) {
             s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
             return;
@@ -354,12 +348,16 @@ final class MmSpatialMenus {
             boolean same = track.equals(current());
             MmSpatialConfig config = config(a);
             if (same && config.enabled && config.mode == MODE_MULTI_LAYER) {
-                s.child("Các lớp nhạc cụ", "", sub -> layers(a, sub));
+                if (!inline) s.child("Các lớp nhạc cụ", "", sub -> layers(a, sub));
             } else {
                 s.action("use", same ? "Bật 4 lớp cho bài này" : "Phát bản đã tách",
                         () -> {
                             if (a.optionSheet == s && !a.isFinishing() && !a.isDestroyed()
-                                    && MusicService.listener == a) useStems(a, track);
+                                    && MusicService.listener == a) {
+                                useStems(a, track);
+                                if (!inline && config(a).enabled && config(a).mode == MODE_MULTI_LAYER)
+                                    s.close();
+                            }
                         });
             }
         } else if (runtime && model && track != null) {
