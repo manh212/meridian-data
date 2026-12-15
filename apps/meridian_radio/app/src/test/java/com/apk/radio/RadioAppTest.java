@@ -94,4 +94,21 @@ public class RadioAppTest {
         assertEquals("https://vov.vn/", back.sources.get(0).headers.get("Referer"));
         assertEquals("https://epg/x.xml", back.epgUrls.get(0));
     }
+
+    @Test public void hardwareCommandsNeedARealRadioSelectionEvenWhileRecordingInBackground() {
+        assertFalse(RadioPlaybackPolicy.ownsMediaSession(true, null));
+        assertFalse(RadioPlaybackPolicy.ownsMediaSession(true, ""));
+        assertFalse(RadioPlaybackPolicy.ownsMediaSession(false, "vov1"));
+        assertTrue(RadioPlaybackPolicy.ownsMediaSession(true, "vov1"));
+        assertTrue(RadioPlaybackPolicy.isSameSelection("vov1", "vov1"));
+        assertFalse(RadioPlaybackPolicy.isSameSelection("vov1", "vov3"));
+        assertFalse(RadioPlaybackPolicy.isSameSelection("vov1", null));
+    }
+
+    @Test public void idleRadioToolReturnsStatusWithoutHumanSpeechOrStartingAnything() throws Exception {
+        org.json.JSONObject reply = new org.json.JSONObject(RadioPlaybackPolicy.idleResult());
+        assertEquals("success", reply.getString("status"));
+        assertEquals("", reply.getString("message"));
+        assertEquals("idle", reply.getJSONObject("data").getString("radio_playback"));
+    }
 }

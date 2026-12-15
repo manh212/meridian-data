@@ -36,6 +36,8 @@ final class RadioEngine implements RadioSession.Owner {
         return instance;
     }
 
+    static synchronized RadioEngine peek() { return instance; }
+
     final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences prefs;

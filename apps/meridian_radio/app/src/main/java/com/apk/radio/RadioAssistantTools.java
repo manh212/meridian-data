@@ -210,8 +210,8 @@ public final class RadioAssistantTools implements PluginToolProvider {
             }
             if ("radio_stop".equals(tool)) {
                 completion.accept(onMain(() -> {
-                    RadioEngine engine = RadioEngine.get(context);
-                    if (!engine.hasListening()) return ok("Hiện không có kênh Radio hay Truyền hình nào đang phát", null);
+                    RadioEngine engine = RadioEngine.peek();
+                    if (engine == null || !engine.hasListening()) return RadioPlaybackPolicy.idleResult();
                     engine.stopListening();
                     return ok("Đã dừng phát", null);
                 }));
@@ -462,12 +462,19 @@ public final class RadioAssistantTools implements PluginToolProvider {
 
     private static String handlePlaybackAction(Context context, JSONObject args) {
         String action = args.optString("action", "toggle");
-        RadioEngine engine = RadioEngine.get(context);
-        if ("toggle".equals(action)) return ok(new RadioQuickCommands.PlayPause().execute(context, null, null), null);
-        if (!"pause".equals(action) && !"resume".equals(action)) return err("Lệnh phát không hợp lệ.");
-        if (!engine.hasListening()) return err("Hiện chưa có kênh nào đang phát.");
+        if (!"toggle".equals(action) && !"pause".equals(action) && !"resume".equals(action)) {
+            return err("Lệnh phát không hợp lệ.");
+        }
+        boolean explicitStart = args.optBoolean("start_if_idle", false);
+        RadioEngine engine = RadioEngine.peek();
+        if (engine == null || !engine.hasListening()) {
+            if ("toggle".equals(action) && explicitStart) {
+                return ok(new RadioQuickCommands.PlayPause().execute(context, null, null), null);
+            }
+            return RadioPlaybackPolicy.idleResult();
+        }
         boolean paused = engine.listening().isPaused();
-        if ("pause".equals(action)) {
+        if ("pause".equals(action) || ("toggle".equals(action) && !explicitStart && !paused)) {
             if (!paused) engine.pauseListening();
             return ok("Đã tạm dừng phát.", null);
         }
@@ -790,19 +797,12 @@ public final class RadioAssistantTools implements PluginToolProvider {
     }
 
     private static String handleNowPlaying(Context context) {
-        RadioEngine engine = RadioEngine.get(context);
         String msg = new RadioQuickCommands.AnnounceNowPlaying().execute(context, null, null);
-        if (engine.hasListening() && engine.currentProgrammeLabel != null && !engine.currentProgrammeLabel.isEmpty()) {
+        if (msg == null || msg.trim().isEmpty()) return RadioPlaybackPolicy.idleResult();
+        RadioEngine engine = RadioEngine.peek();
+        if (engine != null && engine.hasListening() && engine.currentProgrammeLabel != null
+                && !engine.currentProgrammeLabel.isEmpty()) {
             msg = msg + " — Chương trình: " + engine.currentProgrammeLabel + ".";
-        }
-        long rem = engine.sleepTimerRemainingMs();
-        if (rem > 0) {
-            long min = (rem + 59_999L) / 60_000L;
-            msg = msg + " Hẹn giờ tắt còn khoảng " + min + " phút.";
-        }
-        int bgRec = engine.backgroundRecordingCount();
-        if (bgRec > 0) {
-            msg = msg + " Đang có " + bgRec + " bản ghi âm chạy nền.";
         }
         return ok(msg, null);
     }

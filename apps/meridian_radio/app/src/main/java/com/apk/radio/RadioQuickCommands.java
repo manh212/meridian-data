@@ -78,10 +78,8 @@ public final class RadioQuickCommands implements PluginCommandHost {
     public static final class StopRadio implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
-            RadioEngine engine = RadioEngine.get(context);
-            if (!engine.active()) {
-                return "Hiện không có kênh Radio hay Truyền hình nào đang phát";
-            }
+            RadioEngine engine = RadioEngine.peek();
+            if (engine == null || !engine.active()) return null;
             engine.stopAll();
             return "Đã dừng phát";
         }
@@ -373,14 +371,13 @@ public final class RadioQuickCommands implements PluginCommandHost {
         @Override
         public String execute(Context context, String focusedText, String clipboardText) {
             if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
-            RadioEngine engine = RadioEngine.get(context);
+            RadioEngine engine = RadioEngine.peek();
+            if (engine == null) return null;
             StringBuilder sb = new StringBuilder();
             if (!engine.hasListening()) {
                 List<RecordPlans.Plan> plans = engine.runningPlans();
                 if (!plans.isEmpty()) {
                     sb.append("Đang ghi âm theo lịch: ").append(plans.get(0).channel.name);
-                } else {
-                    sb.append("Hiện không có kênh Radio hay Truyền hình nào đang phát");
                 }
             } else {
                 RadioSession s = engine.listening();
@@ -392,14 +389,16 @@ public final class RadioQuickCommands implements PluginCommandHost {
             }
             int bg = engine.backgroundRecordingCount();
             if (bg > 0) {
-                sb.append(". Đang ghi âm nền ").append(bg).append(" kênh");
+                if (sb.length() > 0) sb.append(". ");
+                sb.append("Đang ghi âm nền ").append(bg).append(" kênh");
             }
             long rem = engine.sleepTimerRemainingMs();
             if (rem > 0) {
                 long mins = (rem + 59_999L) / 60_000L;
-                sb.append(". Hẹn giờ tắt còn ").append(mins).append(" phút");
+                if (sb.length() > 0) sb.append(". ");
+                sb.append("Hẹn giờ tắt còn ").append(mins).append(" phút");
             }
-            return sb.toString();
+            return sb.length() == 0 ? null : sb.toString();
         }
     }
 

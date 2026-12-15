@@ -204,6 +204,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         else registerReceiver(noisy, f);
         Mm.loadOverrides(this);
         restoreQueue();
+        updateSession(false);
         snapshot();
     }
 
@@ -2354,7 +2355,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         session.setCallback(new MediaSession.Callback() {
             @Override
-            public void onPlay() { start(true); }
+            public void onPlay() { if (MmPlaybackGuard.ownsMediaSession(current())) start(true); }
 
             @Override
             public void onPause() { pause(); }
@@ -2379,6 +2380,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
             @Override
             public boolean onMediaButtonEvent(Intent i) {
+                if (i == null || !MmPlaybackGuard.ownsMediaSession(current())) return false;
                 KeyEvent k = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                 if (k != null && (k.getKeyCode() == KeyEvent.KEYCODE_HEADSETHOOK
                         || k.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
@@ -2395,16 +2397,25 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         });
         Intent open = MusicHost.activityIntent(this);
         session.setSessionActivity(PendingIntent.getActivity(this, 17000, open, PendingIntent.FLAG_UPDATE_CURRENT | immutable()));
-        session.setActive(true);
     }
 
     long seekStep() {
         return Mm.prefs(this).getInt("seek_step", 10) * 1000L;
     }
 
-    private void updateSession() {
+    private void updateSession() { updateSession(true); }
+
+    private void updateSession(boolean postNotification) {
         if (session == null) return;
         try {
+            if (!MmPlaybackGuard.ownsMediaSession(current())) {
+                session.setPlaybackState(new PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_NONE, 0L, 0f)
+                        .setActions(0L)
+                        .build());
+                session.setActive(false);
+                return;
+            }
             long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                     | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
                     | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_STOP;
@@ -2420,9 +2431,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     .putLong(MediaMetadata.METADATA_KEY_DURATION, duration());
             if (coverArt != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverArt);
             session.setMetadata(mb.build());
+            session.setActive(true);
         } catch (Exception ignored) {
         }
-        notifyBar();
+        if (postNotification) notifyBar();
     }
 
     // =====================================================================

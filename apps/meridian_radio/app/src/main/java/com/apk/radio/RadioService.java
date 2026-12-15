@@ -63,8 +63,10 @@ public final class RadioService implements PluginServiceHost {
     @Override
     public void onCreate(Service host) {
         this.host = host;
-        unwatch = ReaderAccess.watch(host, () -> RadioEngine.get(host).readerDisabled());
-        initMediaSession();
+        unwatch = ReaderAccess.watch(host, () -> {
+            RadioEngine engine = RadioEngine.peek();
+            if (engine != null) engine.readerDisabled();
+        });
     }
 
     private void initMediaSession() {
@@ -75,6 +77,7 @@ public final class RadioService implements PluginServiceHost {
             mediaSession.setCallback(new MediaSession.Callback() {
                 @Override
                 public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
+                    if (transportChannelKey() == null) return false;
                     if (mediaButtonIntent != null) {
                         KeyEvent ev = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                         if (ev != null && ev.getAction() == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) {
@@ -89,18 +92,21 @@ public final class RadioService implements PluginServiceHost {
                 }
 
                 @Override public void onPlay() {
-                    if (host == null) return;
-                    RadioEngine.get(host).resumeListening();
+                    if (transportChannelKey() == null) return;
+                    RadioEngine engine = RadioEngine.peek();
+                    if (engine != null) engine.resumeListening();
                 }
 
                 @Override public void onPause() {
-                    if (host == null) return;
-                    RadioEngine.get(host).pauseListening();
+                    if (transportChannelKey() == null) return;
+                    RadioEngine engine = RadioEngine.peek();
+                    if (engine != null) engine.pauseListening();
                 }
 
                 @Override public void onStop() {
-                    if (host == null) return;
-                    RadioEngine.get(host).stopListening();
+                    if (transportChannelKey() == null) return;
+                    RadioEngine engine = RadioEngine.peek();
+                    if (engine != null) engine.stopListening();
                 }
 
                 @Override public void onSkipToNext() {
@@ -111,22 +117,42 @@ public final class RadioService implements PluginServiceHost {
                     switchFavorite(-1);
                 }
             });
-            mediaSession.setActive(true);
         } catch (Throwable ignored) {}
     }
 
+    private String transportChannelKey() {
+        RadioEngine engine = RadioEngine.peek();
+        if (host == null || engine == null || !engine.hasListening()) return null;
+        ChannelCatalog.Channel channel = engine.listening().channel;
+        String key = channel == null ? null : channel.key;
+        return RadioPlaybackPolicy.ownsMediaSession(ReaderAccess.enabled(host), key) ? key : null;
+    }
+
+    private void cancelHeadsetTaps() {
+        headsetTapCount = 0;
+        headsetChannel = null;
+        if (headsetTapCommit != null) main.removeCallbacks(headsetTapCommit);
+        headsetTapCommit = null;
+    }
+
+    private String headsetChannel;
+
     private void handleHeadsetMultiTap() {
+        String channel = transportChannelKey();
+        if (channel == null) return;
+        if (!RadioPlaybackPolicy.isSameSelection(headsetChannel, channel)) cancelHeadsetTaps();
+        headsetChannel = channel;
         headsetTapCount++;
         if (headsetTapCommit != null) main.removeCallbacks(headsetTapCommit);
         if (headsetTapCount >= 3) {
-            headsetTapCount = 0;
+            cancelHeadsetTaps();
             switchFavorite(-1);
             return;
         }
         headsetTapCommit = () -> {
             int taps = headsetTapCount;
-            headsetTapCount = 0;
-            if (host == null) return;
+            cancelHeadsetTaps();
+            if (!RadioPlaybackPolicy.isSameSelection(channel, transportChannelKey())) return;
             if (taps == 1) {
                 togglePlayPause();
             } else if (taps == 2) {
@@ -139,28 +165,20 @@ public final class RadioService implements PluginServiceHost {
     }
 
     private void togglePlayPause() {
-        if (host == null) return;
-        RadioEngine engine = RadioEngine.get(host);
-        if (!engine.hasListening()) {
-            List<ChannelCatalog.Channel> favs = Favorites.load(host);
-            if (!favs.isEmpty()) {
-                engine.play(engine.ordered(favs.get(0)), 0);
-            }
-            return;
-        }
-        RadioSession s = engine.listening();
-        if (s.isPaused()) engine.resumeListening();
+        if (transportChannelKey() == null) return;
+        RadioEngine engine = RadioEngine.peek();
+        if (engine == null) return;
+        if (engine.listening().isPaused()) engine.resumeListening();
         else engine.pauseListening();
     }
 
     private void switchFavorite(int delta) {
-        if (host == null) return;
+        String curKey = transportChannelKey();
+        RadioEngine engine = RadioEngine.peek();
+        if (curKey == null || engine == null || host == null) return;
         List<ChannelCatalog.Channel> favs = Favorites.load(host);
         if (favs.isEmpty()) favs = RecentChannels.load(host);
         if (favs.isEmpty()) return;
-        RadioEngine engine = RadioEngine.get(host);
-        String curKey = engine.hasListening() && engine.listening().channel != null
-                ? engine.listening().channel.key : "";
         int idx = 0;
         for (int i = 0; i < favs.size(); i++) {
             if (favs.get(i).key.equals(curKey)) {
@@ -182,8 +200,8 @@ public final class RadioService implements PluginServiceHost {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (host == null) return Service.START_NOT_STICKY;
         running = this;
-        initMediaSession();
         RadioEngine engine = RadioEngine.get(host);
+        updateMediaSession(engine);
         Notification n = build(engine);
         if (Build.VERSION.SDK_INT >= 29) {
             host.startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -264,17 +282,22 @@ public final class RadioService implements PluginServiceHost {
     }
 
     private void updateMediaSession(RadioEngine engine) {
+        if (transportChannelKey() == null) {
+            cancelHeadsetTaps();
+            if (mediaSession != null) {
+                try {
+                    mediaSession.setPlaybackState(new PlaybackState.Builder()
+                            .setState(PlaybackState.STATE_NONE, 0, 0f)
+                            .setActions(0)
+                            .build());
+                    mediaSession.setActive(false);
+                } catch (RuntimeException ignored) {}
+            }
+            return;
+        }
+        initMediaSession();
         if (mediaSession == null) return;
         try {
-            if (!engine.hasListening()) {
-                mediaSession.setPlaybackState(new PlaybackState.Builder()
-                        .setState(PlaybackState.STATE_STOPPED, 0, 0f)
-                        .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_PAUSE)
-                        .build());
-                mediaSession.setActive(false);
-                return;
-            }
-            mediaSession.setActive(true);
             RadioSession s = engine.listening();
             int pbState = s.isPaused() ? PlaybackState.STATE_PAUSED
                     : (s.ready ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_BUFFERING);
@@ -292,10 +315,12 @@ public final class RadioService implements PluginServiceHost {
                     .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
                     .build());
+            mediaSession.setActive(true);
         } catch (Throwable ignored) {}
     }
 
     void finish() {
+        cancelHeadsetTaps();
         if (mediaSession != null) {
             try { mediaSession.setActive(false); } catch (Throwable ignored) {}
         }
@@ -309,7 +334,7 @@ public final class RadioService implements PluginServiceHost {
     @Override
     public void onDestroy() {
         if (unwatch != null) { unwatch.run(); unwatch = null; }
-        if (headsetTapCommit != null) main.removeCallbacks(headsetTapCommit);
+        cancelHeadsetTaps();
         if (mediaSession != null) {
             try { mediaSession.release(); } catch (Throwable ignored) {}
             mediaSession = null;
@@ -379,7 +404,7 @@ public final class RadioService implements PluginServiceHost {
         }
         b.addAction(action("Dừng", ACTION_STOP_ALL, 2));
         b.setContentTitle(title).setContentText(text.toString());
-        if (mediaSession != null && engine.hasListening()) {
+        if (mediaSession != null && transportChannelKey() != null) {
             Notification.MediaStyle style = new Notification.MediaStyle()
                     .setMediaSession(mediaSession.getSessionToken())
                     .setShowActionsInCompactView(1, 2, 3);

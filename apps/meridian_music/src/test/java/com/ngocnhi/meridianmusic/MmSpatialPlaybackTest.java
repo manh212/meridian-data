@@ -175,4 +175,15 @@ public final class MmSpatialPlaybackTest {
         assertFalse(MusicHost.compatibleService(true, false, uid, uid, "meridian:music", appProcess));
         assertFalse(MusicHost.compatibleService(true, false, uid, uid, null, null));
     }
+
+    @Test public void pausedMusicAndRoomWaitKeepTheirOwnSelectedTrackButEmptyQueuesYield() {
+        MmRoomSpeakerWait room = new MmRoomSpeakerWait();
+        room.enter(false, 17000L);
+        assertFalse(room.requested());
+        assertTrue(MmPlaybackGuard.ownsMediaSession("/music/selected.mp3"));
+        room.enter(true, room.cursor());
+        assertTrue(MmPlaybackGuard.ownsMediaSession("content://audio/selected"));
+        assertFalse(MmPlaybackGuard.ownsMediaSession(""));
+        assertFalse(MmPlaybackGuard.ownsMediaSession(null));
+    }
 }
