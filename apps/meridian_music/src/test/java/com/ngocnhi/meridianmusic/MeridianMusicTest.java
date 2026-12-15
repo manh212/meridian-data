@@ -390,7 +390,10 @@ public class MeridianMusicTest {
         assertTrue(meta.getInt("versionCode") >= 3);
         assertEquals("com.ngocnhi.meridianmusic.MusicToolProvider", meta.getString("toolProviderClass"));
         JSONArray cmds = meta.getJSONArray("commands");
-        assertEquals(19, cmds.length());
+        assertEquals(16, cmds.length());
+        for (int i = 0; i < cmds.length(); i++) {
+            assertFalse(cmds.getJSONObject(i).getString("id").startsWith("speed_"));
+        }
 
         // Đảm bảo đã xóa tệp trùng lặp MmHrtfData.java và vẫn giữ MmLookup.java
         assertFalse("MmHrtfData.java phải đã bị xóa",
