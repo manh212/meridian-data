@@ -37,7 +37,11 @@ public final class LyricsPlugin implements PluginAppHost {
             host.setTitle("Nhắc lời Meridian");
             screen = new LyricsScreen(host, host, host::finish);
             host.setContentView(screen.root);
-            screen.start(state);
+            screen.start(state, host.getIntent());
+        }
+
+        @Override public void onNewIntent(Intent intent) {
+            if (screen != null && intent != null) screen.openExternalIntent(intent);
         }
 
         @Override public void onResume() {

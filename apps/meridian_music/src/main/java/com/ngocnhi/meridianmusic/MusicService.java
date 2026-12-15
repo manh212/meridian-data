@@ -1,0 +1,1972 @@
+package com.ngocnhi.meridianmusic;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ContextWrapper;
+import android.content.pm.ServiceInfo;
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+import com.google.android.accessibility.talkback.appstore.PluginServiceHost;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.bluetooth.BluetoothDevice;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import android.media.MediaMetadata;
+import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
+import android.media.audiofx.LoudnessEnhancer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * BỘ PHÁT NHẠC CHẠY NỀN
+ * Phát cả khi tắt màn hình hoặc mở ứng dụng khác; điều khiển trên thanh thông báo, màn hình khoá,
+ * tai nghe, Bluetooth. Giao diện chỉ gửi lệnh tới đây và nghe trạng thái qua Listener.
+ */
+public class MusicService extends ContextWrapper implements PluginServiceHost, AudioManager.OnAudioFocusChangeListener {
+    private Service host;
+    private Runnable unwatch;
+    public MusicService() { super(null); }
+
+    // ----- Lệnh từ thông báo -----
+    static final String ACT_TOGGLE = "com.ngocnhi.meridianmusic.TOGGLE";
+    static final String ACT_NEXT = "com.ngocnhi.meridianmusic.NEXT";
+    static final String ACT_PREV = "com.ngocnhi.meridianmusic.PREV";
+    static final String ACT_STOP = "com.ngocnhi.meridianmusic.STOP";
+    static final String ACT_SEEK = "com.ngocnhi.meridianmusic.SEEK";
+    static final String EXTRA_SEEK_MS = "seek_ms";
+
+    public static final int REPEAT_OFF = 0, REPEAT_ONE = 1, REPEAT_ALL = 2, REPEAT_STOP = 3;
+    public static final String[] REPEAT_NAMES = {"Tắt lặp lại", "Lặp lại bài đang phát", "Lặp lại cả danh sách",
+            "Dừng khi hết bài"};
+
+    public interface Listener {
+        /** Trạng thái đổi (phát/dừng, đổi bài, đổi chế độ). */
+        void onState();
+
+        /** Lời báo ngắn cho người dùng (đổi bài, hết danh sách...). */
+        void onSay(String text);
+    }
+
+    static volatile MusicService inst;
+    static volatile Listener listener;
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private MediaPlayer mp;
+    private MediaPlayer nextMp;
+    private int nextMpIndex = -1;
+    private String nextMpPath = null;
+    private boolean prepared = false;
+    private MediaSession session;
+    private AudioManager am;
+    private boolean haveFocus = false, pausedByFocus = false, ducked = false;
+    private LoudnessEnhancer loud;
+
+    // Hàng đợi
+    final List<String> queue = new ArrayList<>();
+    private List<String> original = null; // thứ tự gốc khi đang phát ngẫu nhiên
+    int index = -1;
+    String queueName = "";
+    boolean folderQueue = false; // hàng đợi là một thư mục (hết thư mục thì có thể sang thư mục kế)
+
+    // Trạng thái
+    boolean playing = false;
+    int repeat = REPEAT_OFF;
+    boolean shuffle = false;
+    float speed = 1f;
+    float pitch = 1f;
+    MmSpatialConfig spatialConfig = new MmSpatialConfig();
+    long sleepAt = 0;          // giờ hẹn tắt (ms), 0: không hẹn
+    boolean sleepEndOfTrack = false;
+    int sleepTracksLeft = 0;   // >0: tắt sau N bài
+    boolean sleepEndOfFolder = false;
+    String title = "", artist = "";
+    private Bitmap coverArt;
+    private float vol = 1f;
+    private float rgLinear = 1f; // hệ số cân bằng âm lượng ReplayGain
+    private int consecutiveErrors = 0;
+    private final ExecutorService prepExec = Executors.newSingleThreadExecutor();
+    private volatile int playGen = 0;
+    private AudioFocusRequest focusReq;
+    private SensorManager sensorMgr;
+    private boolean shakeRegistered = false;
+    private long lastShakeAt = 0L;
+    private boolean sleepFadeStarted = false;
+
+    // =====================================================================
+    //  KHỞI ĐỘNG
+    // =====================================================================
+
+    /** Bảo đảm dịch vụ đang chạy. */
+    static void ensure(Context c) {
+        if (inst == null && c != null && ReaderAccess.enabled(c)) {
+            PluginHostBridge.startProxyService(c, MusicHost.PLUGIN_ID, MusicService.class.getName(), null, false);
+        }
+    }
+
+    static void sendAction(Context c, String action) {
+        if (c == null || !ReaderAccess.enabled(c)) return;
+        if (ACT_STOP.equals(action) && inst == null) return;
+        Intent i = MusicHost.serviceIntent(c).setAction(action);
+        try {
+            c.startService(i);
+        } catch (IllegalStateException bg) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                try { c.startForegroundService(i); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onCreate(Service host) {
+        this.host = host;
+        attachBaseContext(host);
+        inst = this;
+        unwatch = ReaderAccess.watch(host, new Runnable() {
+            public void run() {
+                pause();
+                stopSelfSafe();
+            }
+        });
+        am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        android.content.SharedPreferences p = Mm.prefs(this);
+        repeat = p.getInt("repeat", REPEAT_OFF);
+        speed = p.getFloat("speed", 1f);
+        pitch = Math.max(0.5f, Math.min(2.0f, p.getFloat("pitch", 1f)));
+        spatialConfig = MmSpatialConfig.load(this);
+        syncBoostToSpatial();
+        Mm8D.applyProConfig(spatialConfig);
+        setupSession();
+        IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        f.addAction(Intent.ACTION_HEADSET_PLUG);
+        f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisy, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(noisy, f);
+        Mm.loadOverrides(this);
+        restoreQueue();
+    }
+
+    @Override
+    public int onStartCommand(Intent i, int flags, int startId) {
+        if (!ReaderAccess.enabled(host)) {
+            pause();
+            stopSelfSafe();
+            return Service.START_NOT_STICKY;
+        }
+        String a = i == null ? null : i.getAction();
+        if (ACT_TOGGLE.equals(a)) toggle();
+        else if (ACT_NEXT.equals(a)) next(false);
+        else if (ACT_PREV.equals(a)) prev();
+        else if (ACT_STOP.equals(a)) {
+            pause();
+            stopSelfSafe();
+        } else if (ACT_SEEK.equals(a)) {
+            long ms = i.getLongExtra(EXTRA_SEEK_MS, -1L);
+            if (ms >= 0L && current() != null) {
+                seekTo(ms);
+                if (!playing) start(true);
+            }
+        }
+        return Service.START_NOT_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent i) {
+        return null;
+    }
+
+    private void stopSelfSafe() {
+        if (host != null) {
+            try { host.stopForeground(true); } catch (Throwable ignored) {}
+            try { host.stopSelf(); } catch (Throwable ignored) {}
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (unwatch != null) {
+            unwatch.run();
+            unwatch = null;
+        }
+        saveQueue();
+        playGen++;
+        unregisterShake();
+        h.removeCallbacksAndMessages(null);
+        prepExec.shutdownNow();
+        try {
+            unregisterReceiver(noisy);
+        } catch (Exception ignored) {
+        }
+        releaseEffects();
+        clearGaplessNext();
+        if (mp != null) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+            mp = null;
+        }
+        if (session != null) session.release();
+        abandonFocus();
+        inst = null;
+        host = null;
+    }
+
+    public void onTaskRemoved(Intent root) {
+        // Vuốt bỏ ứng dụng khỏi danh sách gần đây: nếu đang dừng thì tắt hẳn
+        if (!playing) if (host != null) host.stopSelf();
+    }
+
+    // =====================================================================
+    //  HÀNG ĐỢI
+    // =====================================================================
+
+    /** Phát một danh sách, bắt đầu từ vị trí start. */
+    private long pendingSeekMs = -1L;
+
+    void playList(List<String> list, int start, String name, boolean isFolder) {
+        playListAt(list, start, name, isFolder, -1L);
+    }
+
+    void playListAt(List<String> list, int start, String name, boolean isFolder, long seekMs) {
+        if (list == null || list.isEmpty()) return;
+        queue.clear();
+        queue.addAll(list);
+        original = null;
+        queueName = name == null ? "" : name;
+        folderQueue = isFolder;
+        pendingSeekMs = seekMs;
+        if (shuffle) {
+            String first = queue.get(Math.max(0, Math.min(start, queue.size() - 1)));
+            shuffleQueue(first);
+            start = 0;
+        }
+        playIndex(start, true);
+    }
+
+    void addNext(List<String> paths) {
+        if (queue.isEmpty()) {
+            playList(paths, 0, "Hàng đợi", false);
+            return;
+        }
+        queue.addAll(index + 1, paths);
+        if (original != null) original.addAll(paths);
+        folderQueue = false;
+        saveQueue();
+        changed();
+    }
+
+    void addToQueue(List<String> paths) {
+        if (queue.isEmpty()) {
+            playList(paths, 0, "Hàng đợi", false);
+            return;
+        }
+        queue.addAll(paths);
+        if (original != null) original.addAll(paths);
+        folderQueue = false;
+        saveQueue();
+        changed();
+    }
+
+    void removeFromQueue(int i) {
+        if (i < 0 || i >= queue.size()) return;
+        String p = queue.remove(i);
+        if (original != null) original.remove(p);
+        if (i < index) index--;
+        else if (i == index) {
+            if (queue.isEmpty()) {
+                stopPlayback();
+                index = -1;
+            } else {
+                playIndex(Math.min(index, queue.size() - 1), playing);
+            }
+        }
+        saveQueue();
+        changed();
+    }
+
+    /** Mở lại bài đang phát sau khi tệp được ghi thông tin mới, giữ nguyên vị trí. */
+    void reloadCurrent(boolean was) {
+        if (index < 0 || index >= queue.size()) return;
+        long pos = position();
+        if (was) {
+            try {
+                mp.pause();
+            } catch (Exception ignored) {
+            }
+        }
+        playing = false;
+        prepared = false;
+        try {
+            mp.reset();
+            String path = queue.get(index);
+            if (path.startsWith("content:")) mp.setDataSource(this, Uri.parse(path));
+            else mp.setDataSource(path);
+            mp.prepare();
+            prepared = true;
+            readTags(path);
+            attachEffects();
+            mp.seekTo((int) pos);
+            if (was) start(false);
+            updateSession();
+            changed();
+        } catch (Exception e) {
+            playIndex(index, was);
+        }
+    }
+
+    /** Đọc lại tên bài, nghệ sĩ (sau khi sửa thông tin). */
+    void refreshInfo() {
+        String c = current();
+        if (c == null) return;
+        readTags(c);
+        updateSession();
+        notifyBar();
+        changed();
+    }
+
+    String current() {
+        return index >= 0 && index < queue.size() ? queue.get(index) : null;
+    }
+
+    private void shuffleQueue(String first) {
+        original = new ArrayList<>(queue);
+        List<String> rest = new ArrayList<>(queue);
+        rest.remove(first);
+        Collections.shuffle(rest, new Random());
+        queue.clear();
+        queue.add(first);
+        queue.addAll(rest);
+        index = 0;
+    }
+
+    void setShuffle(boolean on) {
+        if (on == shuffle) return;
+        shuffle = on;
+        String cur = current();
+        if (on) {
+            if (cur != null) shuffleQueue(cur);
+        } else if (original != null) {
+            queue.clear();
+            queue.addAll(original);
+            original = null;
+            index = cur == null ? -1 : queue.indexOf(cur);
+        }
+        saveQueue();
+        changed();
+    }
+
+    void setRepeat(int r) {
+        repeat = r;
+        Mm.prefs(this).edit().putInt("repeat", r).apply();
+        changed();
+    }
+
+    // =====================================================================
+    //  PHÁT
+    // =====================================================================
+
+    /** Broadcast trạng thái phát thời gian thực (500 ms) cho meridian_lyrics (Live Synced LRC). */
+    static final String ACTION_PLAYBACK_STATE = "com.ngocnhi.meridianmusic.PLAYBACK_STATE";
+
+    /** Bài đang phát cần FFmpeg (máy không tự phát được định dạng này). */
+    private boolean useFF = false;
+    private boolean forceDspOnce = false;
+
+    private MediaPlayer player() {
+        int want = useFF ? 2 : ((forceDspOnce || needDsp()) ? 1 : 0);
+        int have = mp == null ? -1 : (mp instanceof MmFF ? 2 : (mp instanceof Mm8D ? 1 : 0));
+        if (mp != null && have != want) {
+            // Đổi loại trình phát: bỏ trình cũ và hiệu ứng gắn với nó
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+            releaseEffects();
+            mp = null;
+            prepared = false;
+        }
+        if (mp == null) {
+            mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());
+            mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+            if (Build.VERSION.SDK_INT >= 21) {
+                mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            }
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                public void onCompletion(MediaPlayer m) { onTrackEnd(); }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                public boolean onError(MediaPlayer m, int what, int extra) {
+                    prepared = false;
+                    if (!(m instanceof MmFF) && MmFF.available() && index >= 0) {
+                        // Máy không phát được: thử lại bằng FFmpeg
+                        useFF = true;
+                        h.post(new Runnable() {
+                            public void run() { playIndex(index, true, true); }
+                        });
+                        return true;
+                    }
+                    String cur = current();
+                    say("Máy không phát được định dạng " + (cur == null ? "này" : Mm.extName(cur)) + ", chuyển bài tiếp");
+                    h.postDelayed(new Runnable() {
+                        public void run() { next(true); }
+                    }, 800);
+                    return true;
+                }
+            });
+        }
+        return mp;
+    }
+
+    /** Mở bài thứ i trong hàng đợi. play: phát luôn hay chỉ chọn. */
+    void playIndex(int i, boolean play) {
+        playIndex(i, play, false);
+    }
+
+    /** ff: mở bằng FFmpeg (khi trình phát thường không phát được). */
+    private void playIndex(int i, boolean play, boolean ff) {
+        clearGaplessNext();
+        if (i < 0 || i >= queue.size()) return;
+        saveResume();
+        index = i;
+        final String path = queue.get(i);
+        if (!exists(path)) {
+            // Bài đã bị xoá: bỏ khỏi hàng đợi, sang bài kế (không thử FFmpeg)
+            String gone = queue.remove(i);
+            if (original != null) original.remove(gone);
+            saveQueue();
+            if (queue.isEmpty()) {
+                // Xoá hết: dừng hẳn, gỡ thông báo phát nhạc
+                stopPlayback();
+                index = -1;
+                if (Build.VERSION.SDK_INT >= 24) if (host != null) host.stopForeground(Service.STOP_FOREGROUND_REMOVE);
+                else if (host != null) host.stopForeground(true);
+                updateSession();
+                changed();
+                if (play) say("Các bài trong hàng đợi không còn trong máy");
+                return;
+            }
+            final int ni = Math.min(i, queue.size() - 1);
+            final boolean pl = play;
+            h.post(new Runnable() {
+                public void run() { playIndex(ni, pl); }
+            });
+            return;
+        }
+        useFF = ff;
+        if (ff) forceDspOnce = false;
+        dspBlocked = false;
+        final int gen = ++playGen;
+        final MediaPlayer m = player();
+        final long explicitSeek = pendingSeekMs;
+        pendingSeekMs = -1L;
+        prepared = false;
+        final boolean autoPlay = play;
+        final boolean usedFf = ff;
+        final int trackIdx = i;
+        prepExec.execute(new Runnable() {
+            public void run() {
+                if (gen != playGen) return;
+                try {
+                    m.reset();
+                    String actualSource = path;
+                    if (MmOnlineExtractor.isOnlineUri(path)) {
+                        actualSource = MmOnlineCache.preparePlayableSource(MusicService.this, path);
+                    }
+                    if (actualSource.startsWith("content:")) m.setDataSource(MusicService.this, Uri.parse(actualSource));
+                    else m.setDataSource(actualSource);
+                    m.prepare();
+                } catch (final Exception e) {
+                    h.post(new Runnable() {
+                        public void run() {
+                            if (gen != playGen) return;
+                            if (!usedFf && !(m instanceof Mm8D) && MmFfPcmNative.isAvailable()) {
+                                // Thử giải mã FFmpeg PCM đi chung ống dẫn DSP (Mm8D) trước khi rơi về MmFF
+                                Mm8D.applyProConfig(spatialConfig);
+                                forceDspOnce = true;
+                                playIndex(trackIdx, autoPlay, false);
+                                return;
+                            }
+                            if (!usedFf && MmFF.available()) {
+                                playIndex(trackIdx, autoPlay, true);
+                                return;
+                            }
+                            consecutiveErrors++;
+                            MmInit.log(MusicService.this, "Mở bài " + path, MmInit.stack(e), false);
+                            if (consecutiveErrors >= 3) {
+                                consecutiveErrors = 0;
+                                playing = false;
+                                say("Nhiều tệp liên tiếp không mở được, đã dừng phát");
+                                changed();
+                                return;
+                            }
+                            say("Không mở được " + Mm.nameOf(path) + ". Máy có thể không hỗ trợ định dạng " + Mm.extName(path));
+                            if (queue.size() > 1 && trackIdx + 1 < queue.size()) {
+                                playIndex(trackIdx + 1, autoPlay);
+                            }
+                        }
+                    });
+                    return;
+                }
+                final float gain = computeReplayGainLinear(path);
+                final Object[] tagData = loadTagsAndArt(path);
+                h.post(new Runnable() {
+                    public void run() {
+                        if (gen != playGen) return;
+                        consecutiveErrors = 0;
+                        prepared = true;
+                        rgLinear = gain;
+                        title = (String) tagData[0];
+                        artist = (String) tagData[1];
+                        coverArt = (Bitmap) tagData[2];
+                        attachEffects();
+                        if (explicitSeek == 0L) clearResume(path);
+                        long resume = explicitSeek >= 0L ? explicitSeek : resumeOf(path, m.getDuration());
+                        if (resume > 0) m.seekTo((int) resume);
+                        int cfSec = Mm.prefs(MusicService.this).getInt("crossfade_sec", 0);
+                        if (autoPlay) {
+                            start(cfSec > 0);
+                            Mm.recordPlay(MusicService.this, path);
+                        } else {
+                            playing = false;
+                        }
+                        if (Mm.prefs(MusicService.this).getBoolean("announce", true)) {
+                            String t = title + (artist.length() > 0 ? ", " + artist : "");
+                            if (queue.size() > 1) t = "Bài " + (index + 1) + " trên " + queue.size() + ": " + t;
+                            if (resume > 0) t += ". Nghe tiếp từ " + Mm.spoken(resume);
+                            if (usedFf) t += ". Đang dùng bộ giải mã dự phòng";
+                            say(t);
+                        }
+                        saveQueue();
+                        updateSession();
+                        changed();
+                    }
+                });
+            }
+        });
+    }
+
+    private float computeReplayGainLinear(String path) {
+        if (!Mm.prefs(this).getBoolean("replay_gain", true) || path == null || path.startsWith("content:")) return 1f;
+        float db = MmTag.replayGainDb(new File(path));
+        if (Float.isNaN(db)) return 1f;
+        float lin = (float) Math.pow(10.0, db / 20.0);
+        return Math.max(0.15f, Math.min(1.0f, lin));
+    }
+
+    private Object[] loadTagsAndArt(String path) {
+        Mm.Track t = Mm.track(path);
+        String ti = t != null ? t.title : Mm.nameOf(path);
+        String ar = t != null ? t.artist : "";
+        Bitmap art = null;
+        if (!path.startsWith("content:")) {
+            MediaMetadataRetriever r = new MediaMetadataRetriever();
+            try {
+                r.setDataSource(path);
+                if (t == null) {
+                    String mti = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                    String mar = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                    if (mti != null && mti.trim().length() > 0) ti = mti.trim();
+                    if (mar != null) ar = mar.trim();
+                }
+                byte[] pic = r.getEmbeddedPicture();
+                if (pic != null && pic.length > 0 && pic.length <= 4 * 1024 * 1024) {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(pic, 0, pic.length, o);
+                    int sample = 1;
+                    while (o.outWidth / sample > 512 || o.outHeight / sample > 512) sample *= 2;
+                    BitmapFactory.Options o2 = new BitmapFactory.Options();
+                    o2.inSampleSize = sample;
+                    art = BitmapFactory.decodeByteArray(pic, 0, pic.length, o2);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                try { r.release(); } catch (Exception ignored) {}
+            }
+        }
+        return new Object[]{ti, ar, art};
+    }
+
+    private void readTags(String path) {
+        Mm.Track t = Mm.track(path);
+        title = t != null ? t.title : Mm.nameOf(path);
+        artist = t != null ? t.artist : "";
+        if (t == null && !path.startsWith("content:")) {
+            MediaMetadataRetriever r = new MediaMetadataRetriever();
+            try {
+                r.setDataSource(path);
+                String ti = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                String ar = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                if (ti != null && ti.trim().length() > 0) title = ti.trim();
+                if (ar != null) artist = ar.trim();
+            } catch (Exception ignored) {
+            } finally {
+                try {
+                    r.release();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** Bắt đầu hoặc tiếp tục phát. */
+    void start(boolean fade) {
+        if (!prepared) {
+            if (current() != null) {
+                playIndex(index, true);
+            } else {
+                say("Chưa chọn bài nào. Vào tab Thư mục hoặc Thư viện để chọn");
+            }
+            return;
+        }
+        stopOtherMeridianAudio();
+        if (!requestFocus()) {
+            say("Máy đang bận âm thanh khác");
+            return;
+        }
+        int cfSec = Mm.prefs(this).getInt("crossfade_sec", 0);
+        boolean doFade = fade && (cfSec > 0 || Mm.prefs(this).getBoolean("fade", true));
+        long fadeMs = cfSec > 0 ? cfSec * 500L : 600L;
+        try {
+            setVol(doFade ? 0f : 1f);
+            mp.start();
+            applyParams();
+        } catch (Exception e) {
+            return;
+        }
+        playing = true;
+        if (doFade) fadeTo(1f, fadeMs, null);
+        scheduleCrossfadeOut();
+        prepareGaplessNext();
+        foreground();
+        updateSession();
+        changed();
+    }
+
+    void pause() {
+        if (!playing) return;
+        playing = false;
+        h.removeCallbacks(crossfadeOutJob);
+        saveResume();
+        final boolean doFade = Mm.prefs(this).getBoolean("fade", true);
+        Runnable stop = new Runnable() {
+            public void run() {
+                try {
+                    if (mp != null && mp.isPlaying()) mp.pause();
+                } catch (Exception ignored) {
+                }
+                setVol(1f);
+            }
+        };
+        if (doFade) fadeTo(0f, 500, stop);
+        else stop.run();
+        if (Build.VERSION.SDK_INT >= 24) if (host != null) host.stopForeground(Service.STOP_FOREGROUND_DETACH);
+        else if (host != null) host.stopForeground(false);
+        notifyBar();
+        updateSession();
+        changed();
+    }
+
+    void toggle() {
+        if (playing) pause();
+        else start(true);
+    }
+
+    private void stopPlayback() {
+        playing = false;
+        try {
+            if (mp != null) mp.reset();
+        } catch (Exception ignored) {
+        }
+        prepared = false;
+        if (host != null) host.stopForeground(true);
+        syncBootReceiver(this);
+        updateSession();
+    }
+
+    /** Bài tiếp. auto: tự chuyển khi hết bài. */
+    void next(boolean auto) {
+        if (queue.isEmpty()) return;
+        if (index + 1 < queue.size()) {
+            playIndex(index + 1, auto || playing);
+            return;
+        }
+        if (repeat == REPEAT_ALL) {
+            playIndex(0, auto || playing);
+            return;
+        }
+        if (auto && sleepEndOfFolder) {
+            sleepEndOfFolder = false;
+            playing = false;
+            if (host != null) host.stopForeground(false);
+            notifyBar();
+            updateSession();
+            changed();
+            say("Đã hết thư mục, dừng phát theo hẹn giờ");
+            return;
+        }
+        if (folderQueue && Mm.prefs(this).getBoolean("next_folder", true) && nextFolder(1, true)) return;
+        if (auto) {
+            playing = false;
+            if (host != null) host.stopForeground(false);
+            notifyBar();
+            updateSession();
+            changed();
+            say("Đã phát hết danh sách");
+        } else {
+            feedback("scroll_end", 35);
+            say("Đang ở bài cuối");
+        }
+    }
+
+    void prev() {
+        if (queue.isEmpty()) return;
+        // Đã nghe hơn 5 giây: về đầu bài, như các trình phát nhạc thường làm
+        if (position() > 5000) {
+            seekTo(0);
+            say("Về đầu bài");
+            return;
+        }
+        if (index > 0) playIndex(index - 1, playing);
+        else if (repeat == REPEAT_ALL) playIndex(queue.size() - 1, playing);
+        else { feedback("scroll_end", 35); say("Đang ở bài đầu"); }
+    }
+
+    /** Chuyển sang thư mục kế bên (cùng cấp). Trả về true nếu đã chuyển. */
+    boolean nextFolder(int step, boolean play) {
+        String cur = current();
+        if (cur == null || cur.startsWith("content:")) {
+            say("Bài đang phát không nằm trong thư mục");
+            return false;
+        }
+        File dir = new File(cur).getParentFile();
+        File parent = dir == null ? null : dir.getParentFile();
+        if (parent == null) return false;
+        List<File> dirs = Mm.subDirs(parent);
+        int i = -1;
+        for (int k = 0; k < dirs.size(); k++) if (dirs.get(k).getPath().equals(dir.getPath())) i = k;
+        for (int k = i + step; k >= 0 && k < dirs.size(); k += step) {
+            List<String> songs = Mm.audioIn(dirs.get(k));
+            if (!songs.isEmpty()) {
+                say("Thư mục " + dirs.get(k).getName());
+                playList(songs, step > 0 ? 0 : 0, dirs.get(k).getName(), true);
+                if (!play) pause();
+                return true;
+            }
+        }
+        say(step > 0 ? "Đã hết thư mục" : "Đang ở thư mục đầu");
+        return false;
+    }
+
+    private void onTrackEnd() {
+        String cur = current();
+        if (cur != null) clearResume(cur);
+        if (sleepTracksLeft > 0) {
+            sleepTracksLeft--;
+            if (sleepTracksLeft == 0) {
+                sleepAt = 0;
+                playing = false;
+                if (host != null) host.stopForeground(false);
+                notifyBar();
+                updateSession();
+                changed();
+                say("Đã phát xong số bài hẹn, dừng phát");
+                return;
+            }
+        }
+        if (sleepEndOfTrack) {
+            sleepEndOfTrack = false;
+            sleepAt = 0;
+            playing = false;
+            if (host != null) host.stopForeground(false);
+            notifyBar();
+            updateSession();
+            changed();
+            say("Hết bài, đã dừng theo hẹn giờ");
+            return;
+        }
+        if (repeat == REPEAT_ONE) {
+            seekTo(0);
+            try {
+                mp.start();
+            } catch (Exception ignored) {
+            }
+            return;
+        }
+        if (repeat == REPEAT_STOP) {
+            playing = false;
+            if (host != null) host.stopForeground(false);
+            notifyBar();
+            updateSession();
+            changed();
+            say("Đã phát xong bài");
+            return;
+        }
+        if (adoptGaplessNext()) return;
+        next(true);
+    }
+
+    private void clearGaplessNext() {
+        final MediaPlayer old = nextMp;
+        nextMp = null;
+        nextMpIndex = -1;
+        nextMpPath = null;
+        if (old != null) {
+            try {
+                if (mp != null && mp.getClass() == MediaPlayer.class) mp.setNextMediaPlayer(null);
+            } catch (Throwable ignored) {}
+            try { old.release(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Chuẩn bị sẵn bài kế tiếp bằng setNextMediaPlayer để phát liền mạch 0ms (Gapless) khi tắt Crossfade. */
+    private void prepareGaplessNext() {
+        clearGaplessNext();
+        if (Build.VERSION.SDK_INT < 16) return;
+        if (mp == null || mp.getClass() != MediaPlayer.class || !prepared || !playing) return;
+        if (Mm.prefs(this).getInt("crossfade_sec", 0) > 0) return;
+        if (repeat == REPEAT_ONE || repeat == REPEAT_STOP || sleepEndOfTrack || sleepTracksLeft == 1) return;
+        int nextIdx = index + 1;
+        if (nextIdx >= queue.size()) {
+            if (repeat == REPEAT_ALL && !queue.isEmpty()) nextIdx = 0;
+            else return;
+        }
+        final String path = queue.get(nextIdx);
+        if (path == null || path.startsWith("content:") || !new File(path).exists()) return;
+        final int gen = playGen;
+        final int targetIdx = nextIdx;
+        final MediaPlayer curMp = mp;
+        prepExec.execute(new Runnable() {
+            public void run() {
+                if (gen != playGen) return;
+                MediaPlayer cand = null;
+                try {
+                    cand = new MediaPlayer();
+                    cand.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        cand.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                    }
+                    cand.setDataSource(path);
+                    cand.prepare();
+                    if (gen != playGen) {
+                        cand.release();
+                        return;
+                    }
+                    final MediaPlayer ready = cand;
+                    h.post(new Runnable() {
+                        public void run() {
+                            if (gen != playGen || mp != curMp || !playing || !prepared) {
+                                try { ready.release(); } catch (Throwable ignored) {}
+                                return;
+                            }
+                            try {
+                                ready.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                                    public void onCompletion(MediaPlayer m) { onTrackEnd(); }
+                                });
+                                curMp.setNextMediaPlayer(ready);
+                                nextMp = ready;
+                                nextMpIndex = targetIdx;
+                                nextMpPath = path;
+                            } catch (Throwable e) {
+                                try { ready.release(); } catch (Throwable ignored) {}
+                            }
+                        }
+                    });
+                } catch (Throwable e) {
+                    if (cand != null) try { cand.release(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    private boolean adoptGaplessNext() {
+        if (nextMp == null || nextMpIndex < 0 || nextMpIndex >= queue.size()) return false;
+        if (nextMpPath == null || !nextMpPath.equals(queue.get(nextMpIndex))) {
+            clearGaplessNext();
+            return false;
+        }
+        MediaPlayer old = mp;
+        mp = nextMp;
+        index = nextMpIndex;
+        nextMp = null;
+        nextMpIndex = -1;
+        nextMpPath = null;
+        if (old != null) {
+            try { old.release(); } catch (Throwable ignored) {}
+        }
+        prepared = true;
+        playing = true;
+        consecutiveErrors = 0;
+        String cur = current();
+        title = Mm.title(cur);
+        Mm.Track tr = Mm.track(cur); artist = tr != null ? tr.artist : "";
+        rgLinear = computeReplayGainLinear(cur);
+        setVol(1f);
+        if (Math.abs(speed - 1f) > 0.01f) setSpeed(speed);
+        Mm.recordPlay(this, cur);
+        saveQueue();
+        notifyBar();
+        updateSession();
+        changed();
+        if (Mm.prefs(this).getBoolean("announce", true)) say(title);
+        prepareGaplessNext();
+        return true;
+    }
+
+    /** Gia hạn thêm 10 phút khi bấm nút âm lượng trong 35 giây cuối trước khi hẹn giờ tắt. */
+    boolean extendSleepIfFading() {
+        if (sleepAt <= 0L) return false;
+        long left = sleepAt - System.currentTimeMillis();
+        if (left > 0L && left <= 35000L) {
+            sleepAt += 600000L;
+            h.removeCallbacks(sleepAlarm); h.postDelayed(sleepAlarm, Math.max(500L, sleepAt - System.currentTimeMillis() - 30000L));
+            setVol(1f);
+            feedback("sleep", 60);
+            say("Đã gia hạn hẹn giờ tắt thêm 10 phút");
+            changed();
+            return true;
+        }
+        return false;
+    }
+
+    static void syncBootReceiver(Context c) {
+        if (c == null) return;
+        boolean on = Mm.prefs(c).getBoolean("auto_play_headset", false);
+        if (on) {
+            PluginHostBridge.registerBootReceiver(c, MusicHost.PLUGIN_ID, MusicBootReceiver.class.getName());
+        } else {
+            PluginHostBridge.unregisterBootReceiver(c, MusicHost.PLUGIN_ID);
+        }
+    }
+
+    // ----- Vị trí -----
+
+    long position() {
+        try {
+            return prepared && mp != null ? mp.getCurrentPosition() : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    long duration() {
+        try {
+            return prepared && mp != null ? mp.getDuration() : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    void seekTo(long ms) {
+        if (!prepared || mp == null) return;
+        long d = duration();
+        if (d > 0) ms = Math.max(0, Math.min(ms, d - 500));
+        try {
+            mp.seekTo((int) ms);
+        } catch (Exception ignored) {
+        }
+        updateSession();
+        changed();
+    }
+
+    void seekBy(long delta) {
+        seekTo(position() + delta);
+    }
+
+    // =====================================================================
+    //  TỐC ĐỘ, TONE, ÂM LƯỢNG DẦN
+    // =====================================================================
+
+    void setSpeed(float s) {
+        speed = Math.round(Math.max(0.5f, Math.min(3.0f, s)) * 10) / 10f;
+        Mm.prefs(this).edit().putFloat("speed", speed).apply();
+        checkEngine();
+        applyParams();
+        changed();
+    }
+
+    void setPitch(float pt) {
+        pitch = Math.round(Math.max(0.5f, Math.min(2.0f, pt)) * 100) / 100f;
+        Mm.prefs(this).edit().putFloat("pitch", pitch).apply();
+        checkEngine();
+        applyParams();
+        changed();
+    }
+
+    void setPitchSemitones(int semitones) {
+        int cl = Math.max(-12, Math.min(12, semitones));
+        setPitch((float) Math.pow(2.0, cl / 12.0));
+    }
+
+    void updateSpatialConfig(MmSpatialConfig next) {
+        MmSpatialConfig prev = this.spatialConfig;
+        this.spatialConfig = next != null ? next.copy() : new MmSpatialConfig();
+        syncBoostToSpatial();
+        this.spatialConfig.save(this);
+        Mm8D.applyProConfig(this.spatialConfig);
+        if (mp instanceof Mm8D) ((Mm8D) mp).setProConfig(this.spatialConfig);
+        boolean modeChanged = prev != null && (prev.mode != this.spatialConfig.mode || prev.enabled != this.spatialConfig.enabled);
+        if (mp != null && !useFF && modeChanged && this.spatialConfig.mode == MmSpatialConfig.MODE_MULTI_LAYER) {
+            switchEngine();
+        } else {
+            checkEngine();
+        }
+        changed();
+    }
+
+    /** Nạp lại bộ phát 3D (ví dụ ngay sau khi vừa tách xong 4 stem AI cho bài hiện tại). */
+    void reloadSpatialEngine() {
+        if (mp == null || useFF) return;
+        switchEngine();
+        changed();
+    }
+
+    /** Áp tốc độ và cao độ độc lập. Chỉ áp khi đang phát (Android tự phát nếu áp lúc đang dừng). */
+    private void applyParams() {
+        if (Build.VERSION.SDK_INT < 23 || mp == null || !prepared) return;
+        try {
+            if (!mp.isPlaying()) return;
+            PlaybackParams p = mp.getPlaybackParams();
+            p.setSpeed(speed);
+            p.setPitch(pitch);
+            mp.setPlaybackParams(p);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void setVol(float v) {
+        vol = v;
+        float real = (ducked ? v * 0.3f : v) * rgLinear;
+        try {
+            if (mp != null) mp.setVolume(real, real);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Cần trình phát DSP thống nhất (Steam Audio 3D / BRIR / Multi-Layer AI / AutoEQ 10 băng / Sonic WSOLA Speed & Pitch). */
+    boolean needDsp() {
+        if (dspBlocked) return false;
+        if (Math.abs(speed - 1.0f) > 0.01f || Math.abs(pitch - 1.0f) > 0.01f) return true;
+        return spatialConfig != null && spatialConfig.needsDspEngine();
+    }
+
+    /** Bài hiện tại không chạy được trình phát xử lý riêng: dùng trình phát thường. */
+    private boolean dspBlocked = false;
+
+    /** Đổi trình phát nếu loại đang dùng không còn hợp (giữ bài và vị trí). */
+    void checkEngine() {
+        if (mp == null || useFF) return;
+        boolean isDsp = mp instanceof Mm8D;
+        if (isDsp != needDsp()) switchEngine();
+    }
+
+    /** Đổi giữa trình phát thường và trình phát 8D, giữ nguyên bài và vị trí. */
+    private void switchEngine() {
+        long pos = position();
+        boolean was = playing;
+        String path = current();
+        if (mp != null) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+        }
+        releaseEffects();
+        mp = null;
+        prepared = false;
+        playing = false;
+        if (path == null) return;
+        try {
+            MediaPlayer m = player();
+            String actualSw = path;
+            if (MmOnlineExtractor.isOnlineUri(path)) {
+                java.io.File cf = MmOnlineCache.findCachedFile(this, path);
+                actualSw = cf != null ? cf.getAbsolutePath() : MmOnlineCache.preparePlayableSource(this, path);
+            }
+            if (actualSw.startsWith("content:")) m.setDataSource(this, Uri.parse(actualSw));
+            else m.setDataSource(actualSw);
+            m.prepare();
+            prepared = true;
+            attachEffects();
+            m.seekTo((int) pos);
+            if (was) start(false);
+            updateSession();
+        } catch (Exception e) {
+            MmInit.log(this, "Đổi trình phát 8D", MmInit.stack(e), false);
+            say("Không dùng được tư thế nghe cho bài này");
+            if (!dspBlocked) {
+                dspBlocked = true;
+                switchEngine();
+            }
+        }
+    }
+
+    /** Đưa mọi hiệu ứng âm thanh về mặc định. */
+    void resetSound() {
+        Mm.prefs(this).edit().remove("boost").remove("eq_preset").remove("eq_custom").apply();
+        setSpeed(1f);
+        setPitch(1f);
+        updateSpatialConfig(new MmSpatialConfig());
+        attachEffects();
+        changed();
+    }
+
+    private Runnable fadeJob;
+
+    private void fadeTo(final float target, final long ms, final Runnable done) {
+        if (fadeJob != null) h.removeCallbacks(fadeJob);
+        final float from = vol;
+        final long t0 = System.currentTimeMillis();
+        fadeJob = new Runnable() {
+            public void run() {
+                float f = Math.min(1f, (System.currentTimeMillis() - t0) / (float) ms);
+                setVol(from + (target - from) * f);
+                if (f < 1f) h.postDelayed(this, 40);
+                else {
+                    fadeJob = null;
+                    if (done != null) done.run();
+                }
+            }
+        };
+        h.post(fadeJob);
+    }
+
+    // =====================================================================
+    //  HẸN GIỜ TẮT LINH HOẠT (KHÔNG DÙNG TICK 200ms) + CROSSFADE + LẮC GIA HẠN
+    // =====================================================================
+
+    private final Runnable crossfadeOutJob = new Runnable() {
+        public void run() {
+            int cfSec = Mm.prefs(MusicService.this).getInt("crossfade_sec", 0);
+            if (!playing || cfSec <= 0 || queue.size() <= 1 || repeat == REPEAT_ONE || repeat == REPEAT_STOP) return;
+            fadeTo(0f, cfSec * 500L, new Runnable() {
+                public void run() {
+                    if (playing) next(true);
+                }
+            });
+        }
+    };
+
+    private void scheduleCrossfadeOut() {
+        h.removeCallbacks(crossfadeOutJob);
+        int cfSec = Mm.prefs(this).getInt("crossfade_sec", 0);
+        if (cfSec <= 0 || !playing || !prepared) return;
+        long dur = duration(), pos = position();
+        long lead = cfSec * 500L;
+        if (dur > lead + 3000L && pos < dur - lead - 500L) {
+            long delay = (long) ((dur - pos - lead) / Math.max(0.5f, speed));
+            if (delay > 500L) h.postDelayed(crossfadeOutJob, delay);
+        }
+    }
+
+    private final Runnable sleepAlarm = new Runnable() {
+        public void run() {
+            if (sleepAt <= 0L) return;
+            long rem = sleepAt - System.currentTimeMillis();
+            if (rem > 30500L) {
+                h.postDelayed(this, rem - 30000L);
+                return;
+            }
+            if (rem > 1000L && !sleepFadeStarted) {
+                sleepFadeStarted = true;
+                if (playing) {
+                    fadeTo(0.05f, Math.min(30000L, rem), null);
+                }
+                h.postDelayed(this, rem);
+                return;
+            }
+            sleepAt = 0L;
+            sleepFadeStarted = false;
+            unregisterShake();
+            if (playing) {
+                pause();
+                setVol(1f);
+                feedback("sleep_end", 60);
+                say("Hết giờ hẹn, đã dừng phát");
+            }
+            changed();
+        }
+    };
+
+    void sleepIn(int minutes) {
+        sleepEndOfTrack = false;
+        sleepTracksLeft = 0;
+        sleepEndOfFolder = false;
+        sleepFadeStarted = false;
+        h.removeCallbacks(sleepAlarm);
+        if (minutes <= 0) {
+            sleepAt = 0L;
+            unregisterShake();
+            feedback("toggle_off", 30);
+        } else {
+            sleepAt = System.currentTimeMillis() + minutes * 60000L;
+            long delay = Math.max(500L, minutes * 60000L - 30000L);
+            h.postDelayed(sleepAlarm, delay);
+            registerShakeIfEnabled();
+            feedback("toggle_on", 40);
+        }
+        changed();
+    }
+
+    void extendSleep(int addMinutes) {
+        if (sleepAt <= 0L) {
+            sleepIn(addMinutes);
+            return;
+        }
+        sleepAt += addMinutes * 60000L;
+        sleepFadeStarted = false;
+        if (playing) setVol(1f);
+        h.removeCallbacks(sleepAlarm);
+        long rem = sleepAt - System.currentTimeMillis();
+        h.postDelayed(sleepAlarm, Math.max(500L, rem - 30000L));
+        feedback("toggle_on", 50);
+        say("Đã gia hạn hẹn giờ thêm " + addMinutes + " phút");
+        changed();
+    }
+
+    void sleepAfterTrack() {
+        sleepIn(0);
+        sleepEndOfTrack = true;
+        feedback("toggle_on", 40);
+        changed();
+    }
+
+    void sleepAfterTracks(int n) {
+        sleepIn(0);
+        sleepTracksLeft = Math.max(1, n);
+        feedback("toggle_on", 40);
+        changed();
+    }
+
+    void sleepAfterFolder() {
+        sleepIn(0);
+        sleepEndOfFolder = true;
+        feedback("toggle_on", 40);
+        changed();
+    }
+
+    private final SensorEventListener shakeListener = new SensorEventListener() {
+        public void onSensorChanged(SensorEvent e) {
+            if (sleepAt <= 0L || !Mm.prefs(MusicService.this).getBoolean("shake_extend_sleep", true)) return;
+            float x = e.values[0], y = e.values[1], z = e.values[2];
+            double g = Math.sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH;
+            long now = System.currentTimeMillis();
+            if (g > 2.4 && now - lastShakeAt > 4000L) {
+                lastShakeAt = now;
+                h.post(new Runnable() {
+                    public void run() { extendSleep(10); }
+                });
+            }
+        }
+        public void onAccuracyChanged(Sensor s, int acc) {}
+    };
+
+    private void registerShakeIfEnabled() {
+        if (shakeRegistered || !Mm.prefs(this).getBoolean("shake_extend_sleep", true)) return;
+        try {
+            sensorMgr = (SensorManager) getSystemService(SENSOR_SERVICE);
+            Sensor acc = sensorMgr == null ? null : sensorMgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (acc != null) {
+                sensorMgr.registerListener(shakeListener, acc, SensorManager.SENSOR_DELAY_UI);
+                shakeRegistered = true;
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterShake() {
+        if (!shakeRegistered) return;
+        shakeRegistered = false;
+        try {
+            if (sensorMgr != null) sensorMgr.unregisterListener(shakeListener);
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopOtherMeridianAudio() {
+        try {
+            List<String> ids = PluginHostBridge.getInstalledPluginIds(this);
+            if (ids == null) return;
+            if (ids.contains("meridian_radio")) {
+                PluginHostBridge.executePluginCommand(this, "meridian_radio", "stop_radio");
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    void feedback(String soundEvent, long vibMs) {
+        try {
+            PluginHostBridge.playSound(this, soundEvent);
+            if (vibMs > 0) PluginHostBridge.vibrateOneShot(this, vibMs, 110);
+        } catch (Throwable ignored) {}
+    }
+
+    // =====================================================================
+    //  NHỚ VỊ TRÍ NGHE DỞ
+    // =====================================================================
+
+    /** 0: tắt, 1: bài dài trên 10 phút, 2: mọi bài. */
+    private int resumeMode() {
+        return Mm.prefs(this).getInt("resume_mode", 1);
+    }
+
+    private void saveResume() {
+        String cur = current();
+        if (cur == null || !prepared) return;
+        long pos = position(), dur = duration();
+        int mode = resumeMode();
+        if (mode == 0 || (mode == 1 && dur < 10 * 60000L)) return;
+        try {
+            JSONObject o = new JSONObject(Mm.prefs(this).getString("resume", "{}"));
+            if (pos > 15000 && pos < dur - 15000) o.put(cur, pos);
+            else o.remove(cur);
+            Mm.prefs(this).edit().putString("resume", o.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private long resumeOf(String path, long dur) {
+        int mode = resumeMode();
+        if (mode == 0 || (mode == 1 && dur < 10 * 60000L)) return 0;
+        try {
+            return new JSONObject(Mm.prefs(this).getString("resume", "{}")).optLong(path, 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    long savedResumeOf(String path) {
+        if (path == null || path.isEmpty()) return 0L;
+        try {
+            return new JSONObject(Mm.prefs(this).getString("resume", "{}")).optLong(path, 0L);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    void clearResume(String path) {
+        try {
+            JSONObject o = new JSONObject(Mm.prefs(this).getString("resume", "{}"));
+            if (o.has(path)) {
+                o.remove(path);
+                Mm.prefs(this).edit().putString("resume", o.toString()).apply();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    // =====================================================================
+    //  LƯU HÀNG ĐỢI (mở lại ứng dụng vẫn nghe tiếp được)
+    // =====================================================================
+
+    void saveQueue() {
+        Mm.saveStringList(this, "queue", queue);
+        Mm.prefs(this).edit().putInt("queue_index", index).putString("queue_name", queueName)
+                .putBoolean("queue_folder", folderQueue).putLong("queue_pos", position()).apply();
+    }
+
+    private void restoreQueue() {
+        List<String> q = Mm.stringList(this, "queue");
+        if (q.isEmpty()) return;
+        android.content.SharedPreferences p = Mm.prefs(this);
+        int i = p.getInt("queue_index", 0);
+        // Bỏ các bài đã bị xoá khỏi máy, để mở ứng dụng không bị treo vì cố mở tệp không còn
+        String cur = i >= 0 && i < q.size() ? q.get(i) : null;
+        for (String s : q) if (exists(s)) queue.add(s);
+        if (queue.isEmpty()) {
+            saveQueue();
+            return;
+        }
+        queueName = p.getString("queue_name", "");
+        folderQueue = p.getBoolean("queue_folder", false);
+        boolean curGone = cur != null && !exists(cur);
+        i = cur != null && !curGone ? queue.indexOf(cur) : Math.min(Math.max(i, 0), queue.size() - 1);
+        if (i < 0 || i >= queue.size()) i = 0;
+        boolean ann = p.getBoolean("announce", true);
+        p.edit().putBoolean("announce", false).apply();
+        playIndex(i, false);
+        p.edit().putBoolean("announce", ann).apply();
+        long pos = curGone ? 0 : p.getLong("queue_pos", 0);
+        if (pos > 0) seekTo(pos);
+        if (curGone || queue.size() != q.size()) saveQueue();
+    }
+
+    /** Tệp còn trong máy không (đường dẫn content: thì coi như còn). */
+    private static boolean exists(String path) {
+        return path != null && (path.startsWith("content:") || MmOnlineExtractor.isOnlineUri(path) || new java.io.File(path).exists());
+    }
+
+    // =====================================================================
+    //  TIÊU ĐIỂM ÂM THANH, RÚT TAI NGHE
+    // =====================================================================
+
+    private boolean requestFocus() {
+        if (haveFocus) return true;
+        int r;
+        if (Build.VERSION.SDK_INT >= 26) {
+            boolean longSpeech = duration() >= 10 * 60000L;
+            AudioAttributes attr = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(longSpeech ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+            focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attr)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setWillPauseWhenDucked(longSpeech)
+                    .setOnAudioFocusChangeListener(this, h)
+                    .build();
+            r = am.requestAudioFocus(focusReq);
+        } else {
+            r = am.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
+        haveFocus = r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        return haveFocus;
+    }
+
+    private void abandonFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && focusReq != null) am.abandonAudioFocusRequest(focusReq);
+            else am.abandonAudioFocus(this);
+        } catch (Exception ignored) {
+        }
+        haveFocus = false;
+    }
+
+    @Override
+    public void onAudioFocusChange(int change) {
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            haveFocus = false;
+            pausedByFocus = playing && Mm.prefs(this).getBoolean("resume_after_call", true);
+            pause();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            // Cuộc gọi, báo thức: tạm dừng, xong thì phát tiếp
+            pausedByFocus = playing;
+            pause();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            // Thông báo, trình đọc màn hình nói: nhỏ tiếng nhạc trong chốc lát
+            ducked = true;
+            setVol(vol);
+        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            haveFocus = true;
+            if (ducked) {
+                ducked = false;
+                setVol(vol);
+            }
+            if (pausedByFocus && Mm.prefs(this).getBoolean("resume_after_call", true)) {
+                pausedByFocus = false;
+                h.postDelayed(new Runnable() {
+                    public void run() { if (!playing) start(true); }
+                }, 800);
+            }
+        }
+    }
+
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        public void onReceive(Context c, Intent i) {
+            String act = i == null ? null : i.getAction();
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(act)) {
+                if (playing && Mm.prefs(c).getBoolean("pause_unplug", true)) {
+                    pause();
+                    say("Đã rút tai nghe, tạm dừng");
+                }
+            } else if (Intent.ACTION_HEADSET_PLUG.equals(act)) {
+                if (i.getIntExtra("state", 0) == 1 && !playing && current() != null
+                        && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
+                    start(true);
+                }
+            } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)) {
+                if (!playing && current() != null && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
+                    h.postDelayed(new Runnable() {
+                        public void run() { if (!playing && current() != null) start(true); }
+                    }, 1200L);
+                }
+            }
+        }
+    };
+
+    // =====================================================================
+    //  HIỆU ỨNG: TĂNG ÂM LƯỢNG (GỘP VÀO PRE-GAIN TRƯỚC SOFT-KNEE LIMITER KHI BẬT DSP)
+    // =====================================================================
+
+    public static final int[] BOOST_MB = {0, 300, 600, 900, 1200};
+    public static final float[] BOOST_DB = {0f, 3f, 6f, 9f, 12f};
+    public static final String[] BOOST_NAMES = {"Tắt", "Nhẹ (+3 dB)", "Vừa (+6 dB)", "Mạnh (+9 dB)", "Rất mạnh (+12 dB)"};
+
+    private void syncBoostToSpatial() {
+        int lv = Math.max(0, Math.min(Mm.prefs(this).getInt("boost", 0), BOOST_DB.length - 1));
+        if (spatialConfig != null) spatialConfig.preGainDb = BOOST_DB[lv];
+    }
+
+    private void attachEffects() {
+        syncBoostToSpatial();
+        if (mp == null) return;
+        if (mp instanceof Mm8D) {
+            ((Mm8D) mp).setProConfig(spatialConfig);
+            try { if (loud != null) loud.setEnabled(false); } catch (Throwable ignored) {}
+            return;
+        }
+        int sid = mp.getAudioSessionId();
+        try {
+            if (Build.VERSION.SDK_INT >= 19 && loud == null) loud = new LoudnessEnhancer(sid);
+            if (loud != null) {
+                int lv = Mm.prefs(this).getInt("boost", 0);
+                loud.setTargetGain(BOOST_MB[Math.max(0, Math.min(lv, BOOST_MB.length - 1))]);
+                loud.setEnabled(lv > 0);
+            }
+        } catch (Throwable ignored) {
+            loud = null;
+        }
+    }
+
+    void applyEffects() {
+        syncBoostToSpatial();
+        Mm8D.applyProConfig(spatialConfig);
+        checkEngine();
+        attachEffects();
+    }
+
+    private void releaseEffects() {
+        try { if (loud != null) loud.release(); } catch (Throwable ignored) {}
+        loud = null;
+    }
+
+    // =====================================================================
+    //  ĐƯỜNG RA ÂM THANH
+    // =====================================================================
+
+    boolean setOutput(AudioDeviceInfo d) {
+        if (Build.VERSION.SDK_INT < 23) return false;
+        try {
+            boolean ok = player().setPreferredDevice(d);
+            if (playing && mp.isPlaying()) {
+                mp.pause();
+                mp.start();
+            }
+            return ok;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    // =====================================================================
+    //  ĐIỀU KHIỂN TỪ TAI NGHE, BLUETOOTH, MÀN HÌNH KHOÁ
+    // =====================================================================
+
+    private int headsetClicks = 0;
+    private final Runnable headsetRun = new Runnable() {
+        public void run() {
+            int n = headsetClicks;
+            headsetClicks = 0;
+            int hm = Mm.prefs(MusicService.this).getInt("headset_mode", 0);
+            if (n == 1) {
+                toggle();
+            } else if (n == 2) {
+                if (hm == 1) quickBookmark();
+                else next(false);
+            } else if (n >= 3) {
+                if (hm == 1) announceNowPlaying();
+                else prev();
+            }
+        }
+    };
+
+    void quickBookmark() {
+        String cur = current();
+        if (cur == null) {
+            say("Chưa có bài nào đang phát");
+            return;
+        }
+        long pos = position();
+        String label = "Dấu trang " + Mm.clock(pos);
+        if (MmMarks.save(Mm.prefs(this), cur, null, pos, label)) {
+            feedback("bookmark", 50);
+            say("Đã đánh dấu tại " + Mm.spoken(pos));
+        } else {
+            say("Đã đạt tối đa " + MmMarks.LIMIT + " dấu trang");
+        }
+    }
+
+    void jumpBookmark(int dir) {
+        String cur = current();
+        if (cur == null) {
+            say("Chưa có bài nào đang phát");
+            return;
+        }
+        List<MmMarks.Mark> marks = MmMarks.list(Mm.prefs(this), cur);
+        if (marks.isEmpty()) {
+            say("Bài này chưa có dấu trang nào");
+            return;
+        }
+        long pos = position();
+        MmMarks.Mark chosen = null;
+        if (dir > 0) {
+            for (MmMarks.Mark m : marks) { if (m.positionMs > pos + 1500L) { chosen = m; break; } }
+            if (chosen == null) chosen = marks.get(0);
+        } else {
+            for (int i = marks.size() - 1; i >= 0; i--) { if (marks.get(i).positionMs < pos - 1500L) { chosen = marks.get(i); break; } }
+            if (chosen == null) chosen = marks.get(marks.size() - 1);
+        }
+        seekTo(chosen.positionMs);
+        feedback("bookmark", 35);
+        say("Dấu trang " + chosen.title + ", " + Mm.spoken(chosen.positionMs));
+    }
+
+    void announceNowPlaying() {
+        String cur = current();
+        if (cur == null) {
+            say("Hiện chưa có bài hát nào đang phát");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(playing ? "Đang phát: " : "Đang tạm dừng: ");
+        sb.append(title.length() > 0 ? title : Mm.nameOf(cur));
+        if (artist.length() > 0) sb.append(", ").append(artist);
+        long dur = duration();
+        if (dur > 0) sb.append(". ").append(Mm.spoken(position())).append(" trên ").append(Mm.spoken(dur));
+        if (Math.abs(speed - 1f) > 0.01f) sb.append(". Tốc độ ").append(speed);
+        if (sleepAt > System.currentTimeMillis()) {
+            long mins = Math.max(1, (sleepAt - System.currentTimeMillis() + 59999) / 60000);
+            sb.append(". Hẹn tắt sau ").append(mins).append(" phút");
+        } else if (sleepTracksLeft > 0) {
+            sb.append(". Tắt sau ").append(sleepTracksLeft).append(" bài nữa");
+        } else if (sleepEndOfTrack) {
+            sb.append(". Sẽ tắt khi hết bài này");
+        } else if (sleepEndOfFolder) {
+            sb.append(". Sẽ tắt khi hết thư mục");
+        }
+        say(sb.toString());
+    }
+
+    private void setupSession() {
+        if (Build.VERSION.SDK_INT < 21) return;
+        session = new MediaSession(this, "MeridianMusic");
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPlay() { start(true); }
+
+            @Override
+            public void onPause() { pause(); }
+
+            @Override
+            public void onStop() { pause(); }
+
+            @Override
+            public void onSkipToNext() { next(false); }
+
+            @Override
+            public void onSkipToPrevious() { prev(); }
+
+            @Override
+            public void onFastForward() { seekBy(seekStep()); }
+
+            @Override
+            public void onRewind() { seekBy(-seekStep()); }
+
+            @Override
+            public void onSeekTo(long pos) { seekTo(pos); }
+
+            @Override
+            public boolean onMediaButtonEvent(Intent i) {
+                KeyEvent k = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if (k != null && (k.getKeyCode() == KeyEvent.KEYCODE_HEADSETHOOK
+                        || k.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+                    // Nút tai nghe: 1 lần phát/dừng, 2 lần bài tiếp, 3 lần bài trước
+                    if (k.getAction() == KeyEvent.ACTION_DOWN && k.getRepeatCount() == 0) {
+                        headsetClicks++;
+                        h.removeCallbacks(headsetRun);
+                        h.postDelayed(headsetRun, 400);
+                    }
+                    return true;
+                }
+                return super.onMediaButtonEvent(i);
+            }
+        });
+        Intent open = MusicHost.activityIntent(this);
+        session.setSessionActivity(PendingIntent.getActivity(this, 17000, open, PendingIntent.FLAG_UPDATE_CURRENT | immutable()));
+        session.setActive(true);
+    }
+
+    long seekStep() {
+        return Mm.prefs(this).getInt("seek_step", 10) * 1000L;
+    }
+
+    private void updateSession() {
+        if (session == null) return;
+        try {
+            long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                    | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
+                    | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_STOP;
+            session.setPlaybackState(new PlaybackState.Builder().setActions(acts)
+                    .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position(), playing ? speed : 0f)
+                    .build());
+            MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, queueName)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration());
+            if (coverArt != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverArt);
+            session.setMetadata(mb.build());
+        } catch (Exception ignored) {
+        }
+        notifyBar();
+    }
+
+    // =====================================================================
+    //  THÔNG BÁO ĐIỀU KHIỂN
+    // =====================================================================
+
+    private static int immutable() {
+        return Build.VERSION.SDK_INT >= 23 ? 0x04000000 : 0;
+    }
+
+    private PendingIntent cmd(String action, int code) {
+        Intent i = MusicHost.serviceIntent(this).setAction(action);
+        if (Build.VERSION.SDK_INT >= 26 && !ACT_STOP.equals(action)) {
+            return PendingIntent.getForegroundService(this, 17000 + code, i, PendingIntent.FLAG_UPDATE_CURRENT | immutable());
+        }
+        return PendingIntent.getService(this, 17000 + code, i, PendingIntent.FLAG_UPDATE_CURRENT | immutable());
+    }
+
+    private Notification buildNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(MusicHost.CHANNEL_ID, "Đang phát nhạc", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+            b = new Notification.Builder(this, MusicHost.CHANNEL_ID);
+        } else {
+            b = new Notification.Builder(this);
+        }
+        Intent open = MusicHost.activityIntent(this);
+        b.setSmallIcon(getApplicationInfo().icon);
+        if (coverArt != null) b.setLargeIcon(coverArt);
+        b
+                .setContentTitle(title.length() > 0 ? title : "Meridian Music")
+                .setContentText(artist.length() > 0 ? artist : queueName)
+                .setContentIntent(PendingIntent.getActivity(this, 17001, open, PendingIntent.FLAG_UPDATE_CURRENT | immutable()))
+                .setDeleteIntent(cmd(ACT_STOP, 13))
+                .setOngoing(playing)
+                .setShowWhen(false)
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Bài trước", cmd(ACT_PREV, 10)).build())
+                .addAction(new Notification.Action.Builder(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                        playing ? "Tạm dừng" : "Phát", cmd(ACT_TOGGLE, 11)).build())
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Bài tiếp", cmd(ACT_NEXT, 12)).build());
+        if (Build.VERSION.SDK_INT >= 21) {
+            b.setVisibility(Notification.VISIBILITY_PUBLIC);
+            Notification.MediaStyle st = new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2);
+            if (session != null) st.setMediaSession(session.getSessionToken());
+            b.setStyle(st);
+        }
+        return b.build();
+    }
+
+    private void foreground() {
+        if (host == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                host.startForeground(MusicHost.NOTE_MUSIC, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                host.startForeground(MusicHost.NOTE_MUSIC, buildNotification());
+            }
+        } catch (Exception e) {
+            MmInit.log(this, "Chạy nền", MmInit.stack(e), false);
+        }
+    }
+
+    private void notifyBar() {
+        if (current() == null) return;
+        try {
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(MusicHost.NOTE_MUSIC, buildNotification());
+        } catch (Exception ignored) {
+        }
+    }
+
+    // =====================================================================
+    //  BÁO GIAO DIỆN
+    // =====================================================================
+
+    /** Tải bài trực tuyến đang phát (YouTube / SoundCloud) về thư mục Music/Meridian Online/. */
+    void downloadCurrentOnlineTrack() {
+        final String cur = current();
+        if (!MmOnlineExtractor.isOnlineUri(cur)) {
+            say("Bài đang phát đã nằm sẵn trên máy");
+            return;
+        }
+        downloadOnlineTrack(cur);
+    }
+
+    void downloadOnlineTrack(final String onlineUri) {
+        if (!MmOnlineExtractor.isOnlineUri(onlineUri)) return;
+        say("Đang tải bài về thư mục Nhạc...");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final java.io.File saved = MmOnlineCache.saveToOfflineMusic(MusicService.this, onlineUri);
+                    h.post(new Runnable() {
+                        public void run() {
+                            say("Đã tải xong " + saved.getName() + " vào thư mục Music/Meridian Online");
+                        }
+                    });
+                } catch (final Exception e) {
+                    h.post(new Runnable() {
+                        public void run() {
+                            say("Chưa tải được bài: " + (e.getMessage() != null ? e.getMessage() : "lỗi mạng"));
+                        }
+                    });
+                }
+            }
+        }, "MmOnlineDownload").start();
+    }
+
+    /** Lấy nhịp độ BPM đã lưu bộ đệm của bài đang phát (0 nếu chưa phân tích). */
+    float getCurrentTrackBpm() {
+        String cur = current();
+        return cur != null ? MmBpmAnalyzer.getCachedBpm(this, cur) : 0f;
+    }
+
+    /**
+     * Phân tích nhịp độ (BPM) cục bộ cho hàng đợi hiện tại, sắp xếp mượt theo Nearest-Neighbor BPM
+     * và tự động điều chỉnh thời gian chuyển bài khớp nhịp (Beat-Matched Crossfade).
+     */
+    void autoMixQueueByBpm(final Runnable onDone) {
+        if (queue.size() < 2) {
+            say("Hàng đợi cần ít nhất 2 bài để trộn mượt theo nhịp độ");
+            if (onDone != null) h.post(onDone);
+            return;
+        }
+        final java.util.List<String> snap = new java.util.ArrayList<String>(queue);
+        final int curIdx = Math.max(0, Math.min(index, snap.size() - 1));
+        say("Đang phân tích nhịp độ BPM cục bộ cho " + snap.size() + " bài...");
+        new Thread(new Runnable() {
+            public void run() {
+                final java.util.Map<String, Float> bpmMap = new java.util.HashMap<String, Float>();
+                for (String p : snap) {
+                    float b = MmBpmAnalyzer.analyzeFileCached(MusicService.this, p);
+                    if (b > 0f) bpmMap.put(p, b);
+                }
+                final java.util.List<String> mixed = MmBpmAnalyzer.buildAutoMixOrder(snap, curIdx, bpmMap);
+                final String curPath = snap.get(curIdx);
+                final float curBpm = bpmMap.containsKey(curPath) ? bpmMap.get(curPath) : 0f;
+                final float nextBpm = (mixed.size() > curIdx + 1 && bpmMap.containsKey(mixed.get(curIdx + 1)))
+                        ? bpmMap.get(mixed.get(curIdx + 1)) : curBpm;
+                final int cfSec = MmBpmAnalyzer.beatMatchedCrossfadeSec((curBpm > 0f && nextBpm > 0f) ? (curBpm + nextBpm) * 0.5f : Math.max(curBpm, nextBpm));
+                h.post(new Runnable() {
+                    public void run() {
+                        if (queue.size() == mixed.size()) {
+                            queue.clear();
+                            queue.addAll(mixed);
+                            int newIdx = queue.indexOf(curPath);
+                            if (newIdx >= 0) index = newIdx;
+                            saveQueue();
+                        }
+                        Mm.prefs(MusicService.this).edit().putInt("crossfade_sec", cfSec).apply();
+                        scheduleCrossfadeOut();
+                        String msg = "Đã trộn mượt " + snap.size() + " bài theo nhịp độ";
+                        if (curBpm > 0f) {
+                            msg += " (bài hiện tại " + Math.round(curBpm) + " BPM)";
+                        }
+                        msg += ", nối bài khớp nhịp " + cfSec + " giây";
+                        say(msg);
+                        changed();
+                        if (onDone != null) onDone.run();
+                    }
+                });
+            }
+        }, "MmBpmAutoMix").start();
+    }
+
+    private final Runnable lrcSyncJob = new Runnable() {
+        public void run() {
+            broadcastPlaybackState();
+            if (playing && prepared) {
+                h.postDelayed(this, 500L);
+            }
+        }
+    };
+
+    private void scheduleLrcSync() {
+        h.removeCallbacks(lrcSyncJob);
+        broadcastPlaybackState();
+        if (playing && prepared) {
+            h.postDelayed(lrcSyncJob, 500L);
+        }
+    }
+
+    private void broadcastPlaybackState() {
+        try {
+            Intent it = new Intent(ACTION_PLAYBACK_STATE);
+            it.setPackage(getPackageName());
+            String cur = current();
+            it.putExtra("path", cur != null ? cur : "");
+            it.putExtra("position_ms", position());
+            it.putExtra("duration_ms", duration());
+            it.putExtra("playing", playing && prepared);
+            it.putExtra("speed", speed);
+            sendBroadcast(it);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void changed() {
+        Listener l = listener;
+        if (l != null) l.onState();
+        scheduleLrcSync();
+    }
+
+    /** Lời báo: gửi cho giao diện nếu đang mở, không thì gửi thẳng cho trình đọc màn hình. */
+    void say(String text) {
+        if (text == null || text.isEmpty()) return;
+        if (PluginHostBridge.speak(this, text, true)) return;
+        Listener l = listener;
+        if (l != null) {
+            l.onSay(text);
+            return;
+        }
+        try {
+            AccessibilityManager a = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+            if (a == null || !a.isEnabled()) return;
+            AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT);
+            e.setPackageName(getPackageName());
+            e.setClassName(getClass().getName());
+            e.getText().add(text);
+            a.sendAccessibilityEvent(e);
+        } catch (Exception ignored) {
+        }
+    }
+}

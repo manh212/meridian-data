@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "id": "meridian_music",
+  "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
+  "name": "Meridian Music",
+  "author": "Ngọc Nhi",
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "minHostApi": 23,
+  "entryClass": "com.ngocnhi.meridianmusic.MusicPlugin",
+  "summary": "Trình phát nhạc phòng thu cho Meridian: Steam Audio 3D & BRIR loa kiểm âm, Sân khấu Đa lớp 3D, AutoEQ 10 băng tần, Pitch độc lập, FFmpeg lossless, ReplayGain và Crossfade.",
+  "description": "Meridian Music là trình phát nhạc phòng thu tối ưu toàn diện cho trình đọc màn hình Meridian với 5 tab gọn gàng (Đang phát, Thư mục, Thư viện, Danh sách, Cài đặt) và menu Thao tác ở mọi mục.\n\nTính năng nổi bật:\n• Phòng nghe âm thanh 3D & Sân khấu Đa lớp AI (Steam Audio 4.8.1 + BRIR + Demucs ONNX): mô phỏng 4 phòng âm học, 4 mẫu đo phòng kiểm âm BRIR thực (WDR Control Room, Binaural Room, KU100, FABIAN) hoặc tệp .wav/.sofa tùy chỉnh, tư thế nằm nhanh, Bảo vệ tiếng xì 3D, điều khiển Sân khấu ảo, 3 chế độ Stereo, 10 quỹ đạo và Sân khấu Đa lớp 3D tách 4 nhạc cụ bằng mô hình AI Demucs 4-stems (phát đồng bộ 0 ms lệch pha).\n• Bộ xử lý âm thanh thống nhất: tách trầm Linkwitz-Riley 120 Hz giữ Bass sạch, chống vỡ tiếng mềm Soft-Knee Limiter -1.0 dBFS, Bộ chỉnh âm & Bù tai nghe tham số 10 băng tần duy nhất (AutoEQ .txt + 8 preset Studio/Harman/Bass/Giọng nói/Sáng rõ/Pop/Cổ điển), chỉnh Cao độ (Pitch 0.5x–2.0x) độc lập với Tốc độ (0.5x–3.0x).\n• Giải mã đa định dạng (FFmpeg tích hợp): phát nhạc lossless/hiếm (FLAC, APE, DSD, WavPack, AC3, DTS...) và phần tiếng từ tệp video, cân bằng âm lượng ReplayGain, nối bài mượt Crossfade (0/2/4 giây).\n• Thư viện, dấu trang & hẹn giờ thông minh: duyệt Bộ nhớ trong/Thẻ nhớ/USB OTG, lọc Đang nghe dở/Có dấu trang/Bài dài >10 phút/Định dạng, tới 100 dấu trang có tên mỗi bài, hẹn tắt sau N bài hoặc hết thư mục (lắc máy gia hạn +10 phút), mở trực tiếp lời bài hát sang Meridian Lyrics.\n• Tích hợp trọn vẹn hệ sinh thái Meridian: dùng chung giọng đọc/rung/âm phản hồi của Meridian, 19 lệnh nhanh, phím tắt bàn phím rời, 21 công cụ Trợ lý giọng nói và liên thông Quản lý tệp Meridian.",
+  "highlights": "• Phòng nghe 3D Steam Audio + 4 mẫu BRIR loa kiểm âm thực (WDR, Binaural, KU100, FABIAN) và Sân khấu Đa lớp 3D.\n• Điều khiển Sân khấu ảo (Độ rộng 0–150%, Chiều cao ±45°, Góc ±90°, Khoảng cách 0.8–5m), 3 chế độ Stereo và 10 quỹ đạo.\n• Giữ Bass sạch (LR4 120 Hz), Soft-Knee Limiter -1 dBFS, Headphone EQ 10 băng tần (AutoEQ .txt, Studio Neutral, Harman).\n• Chỉnh Cao độ (Pitch 0.5x–2.0x) độc lập Tốc độ (0.5x–3.0x), FFmpeg lossless, ReplayGain, Crossfade và 21 công cụ Trợ lý.",
+  "commands": [
+    {
+      "id": "toggle",
+      "title": "Meridian Music: Phát hoặc tạm dừng nhạc",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$TogglePlayback",
+      "voicePhrases": [
+        "phát tạm dừng nhạc",
+        "tạm dừng nhạc"
+      ]
+    },
+    {
+      "id": "next",
+      "title": "Meridian Music: Bài hát tiếp theo",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$NextTrack",
+      "voicePhrases": [
+        "bài hát tiếp theo",
+        "bài nhạc tiếp theo"
+      ]
+    },
+    {
+      "id": "prev",
+      "title": "Meridian Music: Bài hát trước",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$PrevTrack",
+      "voicePhrases": [
+        "bài hát trước",
+        "bài nhạc trước"
+      ]
+    },
+    {
+      "id": "stop",
+      "title": "Meridian Music: Dừng phát nhạc",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$StopPlayback",
+      "voicePhrases": [
+        "dừng phát nhạc",
+        "tắt nhạc"
+      ]
+    },
+    {
+      "id": "seek_forward",
+      "title": "Meridian Music: Tua tới",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SeekForward",
+      "voicePhrases": [
+        "tua tới nhạc",
+        "tua nhanh nhạc"
+      ]
+    },
+    {
+      "id": "seek_backward",
+      "title": "Meridian Music: Tua lùi",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SeekBackward",
+      "voicePhrases": [
+        "tua lùi nhạc",
+        "tua lại nhạc"
+      ]
+    },
+    {
+      "id": "now_playing",
+      "title": "Meridian Music: Đọc thông tin bài đang phát",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$AnnounceNowPlaying",
+      "voicePhrases": [
+        "đang phát bài gì",
+        "thông tin bài đang phát"
+      ]
+    },
+    {
+      "id": "quick_bookmark",
+      "title": "Meridian Music: Đánh dấu vị trí hiện tại",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$QuickBookmark",
+      "voicePhrases": [
+        "đánh dấu vị trí nhạc",
+        "thêm dấu trang nhạc"
+      ]
+    },
+    {
+      "id": "next_bookmark",
+      "title": "Meridian Music: Nhảy tới dấu trang tiếp theo",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$NextBookmark",
+      "voicePhrases": [
+        "dấu trang nhạc tiếp theo"
+      ]
+    },
+    {
+      "id": "prev_bookmark",
+      "title": "Meridian Music: Nhảy về dấu trang trước",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$PrevBookmark",
+      "voicePhrases": [
+        "dấu trang nhạc trước"
+      ]
+    },
+    {
+      "id": "speed_up",
+      "title": "Meridian Music: Tăng tốc độ phát",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SpeedUp",
+      "voicePhrases": [
+        "tăng tốc độ nhạc"
+      ]
+    },
+    {
+      "id": "speed_down",
+      "title": "Meridian Music: Giảm tốc độ phát",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SpeedDown",
+      "voicePhrases": [
+        "giảm tốc độ nhạc"
+      ]
+    },
+    {
+      "id": "speed_reset",
+      "title": "Meridian Music: Đưa tốc độ phát về bình thường",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SpeedReset",
+      "voicePhrases": [
+        "tốc độ nhạc bình thường"
+      ]
+    },
+    {
+      "id": "toggle_favorite",
+      "title": "Meridian Music: Thêm hoặc bỏ khỏi Yêu thích",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$ToggleFavorite",
+      "voicePhrases": [
+        "yêu thích bài này"
+      ]
+    },
+    {
+      "id": "next_folder",
+      "title": "Meridian Music: Chuyển sang thư mục nhạc tiếp theo",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$NextFolder",
+      "voicePhrases": [
+        "thư mục nhạc tiếp theo"
+      ]
+    },
+    {
+      "id": "prev_folder",
+      "title": "Meridian Music: Quay lại thư mục nhạc trước",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$PrevFolder",
+      "voicePhrases": [
+        "thư mục nhạc trước"
+      ]
+    },
+    {
+      "id": "sleep_30",
+      "title": "Meridian Music: Bật hoặc hủy hẹn giờ tắt 30 phút",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$ToggleSleep30",
+      "voicePhrases": [
+        "hẹn giờ tắt nhạc 30 phút"
+      ]
+    },
+    {
+      "id": "open_lyrics",
+      "title": "Meridian Music: Mở lời bài hát đang phát",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$OpenLyrics",
+      "voicePhrases": [
+        "mở lời bài hát đang phát",
+        "xem lời bài hát"
+      ]
+    },
+    {
+      "id": "cycle_output",
+      "title": "Meridian Music: Chuyển đầu ra âm thanh (Loa / Tai nghe / Bluetooth)",
+      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$CycleOutput",
+      "voicePhrases": [
+        "chuyển đầu ra âm thanh nhạc",
+        "đổi loa phát nhạc"
+      ]
+    }
+  ],
+  "toolProviderClass": "com.ngocnhi.meridianmusic.MusicToolProvider"
+}

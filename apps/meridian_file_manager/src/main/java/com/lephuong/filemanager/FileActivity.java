@@ -98,9 +98,7 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     private int currentTab = TAB_HOME;
     private LinearLayout filesTabPanel, homeTabPanel, toolsTabPanel, settingsTabPanel;
     private LinearLayout homeBody, toolsBody, settingsBody;
-    private LinearLayout miniPlayerBar, bottomTabBar, filterChipsRow;
-    private TextView miniPlayerTitle;
-    private Button miniPlayerToggle;
+    private LinearLayout bottomTabBar, filterChipsRow;
     private final TextView[] tabButtons = new TextView[4];
 
     public FileActivity(Activity host) {
@@ -259,14 +257,46 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     //  KHỞI ĐỘNG
     // =====================================================================
 
+    // Chế độ chọn tệp trả về cho ứng dụng trong hệ sinh thái Meridian (VD: meridian_music chọn .wav, .sofa, .txt, .onnx)
+    private boolean pickMode = false;
+    private String pickExts = "";
+    private String pickTitle = "";
+    private String pickCallbackPlugin = "";
+    private String pickCallbackClass = "";
+    private String pickCallbackKey = "";
+
+    private void loadPickMode(Intent i) {
+        if (i != null && i.getBooleanExtra("meridian.fm.pick_mode", false)) {
+            pickMode = true;
+            pickExts = i.getStringExtra("meridian.fm.pick_exts");
+            if (pickExts == null) pickExts = "";
+            pickTitle = i.getStringExtra("meridian.fm.pick_title");
+            if (pickTitle == null || pickTitle.isEmpty()) pickTitle = "Chọn tệp " + pickExts;
+            pickCallbackPlugin = i.getStringExtra("meridian.fm.pick_callback_plugin");
+            if (pickCallbackPlugin == null) pickCallbackPlugin = "";
+            pickCallbackClass = i.getStringExtra("meridian.fm.pick_callback_class");
+            if (pickCallbackClass == null) pickCallbackClass = "";
+            pickCallbackKey = i.getStringExtra("meridian.fm.pick_callback_key");
+            if (pickCallbackKey == null) pickCallbackKey = "";
+            i.removeExtra("meridian.fm.pick_mode");
+        }
+    }
+
+    private boolean matchesPickExt(File f) {
+        if (pickExts == null || pickExts.trim().isEmpty()) return true;
+        String low = f.getName().toLowerCase(java.util.Locale.ROOT);
+        for (String ext : pickExts.split(",")) {
+            String e = ext.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!e.isEmpty() && low.endsWith(e)) return true;
+        }
+        return false;
+    }
+
     public View onCreateView(Bundle b) {
         instance = this;
         prefs = getSharedPreferences(Fm.PREFS, MODE_PRIVATE);
         appStyle = new FmAppearance(this);
         buildUi();
-        FmViewers.audioStateListener = new Runnable() {
-            public void run() { updateMiniPlayer(); }
-        };
         FileOps.Trash.purgeOld(this);
         String explicitPath = getIntent() != null ? getIntent().getStringExtra("path") : null;
         String explicitAction = getIntent() != null ? getIntent().getStringExtra("action") : null;
@@ -277,7 +307,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         cur = f;
         exportPinnedForLauncher();
         loadTabs();
-        selectTab((explicitPath != null || explicitAction != null || startFocus != null) ? TAB_FILES : TAB_HOME, false);
+        loadPickMode(getIntent());
+        selectTab((pickMode || explicitPath != null || explicitAction != null || startFocus != null) ? TAB_FILES : TAB_HOME, false);
+        if (pickMode) {
+            final String pt = pickTitle;
+            h.postDelayed(new Runnable() {
+                public void run() { say(pt + ". Chạm đúp tệp phù hợp để chọn."); }
+            }, 350);
+        }
         if (hasAccess()) open(f, false, startFocus, explicitPath != null || explicitAction != null || startFocus != null);
         else {
             updateHeader();
@@ -297,6 +334,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
     }
 
     public void onNewIntent(Intent i) {
+        loadPickMode(i);
+        if (pickMode) {
+            selectTab(TAB_FILES, false);
+            say(pickTitle + ". Chạm đúp tệp phù hợp để chọn.");
+        }
         if (FmApk.ACTION_STATUS.equals(i.getAction())) {
             installStatus(i);
             return;
@@ -399,7 +441,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         }
         resumeFocusPath = null;
         updateOpStatus(FileOps.current);
-        updateMiniPlayer();
         if (currentTab == TAB_HOME) renderHomeTab();
         else if (currentTab == TAB_TOOLS) renderToolsTab();
         else if (currentTab == TAB_SETTINGS) renderSettingsTab();
@@ -437,14 +478,12 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         pageHistory.clear();
         invalidatePageWork();
         closeLazyQuery();
-        FmViewers.audioStateListener = null;
         h.removeCallbacksAndMessages(null);
         if (wifiReceiver != null) {
             try { unregisterReceiver(wifiReceiver); } catch (Exception ignored) {}
             wifiReceiver = null;
         }
         if (instance == this) instance = null;
-        FmViewers.stopAudio();
     }
 
     // ----- Quyền truy cập tệp -----
@@ -757,33 +796,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         root.addView(toolsTabPanel, panelLp);
         root.addView(settingsTabPanel, panelLp);
 
-        // ----- Thanh phát âm thanh thu gọn (Mini Player Dock) -----
-        miniPlayerBar = new LinearLayout(this);
-        miniPlayerBar.setOrientation(LinearLayout.HORIZONTAL);
-        miniPlayerBar.setGravity(Gravity.CENTER_VERTICAL);
-        miniPlayerBar.setBackgroundColor(appStyle.soft);
-        miniPlayerBar.setPadding(dp(12), dp(6), dp(12), dp(6));
-        miniPlayerBar.setVisibility(View.GONE);
-        miniPlayerTitle = new TextView(this);
-        miniPlayerTitle.setTextSize(14);
-        miniPlayerTitle.setTypeface(null, Typeface.BOLD);
-        miniPlayerTitle.setTextColor(appStyle.ink);
-        miniPlayerTitle.setSingleLine(true);
-        miniPlayerTitle.setClickable(true);
-        miniPlayerTitle.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { FmViewers.reopenAudioPlayer(host); }
-        });
-        miniPlayerToggle = button("Tạm dừng", new View.OnClickListener() {
-            public void onClick(View v) { FmViewers.toggleAudioPause(); }
-        });
-        Button miniStop = button("Đóng", new View.OnClickListener() {
-            public void onClick(View v) { FmViewers.stopAudio(); }
-        });
-        miniPlayerBar.addView(miniPlayerTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.8f));
-        miniPlayerBar.addView(miniPlayerToggle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        miniPlayerBar.addView(miniStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(miniPlayerBar);
-
         // ----- Thanh Tab dưới cùng (4 Tab chuẩn Meridian) -----
         View divider = new View(this);
         divider.setBackgroundColor(appStyle.line);
@@ -946,18 +958,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             if (tabIndex == TAB_FILES) say(titleSpoken());
             else say("Tab " + names[tabIndex]);
         }
-    }
-
-    private void updateMiniPlayer() {
-        if (miniPlayerBar == null) return;
-        if (!FmViewers.isAudioActive()) {
-            miniPlayerBar.setVisibility(View.GONE);
-            return;
-        }
-        miniPlayerBar.setVisibility(View.VISIBLE);
-        boolean playing = FmViewers.isAudioPlaying();
-        miniPlayerTitle.setText((playing ? "Đang phát: " : "Tạm dừng: ") + FmViewers.currentAudioTitle());
-        miniPlayerToggle.setText(playing ? "Tạm dừng" : "Phát");
     }
 
     private void addSectionHeader(LinearLayout parent, String text) {
@@ -1496,12 +1496,14 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         String note = resultsMode ? resultNotes.get(f.getAbsolutePath()) : null;
         if (note != null) b.append(", ").append(note);
         if (!f.isDirectory()) {
-            String audioPos = FmViewers.savedAudioPositionLabel(this, f);
-            if (audioPos != null) b.append(", ").append(audioPos);
             String docPos = FmDocumentReader.savedPositionLabel(this, f);
             if (docPos != null) b.append(", ").append(docPos);
             String aiNote = FmNotesStore.getSpokenSummary(this, f.getAbsolutePath());
             if (aiNote != null) b.append(", ").append(aiNote);
+            if (Fm.CAT_AUDIO.equals(Fm.category(f))) {
+                String musicHint = meridianMusicSpokenHint(f.getAbsolutePath());
+                if (musicHint != null) b.append(", ").append(musicHint);
+            }
         }
         if (clip.contains(f)) b.append(clipMove ? ", trong khay cắt" : ", trong khay sao chép");
         if (isUserHidden(f)) b.append(", đã ẩn");
@@ -2177,6 +2179,21 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             reload(false);
             return;
         }
+        if (pickMode && !pickCallbackPlugin.isEmpty()) {
+            if (!matchesPickExt(f)) {
+                say("Vui lòng chọn tệp có định dạng " + pickExts);
+                return;
+            }
+            Bundle extras = new Bundle();
+            extras.putString("meridian.music.picked_key", pickCallbackKey);
+            extras.putString("meridian.music.picked_path", f.getAbsolutePath());
+            String cbPlugin = pickCallbackPlugin;
+            String cbClass = pickCallbackClass;
+            pickMode = false;
+            PluginHostBridge.launchProxyActivity(this, cbPlugin, cbClass, extras, false);
+            finish();
+            return;
+        }
         String cat = Fm.category(f), e = Fm.ext(f.getName());
         if (FmApk.isSplitPackage(f.getName())) {
             showActs(f.getName(), splitApkActs(f));
@@ -2204,8 +2221,8 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
         } else if (Fm.CAT_IMAGE.equals(cat) && !"svg".equals(e)) {
             FmViewers.showImage(host, f);
         } else if (Fm.CAT_AUDIO.equals(cat)) {
-            List<File> pl = audioPlaylist(f);
-            FmViewers.showAudio(host, pl, pl.indexOf(f));
+            if (musicReady()) openMediaInMeridianMusic(f);
+            else openExternal(f, false);
         } else if ("zip".equals(e)) {
             showActs(f.getName(), list(
                     new Act("Xem bên trong", new Runnable() {
@@ -2303,6 +2320,17 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                     public void run() { paste(f); }
                 }));
             }
+            if (musicReady()) {
+                final ArrayList<String> dirAudio = audioPathsInDir(f);
+                if (!dirAudio.isEmpty()) {
+                    a.add(new Act("Phát cả thư mục bằng Meridian Music (" + dirAudio.size() + " bài)", new Runnable() {
+                        public void run() { openPathsInMeridianMusic(dirAudio, f.getName(), false); }
+                    }));
+                    more.add(new Act("Thêm thư mục vào hàng đợi Meridian Music", new Runnable() {
+                        public void run() { openPathsInMeridianMusic(dirAudio, f.getName(), true); }
+                    }));
+                }
+            }
             a.add(new Act("Hỏi đáp AI trên thư mục này", new Runnable() { public void run() { askAboutFolderOrFiles(list(f), "thư mục " + f.getName()); } }));
             a.add(new Act("Sao chép", new Runnable() { public void run() { setClip(list(f), false); } }));
             a.add(new Act("Cắt", new Runnable() { public void run() { setClip(list(f), true); } }));
@@ -2383,19 +2411,15 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             more.add(new Act("Đẩy ảnh mã QR này lên Màn hình chính Meridian", new Runnable() { public void run() { promptPushQrToLauncher(f, null); } }));
             more.add(new Act("Xem trước nhanh", new Runnable() { public void run() { quickPeekFile(f); } }));
         } else if (isMedia) {
-            if (isAudio) {
-                int markCount = FmAudioMarks.list(prefs, f).size();
-                if (markCount > 0) {
-                    a.add(new Act("Dấu trang âm thanh (" + markCount + ")", new Runnable() {
-                        public void run() { openAudioBookmarks(f); }
-                    }));
-                }
-            }
-            if (isAudio && FmViewers.savedAudioPositionMs(this, f) > 5000) {
-                a.add(new Act("Phát lại từ đầu", new Runnable() {
+            if (musicReady()) {
+                a.add(new Act("Phát bằng Meridian Music", new Runnable() {
+                    public void run() { openMediaInMeridianMusic(f); }
+                }));
+                a.add(new Act("Thêm vào hàng đợi Meridian Music", new Runnable() {
                     public void run() {
-                        List<File> pl = audioPlaylist(f);
-                        FmViewers.showAudioAt(host, pl, pl.indexOf(f), 0);
+                        ArrayList<String> one = new ArrayList<>();
+                        one.add(f.getAbsolutePath());
+                        openPathsInMeridianMusic(one, f.getName(), true);
                     }
                 }));
             }
@@ -2637,6 +2661,22 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
             for (File sf : selFiles) {
                 if (!sf.isDirectory() && Fm.CAT_IMAGE.equals(Fm.category(sf)) && !"svg".equals(Fm.ext(sf.getName()))) {
                     selImages.add(sf);
+                }
+            }
+            if (musicReady()) {
+                final ArrayList<String> selAudio = new ArrayList<>();
+                for (File sf : selFiles) {
+                    if (!sf.isDirectory() && Fm.CAT_AUDIO.equals(Fm.category(sf))) {
+                        selAudio.add(sf.getAbsolutePath());
+                    }
+                }
+                if (!selAudio.isEmpty()) {
+                    a.add(new Act("Phát " + selAudio.size() + " tệp âm thanh bằng Meridian Music", new Runnable() {
+                        public void run() { openPathsInMeridianMusic(selAudio, "Tệp đã chọn", false); exitSelect(false); }
+                    }));
+                    a.add(new Act("Thêm " + selAudio.size() + " tệp âm thanh vào hàng đợi Meridian Music", new Runnable() {
+                        public void run() { openPathsInMeridianMusic(selAudio, "Tệp đã chọn", true); exitSelect(false); }
+                    }));
                 }
             }
             if (selImages.size() >= 2) {
@@ -2968,20 +3008,6 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 say("Đã đổi tên thành " + n);
             }
         });
-    }
-
-    private List<File> audioPlaylist(File f) {
-        List<File> pl = new ArrayList<>();
-        if (shown != null) for (File x : shown) {
-            if (Fm.CAT_AUDIO.equals(Fm.category(x))) pl.add(x);
-        }
-        if (!pl.contains(f)) pl.add(f);
-        return pl;
-    }
-
-    private void openAudioBookmarks(File f) {
-        List<File> pl = audioPlaylist(f);
-        FmViewers.showAudioBookmarksFromList(host, pl, pl.indexOf(f));
     }
 
     private boolean hasZipTargetInCurrentDir(File exclude) {
@@ -5921,6 +5947,95 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
                 }
             }
         });
+    }
+
+    private boolean musicReady() {
+        try {
+            return PluginManager.isInstalled(this, "meridian_music");
+        } catch (LinkageError | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private void openMediaInMeridianMusic(File f) {
+        if (f == null || !f.exists()) {
+            say("Không tìm thấy tệp để phát.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putString("music.open_path", f.getAbsolutePath());
+        try {
+            if (PluginHostBridge.launchProxyActivity(
+                    FileActivity.this,
+                    "meridian_music",
+                    "com.ngocnhi.meridianmusic.MusicActivity",
+                    extras,
+                    false)) {
+                return;
+            }
+        } catch (LinkageError | RuntimeException unavailable) {}
+        say("Không mở được Meridian Music. Hãy thử lại.");
+    }
+
+    private void openPathsInMeridianMusic(ArrayList<String> paths, String title, boolean queueAdd) {
+        if (paths == null || paths.isEmpty()) {
+            say("Không có tệp âm thanh nào để phát.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putStringArrayList("music.open_paths", paths);
+        if (title != null && !title.isEmpty()) extras.putString("music.open_title", title);
+        if (queueAdd) extras.putBoolean("music.queue_add", true);
+        extras.putString("music.tab", "now");
+        try {
+            if (PluginHostBridge.launchProxyActivity(
+                    FileActivity.this,
+                    "meridian_music",
+                    "com.ngocnhi.meridianmusic.MusicActivity",
+                    extras,
+                    false)) {
+                return;
+            }
+        } catch (LinkageError | RuntimeException unavailable) {}
+        say("Không mở được Meridian Music. Hãy thử lại.");
+    }
+
+    private ArrayList<String> audioPathsInDir(File dir) {
+        ArrayList<String> out = new ArrayList<>();
+        if (dir == null || !dir.isDirectory()) return out;
+        File[] children = dir.listFiles();
+        if (children == null) return out;
+        java.util.Arrays.sort(children, new java.util.Comparator<File>() {
+            public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); }
+        });
+        for (File c : children) {
+            if (c != null && c.isFile() && Fm.CAT_AUDIO.equals(Fm.category(c))) {
+                out.add(c.getAbsolutePath());
+            }
+        }
+        return out;
+    }
+
+    private String meridianMusicSpokenHint(String path) {
+        if (path == null || path.isEmpty() || !musicReady()) return null;
+        try {
+            android.content.SharedPreferences mp = getSharedPreferences("meridian_music", MODE_PRIVATE);
+            StringBuilder sb = new StringBuilder();
+            long pos = new org.json.JSONObject(mp.getString("resume", "{}")).optLong(path, 0L);
+            if (pos >= 1000L) {
+                long mins = pos / 60000L;
+                long secs = (pos / 1000L) % 60L;
+                sb.append("đang nghe dở ").append(mins > 0 ? (mins + " phút " + secs + " giây") : (secs + " giây"));
+            }
+            org.json.JSONArray marks = new org.json.JSONArray(mp.getString("audio_marks_" + path, "[]"));
+            if (marks.length() > 0) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append("có ").append(marks.length()).append(" dấu trang");
+            }
+            return sb.length() > 0 ? sb.toString() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private boolean docBaoReady() {

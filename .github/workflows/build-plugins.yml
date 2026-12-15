@@ -266,6 +266,41 @@ jobs:
           "$d8" --min-api 31 --lib "$android_jar" --output "$shell_dir/recorder-shell.jar" "$shell_dir/classes.jar"
           cp "$shell_dir/recorder-shell.jar" apps/meridian_recorder/src/main/assets/recorder-shell.jar
 
+      - name: Build native Steam Audio spatial library for Meridian Music
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_music ')
+        run: |
+          set -euo pipefail
+          jni_out="apps/meridian_music/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$jni_out"
+          xz -dc apps/meridian_music/libs/arm64-v8a/libphonon.so.xz > "$jni_out/libphonon.so"
+          echo "05b953634ad38fb6b1307cadd4d3be78e61c07205e38db958789ca14f4c70487  $jni_out/libphonon.so" | sha256sum -c -
+          ndk_dir="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [ -z "$ndk_dir" ] || [ ! -d "$ndk_dir" ]; then
+            ndk_dir=$(ls -1d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$ndk_dir" ] || [ ! -d "$ndk_dir" ]; then
+            echo "Android NDK not found; skipping native libmeridian_spatial.so build (Java DSP fallback remains active)"
+            exit 0
+          fi
+          clangxx="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android23-clang++"
+          if [ ! -x "$clangxx" ]; then
+            clangxx=$(ls -1 "$ndk_dir"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android*-clang++ 2>/dev/null | sort -V | head -n 1 || true)
+          fi
+          if [ -z "$clangxx" ] || [ ! -x "$clangxx" ]; then
+            echo "ARM64 NDK clang++ not found; skipping native libmeridian_spatial.so build"
+            exit 0
+          fi
+          cpp_dir="apps/meridian_music/src/main/cpp"
+          "$clangxx" -shared -fPIC -O3 -std=c++17 -fno-exceptions -fno-rtti \
+            -I"$cpp_dir/third_party/steam_audio/include" \
+            "$cpp_dir/realtime_spatial_jni.cpp" \
+            "$cpp_dir/multi_object_spatial_jni.cpp" \
+            "$cpp_dir/ffmpeg_pcm_jni.cpp" \
+            -L"$jni_out" -lphonon -landroid -llog -ldl \
+            -Wl,-rpath,'$ORIGIN' \
+            -o "$jni_out/libmeridian_spatial.so"
+          ls -lh "$jni_out/libmeridian_spatial.so"
+
       - name: Build and package selected plugins and apps
         if: steps.select.outputs.has_targets == 'true'
         env:
@@ -371,7 +406,7 @@ jobs:
             fi
 
             src_zip=""
-            if [ "$id" = "casio_calculator" ] && [ -d "apps/$id/src/main/java" ]; then
+            if [[ "$id" =~ ^(casio_calculator|meridian_music|meridian_file_manager|meridian_lyrics)$ ]] && [ -d "apps/$id/src/main/java" ]; then
               cp "apps/$id/store-meta.json" "$meta"
             elif gh release download "$SOURCE_RELEASE" --pattern "$id-source.zip" --dir "$work" --clobber 2>/dev/null; then
               src_zip="$work/$id-source.zip"
@@ -555,6 +590,27 @@ jobs:
                   stub_cp="$work/zip4j/zip4j.jar:$stub_cp"
                 fi
               fi
+              if [ "$id" = "meridian_music" ]; then
+                echo "Bundling ONNX Runtime Android (for Demucs 4-stems AI separation) in meridian_music"
+                mkdir -p "$work/ort-aar"
+                curl -fsSL --retry 3 -o "$work/ort-aar/ort.aar" "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.20.0/onnxruntime-android-1.20.0.aar"
+                unzip -qo "$work/ort-aar/ort.aar" -d "$work/ort-aar/unpacked"
+                if [ -f "$work/ort-aar/unpacked/classes.jar" ]; then
+                  stub_cp="$work/ort-aar/unpacked/classes.jar:$stub_cp"
+                fi
+                echo "Bundling NewPipeExtractor v0.27.1 (YouTube + SoundCloud) in meridian_music"
+                mkdir -p "$work/npe-libs"
+                curl -fsSL --retry 3 -o "$work/npe-libs/NewPipeExtractor.jar" "https://jitpack.io/com/github/TeamNewPipe/NewPipeExtractor/v0.27.1/NewPipeExtractor-v0.27.1.jar"
+                curl -fsSL --retry 3 -o "$work/npe-libs/nanojson.jar" "https://jitpack.io/com/github/TeamNewPipe/nanojson/e9d656ddb49a412a5a0a5d5ef20ca7ef09549996/nanojson-e9d656ddb49a412a5a0a5d5ef20ca7ef09549996.jar"
+                curl -fsSL --retry 3 -o "$work/npe-libs/jsoup.jar" "https://repo1.maven.org/maven2/org/jsoup/jsoup/1.24.1/jsoup-1.24.1.jar"
+                curl -fsSL --retry 3 -o "$work/npe-libs/jsr305.jar" "https://repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar"
+                curl -fsSL --retry 3 -o "$work/npe-libs/protobuf-javalite.jar" "https://repo1.maven.org/maven2/com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar"
+                curl -fsSL --retry 3 -o "$work/npe-libs/rhino.jar" "https://repo1.maven.org/maven2/org/mozilla/rhino/1.8.1/rhino-1.8.1.jar"
+                curl -fsSL --retry 3 -o "$work/npe-libs/rhino-engine.jar" "https://repo1.maven.org/maven2/org/mozilla/rhino/rhino-engine/1.8.1/rhino-engine-1.8.1.jar"
+                for npe_jar in "$work/npe-libs"/*.jar; do
+                  [ -f "$npe_jar" ] && stub_cp="$npe_jar:$stub_cp"
+                done
+              fi
               if [ -d "$src_root/libs" ]; then
                 for lib_jar in "$src_root/libs"/*.jar; do
                   [ -f "$lib_jar" ] || continue
@@ -562,14 +618,18 @@ jobs:
                 done
               fi
               if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
-                if [ "$id" = "meridian_file_manager" ]; then
+                if [[ "$id" == "meridian_file_manager" || "$id" == "meridian_music" ]]; then
                   mkdir -p "$work/junit" "$work/test-classes"
                   curl -fsSL --retry 3 -o "$work/junit/junit.jar" "https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar"
                   curl -fsSL --retry 3 -o "$work/junit/hamcrest.jar" "https://repo.maven.apache.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar"
                   curl -fsSL --retry 3 -o "$work/junit/json.jar" "https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar"
                   test_cp="$work/classes:$work/junit/json.jar:$work/junit/junit.jar:$work/junit/hamcrest.jar:$stub_cp"
-                  javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/com/lephuong/filemanager/FmUpgradeTest.java"
-                  java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore com.lephuong.filemanager.FmUpgradeTest
+                  test_class=com.lephuong.filemanager.FmUpgradeTest
+                  if [ "$id" = "meridian_music" ]; then
+                    test_class=com.ngocnhi.meridianmusic.MeridianMusicTest
+                  fi
+                  javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/${test_class//.//}.java"
+                  java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore "$test_class"
                 fi
                 if [ "$id" = "meridian_file_manager" ] && [ -f "$work/7z-aar/unpacked/classes.jar" ]; then
                   (cd "$work/classes" && jar xf "$work/7z-aar/unpacked/classes.jar")
@@ -582,6 +642,19 @@ jobs:
                 fi
                 if [ "$id" = "meridian_file_manager" ] && [ -f "$work/zip4j/zip4j.jar" ]; then
                   (cd "$work/classes" && jar xf "$work/zip4j/zip4j.jar" net)
+                fi
+                if [ "$id" = "meridian_music" ] && [ -f "$work/ort-aar/unpacked/classes.jar" ]; then
+                  unzip -qo "$work/ort-aar/unpacked/classes.jar" -x 'META-INF/*' 'module-info.class' -d "$work/classes"
+                  mkdir -p "$work/direct-mod/src/main/jniLibs/arm64-v8a"
+                  if [ -d "$work/ort-aar/unpacked/jni/arm64-v8a" ]; then
+                    cp -R "$work/ort-aar/unpacked/jni/arm64-v8a/." "$work/direct-mod/src/main/jniLibs/arm64-v8a/"
+                  fi
+                fi
+                if [ "$id" = "meridian_music" ] && [ -d "$work/npe-libs" ]; then
+                  for npe_jar in "$work/npe-libs"/*.jar; do
+                    [ -f "$npe_jar" ] || continue
+                    unzip -qo "$npe_jar" -x 'META-INF/*' 'module-info.class' -d "$work/classes"
+                  done
                 fi
                 if [ -d "$src_root/libs" ]; then
                   for lib_jar in "$src_root/libs"/*.jar; do
@@ -603,7 +676,8 @@ jobs:
                   cp -R "$src_root/app/src/main/jniLibs" "$work/direct-mod/src/main/jniLibs"
                 elif [ -d "$src_root/src/main/jniLibs" ]; then
                   mkdir -p "$work/direct-mod/src/main"
-                  cp -R "$src_root/src/main/jniLibs" "$work/direct-mod/src/main/jniLibs"
+                  mkdir -p "$work/direct-mod/src/main/jniLibs"
+                  cp -R "$src_root/src/main/jniLibs/." "$work/direct-mod/src/main/jniLibs/"
                 fi
                 python3 scripts/package_mpk.py \
                   --plugin-id "$id" \

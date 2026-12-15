@@ -1,7 +1,9 @@
 package com.loibaihat;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.database.sqlite.SQLiteConstraintException;
 import android.graphics.Typeface;
@@ -53,6 +55,13 @@ final class LyricsScreen {
     private String[] draft;
     private boolean editing;
     private Runnable unwatch;
+    private String linkedAudioPath;
+    private long linkedDurationMs;
+    private long[] linkedTimesMs;
+    private boolean autoFollowLrc = true;
+    private long lyricOffsetMs = 0L;
+    private BroadcastReceiver playbackReceiver;
+    private boolean playbackReceiverReg;
 
     LyricsScreen(Context context, Activity activity, Runnable close) {
         this.context = context;
@@ -76,6 +85,10 @@ final class LyricsScreen {
     }
 
     void start(Bundle state) {
+        start(state, null);
+    }
+
+    void start(Bundle state, Intent launchIntent) {
         unwatch = ReaderAccess.watch(context, this::readerDisabled);
         if (state != null) {
             query = state.getString("lyrics_query", "");
@@ -83,7 +96,162 @@ final class LyricsScreen {
             position = state.getInt("lyrics_line");
             draft = state.getStringArray("lyrics_draft");
         }
+        if (launchIntent != null && openExternalIntent(launchIntent)) return;
         reload(state != null && state.getBoolean("lyrics_read") ? lastId : 0);
+    }
+
+    boolean openExternalIntent(Intent intent) {
+        if (intent == null) return false;
+        String raw = intent.getStringExtra("lyrics.ext_raw");
+        if (raw == null || raw.trim().isEmpty()) return false;
+        intent.removeExtra("lyrics.ext_raw");
+        String title = intent.getStringExtra("lyrics.ext_title");
+        String artist = intent.getStringExtra("lyrics.ext_artist");
+        String author = intent.getStringExtra("lyrics.ext_author");
+        linkedAudioPath = intent.getStringExtra("lyrics.ext_audio_path");
+        linkedDurationMs = Math.max(0L, intent.getLongExtra("lyrics.ext_duration_ms", 0L));
+        List<String> parsedLines = new ArrayList<>();
+        List<Long> parsedTimes = new ArrayList<>();
+        boolean hasLrc = parseTimedLines(raw, parsedLines, parsedTimes);
+        if (hasLrc && !parsedLines.isEmpty()) {
+            linkedTimesMs = new long[parsedTimes.size()];
+            for (int i = 0; i < parsedTimes.size(); i++) linkedTimesMs[i] = parsedTimes.get(i);
+        } else {
+            linkedTimesMs = null;
+            parsedLines = KhoLoi.tachCau(raw);
+        }
+        if (parsedLines.isEmpty()) return false;
+        song = new Song(0L, 0L,
+                title == null || title.trim().isEmpty() ? "Lời bài hát" : title,
+                artist == null ? "" : artist,
+                author == null ? "" : author,
+                "Meridian Music",
+                raw,
+                parsedLines);
+        position = 0;
+        read();
+        return true;
+    }
+
+    private static boolean parseTimedLines(String raw, List<String> outLines, List<Long> outTimes) {
+        java.util.regex.Pattern tagPat = java.util.regex.Pattern.compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+        List<long[]> entries = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        String[] rows = raw.split("\\r?\\n");
+        for (String r : rows) {
+            java.util.regex.Matcher m = tagPat.matcher(r);
+            List<Long> stamps = new ArrayList<>();
+            int lastEnd = 0;
+            while (m.find()) {
+                long min = Long.parseLong(m.group(1));
+                long sec = Long.parseLong(m.group(2));
+                String frac = m.group(3);
+                long ms = 0L;
+                if (frac != null) {
+                    if (frac.length() == 1) ms = Long.parseLong(frac) * 100L;
+                    else if (frac.length() == 2) ms = Long.parseLong(frac) * 10L;
+                    else ms = Long.parseLong(frac);
+                }
+                stamps.add(min * 60000L + sec * 1000L + ms);
+                lastEnd = m.end();
+            }
+            if (stamps.isEmpty()) continue;
+            String text = r.substring(lastEnd).replaceAll("\\[\\d{1,2}:\\d{2}(?:\\.\\d{1,3})?\\]", "").trim();
+            if (text.isEmpty()) continue;
+            for (Long ts : stamps) {
+                entries.add(new long[]{ts, texts.size()});
+                texts.add(text);
+            }
+        }
+        if (entries.isEmpty()) return false;
+        java.util.Collections.sort(entries, (a, b) -> Long.compare(a[0], b[0]));
+        for (long[] e : entries) {
+            outTimes.add(e[0]);
+            outLines.add(texts.get((int) e[1]));
+        }
+        return true;
+    }
+
+    private void seekLinkedMusic(int lineIndex) {
+        if (linkedAudioPath == null || linkedAudioPath.isEmpty() || song == null || song.lines.isEmpty()) return;
+        long targetMs = -1L;
+        if (linkedTimesMs != null && lineIndex >= 0 && lineIndex < linkedTimesMs.length) {
+            targetMs = Math.max(0L, linkedTimesMs[lineIndex] + lyricOffsetMs);
+        } else if (linkedDurationMs > 0L && lineIndex >= 0 && lineIndex < song.lines.size()) {
+            targetMs = (long) lineIndex * linkedDurationMs / Math.max(1, song.lines.size());
+        }
+        if (targetMs < 0L) return;
+        try {
+            Intent i = new Intent();
+            i.setClassName(context.getPackageName(),
+                    "com.google.android.accessibility.talkback.appstore.PluginProxyService");
+            i.putExtra("meridian.plugin.id", "meridian_music");
+            i.putExtra("meridian.plugin.target_class", "com.ngocnhi.meridianmusic.MusicService");
+            i.setAction("com.ngocnhi.meridianmusic.SEEK");
+            i.putExtra("seek_ms", targetMs);
+            context.startService(i);
+        } catch (Throwable ignored) {}
+    }
+
+    /** Tìm chỉ số dòng LRC khớp với vị trí phát hiện tại bằng tìm kiếm nhị phân O(log N). */
+    static int findLineIndexForPosition(long[] timesMs, long posMs, long offsetMs) {
+        if (timesMs == null || timesMs.length == 0) return -1;
+        long adj = posMs - offsetMs;
+        if (adj < timesMs[0]) return 0;
+        int lo = 0, hi = timesMs.length - 1, ans = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (timesMs[mid] <= adj) {
+                ans = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return ans;
+    }
+
+    private void registerPlaybackSync() {
+        if (playbackReceiverReg) return;
+        if (playbackReceiver == null) {
+            playbackReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    if (disposed || !reading || !autoFollowLrc || linkedTimesMs == null || song == null) return;
+                    String p = intent.getStringExtra("path");
+                    if (linkedAudioPath != null && !linkedAudioPath.isEmpty()
+                            && p != null && !p.isEmpty() && !linkedAudioPath.equals(p)) {
+                        return;
+                    }
+                    long posMs = intent.getLongExtra("position_ms", -1L);
+                    if (posMs < 0L) return;
+                    int target = findLineIndexForPosition(linkedTimesMs, posMs, lyricOffsetMs);
+                    if (target >= 0 && target < song.lines.size() && target != position) {
+                        select(target);
+                        if (rows != null && (target < rows.getFirstVisiblePosition() || target > rows.getLastVisiblePosition())) {
+                            rows.smoothScrollToPosition(target);
+                        }
+                    }
+                }
+            };
+        }
+        try {
+            IntentFilter f = new IntentFilter("com.ngocnhi.meridianmusic.PLAYBACK_STATE");
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(playbackReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                context.registerReceiver(playbackReceiver, f);
+            }
+            playbackReceiverReg = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterPlaybackSync() {
+        if (!playbackReceiverReg || playbackReceiver == null) return;
+        try {
+            context.unregisterReceiver(playbackReceiver);
+        } catch (Throwable ignored) {}
+        playbackReceiverReg = false;
     }
 
     void saveState(Bundle out) {
@@ -96,6 +264,7 @@ final class LyricsScreen {
 
     void resume() {
         if (!ReaderAccess.enabled(context)) { readerDisabled(); return; }
+        registerPlaybackSync();
         if (refreshed && !busy && up == null && song == null) reload(0);
         refreshed = true;
     }
@@ -117,6 +286,7 @@ final class LyricsScreen {
     }
 
     void dispose() {
+        unregisterPlaybackSync();
         if (unwatch != null) { unwatch.run(); unwatch = null; }
         if (disposed) return;
         disposed = true;
@@ -427,7 +597,7 @@ final class LyricsScreen {
         });
         rows.setOnItemClickListener((p, v, i, id) -> {
             if (busy) return;
-            if (lines) { select(i); move(0); }
+            if (lines) { select(i); seekLinkedMusic(i); move(0); }
             else load(matches.get(i).id, 0);
         });
         rows.setOnItemLongClickListener((p, v, i, id) -> {
@@ -476,13 +646,36 @@ final class LyricsScreen {
 
     private void read() {
         if (!ReaderAccess.enabled(context)) { close.run(); return; }
-        page(song.title, this::home, "Tùy chọn", () -> songMenu(song));
+        page(song.title, song.id == 0 && linkedAudioPath != null ? close : this::home, "Tùy chọn", () -> songMenu(song));
         reading = true;
         makeList(true);
         LinearLayout controls = bar();
         stretch(controls, button("Câu trước", () -> move(-1)));
         stretch(controls, button("Đọc lại", () -> move(0)));
         stretch(controls, button("Câu sau", () -> move(1)));
+        if (linkedTimesMs != null && linkedAudioPath != null && !linkedAudioPath.isEmpty()) {
+            registerPlaybackSync();
+            LinearLayout syncBar = bar();
+            Button followBtn = button(autoFollowLrc ? "Theo nhạc: Bật" : "Theo nhạc: Tắt", null);
+            followBtn.setOnClickListener(v -> {
+                autoFollowLrc = !autoFollowLrc;
+                followBtn.setText(autoFollowLrc ? "Theo nhạc: Bật" : "Theo nhạc: Tắt");
+                PluginHostBridge.speak(context, autoFollowLrc ? "Đã bật chạy chữ theo nhạc" : "Đã tắt chạy chữ theo nhạc", true);
+            });
+            stretch(syncBar, followBtn);
+            stretch(syncBar, button("Lệch -0.5s", () -> {
+                lyricOffsetMs -= 500L;
+                PluginHostBridge.speak(context, String.format(java.util.Locale.US, "Độ lệch lời %+.1f giây", lyricOffsetMs / 1000.0), true);
+            }));
+            stretch(syncBar, button("Lệch +0.5s", () -> {
+                lyricOffsetMs += 500L;
+                PluginHostBridge.speak(context, String.format(java.util.Locale.US, "Độ lệch lời %+.1f giây", lyricOffsetMs / 1000.0), true);
+            }));
+            stretch(syncBar, button("0s", () -> {
+                lyricOffsetMs = 0L;
+                PluginHostBridge.speak(context, "Đã đặt độ lệch lời về 0 giây", true);
+            }));
+        }
         if (activity == null) root.addView(button("Đóng cửa sổ", close), -1, -2);
         else root.addView(button("Thao tác với câu", this::lineMenu), -1, -2);
         focusRow(position);
@@ -562,6 +755,7 @@ final class LyricsScreen {
     private void songMenu(Song s) {
         page(s.title, song == null ? this::home : this::read, null, null);
         LinearLayout group = body();
+        if (song != null && song.id == 0) option(group, "Lưu vào thư viện Nhắc lời", () -> save(song, position));
         if (song != null) option(group, "Thao tác với câu", this::lineMenu);
         for (int i = 0; i < SONG_ACTIONS.length; i++) {
             int action = i;

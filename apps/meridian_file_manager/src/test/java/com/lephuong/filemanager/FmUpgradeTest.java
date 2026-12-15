@@ -83,32 +83,6 @@ public class FmUpgradeTest {
         }
     }
 
-    @Test
-    public void testAudioMarks_saveSortEditRemoveAndLimit() {
-        MemPrefs prefs = new MemPrefs();
-        File audio = new File("/storage/emulated/0/Music/audiobook.mp3");
-
-        assertTrue(FmAudioMarks.save(prefs, audio, null, 120_000, "Chương 2"));
-        assertTrue(FmAudioMarks.save(prefs, audio, null, 30_000, "Chương 1"));
-        List<FmAudioMarks.Mark> list = FmAudioMarks.list(prefs, audio);
-        assertEquals(2, list.size());
-        assertEquals("Chương 1", list.get(0).title);
-        assertEquals(30_000, list.get(0).position);
-        assertEquals("Chương 2", list.get(1).title);
-
-        assertTrue(FmAudioMarks.save(prefs, audio, list.get(0), list.get(0).position, "Mở đầu"));
-        list = FmAudioMarks.list(prefs, audio);
-        assertEquals("Mở đầu", list.get(0).title);
-
-        assertTrue(FmAudioMarks.remove(prefs, audio, list.get(0)));
-        assertEquals(1, FmAudioMarks.list(prefs, audio).size());
-
-        for (int i = 1; i < FmAudioMarks.LIMIT; i++) {
-            assertTrue("Should save mark #" + i, FmAudioMarks.save(prefs, audio, null, i * 1000, "M" + i));
-        }
-        assertEquals(FmAudioMarks.LIMIT, FmAudioMarks.list(prefs, audio).size());
-        assertFalse("101st mark must be rejected", FmAudioMarks.save(prefs, audio, null, 999_999, "Overflow"));
-    }
 
     @Test
     public void testReviewPlanRenames_prefixSuffixNumberAndConflicts() throws Exception {
