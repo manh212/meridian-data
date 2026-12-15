@@ -49,7 +49,14 @@ public final class MmInit {
         if (enabledFn == null || logFn == null) return false;
         try {
             if (!Boolean.TRUE.equals(enabledFn.invoke(null))) return false;
-            logFn.invoke(null, TAG, priority, null, "%s", new Object[]{msg});
+            if (msg == null || msg.isEmpty()) return true;
+            String[] lines = msg.split("\r?\n");
+            int written = 0;
+            for (String line : lines) {
+                if (line.trim().isEmpty()) continue;
+                logFn.invoke(null, TAG, priority, null, "%s", new Object[]{line});
+                if (++written >= 18) break;
+            }
             return true;
         } catch (Throwable ignored) {
             return false;
