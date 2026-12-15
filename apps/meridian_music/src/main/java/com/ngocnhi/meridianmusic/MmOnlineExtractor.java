@@ -617,7 +617,7 @@ public final class MmOnlineExtractor {
         AudioStream best = null;
         int bestScore = Integer.MIN_VALUE;
         for (AudioStream a : streams) {
-            if (a == null || a.getContent() == null || a.getContent().isEmpty()) continue;
+            if (a == null || !a.isUrl() || !MmPlaybackGuard.remote(a.getContent())) continue;
             int score = Math.max(0, a.getAverageBitrate()) * 4;
             boolean isProgressive = a.getDeliveryMethod() == DeliveryMethod.PROGRESSIVE_HTTP;
             if (isProgressive) score += 1000;

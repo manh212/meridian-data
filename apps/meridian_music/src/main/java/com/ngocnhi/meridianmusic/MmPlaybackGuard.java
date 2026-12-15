@@ -10,6 +10,23 @@ final class MmPlaybackGuard {
         return applicationIcon != 0 ? applicationIcon : android.R.drawable.ic_media_play;
     }
 
+    static boolean remote(String path) {
+        if (path == null || !(path.regionMatches(true, 0, "https://", 0, 8)
+                || path.regionMatches(true, 0, "http://", 0, 7))) return false;
+        try {
+            java.net.URL url = new java.net.URL(path);
+            return !url.getHost().isEmpty();
+        } catch (java.net.MalformedURLException e) {
+            return false;
+        }
+    }
+
+    // Online extractors may return inline manifests, not just playable URLs.
+    // Only a real cache path may be handed to an in-process file decoder.
+    static boolean allowNative(String source) {
+        return source != null && (source.startsWith("/") || source.startsWith("content:"));
+    }
+
     interface Resolver {
         String resolve(String onlineUri) throws IOException;
     }
@@ -23,6 +40,8 @@ final class MmPlaybackGuard {
         try {
             String source = resolver.resolve(path);
             if (source == null || source.trim().isEmpty()) throw new IOException("Empty audio source");
+            if (!source.startsWith("/") && !remote(source))
+                throw new IOException("Unsupported online media source");
             return source;
         } catch (IOException | SecurityException | IllegalArgumentException | LinkageError e) {
             throw new SourceUnavailable(e);

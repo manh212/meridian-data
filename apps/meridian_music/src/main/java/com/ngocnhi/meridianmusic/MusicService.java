@@ -425,6 +425,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     /** Bài đang phát cần FFmpeg (máy không tự phát được định dạng này). */
     private boolean useFF = false;
+    // True only for a prepared network stream, never an offline file or a cached song.
+    private boolean directStream;
     private boolean forceDspOnce = false;
 
     private MediaPlayer player() {
@@ -452,20 +454,39 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 public boolean onError(MediaPlayer m, int what, int extra) {
-                    if (m != mp || host == null) return true;
+                    // Synchronous prepare failures already have one owner: the worker below.
+                    if (m != mp || host == null || !prepared) return true;
                     prepared = false;
+                    final int failedGeneration = playGen;
+                    if (directStream) {
+                        playing = false;
+                        MmInit.log(MusicService.this, "Phát luồng trực tuyến", what + "/" + extra, false);
+                        say("Không phát được luồng nhạc trực tuyến");
+                        detachIfIdle();
+                        updateSession();
+                        changed();
+                        h.postDelayed(() -> {
+                            if (failedGeneration == playGen && m == mp && index + 1 < queue.size())
+                                playIndex(index + 1, true);
+                        }, 800);
+                        return true;
+                    }
                     if (!(m instanceof MmFF) && MmFF.available() && index >= 0) {
                         // Máy không phát được: thử lại bằng FFmpeg
                         useFF = true;
                         h.post(new Runnable() {
-                            public void run() { playIndex(index, true, true); }
+                            public void run() {
+                                if (failedGeneration == playGen && m == mp) playIndex(index, true, true);
+                            }
                         });
                         return true;
                     }
                     String cur = current();
                     say("Máy không phát được định dạng " + (cur == null ? "này" : Mm.extName(cur)) + ", chuyển bài tiếp");
                     h.postDelayed(new Runnable() {
-                        public void run() { next(true); }
+                        public void run() {
+                            if (failedGeneration == playGen && m == mp) next(true);
+                        }
                     }, 800);
                     return true;
                 }
@@ -481,6 +502,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     /** ff: mở bằng FFmpeg (khi trình phát thường không phát được). */
     private void playIndex(int i, boolean play, boolean ff) {
+        playIndex(i, play, ff, null);
+    }
+
+    // A failed remote DSP attempt may fall back to Android's streaming player
+    // once, with the same source and position. Never persist a signed URL.
+    private void playIndex(int i, boolean play, boolean ff, final String platformStream) {
         clearGaplessNext();
         if (i < 0 || i >= queue.size()) return;
         saveResume();
@@ -510,10 +537,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return;
         }
         useFF = ff;
-        if (ff) forceDspOnce = false;
-        dspBlocked = false;
+        if (ff || platformStream != null) forceDspOnce = false;
+        dspBlocked = platformStream != null;
+        directStream = false;
         final int gen = ++playGen;
         final MediaPlayer m = player();
+        forceDspOnce = false;
         preparingPlayback = play;
         final long explicitSeek = pendingSeekMs;
         pendingSeekMs = -1L;
@@ -524,29 +553,44 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         prepExec.execute(new Runnable() {
             public void run() {
                 if (gen != playGen) return;
+                String resolved = null;
                 try {
                     m.reset();
-                    String actualSource = MmPlaybackGuard.source(path, MmOnlineExtractor.isOnlineUri(path),
-                            uri -> MmOnlineCache.preparePlayableSource(MusicService.this, uri));
+                    resolved = platformStream != null ? platformStream
+                            : MmPlaybackGuard.source(path, MmOnlineExtractor.isOnlineUri(path),
+                                    uri -> MmOnlineCache.preparePlayableSource(MusicService.this, uri));
+                    String actualSource = resolved;
+                    if (usedFf && !MmPlaybackGuard.allowNative(actualSource))
+                        throw new java.io.IOException("Remote source requires the platform player");
                     if (gen != playGen) return;
                     if (actualSource.startsWith("content:")) m.setDataSource(MusicService.this, Uri.parse(actualSource));
                     else m.setDataSource(actualSource);
                     m.prepare();
-                } catch (final Exception e) {
+                } catch (final Exception | LinkageError e) {
+                    final String failedSource = resolved;
                     h.post(new Runnable() {
                         public void run() {
                             if (gen != playGen || m != mp) return;
                             // An unavailable source is not a codec failure. Don't fetch it again
                             // for each decoder; still allow the normal bounded queue advance.
                             boolean sourceFailed = e instanceof MmPlaybackGuard.SourceUnavailable;
-                            if (!sourceFailed && !usedFf && !(m instanceof Mm8D) && MmFfPcmNative.isAvailable()) {
+                            boolean network = MmPlaybackGuard.remote(failedSource);
+                            if (network && platformStream == null && (m instanceof Mm8D || usedFf)) {
+                                pendingSeekMs = explicitSeek;
+                                playIndex(trackIdx, autoPlay, false, failedSource);
+                                return;
+                            }
+                            boolean fileFallback = !sourceFailed && !usedFf && MmPlaybackGuard.allowNative(failedSource);
+                            if (fileFallback && !(m instanceof Mm8D) && MmFfPcmNative.isAvailable()) {
                                 // Thử giải mã FFmpeg PCM đi chung ống dẫn DSP (Mm8D) trước khi rơi về MmFF
                                 Mm8D.applyProConfig(spatialConfig);
                                 forceDspOnce = true;
+                                pendingSeekMs = explicitSeek;
                                 playIndex(trackIdx, autoPlay, false);
                                 return;
                             }
-                            if (!sourceFailed && !usedFf && MmFF.available()) {
+                            if (fileFallback && MmFF.available()) {
+                                pendingSeekMs = explicitSeek;
                                 playIndex(trackIdx, autoPlay, true);
                                 return;
                             }
@@ -563,7 +607,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                                 consecutiveErrors = 0;
                                 say("Không mở được ba bài liên tiếp, đã dừng phát");
                             } else {
-                                say(sourceFailed ? "Không mở được nguồn nhạc trực tuyến"
+                                say(sourceFailed || network ? "Không mở được nguồn nhạc trực tuyến"
                                         : "Không mở được " + Mm.nameOf(path) + ". Máy có thể không hỗ trợ định dạng " + Mm.extName(path));
                                 if (trackIdx + 1 < queue.size()) {
                                     playIndex(trackIdx + 1, autoPlay);
@@ -577,6 +621,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     });
                     return;
                 }
+                final boolean remote = MmPlaybackGuard.remote(resolved);
                 final float gain = computeReplayGainLinear(path);
                 final Object[] tagData = loadTagsAndArt(path);
                 h.post(new Runnable() {
@@ -585,6 +630,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         consecutiveErrors = 0;
                         preparingPlayback = false;
                         prepared = true;
+                        directStream = remote;
                         rgLinear = gain;
                         title = (String) tagData[0];
                         artist = (String) tagData[1];
@@ -988,6 +1034,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             try { old.release(); } catch (Throwable ignored) {}
         }
         prepared = true;
+        directStream = false; // gapless preloading is restricted to files
         playing = true;
         consecutiveErrors = 0;
         String cur = current();

@@ -41,6 +41,10 @@ public final class MmOnlineCache {
 
     private MmOnlineCache() {}
 
+    static boolean shouldPrecache(long bytes) {
+        return bytes > 0 && bytes <= MAX_PRECACHE_BYTES;
+    }
+
     public static File cacheDir(Context ctx) {
         File dir = new File(ctx.getApplicationContext().getCacheDir(), "online_cache");
         if (!dir.exists()) dir.mkdirs();
@@ -74,23 +78,28 @@ public final class MmOnlineCache {
         if (cached != null) return cached.getAbsolutePath();
 
         MmOnlineExtractor.ResolvedStream rs = MmOnlineExtractor.resolveAudioStream(ctx, onlineUri);
+        if (!MmPlaybackGuard.remote(rs.streamUrl)) throw new IOException("Invalid media URL");
         if (rs.isHls) return rs.streamUrl;
 
         long contentLen = probeContentLength(rs.streamUrl);
-        if (contentLen <= MAX_PRECACHE_BYTES) {
+        // A failed HEAD returns -1. Never try to pre-download an unknown-length or
+        // live stream to completion before starting the platform player.
+        if (shouldPrecache(contentLen)) {
             String ext = safeExt(rs.ext);
             File dst = new File(cacheDir(ctx), hashKey(onlineUri) + "." + ext);
             File part = new File(cacheDir(ctx), hashKey(onlineUri) + "." + ext + ".part");
             try {
                 downloadProgressiveRange(rs.streamUrl, part, contentLen);
-                if (part.isFile() && part.length() > 4096L) {
+                if (part.isFile() && part.length() > 4096L && part.length() == contentLen) {
                     if (dst.exists()) dst.delete();
                     if (part.renameTo(dst)) {
                         trimLruCache(ctx);
                         return dst.getAbsolutePath();
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (IOException | SecurityException ignored) {
+                // Keep the resolved URL playable if caching failed.
+            } finally {
                 if (part.exists()) part.delete();
             }
         }
@@ -193,22 +202,33 @@ public final class MmOnlineCache {
                         conn.setRequestProperty("Range", "bytes=" + offset + "-" + end);
 
                         int code = conn.getResponseCode();
+                        String type = conn.getContentType();
+                        if (type != null) {
+                            String mime = type.toLowerCase(Locale.ROOT);
+                            if (mime.startsWith("text/html") || mime.startsWith("application/json"))
+                                throw new IOException("Expected audio, received an error document");
+                        }
                         if (code == 416) {
                             // Đã chạm cuối tệp
                             return;
                         }
                         if (code == 200) {
                             // Máy chủ không hỗ trợ Range -> đọc trọn luồng từ đầu trong 1 lượt
-                            if (offset > 0L) {
-                                fos.getChannel().truncate(0L);
-                                fos.getChannel().position(0L);
-                            }
+                            fos.getChannel().truncate(0L);
+                            fos.getChannel().position(0L);
+                            offset = 0L;
                             try (InputStream in = conn.getInputStream()) {
                                 int n;
                                 while ((n = in.read(buf)) >= 0) {
-                                    if (n > 0) fos.write(buf, 0, n);
+                                    if (n > 0) {
+                                        if (totalLen > 0 && fos.getChannel().position() + n > totalLen)
+                                            throw new IOException("Media exceeds advertised length");
+                                        fos.write(buf, 0, n);
+                                    }
                                 }
                             }
+                            if (totalLen > 0 && fos.getChannel().position() != totalLen)
+                                throw new IOException("Incomplete media response");
                             return;
                         }
                         if (code != 206) {
@@ -225,6 +245,8 @@ public final class MmOnlineCache {
                             int n;
                             while ((n = in.read(buf)) >= 0) {
                                 if (n > 0) {
+                                    if (totalLen > 0 && offset + gotBytes + n > totalLen)
+                                        throw new IOException("Invalid media range length");
                                     fos.write(buf, 0, n);
                                     gotBytes += n;
                                 }
@@ -239,6 +261,9 @@ public final class MmOnlineCache {
                             return;
                         }
                     } catch (IOException e) {
+                        // Never append a retried chunk after a partial copy.
+                        fos.getChannel().truncate(offset);
+                        fos.getChannel().position(offset);
                         lastErr = e;
                         sleepQuiet(400L * (attempt + 1));
                     } finally {

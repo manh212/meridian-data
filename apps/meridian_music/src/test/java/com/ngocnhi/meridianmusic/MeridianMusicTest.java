@@ -3,6 +3,8 @@ package com.ngocnhi.meridianmusic;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
+import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.extractor.stream.DeliveryMethod;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -709,6 +711,75 @@ public class MeridianMusicTest {
             } catch (MmPlaybackGuard.SourceUnavailable expected) {
                 assertNotNull(expected.getCause());
             }
+        }
+    }
+
+    @Test public void skipInlineManifestEvenWhenItHasHigherBitrate() {
+        AudioStream inline = new AudioStream.Builder().setId("inline")
+                .setContent("<MPD>not a media file</MPD>", false)
+                .setDeliveryMethod(DeliveryMethod.DASH).setAverageBitrate(1600).build();
+        AudioStream hls = new AudioStream.Builder().setId("hls")
+                .setContent("https://example.org/play?format=hls", true)
+                .setDeliveryMethod(DeliveryMethod.HLS).setAverageBitrate(128).build();
+        assertSame(hls, MmOnlineExtractor.pickBestAudioStream(Arrays.asList(inline, hls)));
+        assertNull(MmOnlineExtractor.pickBestAudioStream(Arrays.asList(inline)));
+    }
+
+    @Test public void networkErrorsDoNotSelectNativeFileDecoder() {
+        for (String s : new String[]{"https://example.org/play.m3u8", "https://example.org/audio.m4a",
+                "HTTP://example.org/song", "https://example.org/playback?part=1"}) {
+            assertTrue(MmPlaybackGuard.remote(s));
+            assertFalse(MmPlaybackGuard.allowNative(s));
+        }
+        for (String s : new String[]{"/Music/test.mp3", "content://media/123", "/cache/online_cache/id.m4a"}) {
+            assertFalse(MmPlaybackGuard.remote(s));
+            assertTrue(MmPlaybackGuard.allowNative(s));
+        }
+        assertFalse(MmPlaybackGuard.allowNative(null));
+    }
+
+    @Test public void rejectInvalidResolvedStreamBeforePlayerOrNativeRetry() {
+        for (String s : new String[]{"<MPD/>", "#EXTM3U", "yt://id", "https://", "file:///data/test"}) {
+            try {
+                MmPlaybackGuard.source("yt://id", true, ignored -> s);
+                fail("unexpected source type");
+            } catch (MmPlaybackGuard.SourceUnavailable expected) {
+                assertTrue(expected.getCause() instanceof java.io.IOException);
+            }
+        }
+    }
+
+    @Test public void doNotPrecacheUnboundedOrOversizedStreams() {
+        assertFalse(MmOnlineCache.shouldPrecache(-1));
+        assertFalse(MmOnlineCache.shouldPrecache(0));
+        assertTrue(MmOnlineCache.shouldPrecache(4L * 1024L * 1024L));
+        assertTrue(MmOnlineCache.shouldPrecache(25L * 1024L * 1024L));
+        assertFalse(MmOnlineCache.shouldPrecache(25L * 1024L * 1024L + 1L));
+    }
+
+    @Test public void partialResponseRetryDoesNotDuplicateAudio() throws Exception {
+        byte[] audio = new byte[8200];
+        for (int i = 0; i < audio.length; i++) audio[i] = (byte)i;
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/song", exchange -> {
+            int count = attempts.getAndIncrement() == 0 ? 4300 : audio.length;
+            exchange.sendResponseHeaders(200, count);
+            try (java.io.OutputStream out = exchange.getResponseBody()) {
+                out.write(audio, 0, count);
+            }
+        });
+        server.start();
+        File f = File.createTempFile("music-retry", ".m4a");
+        try {
+            MmOnlineCache.downloadProgressiveRange(
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/song", f, audio.length);
+            assertArrayEquals(audio, Files.readAllBytes(f.toPath()));
+            assertEquals(2, attempts.get());
+        } finally {
+            server.stop(0);
+            f.delete();
         }
     }
 }

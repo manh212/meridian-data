@@ -201,7 +201,7 @@ public class Mm8D extends MediaPlayer {
 
             if (!mediaCodecOk) {
                 // Thử giải mã qua FFmpeg PCM JNI để các định dạng hiếm (APE, DSD, AC3, DTS, WavPack...) vẫn đi chung ống dẫn DSP
-                if (path != null && !path.startsWith("content:") && MmFfPcmNative.isAvailable()) {
+                if (path != null && path.startsWith("/") && MmFfPcmNative.isAvailable()) {
                     long h = MmFfPcmNative.nativeOpen(path);
                     if (h != 0L) {
                         ffPcmHandle = h;
