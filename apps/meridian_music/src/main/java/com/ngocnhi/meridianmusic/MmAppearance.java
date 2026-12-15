@@ -137,8 +137,8 @@ final class MmAppearance {
         b.setTypeface(null, primary ? Typeface.BOLD : Typeface.NORMAL);
         b.setAllCaps(false);
         b.setSingleLine(true);
-        b.setMinHeight(dp(46));
-        b.setMinimumHeight(dp(46));
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setPadding(dp(4), dp(8), dp(4), dp(8));
@@ -296,6 +296,7 @@ final class MmAppearance {
 
             badgeTv = new TextView(context);
             badgeTv.setTextSize(13);
+            badgeTv.setMaxWidth((int) (context.getResources().getDisplayMetrics().widthPixels * 0.42f));
             badgeTv.setTypeface(null, Typeface.BOLD);
             badgeTv.setPadding(dp(10), dp(5), dp(10), dp(5));
             badgeTv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
