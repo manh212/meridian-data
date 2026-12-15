@@ -3,6 +3,10 @@ package com.ngocnhi.meridianmusic;
 import android.os.Bundle;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import static com.ngocnhi.meridianmusic.MmSpatialConfig.*;
 
 /** Rebuild each settings page from the current mix, not a snapshot from its parent. */
@@ -10,12 +14,31 @@ final class MmSpatialMenus {
 
     private MmSpatialMenus() {}
 
-    static String summaryLabel(MusicService m) {
-        MmSpatialConfig c = m.spatialConfig;
-        if (!c.enabled) return "Tắt";
+    static final String STEM_SOURCE = "stem-source";
+
+    // The settings and source picker also work while the service is starting or idle.
+    static MmSpatialConfig config(MusicActivity a) {
+        MusicService m = MusicService.inst;
+        return m != null ? m.spatialConfig : MmSpatialConfig.load(a);
+    }
+
+    static void apply(MusicActivity a, MmSpatialConfig next) {
+        MusicService m = MusicService.inst;
+        if (m != null) m.updateSpatialConfig(next);
+        else next.save(a);
+    }
+
+    private static String current() {
+        MusicService m = MusicService.inst;
+        return m == null ? null : m.current();
+    }
+
+    static String summaryLabel(MusicActivity a) {
+        MmSpatialConfig c = config(a);
+        if (!c.enabled) return "3D tắt";
         if (c.mode == MmSpatialConfig.MODE_MULTI_LAYER) {
-            boolean ready = m.current() != null && MmStemSeparator.hasStems(m, m.current());
-            return ready ? "Đa lớp 3D (AI 4 stem)" : "Đa lớp 3D (chưa tách AI)";
+            boolean ready = ready(a);
+            return ready ? "Đa lớp 3D, 4 nhạc cụ" : "Đa lớp 3D";
         }
         if (usesBrir(c)) {
             return MmSpatialConfig.BRIR_NAMES[Math.max(0, Math.min(c.brirPreset, MmSpatialConfig.BRIR_NAMES.length - 1))];
@@ -23,8 +46,8 @@ final class MmSpatialMenus {
         return MmSpatialConfig.ROOM_NAMES[c.roomPreset] + ", " + MmSpatialConfig.TRAJ_NAMES[c.trajectory];
     }
 
-    static String eqLabel(MusicService m) {
-        int idx = Math.max(0, Math.min(MmHeadphoneEq.PRESET_NAMES.length - 1, m.spatialConfig.headphoneEqPreset));
+    static String eqLabel(MusicActivity a) {
+        int idx = Math.max(0, Math.min(MmHeadphoneEq.PRESET_NAMES.length - 1, config(a).headphoneEqPreset));
         return MmHeadphoneEq.PRESET_NAMES[idx];
     }
 
@@ -45,10 +68,9 @@ final class MmSpatialMenus {
     private interface Change { void apply(MmSpatialConfig config); }
 
     private static void change(MusicActivity a, Change edit) {
-        MusicService m = a.svc();
-        MmSpatialConfig next = m.spatialConfig.copy();
+        MmSpatialConfig next = config(a).copy();
         edit.apply(next);
-        m.updateSpatialConfig(next);
+        apply(a, next);
     }
 
     static void pitchMenu(MusicActivity a) {
@@ -67,7 +89,7 @@ final class MmSpatialMenus {
 
     static void headphoneEqMenu(MusicActivity a) {
         MmOptionSheet.open(a, "Bộ chỉnh âm và bù tai nghe", s -> {
-            MmSpatialConfig c = a.svc().spatialConfig;
+            MmSpatialConfig c = config(a);
             for (int i = 0; i < MmHeadphoneEq.PRESET_NAMES.length; i++) {
                 final int k = i;
                 if (k == MmHeadphoneEq.PRESET_CUSTOM_AUTOEQ) {
@@ -114,7 +136,7 @@ final class MmSpatialMenus {
     }
 
     static void soundstageMenu(MusicActivity a) {
-        MmOptionSheet.open(a, "Âm thanh 3D", s -> spatial(a, s));
+        MmOptionSheet.open(a, "Tách nhạc và chỉnh âm 3D", s -> spatial(a, s));
     }
 
     private static boolean usesBrir(MmSpatialConfig c) {
@@ -123,47 +145,55 @@ final class MmSpatialMenus {
     }
 
     private static boolean ready(MusicActivity a) {
-        String track = a.svc().current();
-        return track != null && MmStemSeparator.hasStems(a, track);
+        String track = current();
+        return local(track) && MmStemSeparator.hasStems(a, track);
     }
 
     private static void spatial(MusicActivity a, MmOptionSheet s) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         boolean multi = c.mode == MODE_MULTI_LAYER;
-        boolean canMix = (c.enabled && multi) || MmStemSeparator.isOnnxRuntimeAvailable() || ready(a);
-        String[] modes = canMix ? new String[]{"Tắt", "Toàn bản nhạc", "Đa lớp 3D"}
-                                : new String[]{"Tắt", "Toàn bản nhạc"};
-        s.choice("Chế độ", modes,
+        boolean activeMix = c.enabled && (!multi || ready(a));
+        s.choice("Chế độ", new String[]{"Tắt", "Toàn bản nhạc", "Đa lớp 3D"},
                 c.enabled ? c.mode + 1 : 0, k -> change(a, x -> {
                     x.enabled = k != 0;
                     if (x.enabled) x.mode = k - 1;
                 }));
-        if (MmStemSeparator.isBusy()) {
-            s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
-        }
+        String song = source(a);
+        String sourceName = song == null ? "Chọn bài trên máy" : Mm.title(song);
+        s.child("Tách nhạc", sourceName, sub -> separation(a, sub));
+        // Missing stems must not hide the normal 3D path. Switching is explicit,
+        // not a side effect of browsing the picker or receiving an AI callback.
+        String label = activeMix ? (multi ? "Đa lớp" : "Toàn bản nhạc")
+                : c.enabled ? "Chuyển sang toàn bản nhạc" : "Bật cho toàn bản nhạc";
+        s.child("Chỉnh âm 3D", label, () -> {
+            if (!activeMix) change(a, x -> { x.enabled = true; x.mode = MODE_FULL_MIX; });
+        }, sub -> adjust(a, sub));
+        if (MmStemSeparator.isBusy()) s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
+    }
+
+    private static void adjust(MusicActivity a, MmOptionSheet s) {
+        MmSpatialConfig c = config(a);
         if (!c.enabled) return;
-        boolean split = multi && ready(a);
-        if (multi) {
-            if (split) s.child("Các lớp nhạc cụ", "", sub -> layers(a, sub));
-            modelActions(a, s, split);
-        }
-        if (!multi || split) {
-            s.range("Cường độ 3D", Math.round(c.spatialBlend * 100), 0, 100, 5, "%",
-                    k -> change(a, x -> x.spatialBlend = k / 100f));
-            if (c.spatialBlend > 0) {
-                String room = usesBrir(c) ? BRIR_NAMES[c.brirPreset] : ROOM_NAMES[c.roomPreset];
-                s.child("Phòng âm thanh", room, sub -> roomSettings(a, sub));
-                if (!multi) s.child("Sân khấu", TRAJ_NAMES[c.trajectory], sub -> stage(a, sub));
-                s.child("Xử lý âm thanh", "", sub -> effects(a, sub));
-            }
+        boolean multi = c.mode == MODE_MULTI_LAYER;
+        if (multi && !ready(a)) return;
+        if (multi) s.child("Các lớp nhạc cụ", "", sub -> layers(a, sub));
+        s.range("Cường độ 3D", Math.round(c.spatialBlend * 100), 0, 100, 5, "%",
+                k -> change(a, x -> x.spatialBlend = k / 100f));
+        if (c.spatialBlend > 0) {
+            String room = usesBrir(c) ? BRIR_NAMES[c.brirPreset] : ROOM_NAMES[c.roomPreset];
+            s.child("Phòng âm thanh", room, sub -> roomSettings(a, sub));
+            if (!multi) s.child("Sân khấu", TRAJ_NAMES[c.trajectory], sub -> stage(a, sub));
+            s.child("Xử lý âm thanh", "", sub -> effects(a, sub));
         }
         s.action("reset", "Đặt lại âm thanh 3D", () -> a.confirm(
                 "Đặt lại âm thanh 3D?", "Đặt lại", () -> {
-                    MusicService m = a.svc();
+                    MmSpatialConfig old = config(a);
                     MmSpatialConfig def = new MmSpatialConfig();
-                    def.headphoneEqPreset = m.spatialConfig.headphoneEqPreset;
-                    def.customEqPath = m.spatialConfig.customEqPath;
-                    m.updateSpatialConfig(def);
+                    def.headphoneEqPreset = old.headphoneEqPreset;
+                    def.customEqPath = old.customEqPath;
+                    def.customStemModelPath = old.customStemModelPath;
+                    def.customBrirPath = old.customBrirPath;
+                    apply(a, def);
                     s.refresh(true);
                 }));
     }
@@ -173,7 +203,7 @@ final class MmSpatialMenus {
     }
 
     private static void effects(MusicActivity a, MmOptionSheet s) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         if (!spatialActive(a, c)) return;
         if (c.mode == MODE_FULL_MIX || MmSpatialNative.isAvailable()) {
             s.toggle("Giữ âm trầm", c.preserveBass, () -> change(a, x -> x.preserveBass = !x.preserveBass));
@@ -187,7 +217,7 @@ final class MmSpatialMenus {
     }
 
     private static void roomSettings(MusicActivity a, MmOptionSheet s) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         if (!spatialActive(a, c)) return;
         boolean brir = usesBrir(c);
         String room = brir ? BRIR_NAMES[c.brirPreset] : ROOM_NAMES[c.roomPreset];
@@ -202,7 +232,7 @@ final class MmSpatialMenus {
     }
 
     private static void roomPicker(MusicActivity a, MmOptionSheet picker) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         if (!spatialActive(a, c)) return;
         boolean brir = usesBrir(c);
         boolean canUseBrir = c.mode == MODE_FULL_MIX && MmSpatialNative.isAvailable();
@@ -230,7 +260,7 @@ final class MmSpatialMenus {
     }
 
     private static void stage(MusicActivity a, MmOptionSheet s) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         if (c.mode != MODE_FULL_MIX || !spatialActive(a, c)) return;
         boolean brir = usesBrir(c);
         s.choice("Stereo", STEREO_NAMES, c.stereoMode, k -> change(a, x -> x.stereoMode = k));
@@ -276,30 +306,80 @@ final class MmSpatialMenus {
                 k -> change(a, x -> x.distanceM = k / 100f));
     }
 
-    private static void modelActions(MusicActivity a, MmOptionSheet s, boolean split) {
-        if (MmStemSeparator.isBusy()) return;
-        MusicService m = a.svc();
-        String track = m.current();
-        String path = m.spatialConfig.customStemModelPath;
-        boolean runtime = MmStemSeparator.isOnnxRuntimeAvailable();
-        boolean model = MmStemSeparator.resolveModelFile(a, path) != null;
-        boolean local = track != null && !MmOnlineExtractor.isOnlineUri(track)
-                && (track.startsWith("content:") || new File(track).isFile());
-        if (!split && runtime && model && local) {
-            s.action("split", "Tách 4 nhạc cụ", () -> {
-                if (track.equals(a.svc().current()) && !MmStemSeparator.isBusy())
-                    MmStemSeparator.separateTrack(a, track, path, progress(a, track));
-            });
+    private static final String STEM_HISTORY = "sp_stem_sources";
+
+    private static boolean local(String path) {
+        if (path == null || path.isEmpty() || MmOnlineExtractor.isOnlineUri(path)) return false;
+        if (path.startsWith("content:")) return true;
+        File f = new File(path);
+        return f.isAbsolute() && f.isFile() && f.canRead();
+    }
+
+    private static String source(MusicActivity a) {
+        if (a.stemSource != null) return local(a.stemSource) ? a.stemSource : null;
+        String playing = current();
+        return local(playing) ? playing : null;
+    }
+
+    static void pickedSource(MusicActivity a, String path) {
+        if (!local(path) || (!path.startsWith("content:") && !Mm.isAudio(path))) {
+            a.say("Không mở được bài này. Hãy chọn lại tệp âm thanh.");
+            return;
         }
-        String[] cache = MmStemSeparator.stemsCacheRoot(a).list();
-        if (runtime && !model) {
+        a.stemSource = path;
+        if (a.optionSheet == null) MmOptionSheet.open(a, "Tách nhạc", s -> separation(a, s));
+        else a.optionSheet.refresh(true);
+    }
+
+    private static void separation(MusicActivity a, MmOptionSheet s) {
+        if (MmStemSeparator.isBusy()) {
+            s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
+            return;
+        }
+        String song = source(a);
+        if (a.stemSource != null && !local(a.stemSource)) {
+            s.note("Không còn truy cập được tệp gốc. Hãy chọn lại bài.");
+            song = null;
+        }
+        final String track = song;
+        boolean split = track != null && MmStemSeparator.hasStems(a, track);
+        boolean runtime = MmStemSeparator.isOnnxRuntimeAvailable();
+        String path = config(a).customStemModelPath;
+        boolean model = MmStemSeparator.resolveModelFile(a, path) != null;
+        String label = track == null ? "" : (split ? "Đã tách, " : "") + Mm.title(track);
+        if (track == null && MmOnlineExtractor.isOnlineUri(current()))
+            s.note("Bài đang phát trực tuyến. Chọn tệp đã tải về để tách.");
+        s.child("Chọn bài trên máy", label, new Sources(a));
+        if (split) {
+            boolean same = track.equals(current());
+            MmSpatialConfig config = config(a);
+            if (same && config.enabled && config.mode == MODE_MULTI_LAYER) {
+                s.child("Các lớp nhạc cụ", "", sub -> layers(a, sub));
+            } else {
+                s.action("use", same ? "Bật 4 lớp cho bài này" : "Phát bản đã tách",
+                        () -> {
+                            if (a.optionSheet == s && !a.isFinishing() && !a.isDestroyed()
+                                    && MusicService.listener == a) useStems(a, track);
+                        });
+            }
+        } else if (runtime && model && track != null) {
+            s.action("split", "Tách 4 nhạc cụ", () -> {
+                if (local(track) && !MmStemSeparator.isBusy()) {
+                    a.stemSource = track;
+                    MmStemSeparator.separateTrack(a, track, path, progress(a, track));
+                } else a.say("Hãy chọn lại bài trên máy");
+            });
+        } else if (!runtime) {
+            s.note("Thiếu bộ xử lý ONNX. Vẫn có thể mở bài đã tách.");
+        } else if (!model) {
             s.action("download", "Tải mô hình Demucs (304 MB)", () ->
                     MmStemSeparator.downloadModel(a, progress(a, null)));
         }
+        String[] cache = MmStemSeparator.stemsCacheRoot(a).list();
         if (runtime || (cache != null && cache.length > 0)) {
             s.child("Dữ liệu AI", runtime && model ? "Đã có mô hình" : "", sub -> {
                 if (MmStemSeparator.isBusy()) return;
-                String file = a.svc().spatialConfig.customStemModelPath;
+                String file = config(a).customStemModelPath;
                 if (MmStemSeparator.isOnnxRuntimeAvailable()) {
                     asset(a, sub, "Mô hình Demucs", "onnx", ".onnx", file, !file.isEmpty(),
                             () -> change(a, x -> x.customStemModelPath = ""));
@@ -312,6 +392,110 @@ final class MmSpatialMenus {
                                 sub.refresh(true);
                             }));
                 }
+            });
+        }
+    }
+
+    private static void useStems(MusicActivity a, String path) {
+        if (!local(path) || !MmStemSeparator.hasStems(a, path)) {
+            a.say("Không tìm thấy bài gốc hoặc đủ 4 lớp nhạc cụ");
+            return;
+        }
+        MusicService m = a.svc();
+        if (!m.spatialConfig.enabled || m.spatialConfig.mode != MODE_MULTI_LAYER)
+            change(a, x -> { x.enabled = true; x.mode = MODE_MULTI_LAYER; });
+        if (path.equals(m.current())) return;
+        int index = m.queue.indexOf(path);
+        if (index < 0) {
+            boolean empty = m.queue.isEmpty();
+            m.addNext(Collections.singletonList(path));
+            if (empty) return; // addNext starts an empty queue itself.
+            index = m.queue.indexOf(path);
+        }
+        if (index >= 0) m.playIndex(index, true);
+    }
+
+    /** Old cache folders are hashes, not song names. Only list a match after checking the
+     * original and all four outputs. Library I/O and URI permission checks stay off the UI. */
+    private static final class Sources implements MmOptionSheet.Page {
+        private final MusicActivity a;
+        private final List<String> separated = new ArrayList<>(), other = new ArrayList<>();
+        private boolean started, loaded, onlySeparated, cachePresent;
+
+        Sources(MusicActivity activity) { a = activity; }
+
+        public void build(MmOptionSheet s) {
+            s.action("file", "Chọn tệp âm thanh", () -> {
+                s.close();
+                pickViaFileManager(a, STEM_SOURCE, android.text.TextUtils.join(",", Mm.EXTS), "Chọn bài để tách");
+            });
+            s.action("path", "Nhập đường dẫn", () ->
+                    a.askText("Chọn bài để tách", "Đường dẫn tệp âm thanh", "", false, path -> {
+                        pickedSource(a, path.trim());
+                        s.close();
+                    }));
+            if (!started) {
+                started = true;
+                LinkedHashSet<String> paths = new LinkedHashSet<>();
+                paths.add(source(a));
+                MusicService m = MusicService.inst;
+                if (m != null) {
+                    paths.add(m.current());
+                    paths.addAll(m.queue);
+                }
+                new Thread(() -> scan(s, paths), "MusicStemSources").start();
+            }
+            if (!loaded) { s.note("Đang tìm bài trên máy"); return; }
+            if (!separated.isEmpty() && !other.isEmpty())
+                s.toggle("Chỉ hiện bài đã tách", onlySeparated, () -> onlySeparated = !onlySeparated);
+            if (cachePresent && separated.isEmpty())
+                s.note("Chưa khớp được bản đã tách. Chọn lại tệp gốc chưa đổi tên hoặc vị trí.");
+            for (String path : separated) row(s, path, true);
+            if (!onlySeparated) for (String path : other) row(s, path, false);
+        }
+
+        private void row(MmOptionSheet s, String path, boolean done) {
+            String name = (done ? "Đã tách: " : "") + Mm.title(path);
+            if (path.equals(current())) name += ", bài hiện tại";
+            s.action(path, name, () -> {
+                if (local(path)) a.stemSource = path;
+                else a.say("Không còn truy cập được tệp gốc");
+                s.close();
+            });
+        }
+
+        private void scan(MmOptionSheet sheet, LinkedHashSet<String> paths) {
+            List<String> hits = new ArrayList<>(), rest = new ArrayList<>();
+            String[] files = MmStemSeparator.stemsCacheRoot(a).list();
+            boolean cache = files != null && files.length != 0;
+            try {
+                paths.addAll(Mm.stringList(a, STEM_HISTORY));
+                paths.addAll(Mm.stringList(a, "queue"));
+                paths.addAll(Mm.recent(a));
+                for (String list : Mm.playlistNames(a)) paths.addAll(Mm.playlist(a, list));
+                for (Mm.Track item : Mm.library()) paths.add(item.path);
+                for (String path : paths) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    if (!local(path)) continue;
+                    if (path.startsWith("content:")) {
+                        try (android.content.res.AssetFileDescriptor fd = a.getContentResolver()
+                                .openAssetFileDescriptor(android.net.Uri.parse(path), "r")) {
+                            if (fd == null) continue;
+                        } catch (Exception denied) { continue; }
+                    }
+                    if (cache && MmStemSeparator.hasStems(a, path)) hits.add(path);
+                    else rest.add(path);
+                }
+            } catch (RuntimeException ignored) {
+                // Manual file selection remains available even if a media provider disappeared.
+            }
+            a.h.post(() -> {
+                if (a.isFinishing() || a.isDestroyed() || a.optionSheet != sheet) return;
+                separated.addAll(hits);
+                other.addAll(rest);
+                cachePresent = cache;
+                loaded = true;
+                sheet.refresh(false);
             });
         }
     }
@@ -330,6 +514,13 @@ final class MmSpatialMenus {
             public void onDone(boolean ok, String message) {
                 a.h.postDelayed(() -> {
                     MusicService m = MusicService.inst;
+                    if (ok && track != null && MmStemSeparator.hasStems(a, track)) {
+                        List<String> paths = Mm.stringList(a, STEM_HISTORY);
+                        if (!paths.contains(track)) {
+                            paths.add(track);
+                            Mm.saveStringList(a, STEM_HISTORY, paths);
+                        }
+                    }
                     // The user may have changed tracks or turned the effect off during separation.
                     if (ok && track != null && m != null && track.equals(m.current())
                             && m.spatialConfig.enabled && m.spatialConfig.mode == MODE_MULTI_LAYER) {
@@ -349,7 +540,7 @@ final class MmSpatialMenus {
     }
 
     private static void layers(MusicActivity a, MmOptionSheet s) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         if (!c.enabled || c.mode != MODE_MULTI_LAYER || !ready(a)) return;
         for (int i = 0; i < LAYER_COUNT; i++) {
             final int k = i;
@@ -365,7 +556,7 @@ final class MmSpatialMenus {
     }
 
     private static void layer(MusicActivity a, MmOptionSheet s, int i) {
-        MmSpatialConfig c = a.svc().spatialConfig;
+        MmSpatialConfig c = config(a);
         if (!c.enabled || c.mode != MODE_MULTI_LAYER || !ready(a)) return;
         LayerPose p = c.layers[i];
         boolean anySolo = solo(c);
