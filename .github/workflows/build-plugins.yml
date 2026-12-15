@@ -630,7 +630,8 @@ jobs:
                   if [ "$id" = "meridian_music" ]; then
                     test_class=com.ngocnhi.meridianmusic.MeridianMusicTest
                     javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/com/ngocnhi/meridianmusic/MmSpatialBridgeTest.java"
-                    java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore com.ngocnhi.meridianmusic.MmSpatialBridgeTest
+                    javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/com/ngocnhi/meridianmusic/MmRoomBufferTest.java"
+                    java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore com.ngocnhi.meridianmusic.MmSpatialBridgeTest com.ngocnhi.meridianmusic.MmRoomBufferTest
                   fi
                   javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/${test_class//.//}.java"
                   java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore "$test_class"

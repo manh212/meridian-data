@@ -73,6 +73,38 @@ public final class MmOnlineCache {
      * - Nếu chưa -> giải mã URL luồng; nếu progressive <= 25 MB thì tải đệm phân đoạn Range rồi trả tệp cục bộ;
      *   nếu HLS (.m3u8) hoặc > 25 MB thì trả trực tiếp URL HTTPS để phát tức thì.
      */
+    static String prepareSpatialSource(Context ctx, String onlineUri,
+                                       java.util.function.BooleanSupplier canceled) throws IOException {
+        MmRoomBuffer.checkCanceled(canceled);
+        File cached = findCachedFile(ctx, onlineUri);
+        if (cached != null) return cached.getAbsolutePath();
+        MmOnlineExtractor.ResolvedStream stream = MmOnlineExtractor.resolveAudioStream(ctx, onlineUri);
+        MmRoomBuffer.checkCanceled(canceled);
+        if (!MmPlaybackGuard.remote(stream.streamUrl)) throw new IOException("Invalid media URL");
+        File dir = cacheDir(ctx);
+        File work = null;
+        try {
+            work = File.createTempFile("room_buffer_", ".part", ctx.getCacheDir());
+            String ext = MmRoomBuffer.download(stream.streamUrl, stream.isHls, safeExt(stream.ext), work, canceled);
+            MmRoomBuffer.checkCanceled(canceled);
+            if (work.length() <= 4096L) throw new IOException("Incomplete room buffer");
+            File ready = findCachedFile(ctx, onlineUri);
+            if (ready != null) return ready.getAbsolutePath();
+            File output = new File(dir, hashKey(onlineUri) + "." + ext);
+            if (!work.renameTo(output)) throw new IOException("Unable to finalize room buffer");
+            trimLruCache(ctx);
+            return output.isFile() ? output.getAbsolutePath() : stream.streamUrl;
+        } catch (java.io.InterruptedIOException e) {
+            MmRoomBuffer.checkCanceled(canceled);
+            return stream.streamUrl;
+        } catch (IOException | SecurityException e) {
+            MmRoomBuffer.checkCanceled(canceled);
+            return stream.streamUrl;
+        } finally {
+            if (work != null) work.delete();
+        }
+    }
+
     public static String preparePlayableSource(Context ctx, String onlineUri) throws IOException {
         File cached = findCachedFile(ctx, onlineUri);
         if (cached != null) return cached.getAbsolutePath();

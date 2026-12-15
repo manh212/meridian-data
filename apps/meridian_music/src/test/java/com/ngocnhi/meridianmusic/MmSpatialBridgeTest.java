@@ -34,6 +34,15 @@ public final class MmSpatialBridgeTest {
         }
     }
 
+    @Test public void stalePrepareCompletionCannotChangeTheCurrentQueue() {
+        Object first = new Object(), current = new Object();
+        assertTrue(MmSpatialBridge.acceptResult(30, 30, current, current));
+        assertFalse(MmSpatialBridge.acceptResult(29, 30, first, current));
+        assertFalse(MmSpatialBridge.acceptResult(29, 30, current, current)); // stop/cancel with same handle
+        assertFalse(MmSpatialBridge.acceptResult(30, 30, first, current)); // engine replaced
+        assertFalse(MmSpatialBridge.acceptResult(30, 30, null, null));
+    }
+
     @Test public void originalControlsOnlyOnLocalUnrenderedMedia() {
         assertTrue(MmSpatialBridge.controlSource(null, false)); // Safe preferences before selecting a track.
         assertTrue(MmSpatialBridge.controlSource("/music/a.wav", false));

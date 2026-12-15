@@ -25,6 +25,8 @@ final class MmSpatialBridge {
     private final Constructor<? extends MediaPlayer> factory;
     private final SharedPreferences config;
     private final java.lang.reflect.Method resetControls;
+    private final java.lang.reflect.Method reload, effectState, effectLayers, effectNote;
+    private final boolean global;
 
     MmSpatialBridge(Context context) {
         app = context.getApplicationContext();
@@ -46,7 +48,31 @@ final class MmSpatialBridge {
             } catch (NoSuchMethodException | SecurityException unavailable) { /* Matching earlier host. */ }
         }
         resetControls = optional;
+        java.lang.reflect.Method live = null, state = null, layers = null, note = null;
+        if (factory != null) {
+            try {
+                Class<?> type = factory.getDeclaringClass();
+                Object version = type.getMethod("transportVersion").invoke(null);
+                if (version instanceof Integer && ((Integer) version) >= 3) {
+                    live = type.getMethod("reloadSoundstage");
+                    state = type.getMethod("effectState");
+                    layers = type.getMethod("effectLayers");
+                    note = type.getMethod("effectNote");
+                }
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException previousHost) {
+                // No global route on this host.
+            }
+        }
+        reload = live;
+        effectState = state;
+        effectLayers = layers;
+        effectNote = note;
+        global = reload != null && effectState != null && effectLayers != null;
         config = app.getSharedPreferences("soundstage_3d_prefs", Context.MODE_PRIVATE);
+    }
+
+    static boolean acceptResult(int generation, int active, Object requestPlayer, Object currentPlayer) {
+        return generation == active && requestPlayer != null && requestPlayer == currentPlayer;
     }
 
     static boolean internalDestination(boolean enabled, boolean exported, int uid, int appUid) {
@@ -76,6 +102,33 @@ final class MmSpatialBridge {
     }
 
     boolean hasControls() { return resetControls != null; }
+    boolean hasGlobalSettings() { return global; }
+    boolean spatialEnabled() { return config.getBoolean("enabled", false); }
+    String mode() { return config.getString("mode", "FULL_MIX"); }
+    SharedPreferences configPrefs() { return config; }
+
+    boolean canBufferRoom(String path) {
+        return global && spatialEnabled() && "ENVIRONMENT_3D".equals(mode()) &&
+                MmOnlineExtractor.isOnlineUri(path);
+    }
+
+    boolean refresh(MediaPlayer player) {
+        if (!global || !owns(player)) return false;
+        try { return Boolean.TRUE.equals(reload.invoke(player)); }
+        catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) { return false; }
+    }
+
+    String state(MediaPlayer player) { return capture(effectState, player, spatialEnabled() ? "fallback" : "off"); }
+    String layers(MediaPlayer player) { return capture(effectLayers, player, ""); }
+    String note(MediaPlayer player) { return capture(effectNote, player, ""); }
+
+    private String capture(java.lang.reflect.Method method, MediaPlayer player, String fallback) {
+        if (!global || method == null || !owns(player)) return fallback;
+        try {
+            Object result = method.invoke(player);
+            return result instanceof String ? (String) result : fallback;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) { return fallback; }
+    }
 
     static boolean controlSource(String path, boolean rendered) {
         return !rendered && (path == null || path.startsWith("/") || path.startsWith("content://"));
@@ -95,6 +148,7 @@ final class MmSpatialBridge {
 
     boolean wants(String path) {
         if (!paired() || path == null) return false;
+        if (global && spatialEnabled() && controlSource(path, rendered(path))) return true;
         if (supports(config.getBoolean("enabled", false), config.getString("mode", null), path, rendered(path)))
             return true;
         if (!canUseControls(path)) return false;

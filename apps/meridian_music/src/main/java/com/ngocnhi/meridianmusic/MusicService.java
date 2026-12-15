@@ -179,6 +179,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         speed = p.getFloat("speed", 1f);
         pitch = Math.max(0.5f, Math.min(2.0f, p.getFloat("pitch", 1f)));
         spatialBridge = new MmSpatialBridge(this);
+        if (spatialBridge.hasGlobalSettings()) {
+            spatialBridge.configPrefs().registerOnSharedPreferenceChangeListener(spatialConfigChanges);
+            getSharedPreferences("spatial_music_stems", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(stemChanges);
+            getSharedPreferences("spatial_music_transport", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(snapshotChanges);
+        }
         spatialConfig = MmSpatialConfig.load(this);
         if (spatialBridge.paired()) spatialConfig.enabled = false; // runtime only; leave legacy preferences intact
         syncBoostToSpatial();
@@ -191,6 +196,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         else registerReceiver(noisy, f);
         Mm.loadOverrides(this);
         restoreQueue();
+        snapshot();
     }
 
     @Override
@@ -247,6 +253,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     @Override
     public void onDestroy() {
+        if (spatialBridge.hasGlobalSettings()) {
+            spatialBridge.configPrefs().unregisterOnSharedPreferenceChangeListener(spatialConfigChanges);
+            getSharedPreferences("spatial_music_stems", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stemChanges);
+            android.content.SharedPreferences shared = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
+            shared.unregisterOnSharedPreferenceChangeListener(snapshotChanges);
+            shared.edit().remove("source").remove("label").putBoolean("playing", false)
+                    .putString("state", "idle").putString("effect_state", "off").remove("effect_layers").apply();
+        }
         if (unwatch != null) {
             unwatch.run();
             unwatch = null;
@@ -445,9 +459,107 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private MmSpatialBridge spatialBridge;
     private boolean spatialDirty;
+    private boolean skipSpatialOnce;
+    private boolean noSpatialForRequest;
+    private boolean pendingConfigChange;
+    private boolean pendingStemsChange;
+    private boolean pendingModeChange;
+    private boolean bufferingRoom;
+    private boolean allowRoomBuffer;
+    private String resolvedSpatialSource;
+
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener spatialConfigChanges =
+            (prefs, key) -> {
+                pendingModeChange |= "mode".equals(key) || "enabled".equals(key) ||
+                        "selected_environment_preset_id".equals(key);
+                requestSoundstageUpdate(false);
+            };
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener stemChanges =
+            (prefs, key) -> { if ("revision".equals(key)) requestSoundstageUpdate(true); };
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener snapshotChanges =
+            (prefs, key) -> { if ("watching".equals(key)) snapshot(); };
+    private final Runnable updateSoundstage = this::applySoundstage;
+    private final Runnable updateSpatialSnapshot = this::snapshot;
+
+    private void requestSoundstageUpdate(boolean stems) {
+        pendingConfigChange = true;
+        pendingStemsChange |= stems;
+        h.removeCallbacks(updateSoundstage);
+        h.postDelayed(updateSoundstage, 100L);
+    }
+
+    private String localSpatialSource(String track) {
+        if (!MmOnlineExtractor.isOnlineUri(track)) return track;
+        java.io.File cached = MmOnlineCache.findCachedFile(this, track);
+        return cached != null ? cached.getAbsolutePath() : null;
+    }
+
+    private boolean wantsSpatial(String track, boolean canStartBuffer) {
+        if (noSpatialForRequest || dspBlocked || useFF) return false;
+        if (!spatialBridge.hasGlobalSettings()) return spatialBridge.wants(track);
+        return spatialBridge.wants(localSpatialSource(track))
+                || (canStartBuffer && spatialBridge.canBufferRoom(track));
+    }
+
+    private void applySoundstage() {
+        if (!pendingConfigChange || !spatialBridge.hasGlobalSettings()) return;
+        if (preparingPlayback && !prepared) {
+            if (bufferingRoom && pendingModeChange && !spatialBridge.canBufferRoom(current())) {
+                // Do not make the new selection wait behind a now-obsolete room download.
+                pendingSeekMs = preparingSeekMs;
+                playIndex(index, true);
+            } else snapshot();
+            return;
+        }
+        pendingConfigChange = false;
+        boolean switchMode = pendingModeChange;
+        pendingModeChange = false;
+        boolean stems = pendingStemsChange;
+        pendingStemsChange = false;
+        if (current() == null || !prepared || mp == null) { snapshot(); return; }
+        boolean owned = spatialBridge.owns(mp);
+        // Reconsider the current song only on a deliberate config change.
+        if (switchMode) noSpatialForRequest = false;
+        boolean want = wantsSpatial(current(), playing);
+        boolean checkStems = stems && "MULTI_LAYER".equals(spatialBridge.mode()) &&
+                "waiting_stems".equals(spatialBridge.state(mp));
+        if (owned == want && (!owned || (!checkStems && spatialBridge.refresh(mp)))) {
+            if (owned) { readOriginalTransport(); applyParams(); }
+            snapshot();
+            return;
+        }
+        pendingSeekMs = position();
+        playIndex(index, playing);
+    }
+
+    private String roomFallbackNotice(String effect, String path, boolean active) {
+        return active && "fallback".equals(effect) && spatialBridge.canBufferRoom(path)
+                ? "Không đệm đủ bài cho Phòng ảo; đang phát thường." : "";
+    }
+
+    private void snapshot() {
+        if (spatialBridge == null || host == null || !spatialBridge.hasGlobalSettings()) return;
+        android.content.SharedPreferences p = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
+        boolean active = prepared && playing;
+        String path = current();
+        String source = resolvedSpatialSource != null ? resolvedSpatialSource : localSpatialSource(path);
+        String uri = source == null ? null : source.startsWith("/") ? Uri.fromFile(new java.io.File(source)).toString()
+                : source.startsWith("content://") ? source : null;
+        String effect = bufferingRoom ? "buffering_room" : spatialBridge.state(mp);
+        String note = roomFallbackNotice(effect, path, active);
+        if (note.isEmpty()) note = spatialBridge.note(mp);
+        p.edit().putInt("transport_version", 3).putString("source", uri).putString("label", path == null ? null : title)
+                .putLong("position_ms", prepared ? position() : Math.max(0L, preparingSeekMs))
+                .putLong("duration_ms", prepared ? duration() : 0L).putBoolean("playing", active)
+                .putString("state", path == null ? "idle" : preparingPlayback ? "preparing" : active ? "playing" : "paused")
+                .putString("effect_state", effect).putString("effect_note", note)
+                .putString("effect_layers", spatialBridge.layers(mp)).apply();
+        h.removeCallbacks(updateSpatialSnapshot);
+        if (active && p.getBoolean("watching", false)) h.postDelayed(updateSpatialSnapshot, 750L);
+    }
 
     void returnFromSpatial() {
-        if (!spatialBridge.paired()) return;
+        if (!spatialBridge.paired() || spatialBridge.hasGlobalSettings()) return;
         // The editor pauses the queue. Re-open the selected source with the current
         // preferences only on an explicit resume, retaining the paused playhead.
         if (prepared && !playing && (spatialBridge.owns(mp) || spatialBridge.wants(current()))) spatialDirty = true;
@@ -455,7 +567,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private MediaPlayer player() {
-        int want = useFF ? 2 : !dspBlocked && spatialBridge.wants(current()) ? 3
+        int want = useFF ? 2 : wantsSpatial(current(), allowRoomBuffer) ? 3
                 : ((forceDspOnce || needDsp()) ? 1 : 0);
         int have = mp == null ? -1 : spatialBridge.owns(mp) ? 3 : (mp instanceof MmFF ? 2 : (mp instanceof Mm8D ? 1 : 0));
         if (mp != null && have != want) {
@@ -489,12 +601,17 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 public boolean onError(MediaPlayer m, int what, int extra) {
                     // Synchronous prepare failures already have one owner: the worker below.
                     if (m != mp || host == null || !prepared) return true;
+                    final long failedPosition = position();
                     prepared = false;
                     // Pausing during a fade must not re-arm playback on a late decoder error.
                     if (!playing) return true;
                     final int failedGeneration = playGen;
                     if (spatialBridge.owns(m)) {
-                        spatialFailure();
+                        if (spatialBridge.hasGlobalSettings() && current() != null) {
+                            pendingSeekMs = failedPosition;
+                            skipSpatialOnce = true;
+                            playIndex(index, true);
+                        } else spatialFailure();
                         return true;
                     }
                     if (directStream) {
@@ -582,6 +699,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return;
         }
         useFF = ff;
+        noSpatialForRequest = skipSpatialOnce;
+        skipSpatialOnce = false;
+        allowRoomBuffer = play;
+        resolvedSpatialSource = null;
+        bufferingRoom = false;
         if (ff || platformStream != null) forceDspOnce = false;
         dspBlocked = platformStream != null;
         directStream = false;
@@ -607,7 +729,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             spatialFailure();
             return;
         }
-        if (spatialBridge.owns(m)) readOriginalTransport();
+        final boolean sceneDecoder = spatialBridge.owns(m);
+        if (sceneDecoder) readOriginalTransport();
+        final String readyCopy = sceneDecoder && spatialBridge.hasGlobalSettings() ? localSpatialSource(path) : null;
+        final boolean newRoomBuffer = sceneDecoder && readyCopy == null && spatialBridge.canBufferRoom(path);
+        bufferingRoom = newRoomBuffer;
         forceDspOnce = false;
         preparingPlayback = play;
         final long explicitSeek = pendingSeekMs;
@@ -631,9 +757,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 try {
                     m.reset();
                     resolved = platformStream != null ? platformStream
+                            : readyCopy != null ? readyCopy
+                            : newRoomBuffer ? MmOnlineCache.prepareSpatialSource(MusicService.this, path,
+                                    () -> gen != playGen || Thread.currentThread().isInterrupted())
                             : MmPlaybackGuard.source(path, MmOnlineExtractor.isOnlineUri(path),
                                     uri -> MmOnlineCache.preparePlayableSource(MusicService.this, uri));
                     String actualSource = resolved;
+                    if (sceneDecoder && MmPlaybackGuard.remote(actualSource))
+                        throw new java.io.IOException("Spatial rendering needs a local source");
                     if (usedFf && !MmPlaybackGuard.allowNative(actualSource))
                         throw new java.io.IOException("Remote source requires the platform player");
                     if (gen != playGen) return;
@@ -644,11 +775,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     final String failedSource = resolved;
                     h.post(new Runnable() {
                         public void run() {
-                            if (gen != playGen || m != mp) return;
+                            if (!MmSpatialBridge.acceptResult(gen, playGen, m, mp)) return;
                             // An unavailable source is not a codec failure. Don't fetch it again
                             // for each decoder; still allow the normal bounded queue advance.
                             if (spatialBridge.owns(m)) {
-                                spatialFailure();
+                                bufferingRoom = false;
+                                if (spatialBridge.hasGlobalSettings() && (failedSource != null || !MmOnlineExtractor.isOnlineUri(path))) {
+                                    skipSpatialOnce = true;
+                                    pendingSeekMs = explicitSeek;
+                                    playIndex(trackIdx, autoPlay, false, MmPlaybackGuard.remote(failedSource) ? failedSource : null);
+                                } else spatialFailure();
                                 return;
                             }
                             boolean sourceFailed = e instanceof MmPlaybackGuard.SourceUnavailable;
@@ -700,12 +836,15 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     return;
                 }
                 final boolean remote = MmPlaybackGuard.remote(resolved);
+                final String preparedSource = resolved;
                 final float gain = computeReplayGainLinear(path);
                 final Object[] tagData = loadTagsAndArt(path);
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != playGen || m != mp) return;
+                        if (!MmSpatialBridge.acceptResult(gen, playGen, m, mp)) return;
                         consecutiveErrors = 0;
+                        resolvedSpatialSource = remote ? null : preparedSource;
+                        bufferingRoom = false;
                         preparingPlayback = false;
                         prepared = true;
                         preparingSeekMs = -1L;
@@ -737,16 +876,26 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         } else {
                             playing = false;
                         }
+                        String roomNotice = roomFallbackNotice(spatialBridge.state(mp), path, autoPlay && playing);
                         if (Mm.prefs(MusicService.this).getBoolean("announce", true)) {
                             String t = title + (artist.length() > 0 ? ", " + artist : "");
                             if (queue.size() > 1) t = "Bài " + (index + 1) + " trên " + queue.size() + ": " + t;
                             if (resume > 0) t += ". Nghe tiếp từ " + Mm.spoken(resume);
                             if (usedFf) t += ". Đang dùng bộ giải mã dự phòng";
+                            if (!roomNotice.isEmpty()) t += ". " + roomNotice;
                             say(t);
+                        } else if (!roomNotice.isEmpty()) {
+                            // Announce this once for the selected playback generation;
+                            // buffer progress updates and UI snapshots never repeat it.
+                            say(roomNotice);
                         }
                         saveQueue();
                         updateSession();
                         changed();
+                        if (pendingConfigChange) {
+                            h.removeCallbacks(updateSoundstage);
+                            h.post(updateSoundstage);
+                        }
                     }
                 });
             }
@@ -841,6 +990,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return;
         }
         if (preparingPlayback) return;
+        if (prepared && !playing && !noSpatialForRequest && !spatialBridge.owns(mp) &&
+                spatialBridge.canBufferRoom(current()) && localSpatialSource(current()) == null) {
+            pendingSeekMs = position();
+            playIndex(index, true);
+            return;
+        }
         if (!prepared) {
             if (current() != null) {
                 if (cancelledSeekMs >= 0L) pendingSeekMs = cancelledSeekMs;
@@ -1243,7 +1398,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     // =====================================================================
 
     boolean usesOriginalTransport() {
-        return spatialBridge.owns(mp) || (!useFF && !dspBlocked && spatialBridge.canUseControls(current()));
+        return spatialBridge.owns(mp) || (!useFF && !dspBlocked &&
+                spatialBridge.canUseControls(spatialBridge.hasGlobalSettings() && current() != null
+                        ? localSpatialSource(current()) : current()) &&
+                !(MmOnlineExtractor.isOnlineUri(current()) && localSpatialSource(current()) == null));
     }
 
     private void readLegacyTransport() {
@@ -1367,8 +1525,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     /** Đổi trình phát nếu loại đang dùng không còn hợp (giữ bài và vị trí). */
     void checkEngine() {
         if (mp == null || useFF) return;
-        if (spatialBridge.owns(mp) || spatialBridge.wants(current())) {
-            if (spatialBridge.owns(mp) != spatialBridge.wants(current())) switchEngine();
+        if (spatialBridge.owns(mp) || wantsSpatial(current(), false)) {
+            if (spatialBridge.owns(mp) != wantsSpatial(current(), false)) switchEngine();
             return;
         }
         boolean isDsp = mp instanceof Mm8D;
@@ -2234,6 +2392,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private void changed() {
+        snapshot();
         Listener l = listener;
         if (l != null) l.onState();
         scheduleLrcSync();

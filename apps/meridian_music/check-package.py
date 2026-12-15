@@ -29,6 +29,9 @@ with ZipFile(sys.argv[1]) as mpk:
     payload = mpk.read('classes.dex')
     if b"meridian-spatial/v1:5581135300e51288fa08d23e49cbeb5a81fcc13184f53008a9dfda7453260254" not in payload or b"spatialContract" not in payload:
         raise ValueError('Missing exact spatial contract')
+    for marker in (b"transportVersion", b"music.spatial.global", b"spatial_music_transport", b"prepareSpatialSource"):
+        if marker not in payload:
+            raise ValueError("Missing global Music contract: " + marker.decode())
     for path, digest in meta['files'].items():
         if sha256(mpk.read(path)).hexdigest() != digest:
             raise ValueError(f'Invalid payload: {path}')

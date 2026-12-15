@@ -130,60 +130,33 @@ final class MmSpatialMenus {
     }
 
     static void addEntry(MusicActivity a, MmOptionSheet options) {
-        String label = "Âm thanh không gian và tách nhạc";
-        Intent target = new Intent().setClassName(a.getPackageName(),
-                MmSpatialBridge.ACTIVITY);
-        // The player and this row must agree. A missing class, stripped constructor,
-        // unavailable module or an exported destination leaves the old menu working.
-        if (new MmSpatialBridge(a).paired()) {
-            options.action("spatial", label, () -> openOriginal(a, target, false));
-            return;
-        }
-        options.child("Âm thanh 3D và bản tách cũ", summaryLabel(a), s -> spatial(a, s));
+        options.action("spatial", "Không gian 3D", () -> {
+            if (canOpenAudioControls(a)) openOriginal(a, false);
+            else a.say("Hãy cập nhật Meridian để dùng hiệu ứng Không gian 3D.");
+        });
     }
 
     static boolean canOpenAudioControls(MusicActivity a) {
-        if (!new MmSpatialBridge(a).hasControls()) return false;
-        MusicService music = MusicService.inst;
-        return music == null || music.usesOriginalTransport();
+        return new MmSpatialBridge(a).hasGlobalSettings();
     }
 
     static void openAudioControls(MusicActivity a) {
-        openOriginal(a, new Intent().setClassName(a.getPackageName(), MmSpatialBridge.ACTIVITY), true);
+        openOriginal(a, true);
     }
 
-    private static void openOriginal(MusicActivity a, Intent target, boolean audioControls) {
+    private static void openOriginal(MusicActivity a, boolean audioControls) {
         if (a.isFinishing() || a.isDestroyed()) return;
-        Intent request = new Intent(target);
+        Intent request = new Intent().setClassName(a.getPackageName(), MmSpatialBridge.ACTIVITY);
+        request.putExtra("music.spatial.global", true);
         if (audioControls) request.putExtra("music.spatial.panel", "audio");
-        MusicService music = MusicService.inst;
-        String path = music != null ? music.current() : null;
-        String input = path;
-        boolean online = MmOnlineExtractor.isOnlineUri(path);
-        if (online) {
-            File cached = MmOnlineCache.findCachedFile(a, path);
-            input = cached == null ? null : cached.getAbsolutePath();
-        }
-        if (music != null && local(input)) {
-            String title = Mm.title(path);
-            if (online && (title == null || title.isEmpty() || title.contains("://"))) {
-                title = "Bài trực tuyến";
-            }
-            request.putExtra("music.spatial.source", input);
-            request.putExtra("music.spatial.label", title);
-            request.putExtra("music.spatial.position", music.position());
-            request.putExtra("music.spatial.playing", music.playing);
-        } else if (online) {
-            request.putExtra("music.spatial.uncached", true);
-        }
+        // The new host reads the live queue itself. Opening knobs must not
+        // interrupt playback, replace its source or restore an old playhead.
         try {
-            a.startActivityForResult(request, MmSpatialBridge.REQUEST);
+            a.startActivity(request);
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
             a.say(audioControls ? "Không mở được bộ chỉnh âm. Hãy cập nhật Meridian."
                     : "Không mở được Không gian 3D. Hãy cập nhật Meridian.");
-            return;
         }
-        if (music != null) music.pause();
     }
 
     private static boolean usesBrir(MmSpatialConfig c) {

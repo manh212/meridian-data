@@ -67,7 +67,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     private View divider;
     private int screenGeneration, playRequest;
     private boolean waitingToPlay;
-    private String pendingSpatialExport;
     private static final int REQ_PERM = 1;
     private static final int REQ_DELETE = 2;
     private static final int REQ_WRITE = 3;
@@ -225,23 +224,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (Build.VERSION.SDK_INT >= 33 && backRegistration == null)
             backRegistration = PlatformBack.register(this);
         MusicService.listener = this;
-        String export = pendingSpatialExport;
-        pendingSpatialExport = null;
-        if (export != null) {
-            if (optionSheet != null) optionSheet.close();
-            int request = ++playRequest;
-            waitingToPlay = true;
-            whenReady(() -> {
-                if (request != playRequest || MusicService.listener != this || isFinishing() || isDestroyed()) return;
-                waitingToPlay = false;
-                MusicService music = MusicService.inst;
-                if (music == null) return;
-                MmSpatialBridge.rememberOutput(this, export);
-                boolean first = music.queue.isEmpty();
-                music.addNext(one(export));
-                if (!first) music.playIndex(music.index + 1, true);
-            });
-        }
         updatePermBtn();
         refreshNow();
         if (optionSheet != null) optionSheet.refresh(true);
@@ -295,7 +277,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         } else if ("onnx".equals(key)) {
             // A stale callback from the old file picker is never an authorization
             // to use an unverified checkpoint with a registry descriptor.
-            say("Chọn tệp mô hình gốc trong Tách nhạc trên bản Meridian mới.");
+            say("Chọn tệp mô hình gốc trong chế độ Đa lớp trên bản Meridian mới.");
         }
         if (optionSheet != null) optionSheet.refresh(true);
         else childClosed();
@@ -1277,9 +1259,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         a.add(new Act("Cài đặt", () -> showTab(TAB_SET, true)));
         final MusicService m = MusicService.inst;
         if (m == null || m.current() == null) return a;
-        a.add(new Act("Tốc độ: " + m.speed, new Runnable() {
-            public void run() { speedMenu(); }
-        }));
         a.add(new Act("Hẹn giờ tắt" + sleepState(m), new Runnable() {
             public void run() { sleepMenu(); }
         }));
@@ -2165,6 +2144,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     public void run() { MmSpatialMenus.openAudioControls(MusicActivity.this); }
                 }));
             } else {
+                addSettingAct(new Act("Tốc độ phát", this::speedMenu));
                 int pitch = msSet == null ? 0 : Math.round(msSet.selectedPitchSemitones());
                 String pitchLabel = pitch == 0 ? "Bình thường" : (pitch > 0 ? "+" : "") + pitch + " nửa cung";
                 addSettingAct(new Act("Cao độ: " + pitchLabel, new Runnable() {
@@ -3322,15 +3302,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     @Override
     public void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code == MmSpatialBridge.REQUEST) {
-            MusicService music = MusicService.inst;
-            if (music != null) music.returnFromSpatial();
-            if (result == android.app.Activity.RESULT_OK && data != null) {
-                pendingSpatialExport = MmSpatialBridge.validOutput(data.getStringExtra("music.spatial.output"));
-                if (pendingSpatialExport == null) say("Không tìm thấy bản đã xuất");
-            }
-            return;
-        }
         if (code == REQ_WRITE) {
             if (result == RESULT_OK && pendingWritePath != null) doWrite(pendingWritePath, pendingWriteMeta);
             else if (pendingWritePath != null) say("Chưa cho phép ghi vào tệp. Thông tin chỉ đổi trong ứng dụng");
