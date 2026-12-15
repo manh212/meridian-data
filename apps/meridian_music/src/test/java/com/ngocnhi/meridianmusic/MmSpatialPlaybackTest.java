@@ -7,13 +7,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 
 public final class MmSpatialPlaybackTest {
-    @Test public void allFiveEffectsCanRequestACompleteOnlineCopy() {
-        for (String mode : new String[]{"FULL_MIX", "BRIR_ROOM", "MULTI_LAYER", "MULTI_SPEAKER", "ENVIRONMENT_3D"}) {
+    @Test public void allThreeEffectsCanRequestACompleteOnlineCopy() {
+        for (String mode : new String[]{"FULL_MIX", "BRIR_ROOM", "ENVIRONMENT_3D"}) {
             assertTrue(mode, MmSpatialRoute.buffer(true, true, mode, true));
             assertFalse(mode, MmSpatialRoute.buffer(false, true, mode, true));
             assertFalse(mode, MmSpatialRoute.buffer(true, false, mode, true));
             assertFalse(mode, MmSpatialRoute.buffer(true, true, mode, false));
         }
+        assertFalse(MmSpatialRoute.buffer(true, true, "MULTI_LAYER", true));
+        assertFalse(MmSpatialRoute.buffer(true, true, "MULTI_SPEAKER", true));
         assertFalse(MmSpatialRoute.buffer(true, true, "", true));
         assertFalse(MmSpatialRoute.buffer(true, true, null, true));
     }
@@ -78,7 +80,7 @@ public final class MmSpatialPlaybackTest {
         String buffer = MmSpatialRoute.notice("buffer_limit");
         assertTrue(buffer.contains("đệm"));
         for (String stage : new String[]{"room_source", "room_native", "room_timeout", "room_output",
-                "effect_timeout", "brir_unavailable", "hrtf_unavailable", "speaker_source", "waiting_stems"}) {
+                "effect_timeout", "brir_unavailable", "hrtf_unavailable", "output_open", "effect_start"}) {
             String notice = MmSpatialRoute.notice(stage);
             assertTrue(stage, notice.endsWith("Đang phát thường."));
             assertFalse(stage, notice.contains("đệm"));

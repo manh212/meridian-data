@@ -148,9 +148,10 @@ final class MmRoomBuffer {
             checkCanceled(canceled);
             if (System.nanoTime() - deadline >= 0L) throw new Limit("Room buffer timed out");
             HttpURLConnection request = (HttpURLConnection) url.openConnection();
-            request.setConnectTimeout(5_000);
-            request.setReadTimeout(5_000);
+            request.setConnectTimeout(15_000);
+            request.setReadTimeout(20_000);
             request.setInstanceFollowRedirects(false);
+            request.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
             request.setRequestProperty("Accept-Encoding", "identity");
             try {
                 int status = request.getResponseCode();

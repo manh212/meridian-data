@@ -469,8 +469,17 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener spatialConfigChanges =
             (prefs, key) -> {
-                pendingModeChange |= "mode".equals(key) || "enabled".equals(key) ||
-                        "selected_environment_preset_id".equals(key);
+                boolean structural = "mode".equals(key) || "enabled".equals(key) ||
+                        "selected_environment_preset_id".equals(key) ||
+                        "selected_brir_room_id".equals(key) ||
+                        "brir_preset".equals(key) ||
+                        "custom_brir_path".equals(key) ||
+                        "custom_sofa_path".equals(key);
+                pendingModeChange |= structural;
+                if (structural) {
+                    MmInit.info(MusicService.this, "spatialConfigChanges",
+                            "key=" + key + " mode=" + spatialBridge.mode() + " enabled=" + spatialBridge.spatialEnabled());
+                }
                 requestSoundstageUpdate(false);
             };
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener stemChanges =
@@ -524,10 +533,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             transportEffectFailure = "";
         }
         boolean want = wantsSpatial(current(), playing);
-        boolean checkStems = stems && "MULTI_LAYER".equals(spatialBridge.mode()) &&
-                "waiting_stems".equals(spatialBridge.state(mp));
         boolean retryEffect = switchMode && owned && "fallback".equals(spatialBridge.state(mp));
-        if (owned == want && (!owned || (!checkStems && !retryEffect && spatialBridge.refresh(mp)))) {
+        boolean refreshed = owned && !retryEffect && spatialBridge.refresh(mp);
+        MmInit.info(this, "applySoundstage",
+                "mode=" + spatialBridge.mode() + " enabled=" + spatialBridge.spatialEnabled() +
+                " owned=" + owned + " want=" + want + " switchMode=" + switchMode +
+                " retryEffect=" + retryEffect + " refreshed=" + refreshed +
+                " state=" + spatialBridge.state(mp));
+        if (owned == want && (!owned || refreshed)) {
             if (owned) { readOriginalTransport(); applyParams(); }
             snapshot();
             return;
@@ -538,8 +551,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private String effectReason() {
         if (!transportEffectFailure.isEmpty()) return transportEffectFailure;
-        String nativeReason = spatialBridge.failure(mp);
-        return "waiting_stems".equals(spatialBridge.state(mp)) ? "waiting_stems" : nativeReason;
+        return spatialBridge.failure(mp);
     }
 
     private void availableSpatialCache(String track) {
@@ -601,9 +613,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (mp == null) {
             if (want == 3) {
                 try {
+                    MmInit.info(this, "player", "creating MusicSpatialPlayer mode=" + spatialBridge.mode() +
+                            " enabled=" + spatialBridge.spatialEnabled());
                     mp = spatialBridge.create();
                 } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
-                    MmInit.log(this, "Khởi tạo Không gian 3D", failure.getClass().getName(), false);
+                    MmInit.log(this, "Khởi tạo Không gian 3D", MmInit.stack(failure), false);
                     return null;
                 }
             } else mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());
@@ -628,6 +642,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         if (spatialBridge.hasGlobalSettings() && current() != null) {
                             pendingSeekMs = failedPosition;
                             String reason = spatialBridge.failure(m);
+                            MmInit.log(MusicService.this, "Lỗi phát Không gian 3D (onError)",
+                                    "mode=" + spatialBridge.mode() + " what=" + what + " extra=" + extra +
+                                    " reason=" + reason + " pos=" + failedPosition, false);
                             skipSpatialOnce = true;
                             playIndex(index, true, false, resolvedSpatialSource,
                                     reason.isEmpty() ? "effect_output" : reason);
@@ -852,8 +869,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                                     String reason = spatialBridge.failure(m);
                                     skipSpatialOnce = true;
                                     pendingSeekMs = preparingSeekMs;
-                                    MmInit.log(MusicService.this, "Hiệu ứng âm thanh", reason.isEmpty()
-                                            ? "effect_source" : reason, false);
+                                    MmInit.log(MusicService.this, "Hiệu ứng âm thanh (prepare)",
+                                            "mode=" + spatialBridge.mode() + " reason=" +
+                                            (reason.isEmpty() ? "effect_source" : reason) + "\n" + MmInit.stack(e), false);
                                     playIndex(trackIdx, autoPlay, false, failedSource,
                                             reason.isEmpty() ? "effect_source" : reason);
                                 } else spatialFailure();
@@ -960,6 +978,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                             playing = false;
                         }
                         String effectNotice = autoPlay && playing ? MmSpatialRoute.notice(effectReason()) : "";
+                        MmInit.info(MusicService.this, "prepareResolved",
+                                "track=" + title + " owned=" + spatialBridge.owns(m) +
+                                " mode=" + spatialBridge.mode() + " state=" + spatialBridge.state(m) +
+                                " reason=" + effectReason() + " playing=" + playing + " remote=" + remote);
                         if (Mm.prefs(MusicService.this).getBoolean("announce", true)) {
                             String t = title + (artist.length() > 0 ? ", " + artist : "");
                             if (queue.size() > 1) t = "Bài " + (index + 1) + " trên " + queue.size() + ": " + t;
@@ -1107,6 +1129,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         } catch (Exception | LinkageError e) {
             if (spatialBridge.owns(mp) && spatialBridge.hasGlobalSettings() && current() != null) {
                 String reason = spatialBridge.failure(mp);
+                MmInit.log(this, "Lỗi bắt đầu Không gian 3D (start)",
+                        "mode=" + spatialBridge.mode() + " reason=" + reason + "\n" + MmInit.stack(e), false);
                 pendingSeekMs = position();
                 skipSpatialOnce = true;
                 playIndex(index, true, false, resolvedSpatialSource,
