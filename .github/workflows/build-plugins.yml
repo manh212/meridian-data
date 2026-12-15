@@ -811,6 +811,7 @@ jobs:
             echo "No .mpk files built."
             exit 0
           fi
+          python3 scripts/clear_unlisted_authors.py "$out/catalog.json"
           if gh release view plugins-v1 > /dev/null 2>&1; then
             gh release upload plugins-v1 "${mpks[@]}" "$out/catalog.json" --clobber
           else

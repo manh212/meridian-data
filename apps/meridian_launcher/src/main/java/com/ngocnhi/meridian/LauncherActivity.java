@@ -1539,7 +1539,7 @@ public class LauncherActivity extends ContextWrapper {
     private void showGreetingDialog() {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setHint("Ví dụ: Huỳnh Ngọc Nhi");
+        input.setHint("Nhập lời chào");
         input.setText(prefs.getString(KEY_GREETING, ""));
         input.setSelectAllOnFocus(true);
         new AlertDialog.Builder(this)

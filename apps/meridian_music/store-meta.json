@@ -5,7 +5,7 @@
   "showOnHome": true,
   "showInTools": true,
   "name": "Meridian Music",
-  "author": "Ngọc Nhi",
+  "author": null,
   "versionCode": 3,
   "versionName": "1.2.0",
   "minHostApi": 23,
