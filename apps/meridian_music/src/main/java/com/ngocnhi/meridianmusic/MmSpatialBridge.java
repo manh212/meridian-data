@@ -25,7 +25,7 @@ final class MmSpatialBridge {
     private final Constructor<? extends MediaPlayer> factory;
     private final SharedPreferences config;
     private final java.lang.reflect.Method resetControls;
-    private final java.lang.reflect.Method reload, effectState, effectLayers, effectNote;
+    private final java.lang.reflect.Method reload, effectState, effectLayers, effectNote, effectFailure;
     private final boolean global;
 
     MmSpatialBridge(Context context) {
@@ -48,7 +48,7 @@ final class MmSpatialBridge {
             } catch (NoSuchMethodException | SecurityException unavailable) { /* Matching earlier host. */ }
         }
         resetControls = optional;
-        java.lang.reflect.Method live = null, state = null, layers = null, note = null;
+        java.lang.reflect.Method live = null, state = null, layers = null, note = null, failure = null;
         if (factory != null) {
             try {
                 Class<?> type = factory.getDeclaringClass();
@@ -58,6 +58,8 @@ final class MmSpatialBridge {
                     state = type.getMethod("effectState");
                     layers = type.getMethod("effectLayers");
                     note = type.getMethod("effectNote");
+                    try { failure = type.getMethod("effectFailure"); }
+                    catch (NoSuchMethodException previousHost) { /* v3 without typed diagnostics. */ }
                 }
             } catch (ReflectiveOperationException | LinkageError | RuntimeException previousHost) {
                 // No global route on this host.
@@ -67,6 +69,7 @@ final class MmSpatialBridge {
         effectState = state;
         effectLayers = layers;
         effectNote = note;
+        effectFailure = failure;
         global = reload != null && effectState != null && effectLayers != null;
         config = app.getSharedPreferences("soundstage_3d_prefs", Context.MODE_PRIVATE);
     }
@@ -107,9 +110,8 @@ final class MmSpatialBridge {
     String mode() { return config.getString("mode", "FULL_MIX"); }
     SharedPreferences configPrefs() { return config; }
 
-    boolean canBufferRoom(String path) {
-        return global && spatialEnabled() && "ENVIRONMENT_3D".equals(mode()) &&
-                MmOnlineExtractor.isOnlineUri(path);
+    boolean canBufferSpatial(String path) {
+        return MmSpatialRoute.buffer(global, spatialEnabled(), mode(), MmOnlineExtractor.isOnlineUri(path));
     }
 
     boolean refresh(MediaPlayer player) {
@@ -121,6 +123,7 @@ final class MmSpatialBridge {
     String state(MediaPlayer player) { return capture(effectState, player, spatialEnabled() ? "fallback" : "off"); }
     String layers(MediaPlayer player) { return capture(effectLayers, player, ""); }
     String note(MediaPlayer player) { return capture(effectNote, player, ""); }
+    String failure(MediaPlayer player) { return capture(effectFailure, player, ""); }
 
     private String capture(java.lang.reflect.Method method, MediaPlayer player, String fallback) {
         if (!global || method == null || !owns(player)) return fallback;

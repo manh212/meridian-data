@@ -25,6 +25,14 @@ final class MmRoomBuffer {
 
     private MmRoomBuffer() {}
 
+    static final class Unsupported extends IOException {
+        Unsupported(String detail) { super(detail); }
+    }
+
+    static final class Limit extends IOException {
+        Limit(String detail) { super(detail); }
+    }
+
     static void checkCanceled(BooleanSupplier canceled) throws InterruptedIOException {
         if (Thread.currentThread().isInterrupted() || canceled.getAsBoolean()) {
             throw new InterruptedIOException("Room buffer canceled");
@@ -35,7 +43,7 @@ final class MmRoomBuffer {
                            BooleanSupplier canceled) throws IOException {
         long deadline = System.nanoTime() + MAX_TIME_NS;
         if (file.getParentFile().getUsableSpace() < MAX_BYTES + 16L * 1024 * 1024) {
-            throw new IOException("Not enough cache space");
+            throw new Limit("Not enough cache space");
         }
         URL url = https(address);
         if (!hls) {
@@ -57,7 +65,7 @@ final class MmRoomBuffer {
                 url = child;
             }
         }
-        if (segments == null || segments.isEmpty()) throw new IOException("No finite audio playlist");
+        if (segments == null || segments.isEmpty()) throw new Unsupported("No finite audio playlist");
         long available = MAX_BYTES;
         try (FileOutputStream out = new FileOutputStream(file)) {
             for (URL segment : segments) available -= copy(segment, out, available, deadline, canceled, false).bytes;
@@ -71,7 +79,7 @@ final class MmRoomBuffer {
     }
 
     private static URL variant(URL base, List<String> lines) throws IOException {
-        if (lines.isEmpty() || !lines.get(0).trim().equals("#EXTM3U")) throw new IOException("Invalid HLS");
+        if (lines.isEmpty() || !lines.get(0).trim().equals("#EXTM3U")) throw new Unsupported("Invalid HLS");
         for (int i = 0; i + 1 < lines.size(); i++) {
             if (!lines.get(i).trim().startsWith("#EXT-X-STREAM-INF:")) continue;
             String next = lines.get(i + 1).trim();
@@ -81,7 +89,7 @@ final class MmRoomBuffer {
     }
 
     static List<URL> media(URL base, List<String> lines) throws IOException {
-        if (lines.isEmpty() || !lines.get(0).trim().equals("#EXTM3U")) throw new IOException("Invalid HLS");
+        if (lines.isEmpty() || !lines.get(0).trim().equals("#EXTM3U")) throw new Unsupported("Invalid HLS");
         List<URL> segments = new ArrayList<>();
         boolean ended = false, initialization = false, pendingSegment = false;
         for (String raw : lines) {
@@ -90,15 +98,15 @@ final class MmRoomBuffer {
             if (row.startsWith("#EXT-X-KEY:") && !row.equals(NONE)
                     || row.startsWith("#EXT-X-SESSION-KEY:") || row.startsWith("#EXT-X-BYTERANGE")
                     || row.startsWith("#EXT-X-DISCONTINUITY") || row.startsWith("#EXT-X-GAP")) {
-                throw new IOException("Unsupported HLS layout");
+                throw new Unsupported("Unsupported HLS layout");
             }
             if (row.startsWith("#EXT-X-MAP:")) {
                 if (initialization || row.contains("BYTERANGE") || !segments.isEmpty()) {
-                    throw new IOException("Unsupported HLS initialization");
+                    throw new Unsupported("Unsupported HLS initialization");
                 }
                 int first = row.indexOf("URI=\"");
                 int last = first < 0 ? -1 : row.indexOf('"', first + 5);
-                if (last <= first + 5) throw new IOException("Missing initialization segment");
+                if (last <= first + 5) throw new Unsupported("Missing initialization segment");
                 segments.add(https(new URL(base, row.substring(first + 5, last)).toExternalForm()));
                 initialization = true;
             } else if (row.equals("#EXT-X-ENDLIST")) {
@@ -107,14 +115,14 @@ final class MmRoomBuffer {
                 pendingSegment = true;
             } else if (!row.startsWith("#")) {
                 if (!pendingSegment || ended || segments.size() >= MAX_SEGMENTS) {
-                    throw new IOException("Unsupported HLS segment");
+                    throw new Unsupported("Unsupported HLS segment");
                 }
                 segments.add(https(new URL(base, row).toExternalForm()));
                 pendingSegment = false;
             }
         }
         if (!ended || pendingSegment || segments.size() <= (initialization ? 1 : 0)) {
-            throw new IOException("HLS not complete");
+            throw new Unsupported("HLS not complete");
         }
         return segments;
     }
@@ -122,7 +130,7 @@ final class MmRoomBuffer {
     private static URL https(String raw) throws IOException {
         URL url = new URL(raw);
         if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null
-                || url.getHost().isEmpty()) throw new IOException("Unsupported media transport");
+                || url.getHost().isEmpty()) throw new Unsupported("Unsupported media transport");
         return url;
     }
 
@@ -138,7 +146,7 @@ final class MmRoomBuffer {
         byte[] bytes = new byte[32 * 1024];
         for (int i = 0; i <= 3; i++) {
             checkCanceled(canceled);
-            if (System.nanoTime() - deadline >= 0L) throw new IOException("Room buffer timed out");
+            if (System.nanoTime() - deadline >= 0L) throw new Limit("Room buffer timed out");
             HttpURLConnection request = (HttpURLConnection) url.openConnection();
             request.setConnectTimeout(5_000);
             request.setReadTimeout(5_000);
@@ -158,7 +166,7 @@ final class MmRoomBuffer {
                     mime = mime.toLowerCase(Locale.ROOT);
                     if (mime.startsWith("text/html") || mime.startsWith("application/json")
                             || !text && (mime.startsWith("text/") || mime.contains("mpegurl"))) {
-                        throw new IOException("Unexpected media content");
+                        throw new Unsupported("Unexpected media content");
                     }
                 }
                 String length = request.getHeaderField("Content-Length");
@@ -167,18 +175,18 @@ final class MmRoomBuffer {
                     try { expected = Long.parseLong(length); }
                     catch (NumberFormatException e) { throw new IOException("Invalid media length"); }
                 }
-                if (expected == 0 || expected > budget) throw new IOException("Media exceeds room buffer");
+                if (expected == 0 || expected > budget) throw new Limit("Media exceeds room buffer");
                 long count = 0;
                 try (InputStream input = request.getInputStream()) {
                     while (true) {
                         checkCanceled(canceled);
-                        if (System.nanoTime() - deadline >= 0L) throw new IOException("Room buffer timed out");
+                        if (System.nanoTime() - deadline >= 0L) throw new Limit("Room buffer timed out");
                         int n = input.read(bytes);
                         if (n < 0) break;
                         if (n == 0) continue;
                         count += n;
                         if (count > budget || expected > 0 && count > expected) {
-                            throw new IOException("Media exceeds room buffer");
+                            throw new Limit("Media exceeds room buffer");
                         }
                         out.write(bytes, 0, n);
                     }

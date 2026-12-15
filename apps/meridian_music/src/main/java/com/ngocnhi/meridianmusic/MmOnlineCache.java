@@ -67,39 +67,44 @@ public final class MmOnlineCache {
         return null;
     }
 
-    /**
-     * Chuẩn bị nguồn phát cho định danh yt:// hoặc sc:// (chạy trên luồng nền):
-     * - Nếu đã có tệp đệm -> trả đường dẫn cục bộ ngay.
-     * - Nếu chưa -> giải mã URL luồng; nếu progressive <= 25 MB thì tải đệm phân đoạn Range rồi trả tệp cục bộ;
-     *   nếu HLS (.m3u8) hoặc > 25 MB thì trả trực tiếp URL HTTPS để phát tức thì.
-     */
-    static String prepareSpatialSource(Context ctx, String onlineUri,
-                                       java.util.function.BooleanSupplier canceled) throws IOException {
+    static final class SpatialSource {
+        final String source, reason;
+        SpatialSource(String source, String reason) { this.source = source; this.reason = reason; }
+    }
+
+    /** A permitted, complete copy for spatial decoding, or the same ordinary stream and a safe reason. */
+    static SpatialSource prepareSpatialSource(Context ctx, String onlineUri,
+                                               java.util.function.BooleanSupplier canceled) throws IOException {
         MmRoomBuffer.checkCanceled(canceled);
         File cached = findCachedFile(ctx, onlineUri);
-        if (cached != null) return cached.getAbsolutePath();
+        if (cached != null) return new SpatialSource(cached.getAbsolutePath(), "");
         MmOnlineExtractor.ResolvedStream stream = MmOnlineExtractor.resolveAudioStream(ctx, onlineUri);
         MmRoomBuffer.checkCanceled(canceled);
         if (!MmPlaybackGuard.remote(stream.streamUrl)) throw new IOException("Invalid media URL");
         File dir = cacheDir(ctx);
         File work = null;
         try {
-            work = File.createTempFile("room_buffer_", ".part", ctx.getCacheDir());
+            work = File.createTempFile("spatial_buffer_", ".part", ctx.getCacheDir());
             String ext = MmRoomBuffer.download(stream.streamUrl, stream.isHls, safeExt(stream.ext), work, canceled);
             MmRoomBuffer.checkCanceled(canceled);
-            if (work.length() <= 4096L) throw new IOException("Incomplete room buffer");
+            if (work.length() <= 4096L) throw new IOException("Incomplete spatial buffer");
             File ready = findCachedFile(ctx, onlineUri);
-            if (ready != null) return ready.getAbsolutePath();
+            if (ready != null) return new SpatialSource(ready.getAbsolutePath(), "");
             File output = new File(dir, hashKey(onlineUri) + "." + ext);
-            if (!work.renameTo(output)) throw new IOException("Unable to finalize room buffer");
+            if (!work.renameTo(output)) throw new IOException("Unable to finalize spatial buffer");
+            // The completed file may be reused by a later generation, but never start the old request.
             trimLruCache(ctx);
-            return output.isFile() ? output.getAbsolutePath() : stream.streamUrl;
-        } catch (java.io.InterruptedIOException e) {
+            if (!output.isFile()) throw new IOException("Spatial buffer no longer exists");
+            return new SpatialSource(output.getAbsolutePath(), "");
+        } catch (MmRoomBuffer.Unsupported e) {
             MmRoomBuffer.checkCanceled(canceled);
-            return stream.streamUrl;
+            return new SpatialSource(stream.streamUrl, "buffer_unsupported");
+        } catch (MmRoomBuffer.Limit e) {
+            MmRoomBuffer.checkCanceled(canceled);
+            return new SpatialSource(stream.streamUrl, "buffer_limit");
         } catch (IOException | SecurityException e) {
             MmRoomBuffer.checkCanceled(canceled);
-            return stream.streamUrl;
+            return new SpatialSource(stream.streamUrl, "buffer_failed");
         } finally {
             if (work != null) work.delete();
         }

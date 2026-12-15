@@ -1,0 +1,89 @@
+package com.ngocnhi.meridianmusic;
+
+import org.junit.Test;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import static org.junit.Assert.*;
+
+public final class MmSpatialPlaybackTest {
+    @Test public void allFiveEffectsCanRequestACompleteOnlineCopy() {
+        for (String mode : new String[]{"FULL_MIX", "BRIR_ROOM", "MULTI_LAYER", "MULTI_SPEAKER", "ENVIRONMENT_3D"}) {
+            assertTrue(mode, MmSpatialRoute.buffer(true, true, mode, true));
+            assertFalse(mode, MmSpatialRoute.buffer(false, true, mode, true));
+            assertFalse(mode, MmSpatialRoute.buffer(true, false, mode, true));
+            assertFalse(mode, MmSpatialRoute.buffer(true, true, mode, false));
+        }
+        assertFalse(MmSpatialRoute.buffer(true, true, "", true));
+        assertFalse(MmSpatialRoute.buffer(true, true, null, true));
+    }
+
+    @Test public void onlyActualLocalSourcesReachNativeDecoder() {
+        assertTrue(MmSpatialRoute.completeSource("/cache/completed.m4a"));
+        assertTrue(MmSpatialRoute.completeSource("content://documents/sound"));
+        for (String path : new String[]{null, "sc://fixture", "yt://fixture", "https://example.invalid/sound",
+                "file:///cache/not-the-adapter-contract", "#EXTM3U", "content:incomplete"}) {
+            assertFalse(path, MmSpatialRoute.completeSource(path));
+        }
+    }
+
+    @Test public void stalledOnlineResolutionCannotBlockTheNextLocalStart() throws Exception {
+        assertLocalStartsDespiteUninterruptibleOnlineWork(true);
+    }
+
+    @Test public void stalledNetworkDecodeCannotBlockTheNextLocalStart() throws Exception {
+        assertLocalStartsDespiteUninterruptibleOnlineWork(false);
+    }
+
+    private void assertLocalStartsDespiteUninterruptibleOnlineWork(boolean stallResolver) throws Exception {
+        MmPlaybackWorkers workers = new MmPlaybackWorkers();
+        CountDownLatch blocked = new CountDownLatch(1), finish = new CountDownLatch(1);
+        CountDownLatch localStarted = new CountDownLatch(1), staleReturned = new CountDownLatch(1);
+        final AtomicInteger generation = new AtomicInteger(1), accepted = new AtomicInteger();
+        final Object online = new Object(), local = new Object();
+        try {
+            Runnable stalled = () -> {
+                blocked.countDown();
+                boolean done = false;
+                while (!done) try {
+                    finish.await();
+                    done = true;
+                } catch (InterruptedException ignored) { /* uncooperative remote dependency */ }
+                if (MmSpatialBridge.acceptResult(1, generation.get(), online, local))
+                    accepted.incrementAndGet();
+                staleReturned.countDown();
+            };
+            if (stallResolver) workers.resolve(stalled); else workers.decodeStream(stalled);
+            assertTrue("A started", blocked.await(2, TimeUnit.SECONDS));
+            generation.incrementAndGet();
+            workers.cancel(); // Next/Stop invalidates A before scheduling the local track.
+            workers.decodeLocal(() -> {
+                if (MmSpatialBridge.acceptResult(2, generation.get(), local, local)) {
+                    accepted.incrementAndGet();
+                    localStarted.countDown(); // substitute local decoder's real start callback
+                }
+            });
+            assertTrue("B must start while A has not returned", localStarted.await(2, TimeUnit.SECONDS));
+            assertEquals("A still blocked", 1L, staleReturned.getCount());
+            finish.countDown();
+            assertTrue(staleReturned.await(2, TimeUnit.SECONDS));
+            assertEquals("only B can publish playback", 1, accepted.get());
+        } finally {
+            finish.countDown();
+            workers.close();
+        }
+    }
+
+    @Test public void FailureReasonsDoNotConfuseBufferingAndRenderer() {
+        String buffer = MmSpatialRoute.notice("buffer_limit");
+        assertTrue(buffer.contains("đệm"));
+        for (String stage : new String[]{"room_source", "room_native", "room_timeout", "room_output",
+                "effect_timeout", "brir_unavailable", "hrtf_unavailable", "speaker_source", "waiting_stems"}) {
+            String notice = MmSpatialRoute.notice(stage);
+            assertTrue(stage, notice.endsWith("Đang phát thường."));
+            assertFalse(stage, notice.contains("đệm"));
+        }
+        assertFalse(MmSpatialRoute.notice("source_unavailable").contains("Đang phát thường"));
+        assertEquals("", MmSpatialRoute.notice("https://example.invalid/private-url"));
+    }
+}
