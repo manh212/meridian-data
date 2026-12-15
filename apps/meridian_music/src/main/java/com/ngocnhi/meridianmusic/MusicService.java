@@ -617,7 +617,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                             " enabled=" + spatialBridge.spatialEnabled());
                     mp = spatialBridge.create();
                 } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
-                    MmInit.log(this, "Khởi tạo Không gian 3D", MmInit.stack(failure), false);
+                    Throwable root = MmInit.unwrap(failure);
+                    MmInit.log(this, "Khởi tạo Không gian 3D (" + root.getClass().getSimpleName() + ": " + root.getMessage() + ")",
+                            MmInit.stack(failure), false);
                     return null;
                 }
             } else mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());

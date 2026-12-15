@@ -55,7 +55,7 @@ public final class MmInit {
             for (String line : lines) {
                 if (line.trim().isEmpty()) continue;
                 logFn.invoke(null, TAG, priority, null, "%s", new Object[]{line});
-                if (++written >= 18) break;
+                if (++written >= 45) break;
             }
             return true;
         } catch (Throwable ignored) {
@@ -72,10 +72,34 @@ public final class MmInit {
         }
     }
 
+    public static Throwable unwrap(Throwable e) {
+        Throwable cur = e;
+        int depth = 0;
+        while (cur != null && depth++ < 8) {
+            Throwable next = null;
+            if (cur instanceof java.lang.reflect.InvocationTargetException) {
+                next = ((java.lang.reflect.InvocationTargetException) cur).getTargetException();
+            } else if (cur instanceof java.util.concurrent.ExecutionException
+                    || cur instanceof ExceptionInInitializerError) {
+                next = cur.getCause();
+            }
+            if (next == null || next == cur) break;
+            cur = next;
+        }
+        return cur != null ? cur : e;
+    }
+
     public static String stack(Throwable e) {
         if (e == null) return "";
+        Throwable root = unwrap(e);
         StringWriter sw = new StringWriter();
-        e.printStackTrace(new PrintWriter(sw));
+        PrintWriter pw = new PrintWriter(sw);
+        if (root != e) {
+            pw.println("ROOT CAUSE: " + root.getClass().getName() + ": " + root.getMessage());
+            root.printStackTrace(pw);
+            pw.println("--- wrapped by ---");
+        }
+        e.printStackTrace(pw);
         return sw.toString();
     }
 
