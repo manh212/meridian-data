@@ -1,0 +1,23 @@
+package com.ngocnhi.meridianmusic;
+
+/** Fixed vocabulary for local room gestures. No media source or current playback state is rewritten. */
+final class MmRoomCommands {
+    interface Transport {
+        void seekByStep(int direction);
+        void previousTrack();
+        void nextTrack();
+    }
+
+    private MmRoomCommands() {}
+
+    static boolean apply(String command, Transport transport) {
+        if (command == null) return false;
+        switch (command) {
+            case "seek_forward": transport.seekByStep(1); return true;
+            case "seek_back": transport.seekByStep(-1); return true;
+            case "previous": transport.previousTrack(); return true;
+            case "next": transport.nextTrack(); return true;
+            default: return false;
+        }
+    }
+}

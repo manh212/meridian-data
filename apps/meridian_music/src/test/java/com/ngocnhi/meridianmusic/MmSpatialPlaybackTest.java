@@ -88,4 +88,38 @@ public final class MmSpatialPlaybackTest {
         assertFalse(MmSpatialRoute.notice("source_unavailable").contains("Đang phát thường"));
         assertEquals("", MmSpatialRoute.notice("https://example.invalid/private-url"));
     }
+
+    private static final class Queue implements MmRoomCommands.Transport {
+        long position = 32000;
+        int track = 1;
+        final boolean playing;
+        Queue(boolean playing) { this.playing = playing; }
+        public void seekByStep(int direction) { position += 15000L * direction; }
+        public void previousTrack() { track--; }
+        public void nextTrack() { track++; }
+    }
+
+    @Test public void swipesUseExistingQueueAndSeekStep() {
+        for (boolean playing : new boolean[]{false, true}) {
+            Queue queue = new Queue(playing);
+            assertTrue(MmRoomCommands.apply("seek_forward", queue));
+            assertEquals(47000, queue.position);
+            assertTrue(MmRoomCommands.apply("seek_back", queue));
+            assertEquals(32000, queue.position);
+            assertTrue(MmRoomCommands.apply("previous", queue));
+            assertEquals(0, queue.track);
+            assertTrue(MmRoomCommands.apply("next", queue));
+            assertEquals(1, queue.track);
+            assertEquals(playing, queue.playing);
+        }
+    }
+
+    @Test public void ignoresUnrecognisedOrEmptyCommands() {
+        Queue queue = new Queue(false);
+        assertFalse(MmRoomCommands.apply(null, queue));
+        assertFalse(MmRoomCommands.apply("", queue));
+        assertFalse(MmRoomCommands.apply("play", queue));
+        assertEquals(32000, queue.position);
+        assertEquals(1, queue.track);
+    }
 }

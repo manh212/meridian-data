@@ -131,7 +131,7 @@ final class MmSpatialMenus {
 
     static void addEntry(MusicActivity a, MmOptionSheet options) {
         options.action("spatial", "Không gian 3D", () -> {
-            if (canOpenAudioControls(a)) openOriginal(a, false);
+            if (canOpenAudioControls(a)) openOriginal(a, null);
             else a.say("Hãy cập nhật Meridian để dùng hiệu ứng Không gian 3D.");
         });
     }
@@ -140,21 +140,21 @@ final class MmSpatialMenus {
         return new MmSpatialBridge(a).hasGlobalSettings();
     }
 
-    static void openAudioControls(MusicActivity a) {
-        openOriginal(a, true);
+    static void openAudioControls(MusicActivity a, String panel) {
+        openOriginal(a, panel);
     }
 
-    private static void openOriginal(MusicActivity a, boolean audioControls) {
+    private static void openOriginal(MusicActivity a, String panel) {
         if (a.isFinishing() || a.isDestroyed()) return;
         Intent request = new Intent().setClassName(a.getPackageName(), MmSpatialBridge.ACTIVITY);
         request.putExtra("music.spatial.global", true);
-        if (audioControls) request.putExtra("music.spatial.panel", "audio");
+        if (panel != null) request.putExtra("music.spatial.panel", panel);
         // The new host reads the live queue itself. Opening knobs must not
         // interrupt playback, replace its source or restore an old playhead.
         try {
             a.startActivity(request);
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-            a.say(audioControls ? "Không mở được bộ chỉnh âm. Hãy cập nhật Meridian."
+            a.say(panel != null ? "Không mở được cài đặt âm thanh. Hãy cập nhật Meridian."
                     : "Không mở được Không gian 3D. Hãy cập nhật Meridian.");
         }
     }

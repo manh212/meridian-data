@@ -2139,10 +2139,14 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 public void run() { boostMenu(); }
             }));
             addSwitch("Cân bằng âm lượng giữa các bài (ReplayGain)", "replay_gain", true);
-            if (MmSpatialMenus.canOpenAudioControls(this)) {
-                addSettingAct(new Act("Bộ chỉnh âm, tốc độ và cao độ", new Runnable() {
-                    public void run() { MmSpatialMenus.openAudioControls(MusicActivity.this); }
-                }));
+            MmSpatialBridge settingsBridge = new MmSpatialBridge(this);
+            if (settingsBridge.hasSeparatedSettings()) {
+                addSettingAct(new Act("Bộ chỉnh âm", () -> MmSpatialMenus.openAudioControls(this, "eq")));
+                addSettingAct(new Act("Tốc độ và cao độ", () -> MmSpatialMenus.openAudioControls(this, "speed_pitch")));
+                addSettingAct(new Act("Âm trầm và âm cao", () -> MmSpatialMenus.openAudioControls(this, "bass_treble")));
+            } else if (settingsBridge.hasGlobalSettings()) {
+                addSettingAct(new Act("Bộ chỉnh âm, tốc độ và cao độ",
+                        () -> MmSpatialMenus.openAudioControls(this, "audio")));
             } else {
                 addSettingAct(new Act("Tốc độ phát", this::speedMenu));
                 int pitch = msSet == null ? 0 : Math.round(msSet.selectedPitchSemitones());

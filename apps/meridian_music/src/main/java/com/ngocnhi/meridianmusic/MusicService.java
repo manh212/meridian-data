@@ -180,7 +180,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (spatialBridge.hasGlobalSettings()) {
             spatialBridge.configPrefs().registerOnSharedPreferenceChangeListener(spatialConfigChanges);
             getSharedPreferences("spatial_music_stems", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(stemChanges);
-            getSharedPreferences("spatial_music_transport", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(snapshotChanges);
+            android.content.SharedPreferences transport = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
+            transport.registerOnSharedPreferenceChangeListener(snapshotChanges);
+            transport.edit().putBoolean("room_commands_available", true).apply();
         }
         spatialConfig = MmSpatialConfig.load(this);
         if (spatialBridge.paired()) spatialConfig.enabled = false; // runtime only; leave legacy preferences intact
@@ -258,7 +260,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             shared.unregisterOnSharedPreferenceChangeListener(snapshotChanges);
             shared.edit().remove("source").remove("label").putBoolean("playing", false)
                     .putString("state", "idle").putString("effect_state", "off").remove("effect_layers")
-                    .remove("effect_note").remove("effect_reason").apply();
+                    .remove("effect_note").remove("effect_reason")
+                    .remove("room_command").remove("room_command_seq").putBoolean("room_commands_available", false).apply();
         }
         if (unwatch != null) {
             unwatch.run();
@@ -484,8 +487,27 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             };
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener stemChanges =
             (prefs, key) -> { if ("revision".equals(key)) requestSoundstageUpdate(true); };
+    private String lastRoomCommandSequence;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener snapshotChanges =
-            (prefs, key) -> { if ("watching".equals(key)) snapshot(); };
+            (prefs, key) -> {
+                if ("watching".equals(key)) snapshot();
+                if (!"room_command_seq".equals(key)) return;
+                String sequence = prefs.getString("room_command_seq", null);
+                if (sequence == null || sequence.isEmpty() || sequence.equals(lastRoomCommandSequence)) return;
+                lastRoomCommandSequence = sequence;
+                String command = prefs.getString("room_command", "");
+                // Gesture input comes from the same-process, non-exported spatial editor.
+                if (this != inst || host == null || !ReaderAccess.enabled(host) ||
+                        !prefs.getBoolean("room_commands_available", false) || !prefs.getBoolean("watching", false) ||
+                        !spatialBridge.spatialEnabled() || !"ENVIRONMENT_3D".equals(spatialBridge.mode()) ||
+                        current() == null) return;
+                MmRoomCommands.apply(command, new MmRoomCommands.Transport() {
+                    public void seekByStep(int direction) { seekBy(direction * seekStep()); }
+                    public void previousTrack() { MusicService.this.previousTrack(); }
+                    public void nextTrack() { next(false); }
+                });
+            };
+
     private final Runnable updateSoundstage = this::applySoundstage;
     private final Runnable updateSpatialSnapshot = this::snapshot;
 
@@ -1270,6 +1292,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             say("Về đầu bài");
             return;
         }
+        previousTrack();
+    }
+
+    private void previousTrack() {
+        if (queue.isEmpty()) return;
         if (index > 0) playIndex(index - 1, playbackRequested());
         else if (repeat == REPEAT_ALL) playIndex(queue.size() - 1, playbackRequested());
         else { feedback("scroll_end", 35); say("Đang ở bài đầu"); }

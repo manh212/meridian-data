@@ -26,7 +26,7 @@ final class MmSpatialBridge {
     private final SharedPreferences config;
     private final java.lang.reflect.Method resetControls;
     private final java.lang.reflect.Method reload, effectState, effectLayers, effectNote, effectFailure;
-    private final boolean global;
+    private final boolean global, separatedSettings;
 
     MmSpatialBridge(Context context) {
         app = context.getApplicationContext();
@@ -71,6 +71,14 @@ final class MmSpatialBridge {
         effectNote = note;
         effectFailure = failure;
         global = reload != null && effectState != null && effectLayers != null;
+        boolean separated = false;
+        if (global) try {
+            Object version = factory.getDeclaringClass().getMethod("settingsVersion").invoke(null);
+            separated = version instanceof Integer && ((Integer) version) >= 1;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException previousHost) {
+            // Older hosts implement only the combined audio screen.
+        }
+        separatedSettings = separated;
         config = app.getSharedPreferences("soundstage_3d_prefs", Context.MODE_PRIVATE);
     }
 
@@ -106,6 +114,7 @@ final class MmSpatialBridge {
 
     boolean hasControls() { return resetControls != null; }
     boolean hasGlobalSettings() { return global; }
+    boolean hasSeparatedSettings() { return separatedSettings; }
     boolean spatialEnabled() { return config.getBoolean("enabled", false); }
     String mode() { return config.getString("mode", "FULL_MIX"); }
     SharedPreferences configPrefs() { return config; }
