@@ -164,4 +164,15 @@ public final class MmSpatialPlaybackTest {
         assertEquals(2, hints.get());
         assertTrue(queue.requested());
     }
+
+    @Test public void oldOrUntrustedHostComponentNeverBecomesTheMusicOwner() {
+        String appProcess = "meridian";
+        int uid = 10001;
+        assertTrue(MusicHost.compatibleService(true, false, uid, uid, appProcess, appProcess));
+        assertFalse(MusicHost.compatibleService(false, false, uid, uid, appProcess, appProcess));
+        assertFalse(MusicHost.compatibleService(true, true, uid, uid, appProcess, appProcess));
+        assertFalse(MusicHost.compatibleService(true, false, 10002, uid, appProcess, appProcess));
+        assertFalse(MusicHost.compatibleService(true, false, uid, uid, "meridian:music", appProcess));
+        assertFalse(MusicHost.compatibleService(true, false, uid, uid, null, null));
+    }
 }

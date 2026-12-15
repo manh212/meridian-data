@@ -138,7 +138,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     /** Bảo đảm dịch vụ đang chạy. */
     static void ensure(Context c) {
         if (inst == null && c != null && ReaderAccess.enabled(c)) {
-            PluginHostBridge.startProxyService(c, MusicHost.PLUGIN_ID, MusicService.class.getName(), null, false);
+            try {
+                c.startService(MusicHost.serviceIntent(c));
+            } catch (RuntimeException unavailable) {
+                // Activity waits for initialization; a blocked background prepare cannot
+                // create a second owner or silently request a new foreground session.
+                MmInit.log(c, "Chuẩn bị Nghe nhạc", unavailable.getClass().getSimpleName(), false);
+            }
         }
     }
 

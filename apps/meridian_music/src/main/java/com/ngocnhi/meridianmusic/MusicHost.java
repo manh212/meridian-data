@@ -1,11 +1,16 @@
 package com.ngocnhi.meridianmusic;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 
 /**
  * Cầu nối trung tâm giúp Meridian Music chạy trong gói plugin meridian_music (.mpk)
- * thông qua PluginProxyActivity và PluginProxyService của Meridian host.
+ * qua PluginProxyActivity và dịch vụ phát nhạc riêng của Meridian host.
+ * Host cũ chỉ hỗ trợ PluginProxyService.
  */
 public final class MusicHost {
     public static final String PLUGIN_ID = "meridian_music";
@@ -13,6 +18,8 @@ public final class MusicHost {
             "com.google.android.accessibility.talkback.appstore.PluginProxyActivity";
     public static final String PROXY_SERVICE =
             "com.google.android.accessibility.talkback.appstore.PluginProxyService";
+    private static final String MUSIC_SERVICE =
+            "com.google.android.accessibility.talkback.appstore.MusicPlaybackService";
 
     public static final String EXTRA_PLUGIN_ID = "meridian.plugin.id";
     public static final String EXTRA_TARGET_CLASS = "meridian.plugin.target_class";
@@ -50,9 +57,28 @@ public final class MusicHost {
 
     public static Intent serviceIntent(Context c) {
         Intent i = new Intent();
-        i.setClassName(c.getPackageName(), PROXY_SERVICE);
+        i.setClassName(c.getPackageName(), serviceClass(c));
         i.putExtra(EXTRA_PLUGIN_ID, PLUGIN_ID);
         i.putExtra(EXTRA_TARGET_CLASS, MusicService.class.getName());
         return i;
+    }
+
+    static boolean compatibleService(boolean enabled, boolean exported, int uid, int appUid,
+                                     String process, String appProcess) {
+        return enabled && !exported && uid == appUid && appProcess != null && appProcess.equals(process);
+    }
+
+    private static String serviceClass(Context c) {
+        try {
+            ServiceInfo info = c.getPackageManager().getServiceInfo(new ComponentName(c.getPackageName(), MUSIC_SERVICE), 0);
+            if (info.applicationInfo != null && compatibleService(info.enabled, info.exported,
+                    info.applicationInfo.uid, c.getApplicationInfo().uid,
+                    info.processName, c.getApplicationInfo().processName)
+                    && (Build.VERSION.SDK_INT < 29 || (info.getForegroundServiceType()
+                    & ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) != 0)) return MUSIC_SERVICE;
+        } catch (PackageManager.NameNotFoundException | SecurityException oldHost) {
+            // Installed MPKs must also work before the host gains the new manifest component.
+        }
+        return PROXY_SERVICE;
     }
 }
