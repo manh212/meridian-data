@@ -183,6 +183,8 @@ public final class MmSpatialPlaybackTest {
         assertTrue(MmPlaybackGuard.ownsMediaSession("/music/selected.mp3"));
         room.enter(true, room.cursor());
         assertTrue(MmPlaybackGuard.ownsMediaSession("content://audio/selected"));
+        assertTrue(MmPlaybackGuard.ownsMediaSession(
+                MmOnlineExtractor.toOnlineUri(MmOnlineExtractor.SOURCE_YOUTUBE, "https://www.youtube.com/watch?v=dQw4w9WgXcQ")));
         assertFalse(MmPlaybackGuard.ownsMediaSession(""));
         assertFalse(MmPlaybackGuard.ownsMediaSession(null));
     }

@@ -211,7 +211,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
             if ("radio_stop".equals(tool)) {
                 completion.accept(onMain(() -> {
                     RadioEngine engine = RadioEngine.peek();
-                    if (engine == null || !engine.hasListening()) return RadioPlaybackPolicy.idleResult();
+                    if (engine == null || !engine.hasListening()) return ok("", RadioPlaybackPolicy.idleData());
                     engine.stopListening();
                     return ok("Đã dừng phát", null);
                 }));
@@ -471,7 +471,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
             if ("toggle".equals(action) && explicitStart) {
                 return ok(new RadioQuickCommands.PlayPause().execute(context, null, null), null);
             }
-            return RadioPlaybackPolicy.idleResult();
+            return ok("", RadioPlaybackPolicy.idleData());
         }
         boolean paused = engine.listening().isPaused();
         if ("pause".equals(action) || ("toggle".equals(action) && !explicitStart && !paused)) {
@@ -798,7 +798,7 @@ public final class RadioAssistantTools implements PluginToolProvider {
 
     private static String handleNowPlaying(Context context) {
         String msg = new RadioQuickCommands.AnnounceNowPlaying().execute(context, null, null);
-        if (msg == null || msg.trim().isEmpty()) return RadioPlaybackPolicy.idleResult();
+        if (msg == null || msg.trim().isEmpty()) return ok("", RadioPlaybackPolicy.idleData());
         RadioEngine engine = RadioEngine.peek();
         if (engine != null && engine.hasListening() && engine.currentProgrammeLabel != null
                 && !engine.currentProgrammeLabel.isEmpty()) {

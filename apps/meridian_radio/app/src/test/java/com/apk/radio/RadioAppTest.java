@@ -106,9 +106,9 @@ public class RadioAppTest {
     }
 
     @Test public void idleRadioToolReturnsStatusWithoutHumanSpeechOrStartingAnything() throws Exception {
-        org.json.JSONObject reply = new org.json.JSONObject(RadioPlaybackPolicy.idleResult());
-        assertEquals("success", reply.getString("status"));
-        assertEquals("", reply.getString("message"));
-        assertEquals("idle", reply.getJSONObject("data").getString("radio_playback"));
+        org.json.JSONObject data = RadioPlaybackPolicy.idleData();
+        assertEquals(1, data.length());
+        assertEquals("idle", data.getString("radio_playback"));
+        assertFalse(data.has("text"));
     }
 }

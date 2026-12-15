@@ -1,6 +1,6 @@
 package com.apk.radio;
 
-import com.google.android.accessibility.talkback.appstore.PluginToolProvider;
+import org.json.JSONObject;
 
 final class RadioPlaybackPolicy {
     private RadioPlaybackPolicy() {}
@@ -13,8 +13,7 @@ final class RadioPlaybackPolicy {
         return original != null && original.equals(current);
     }
 
-    static String idleResult() {
-        return PluginToolProvider.result("success", "",
-                new org.json.JSONObject(java.util.Collections.singletonMap("radio_playback", "idle")));
+    static JSONObject idleData() {
+        return new JSONObject(java.util.Collections.singletonMap("radio_playback", "idle"));
     }
 }
