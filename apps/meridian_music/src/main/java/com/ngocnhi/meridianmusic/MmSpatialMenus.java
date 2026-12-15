@@ -117,8 +117,12 @@ final class MmSpatialMenus {
 
     static void addEntry(MusicActivity a, MmOptionSheet options) {
         options.action("spatial", "Không gian 3D", () -> {
-            if (canOpenAudioControls(a)) openOriginal(a, null);
-            else a.say("Hãy cập nhật Meridian để dùng hiệu ứng Không gian 3D.");
+            if (canOpenAudioControls(a)) {
+                options.close();
+                MmPluginAudioMenus.openPanel(a, null);
+            } else {
+                a.say("Hãy cập nhật Meridian để dùng hiệu ứng Không gian 3D.");
+            }
         });
     }
 
@@ -127,10 +131,12 @@ final class MmSpatialMenus {
     }
 
     static void openAudioControls(MusicActivity a, String panel) {
-        openOriginal(a, panel);
+        if (!MmPluginAudioMenus.openPanel(a, panel)) {
+            openHostSpatial(a, panel);
+        }
     }
 
-    private static void openOriginal(MusicActivity a, String panel) {
+    static void openHostSpatial(MusicActivity a, String panel) {
         if (a.isFinishing() || a.isDestroyed()) return;
         Intent request = new Intent().setClassName(a.getPackageName(), MmSpatialBridge.ACTIVITY);
         request.putExtra("music.spatial.global", true);

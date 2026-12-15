@@ -150,6 +150,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         try { getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); } catch (Throwable ignored) {}
         MusicService.ensure(this);
         buildUi();
+        MmUserPrefs.loadOnlineFilter(prefs, onlineFilter);
         // last_tab used to point at the old player after pressing Back. Do not interpret
         // that legacy index as a launch preference. Restore only an actual Android session.
         if (b != null) {
@@ -158,9 +159,13 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             stemSource = b.getString("music_stem_source");
             restorePage(b);
         } else {
-            String last = prefs.getString("last_dir", null);
+            String last = prefs.getString(MmUserPrefs.KEY_LAST_DIR, null);
             if (last != null && new File(last).isDirectory()) curDir = new File(last);
-            showTab(TAB_LIB, false);
+            libMode = MmUserPrefs.sanitizeLibMode(prefs.getInt(MmUserPrefs.KEY_LIB_MODE, 0), LIB_MODES.length);
+            libGroup = prefs.getString(MmUserPrefs.KEY_LIB_GROUP, null);
+            openList = MmUserPrefs.resolveOpenList(prefs.getString(MmUserPrefs.KEY_OPEN_LIST, null), Mm.playlistNames(this));
+            int startTab = MmUserPrefs.resolveBrowseTab(prefs.getInt(MmUserPrefs.KEY_BROWSE_TAB, TAB_LIB));
+            showTab(startTab, false);
         }
         if (!prefs.getBoolean("asked_audio", false)) askPermissions();
         updatePermBtn();
@@ -247,6 +252,11 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         File f = new File(filePath);
         if (!f.isFile()) {
             say("Không tìm thấy tệp đã chọn");
+            return;
+        }
+        if (MmPluginAudioMenus.handlePickedAsset(this, key, f)) {
+            if (optionSheet != null) optionSheet.refresh(true);
+            else childClosed();
             return;
         }
         MmSpatialConfig next = MmSpatialMenus.config(this).copy();
@@ -982,7 +992,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             if (t == TAB_SET) settingsGroup = -1;
             if (t == SEARCH) {
                 searchSource = tab;
-                scope = hasLocalScope() ? LOCAL : GLOBAL;
+                scope = MmUserPrefs.resolveSearchScope(MmUserPrefs.readSearchScope(prefs), hasLocalScope());
                 searchEd.setText("");
                 onlineResults.clear();
                 lastOnlineQuery = "";
@@ -999,6 +1009,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             screenGeneration++;
         }
         tab = t;
+        if (!restoring) MmUserPrefs.saveBrowseTab(prefs, t);
         updatePermBtn();
         ((View) nowPane.getParent()).setVisibility(t == TAB_NOW ? View.VISIBLE : View.GONE);
         listPane.setVisibility(t == TAB_NOW ? View.GONE : View.VISIBLE);
@@ -1075,6 +1086,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         selected.clear();
         lastRow = -1;
         scope = next;
+        MmUserPrefs.saveSearchScope(prefs, next);
         updatePermBtn();
         onlineResults.clear();
         reloadList(-1);
@@ -1492,6 +1504,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     }
 
     private void filterChanged() {
+        MmUserPrefs.saveOnlineFilter(prefs, onlineFilter);
         if (!searchEd.getText().toString().trim().isEmpty()) triggerOnlineSearch(true);
         else reloadList(-1);
     }
@@ -1712,7 +1725,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             int extIdx = 0;
             for (File r : roots) {
                 String label;
-                if (r.getPath().equals(in.getPath())) {
+                if (in != null && r.getPath().equals(in.getPath())) {
                     label = "Bộ nhớ trong";
                 } else {
                     extIdx++;
@@ -1730,7 +1743,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             if (new File(dl.path).isDirectory()) items.add(dl);
             return;
         }
-        prefs.edit().putString("last_dir", curDir.getPath()).apply();
+        MmUserPrefs.saveLastDir(prefs, curDir.getPath());
         final List<String> songs = Mm.audioIn(curDir);
         List<File> dirs = Mm.subDirs(curDir);
         titleTv.setText(curDir.getName() + ", " + dirs.size() + " thư mục, " + songs.size() + " bài");
@@ -1760,8 +1773,9 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         File root = Mm.storageRoot();
         File parent = curDir.getParentFile();
         String from = curDir.getPath();
-        if (curDir.getPath().equals(root.getPath()) || parent == null || !parent.canRead()) curDir = null;
+        if ((root != null && curDir.getPath().equals(root.getPath())) || parent == null || !parent.canRead()) curDir = null;
         else curDir = parent;
+        MmUserPrefs.saveLastDir(prefs, curDir == null ? null : curDir.getPath());
         reloadList(-1);
         // Đứng lại đúng thư mục vừa rời
         for (int i = 0; i < items.size(); i++) if (from.equals(items.get(i).path)) focusListItem(list, i);
@@ -1938,6 +1952,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 public void run() {
                     libMode = k;
                     libGroup = null;
+                    MmUserPrefs.saveLibState(prefs, libMode, libGroup);
                     reloadList(-1);
                     focus(titleTv);
                 }
@@ -1949,6 +1964,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     private void libBack() {
         String from = libGroup;
         libGroup = null;
+        MmUserPrefs.saveLibState(prefs, libMode, libGroup);
         reloadList(-1);
         for (int i = 0; i < items.size(); i++) if (from != null && from.equals(items.get(i).key)) focusListItem(list, i);
     }
@@ -2003,6 +2019,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     private void listBack() {
         String from = openList;
         openList = null;
+        MmUserPrefs.saveOpenList(prefs, openList);
         reloadList(-1);
         for (int i = 0; i < items.size(); i++) if (from != null && from.equals(items.get(i).key)) focusListItem(list, i);
     }
@@ -2170,7 +2187,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     // =====================================================================
 
     private void clicked(int pos) {
-        if (pos >= items.size()) return;
+        if (pos < 0 || pos >= items.size()) return;
         Item it = items.get(pos);
         lastRow = pos;
         if (tab == SEARCH && (it.kind == Item.FOLDER || it.kind == Item.VOLUME ||
@@ -2217,11 +2234,13 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 break;
             case Item.GROUP:
                 libGroup = it.key;
+                MmUserPrefs.saveLibState(prefs, libMode, libGroup);
                 reloadList(-1);
                 focus(titleTv);
                 break;
             case Item.LIST:
                 openList = it.key;
+                MmUserPrefs.saveOpenList(prefs, openList);
                 reloadList(-1);
                 focus(titleTv);
                 break;
@@ -2676,7 +2695,16 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     public void run() {
                         askText("Tên mới", "Tên danh sách", key, false, new Input() {
                             public void done(String n) {
-                                Mm.renamePlaylist(MusicActivity.this, key, n);
+                                String target = n == null ? "" : n.trim();
+                                if (!MmUserPrefs.isValidRenameTarget(key, target, Mm.playlistNames(MusicActivity.this))) {
+                                    say("Tên danh sách không hợp lệ hoặc đã tồn tại");
+                                    return;
+                                }
+                                Mm.renamePlaylist(MusicActivity.this, key, target);
+                                if (key.equals(openList)) openList = target;
+                                if (key.equals(prefs.getString(MmUserPrefs.KEY_OPEN_LIST, null))) {
+                                    MmUserPrefs.saveOpenList(prefs, target);
+                                }
                                 say("Đã đổi tên");
                                 reloadList(lastRow);
                             }
@@ -2688,6 +2716,10 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                         confirm("Xoá danh sách " + key + "? Các bài nhạc không bị xoá", "Xoá", new Runnable() {
                             public void run() {
                                 Mm.deletePlaylist(MusicActivity.this, key);
+                                if (key.equals(openList)) openList = null;
+                                if (key.equals(prefs.getString(MmUserPrefs.KEY_OPEN_LIST, null))) {
+                                    MmUserPrefs.saveOpenList(prefs, null);
+                                }
                                 say("Đã xoá danh sách");
                                 reloadList(lastRow);
                             }

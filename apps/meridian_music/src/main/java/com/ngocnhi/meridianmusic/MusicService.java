@@ -178,13 +178,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         android.content.SharedPreferences p = Mm.prefs(this);
         repeat = p.getInt("repeat", REPEAT_OFF);
+        shuffle = p.getBoolean(MmUserPrefs.KEY_SHUFFLE, false);
         if (p.contains("speed") || p.contains("pitch")) {
             p.edit().remove("speed").remove("pitch").apply();
         }
         spatialBridge = new MmSpatialBridge(this);
         if (spatialBridge.hasGlobalSettings()) {
             spatialBridge.configPrefs().registerOnSharedPreferenceChangeListener(spatialConfigChanges);
-            getSharedPreferences("spatial_music_stems", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(stemChanges);
             android.content.SharedPreferences transport = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
             transport.registerOnSharedPreferenceChangeListener(snapshotChanges);
             transport.edit().putBoolean("room_commands_available", true)
@@ -264,7 +264,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     public void onDestroy() {
         if (spatialBridge.hasGlobalSettings()) {
             spatialBridge.configPrefs().unregisterOnSharedPreferenceChangeListener(spatialConfigChanges);
-            getSharedPreferences("spatial_music_stems", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stemChanges);
             android.content.SharedPreferences shared = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
             shared.unregisterOnSharedPreferenceChangeListener(snapshotChanges);
             getSharedPreferences("music_room_speaker_layout_v1", MODE_PRIVATE)
@@ -465,6 +464,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (on == shuffle) return;
         clearBeatMix();
         shuffle = on;
+        Mm.prefs(this).edit().putBoolean(MmUserPrefs.KEY_SHUFFLE, on).apply();
         String cur = current();
         if (on) {
             if (cur != null) shuffleQueue(cur);
@@ -502,7 +502,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private boolean skipSpatialOnce;
     private boolean noSpatialForRequest;
     private boolean pendingConfigChange;
-    private boolean pendingStemsChange;
     private boolean pendingModeChange;
     private boolean bufferingSpatial;
     private String transportEffectFailure = "";
@@ -512,6 +511,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             (prefs, key) -> {
                 boolean structural = "mode".equals(key) || "enabled".equals(key) ||
                         "selected_environment_preset_id".equals(key) ||
+                        "music_room_revision".equals(key) ||
                         "selected_brir_room_id".equals(key) ||
                         "brir_preset".equals(key) ||
                         "custom_brir_path".equals(key) ||
@@ -521,10 +521,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     MmInit.info(MusicService.this, "spatialConfigChanges",
                             "key=" + key + " mode=" + spatialBridge.mode() + " enabled=" + spatialBridge.spatialEnabled());
                 }
-                requestSoundstageUpdate(false);
+                requestSoundstageUpdate();
             };
-    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener stemChanges =
-            (prefs, key) -> { if ("revision".equals(key)) requestSoundstageUpdate(true); };
     private final Runnable reconcileRoomSpeaker = () -> reconcileRoomSpeakerWait();
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener roomLayoutChanges =
             (prefs, key) -> {
@@ -565,9 +563,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private final Runnable updateSoundstage = this::applySoundstage;
     private final Runnable updateSpatialSnapshot = this::snapshot;
 
-    private void requestSoundstageUpdate(boolean stems) {
+    private void requestSoundstageUpdate() {
         pendingConfigChange = true;
-        pendingStemsChange |= stems;
         h.removeCallbacks(updateSoundstage);
         h.postDelayed(updateSoundstage, 100L);
     }
@@ -588,7 +585,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private void applySoundstage() {
         if (!pendingConfigChange || !spatialBridge.hasGlobalSettings()) return;
         if (reconcileRoomSpeakerWait()) {
-            pendingConfigChange = pendingModeChange = pendingStemsChange = false;
+            pendingConfigChange = pendingModeChange = false;
             return;
         }
         if (preparingPlayback && !prepared) {
@@ -602,8 +599,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         pendingConfigChange = false;
         boolean switchMode = pendingModeChange;
         pendingModeChange = false;
-        boolean stems = pendingStemsChange;
-        pendingStemsChange = false;
         if (current() == null || !prepared || mp == null) { snapshot(); return; }
         boolean owned = spatialBridge.owns(mp);
         // Reconsider the current song only on a deliberate config change.
@@ -1782,14 +1777,19 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         prepared = false;
         playing = false;
         if (path == null) return;
-        if (MmOnlineExtractor.isOnlineUri(path) || spatialBridge.wants(path)) {
-            // Streaming and uncached tracks must not do network I/O on the main thread.
+        if (MmOnlineExtractor.isOnlineUri(path) || spatialBridge.wants(path) || wantsSpatial(path, false)) {
+            // Streaming, uncached tracks, and MusicSpatialPlayer must not prepare on the main thread.
             pendingSeekMs = pos;
             playIndex(index, was);
             return;
         }
         try {
             MediaPlayer m = player();
+            if (spatialBridge.owns(m)) {
+                pendingSeekMs = pos;
+                playIndex(index, was);
+                return;
+            }
             if (path.startsWith("content:")) m.setDataSource(this, Uri.parse(path));
             else m.setDataSource(path);
             m.prepare();
@@ -2091,8 +2091,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         boolean ann = p.getBoolean("announce", true);
         long pos = curGone ? 0 : p.getLong("queue_pos", 0);
         p.edit().putBoolean("announce", false).apply();
-        playIndex(i, false);
-        p.edit().putBoolean("announce", ann).apply();
+        try {
+            playIndex(i, false);
+        } finally {
+            p.edit().putBoolean("announce", ann).apply();
+        }
         if (pos > 0) seekTo(pos);
         if (curGone || queue.size() != q.size()) saveQueue();
     }
