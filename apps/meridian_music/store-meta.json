@@ -10,9 +10,9 @@
   "versionName": "1.2.8",
   "minHostApi": 23,
   "entryClass": "com.ngocnhi.meridianmusic.MusicPlugin",
-  "summary": "Nghe nhạc, quản lý thư viện, tìm kiếm trực tuyến, tách nhạc và chỉnh âm thanh không gian trong Meridian.",
-  "description": "Meridian Music mở thẳng vào Thư viện, với ba thẻ Thư viện, Thư mục và Danh sách. Chọn bài để nghe ngay tại chỗ. Chạm tên bài trên thanh phát để mở trình phát đầy đủ. Tìm trong mục hiện tại, toàn bộ thư viện hoặc trực tuyến; mở Tùy chọn khác để vào Cài đặt.\n\nTrên Meridian có bộ xử lý mới, mở Tùy chọn khác → Không gian 3D. Chọn chế độ để nghe trực tiếp trên hàng đợi hiện tại. Chỉnh EQ, tông và tốc độ trong Cài đặt. Đa lớp dùng bản tách đúng bài; nếu chưa có, vẫn nghe bản thường và có thể tách trong chế độ Đa lớp. Cả năm chế độ có thể xử lý bài trực tuyến khi đệm được tệp hoàn chỉnh. Nếu nguồn không hỗ trợ, Nghe nhạc vẫn phát thường và báo rõ lý do. Tông và tốc độ chưa áp dụng ở Phòng ảo. Không thay đổi bản gốc. Trên Meridian cũ, bạn vẫn nghe được các bản đã tách. Hãy cập nhật Meridian để tách bài mới bằng mô hình gốc.\n\n• Giải mã đa định dạng (FFmpeg tích hợp): phát nhạc lossless/hiếm (FLAC, APE, DSD, WavPack, AC3, DTS...) và phần tiếng từ tệp video, cân bằng âm lượng ReplayGain, nối bài mượt Crossfade (0/2/4 giây).\n• Thư viện, dấu trang & hẹn giờ thông minh: duyệt Bộ nhớ trong/Thẻ nhớ/USB OTG, lọc Đang nghe dở/Có dấu trang/Bài dài >10 phút/Định dạng, tới 100 dấu trang có tên mỗi bài, hẹn tắt sau N bài hoặc hết thư mục (lắc máy gia hạn +10 phút), mở trực tiếp lời bài hát sang Meridian Lyrics.\n• Tích hợp trọn vẹn hệ sinh thái Meridian: dùng chung giọng đọc/rung/âm phản hồi của Meridian, 19 lệnh nhanh, phím tắt bàn phím rời, 21 công cụ Trợ lý giọng nói và liên thông Quản lý tệp Meridian.",
-  "highlights": "• Một trình phát cho các chế độ tương thích. Nhớ vị trí loa qua các bài; EQ 10 băng, tông và tốc độ nằm trong Cài đặt.\n• Mở Không gian 3D để chọn hiệu ứng; mục Tách nhạc chỉ xuất hiện trong Đa lớp.\n• Các bản đã tách vẫn nằm ở vị trí cũ. Cài mới mặc định tắt hiệu ứng.",
+  "summary": "Nghe nhạc, quản lý thư viện, tìm kiếm trực tuyến và chỉnh âm thanh không gian trong Meridian.",
+  "description": "Meridian Music mở thẳng vào Thư viện, với ba thẻ Thư viện, Thư mục và Danh sách. Chọn bài để nghe ngay tại chỗ. Chạm tên bài trên thanh phát để mở trình phát đầy đủ. Tìm trong mục hiện tại, toàn bộ thư viện hoặc trực tuyến; mở Tùy chọn khác để vào Cài đặt.\n\nTrong Tùy chọn khác → Không gian 3D, chọn Toàn bản nhạc, Phòng thu thật (BRIR) hoặc Phòng ảo để dùng chung một hàng đợi. Bộ chỉnh âm 10 băng và âm trầm/âm cao nằm trong Cài đặt. Các bản đã tạo trước đây vẫn ở vị trí cũ. Cài mới mặc định tắt hiệu ứng.\n\n• Giải mã đa định dạng (FFmpeg tích hợp): phát nhạc lossless/hiếm (FLAC, APE, DSD, WavPack, AC3, DTS...) và phần tiếng từ tệp video, cân bằng âm lượng ReplayGain, nối bài mượt Crossfade (0/2/4 giây).\n• Thư viện, dấu trang & hẹn giờ thông minh: duyệt Bộ nhớ trong/Thẻ nhớ/USB OTG, lọc Đang nghe dở/Có dấu trang/Bài dài >10 phút/Định dạng, tới 100 dấu trang có tên mỗi bài, hẹn tắt sau N bài hoặc hết thư mục (lắc máy gia hạn +10 phút), mở trực tiếp lời bài hát sang Meridian Lyrics.\n• Tích hợp trọn vẹn hệ sinh thái Meridian: dùng chung giọng đọc/rung/âm phản hồi của Meridian, lệnh nhanh, phím tắt bàn phím rời, công cụ Trợ lý giọng nói và liên thông Quản lý tệp Meridian.",
+  "highlights": "• Một trình phát, ba chế độ 3D, giữ bố trí loa qua các bài.\n• EQ 10 băng và âm trầm/âm cao trong Cài đặt.\n• Duyệt, tìm và nghe bài trên máy hoặc trực tuyến.",
   "commands": [
     {
       "id": "toggle",
@@ -100,30 +100,6 @@
       "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$PrevBookmark",
       "voicePhrases": [
         "dấu trang nhạc trước"
-      ]
-    },
-    {
-      "id": "speed_up",
-      "title": "Meridian Music: Tăng tốc độ phát",
-      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SpeedUp",
-      "voicePhrases": [
-        "tăng tốc độ nhạc"
-      ]
-    },
-    {
-      "id": "speed_down",
-      "title": "Meridian Music: Giảm tốc độ phát",
-      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SpeedDown",
-      "voicePhrases": [
-        "giảm tốc độ nhạc"
-      ]
-    },
-    {
-      "id": "speed_reset",
-      "title": "Meridian Music: Đưa tốc độ phát về bình thường",
-      "actionClass": "com.ngocnhi.meridianmusic.MusicPlugin$SpeedReset",
-      "voicePhrases": [
-        "tốc độ nhạc bình thường"
       ]
     },
     {

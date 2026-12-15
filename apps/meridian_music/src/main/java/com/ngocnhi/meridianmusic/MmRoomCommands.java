@@ -22,4 +22,15 @@ final class MmRoomCommands {
             default: return false;
         }
     }
+
+    /** One explicit room command. Even if the current request is silently
+     * waiting for speakers, a toggle pauses it without another prompt. */
+    static void explicitToggle(boolean requested, boolean empty, Runnable pause, Runnable start, Runnable hint) {
+        if (requested) {
+            pause.run();
+            return;
+        }
+        start.run();
+        if (empty) hint.run();
+    }
 }

@@ -59,7 +59,7 @@ public final class MusicToolProvider implements PluginToolProvider {
                     true));
             tools.put(PluginToolProvider.tool(
                     "music_now_playing",
-                    "Meridian Music: Đọc thông tin bài hát đang phát, tốc độ và hẹn giờ tắt",
+                    "Meridian Music: Đọc thông tin bài hát đang phát và hẹn giờ tắt",
                     "{}",
                     true));
             tools.put(PluginToolProvider.tool(
@@ -86,11 +86,6 @@ public final class MusicToolProvider implements PluginToolProvider {
                     "music_seek",
                     "Meridian Music: Tua nhạc tương đối (+ hoặc - giây) hoặc đến mốc giây cụ thể",
                     "seconds:integer; mode?:string (relative|absolute)",
-                    true));
-            tools.put(PluginToolProvider.tool(
-                    "music_set_speed",
-                    "Meridian Music: Đặt tốc độ phát nhạc (từ 0.5 đến 3.0, ví dụ 1.0 là bình thường, 1.5 là nhanh hơn)",
-                    "speed:number",
                     true));
             tools.put(PluginToolProvider.tool(
                     "music_jump_bookmark",
@@ -128,19 +123,9 @@ public final class MusicToolProvider implements PluginToolProvider {
                     "{}",
                     true));
             tools.put(PluginToolProvider.tool(
-                    "music_set_pitch",
-                    "Meridian Music: Chỉnh cao độ (Pitch) độc lập với tốc độ phát (từ 0.5 đến 2.0, 1.0 là bình thường)",
-                    "pitch:number",
-                    true));
-            tools.put(PluginToolProvider.tool(
                     "music_search_online",
                     "Meridian Music: Tìm kiếm và phát nhạc trực tuyến trên YouTube hoặc SoundCloud",
                     "query:string; source?:string (all|youtube|soundcloud); auto_play?:boolean",
-                    true));
-            tools.put(PluginToolProvider.tool(
-                    "music_set_soundstage",
-                    "Meridian Music: Bật/tắt hoặc cấu hình Phòng âm thanh 3D, Sân khấu Đa lớp 3D, loa kiểm âm BRIR, quỹ đạo và Bù tai nghe AutoEQ",
-                    "enabled?:boolean; mode?:string (full|multi); posture?:string (normal|left|right|back); room?:string (off|studio|living|concert); brir?:string (none|wdr|binaural|ku100|fabian); hiss?:string (off|auto|strong); headphone_eq?:string (off|studio|harman|bass|voice|treble|pop|classical); trajectory?:integer (0..9); stereo_mode?:string (mid_side|shared|dual)",
                     true));
         } catch (Throwable ignored) {}
         return tools.toString();
@@ -195,9 +180,6 @@ public final class MusicToolProvider implements PluginToolProvider {
                     case "music_seek":
                         completion.accept(handleSeek(args));
                         break;
-                    case "music_set_speed":
-                        completion.accept(handleSetSpeed(args));
-                        break;
                     case "music_jump_bookmark":
                         completion.accept(handleJumpBookmark(context, args));
                         break;
@@ -218,12 +200,6 @@ public final class MusicToolProvider implements PluginToolProvider {
                         break;
                     case "music_resume_last":
                         completion.accept(handleResumeLast(context));
-                        break;
-                    case "music_set_pitch":
-                        completion.accept(handleSetPitch(args));
-                        break;
-                    case "music_set_soundstage":
-                        completion.accept(handleSetSoundstage(args));
                         break;
                     case "music_search_online":
                         completion.accept(handleSearchOnline(context, args));
@@ -312,12 +288,6 @@ public final class MusicToolProvider implements PluginToolProvider {
         long dur = m.duration();
         if (dur > 0) sb.append(" trên ").append(Mm.spoken(dur));
         sb.append(".");
-        if (Math.abs(m.speed - 1f) > 0.01f) {
-            sb.append(" Tốc độ ").append(m.speed).append("x.");
-        }
-        if (Math.abs(m.pitch - 1f) > 0.01f) {
-            sb.append(" Cao độ ").append(String.format(Locale.US, "%.2fx.", m.pitch));
-        }
         if (m.sleepAt > System.currentTimeMillis()) {
             long mins = Math.max(1, (m.sleepAt - System.currentTimeMillis() + 59999) / 60000);
             sb.append(" Hẹn tắt sau ").append(mins).append(" phút.");
@@ -334,9 +304,7 @@ public final class MusicToolProvider implements PluginToolProvider {
                 .put("artist", m.artist)
                 .put("path", m.current())
                 .put("position_ms", m.position())
-                .put("duration_ms", dur)
-                .put("speed", m.speed)
-                .put("pitch", m.pitch);
+                .put("duration_ms", dur);
         return PluginToolProvider.result("success", sb.toString(), data);
     }
 
@@ -463,19 +431,6 @@ public final class MusicToolProvider implements PluginToolProvider {
         MAIN.post(() -> m.seekBy(delta));
         return PluginToolProvider.result("success",
                 (seconds >= 0 ? "Đã tua tới " : "Đã tua lùi ") + Math.abs(seconds) + " giây.", null);
-    }
-
-    private static String handleSetSpeed(JSONObject args) {
-        MusicService m = MusicService.inst;
-        if (m == null) {
-            return PluginToolProvider.result("error", "Meridian Music chưa chạy.", null);
-        }
-        float spd = (float) args.optDouble("speed", 1.0);
-        if (spd < 0.5f) spd = 0.5f;
-        if (spd > 3.0f) spd = 3.0f;
-        final float clamped = Math.round(spd * 10f) / 10f;
-        MAIN.post(() -> m.setSpeed(clamped));
-        return PluginToolProvider.result("success", "Đã đặt tốc độ phát " + clamped + "x.", null);
     }
 
     private static String handleJumpBookmark(Context context, JSONObject args) {
@@ -637,115 +592,6 @@ public final class MusicToolProvider implements PluginToolProvider {
         PluginHostBridge.launchProxyActivity(
                 context, MusicHost.PLUGIN_ID, MusicActivity.class.getName(), extras, false);
         return PluginToolProvider.result("success", "Đang phát tiếp bài " + Mm.title(rec.get(0)) + ".", null);
-    }
-
-    private static String handleSetPitch(JSONObject args) {
-        MusicService m = MusicService.inst;
-        if (m == null) {
-            return PluginToolProvider.result("error", "Meridian Music chưa hoạt động.", null);
-        }
-        if (!args.has("pitch")) {
-            return PluginToolProvider.result("error", "Thiếu giá trị cao độ (pitch từ 0.5 đến 2.0).", null);
-        }
-        final float p = Math.max(0.5f, Math.min(2.0f, (float) args.optDouble("pitch", 1.0)));
-        MAIN.post(() -> m.setPitch(p));
-        return PluginToolProvider.result("success",
-                String.format(Locale.US, "Đã đặt cao độ nhạc %.2fx.", p), null);
-    }
-
-    private static String handleSetSoundstage(JSONObject args) {
-        MusicService m = MusicService.inst;
-        if (m == null) {
-            return PluginToolProvider.result("error", "Meridian Music chưa hoạt động.", null);
-        }
-        final MmSpatialConfig cfg = m.spatialConfig.copy();
-        List<String> changes = new ArrayList<>();
-        if (args.has("enabled")) {
-            cfg.enabled = args.optBoolean("enabled", false);
-            changes.add(cfg.enabled ? "đã bật phòng âm thanh 3D" : "đã tắt phòng âm thanh 3D");
-        }
-        if (args.has("mode")) {
-            String mode = args.optString("mode", "").trim().toLowerCase(Locale.ROOT);
-            if ("multi".equals(mode) || "multilayer".equals(mode)) {
-                cfg.mode = MmSpatialConfig.MODE_MULTI_LAYER;
-                cfg.enabled = true;
-                changes.add("chế độ sân khấu đa lớp 3D");
-            } else if ("full".equals(mode) || "single".equals(mode)) {
-                cfg.mode = MmSpatialConfig.MODE_FULL_MIX;
-                changes.add("chế độ phòng âm thanh 3D toàn bài");
-            }
-        }
-        if (args.has("room")) {
-            String room = args.optString("room", "").trim().toLowerCase(Locale.ROOT);
-            switch (room) {
-                case "off": cfg.roomPreset = MmSpatialConfig.ROOM_OFF; break;
-                case "studio": cfg.roomPreset = MmSpatialConfig.ROOM_STUDIO; cfg.enabled = true; break;
-                case "living": cfg.roomPreset = MmSpatialConfig.ROOM_LIVING; cfg.enabled = true; break;
-                case "concert": cfg.roomPreset = MmSpatialConfig.ROOM_CONCERT; cfg.enabled = true; break;
-                default: break;
-            }
-            changes.add("phòng " + MmSpatialConfig.ROOM_NAMES[cfg.roomPreset]);
-        }
-        if (args.has("brir")) {
-            String brir = args.optString("brir", "").trim().toLowerCase(Locale.ROOT);
-            switch (brir) {
-                case "none":
-                case "off": cfg.brirPreset = MmSpatialConfig.BRIR_NONE; break;
-                case "wdr": cfg.brirPreset = MmSpatialConfig.BRIR_WDR; cfg.enabled = true; break;
-                case "binaural": cfg.brirPreset = MmSpatialConfig.BRIR_BINAURAL; cfg.enabled = true; break;
-                case "ku100": cfg.brirPreset = MmSpatialConfig.BRIR_KU100; cfg.enabled = true; break;
-                case "fabian": cfg.brirPreset = MmSpatialConfig.BRIR_FABIAN; cfg.enabled = true; break;
-                default: break;
-            }
-            changes.add("BRIR " + MmSpatialConfig.BRIR_NAMES[cfg.brirPreset]);
-        }
-        if (args.has("headphone_eq")) {
-            String eq = args.optString("headphone_eq", "").trim().toLowerCase(Locale.ROOT);
-            switch (eq) {
-                case "off": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_OFF; break;
-                case "studio": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_STUDIO_NEUTRAL; break;
-                case "harman": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_HARMAN_BALANCED; break;
-                case "bass": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_BASS_BOOST; break;
-                case "voice": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_VOICE_AUDIOBOOK; break;
-                case "treble": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_TREBLE_CLEAR; break;
-                case "pop": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_POP; break;
-                case "classical": cfg.headphoneEqPreset = MmHeadphoneEq.PRESET_CLASSICAL; break;
-                default: break;
-            }
-            changes.add("bù tai nghe " + MmHeadphoneEq.PRESET_NAMES[cfg.headphoneEqPreset]);
-        }
-        if (args.has("posture")) {
-            String po = args.optString("posture", "").trim().toLowerCase(Locale.ROOT);
-            if ("left".equals(po)) { cfg.applyPosturePreset(1); changes.add("tư thế nằm nghiêng trái"); }
-            else if ("right".equals(po)) { cfg.applyPosturePreset(2); changes.add("tư thế nằm nghiêng phải"); }
-            else if ("back".equals(po)) { cfg.applyPosturePreset(3); changes.add("tư thế nằm ngửa"); }
-            else { cfg.applyPosturePreset(0); changes.add("tư thế ngồi thẳng mặc định"); }
-        }
-        if (args.has("hiss")) {
-            String hi = args.optString("hiss", "").trim().toLowerCase(Locale.ROOT);
-            if ("off".equals(hi)) cfg.hissProtection = MmHissProtection.MODE_OFF;
-            else if ("strong".equals(hi)) cfg.hissProtection = MmHissProtection.MODE_STRONG;
-            else cfg.hissProtection = MmHissProtection.MODE_AUTO;
-            changes.add("bảo vệ tiếng xì " + MmHissProtection.MODE_NAMES[cfg.hissProtection]);
-        }
-        if (args.has("trajectory")) {
-            int tr = Math.max(0, Math.min(MmSpatialConfig.TRAJ_NAMES.length - 1, args.optInt("trajectory", 0)));
-            cfg.trajectory = tr;
-            cfg.enabled = true;
-            changes.add("quỹ đạo " + MmSpatialConfig.TRAJ_NAMES[tr]);
-        }
-        if (args.has("stereo_mode")) {
-            String sm = args.optString("stereo_mode", "").trim().toLowerCase(Locale.ROOT);
-            if ("mid_side".equals(sm)) cfg.stereoMode = MmSpatialConfig.STEREO_MID_SIDE;
-            else if ("shared".equals(sm)) cfg.stereoMode = MmSpatialConfig.STEREO_SHARED;
-            else if ("dual".equals(sm)) cfg.stereoMode = MmSpatialConfig.STEREO_DUAL_OBJECT;
-            changes.add("stereo " + MmSpatialConfig.STEREO_NAMES[cfg.stereoMode]);
-        }
-        MAIN.post(() -> m.updateSpatialConfig(cfg));
-        String msg = changes.isEmpty()
-                ? "Đã giữ nguyên cấu hình phòng âm thanh 3D."
-                : "Đã cập nhật: " + String.join(", ", changes) + ".";
-        return PluginToolProvider.result("success", msg, null);
     }
 
     private static String handleSearchOnline(Context context, JSONObject args) {

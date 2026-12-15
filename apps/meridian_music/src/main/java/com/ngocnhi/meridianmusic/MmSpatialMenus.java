@@ -67,20 +67,6 @@ final class MmSpatialMenus {
         apply(a, next);
     }
 
-    static void pitchMenu(MusicActivity a) {
-        MmOptionSheet.open(a, "Cao độ", s -> {
-            int current = Math.round(a.svc().selectedPitchSemitones());
-            for (int i = -12; i <= 12; i++) {
-                final int k = i;
-                s.radio(k == 0 ? "Bình thường" : (k > 0 ? "+" : "") + k + " nửa cung",
-                        k == current, () -> {
-                            if (k != current) a.svc().setPitchSemitones(k);
-                            s.close();
-                        });
-            }
-        });
-    }
-
     static void headphoneEqMenu(MusicActivity a) {
         MmOptionSheet.open(a, "Bộ chỉnh âm và bù tai nghe", s -> {
             MmSpatialConfig c = config(a);

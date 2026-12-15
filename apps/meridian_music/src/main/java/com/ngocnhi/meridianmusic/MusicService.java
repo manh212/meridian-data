@@ -27,7 +27,6 @@ import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
-import android.media.PlaybackParams;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -114,8 +113,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     boolean playing = false;
     int repeat = REPEAT_OFF;
     boolean shuffle = false;
-    float speed = 1f;
-    float pitch = 1f;
     MmSpatialConfig spatialConfig = new MmSpatialConfig();
     long sleepAt = 0;          // giờ hẹn tắt (ms), 0: không hẹn
     boolean sleepEndOfTrack = false;
@@ -175,8 +172,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         android.content.SharedPreferences p = Mm.prefs(this);
         repeat = p.getInt("repeat", REPEAT_OFF);
-        speed = p.getFloat("speed", 1f);
-        pitch = Math.max(0.5f, Math.min(2.0f, p.getFloat("pitch", 1f)));
+        if (p.contains("speed") || p.contains("pitch")) {
+            p.edit().remove("speed").remove("pitch").apply();
+        }
         spatialBridge = new MmSpatialBridge(this);
         if (spatialBridge.hasGlobalSettings()) {
             spatialBridge.configPrefs().registerOnSharedPreferenceChangeListener(spatialConfigChanges);
@@ -184,7 +182,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             android.content.SharedPreferences transport = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
             transport.registerOnSharedPreferenceChangeListener(snapshotChanges);
             transport.edit().putBoolean("room_commands_available", true)
-                    .putBoolean("room_toggle_available", true).apply();
+                    .putBoolean("room_toggle_available", true).putBoolean("room_play_hint_available", true).apply();
             getSharedPreferences("music_room_speaker_layout_v1", MODE_PRIVATE)
                     .registerOnSharedPreferenceChangeListener(roomLayoutChanges);
         }
@@ -268,7 +266,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     .putString("state", "idle").putString("effect_state", "off").remove("effect_layers")
                     .remove("effect_note").remove("effect_reason")
                     .remove("room_command").remove("room_command_seq").putBoolean("room_commands_available", false)
-                    .putBoolean("room_toggle_available", false).apply();
+                    .putBoolean("room_toggle_available", false).putBoolean("room_play_hint_available", false)
+                    .putBoolean("playback_requested", false).apply();
         }
         if (unwatch != null) {
             unwatch.run();
@@ -309,6 +308,27 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     /** Phát một danh sách, bắt đầu từ vị trí start. */
     private long pendingSeekMs = -1L;
+    private volatile int beatMixRequest;
+    private java.util.Map<String, Float> beatMixBpm;
+    private List<String> beatMixOrder;
+    private int beatMixBaseCrossfade;
+
+    private void clearBeatMix() {
+        beatMixRequest++;
+        beatMixOrder = null;
+        beatMixBpm = null;
+    }
+
+    private int queueCrossfade() {
+        int configured = Mm.prefs(this).getInt("crossfade_sec", 0);
+        if (beatMixOrder == null) return configured;
+        if (configured != beatMixBaseCrossfade || !beatMixOrder.equals(queue)) {
+            beatMixOrder = null;
+            beatMixBpm = null;
+            return configured;
+        }
+        return MmBpmAnalyzer.mixCrossfade(queue, index, beatMixBpm, configured);
+    }
 
     void playList(List<String> list, int start, String name, boolean isFolder) {
         playListAt(list, start, name, isFolder, -1L);
@@ -316,6 +336,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     void playListAt(List<String> list, int start, String name, boolean isFolder, long seekMs) {
         if (list == null || list.isEmpty()) return;
+        saveResume();
+        clearBeatMix();
         queue.clear();
         queue.addAll(list);
         original = null;
@@ -327,7 +349,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             shuffleQueue(first);
             start = 0;
         }
-        playIndex(start, true);
+        index = -1;
+        playIndex(Math.max(0, Math.min(start, queue.size() - 1)), true);
     }
 
     void addNext(List<String> paths) {
@@ -433,6 +456,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     void setShuffle(boolean on) {
         if (on == shuffle) return;
+        clearBeatMix();
         shuffle = on;
         String cur = current();
         if (on) {
@@ -522,7 +546,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     public void seekByStep(int direction) { seekBy(direction * seekStep()); }
                     public void previousTrack() { MusicService.this.previousTrack(); }
                     public void nextTrack() { next(false); }
-                    public void togglePlayPause() { toggle(); }
+                    public void togglePlayPause() {
+                        MmRoomCommands.explicitToggle(playbackRequested(),
+                                spatialBridge.waitsForRoomSpeaker(),
+                                MusicService.this::pause, () -> start(true),
+                                () -> say("Hãy đặt một loa trước"));
+                    }
                 });
             };
 
@@ -585,7 +614,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 " retryEffect=" + retryEffect + " refreshed=" + refreshed +
                 " state=" + spatialBridge.state(mp));
         if (owned == want && (!owned || refreshed)) {
-            if (owned) { readOriginalTransport(); applyParams(); }
             snapshot();
             return;
         }
@@ -615,7 +643,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (host == null || current() == null || !spatialBridge.hasGlobalSettings()) return false;
         if (spatialBridge.waitsForRoomSpeaker()) {
             if (!roomSpeakerWait.active())
-                enterRoomSpeakerWait(playbackRequested(), preparingPlayback ? preparingSeekMs : position());
+                // Active Room audio losing its last speaker can preserve intent;
+                // switching from another mode into an empty room must not
+                // arm a later autoplay merely by opening or editing the room.
+                enterRoomSpeakerWait(playing && spatialBridge.owns(mp) &&
+                        "waiting_speaker".equals(spatialBridge.state(mp)),
+                        preparingPlayback ? preparingSeekMs : position());
             return true;
         }
         if (!roomSpeakerWait.active()) return false;
@@ -666,6 +699,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         p.edit().putInt("transport_version", 3).putString("source", uri).putString("label", path == null ? null : title)
                 .putLong("position_ms", preparingPlayback ? Math.max(0L, preparingSeekMs) : position())
                 .putLong("duration_ms", prepared ? duration() : 0L).putBoolean("playing", active)
+                .putBoolean("playback_requested", playbackRequested())
                 .putString("state", path == null ? "idle" : roomSpeakerWait.active() ? "waiting_speaker"
                         : preparingPlayback ? "preparing" : active ? "playing" : "paused")
                 .putString("effect_state", effect).putString("effect_note", note).putString("effect_reason", reason)
@@ -825,7 +859,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         }
         if (spatialBridge.waitsForRoomSpeaker()) {
             skipSpatialOnce = false;
-            enterRoomSpeakerWait(play, pendingSeekMs);
+            enterRoomSpeakerWait(play && roomSpeakerWait.requested(), pendingSeekMs);
             return;
         }
         roomSpeakerWait.clear();
@@ -916,7 +950,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                                  String resolved) {
         if (gen != playGen || host == null) return;
         if (spatialBridge.waitsForRoomSpeaker()) {
-            enterRoomSpeakerWait(autoPlay, preparingSeekMs);
+            enterRoomSpeakerWait(false, preparingSeekMs);
             return;
         }
         final boolean remote = MmPlaybackGuard.remote(resolved);
@@ -928,8 +962,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         } else if (MmSpatialRoute.completeSource(resolved)) {
             resolvedSpatialSource = resolved;
         }
-        if (!useFF && !dspBlocked && spatialBridge.canUseControls(resolved)) readOriginalTransport();
-        else if (spatialBridge.paired()) readLegacyTransport();
         MediaPlayer selected = player();
         if (selected == null && spatialBridge.hasGlobalSettings()) {
             noSpatialForRequest = true;
@@ -942,7 +974,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         }
         final MediaPlayer m = selected;
         final boolean sceneDecoder = spatialBridge.owns(m);
-        if (sceneDecoder) readOriginalTransport();
         forceDspOnce = false;
         Runnable decode = new Runnable() {
             public void run() {
@@ -1048,7 +1079,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         prepared = true;
                         final long explicitSeek = preparingSeekMs;
                         if (spatialBridge.waitsForRoomSpeaker()) {
-                            enterRoomSpeakerWait(autoPlay, explicitSeek);
+                            enterRoomSpeakerWait(false, explicitSeek);
                             return;
                         }
                         preparingSeekMs = -1L;
@@ -1067,7 +1098,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                                 resume = 0;
                             }
                         }
-                        int cfSec = Mm.prefs(MusicService.this).getInt("crossfade_sec", 0);
+                        int cfSec = queueCrossfade();
                         if (autoPlay) {
                             playing = false;
                             start(cfSec > 0);
@@ -1233,14 +1264,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             say("Máy đang bận âm thanh khác");
             return;
         }
-        int cfSec = Mm.prefs(this).getInt("crossfade_sec", 0);
+        int cfSec = queueCrossfade();
         boolean doFade = fade && (cfSec > 0 || Mm.prefs(this).getBoolean("fade", true));
         long fadeMs = cfSec > 0 ? cfSec * 500L : 600L;
         try {
             setVol(doFade ? 0f : 1f);
             mp.start();
-            if (spatialBridge.owns(mp)) readOriginalTransport();
-            applyParams();
         } catch (Exception | LinkageError e) {
             if (spatialBridge.owns(mp) && spatialBridge.hasGlobalSettings() && current() != null) {
                 String reason = spatialBridge.failure(mp);
@@ -1328,6 +1357,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private void stopPlayback() {
         roomSpeakerWait.clear();
+        clearBeatMix();
         playGen++;
         onlineWorkers.cancel();
         bufferingSpatial = false;
@@ -1474,7 +1504,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         next(true);
     }
 
+    private int gaplessGeneration;
+
     private void clearGaplessNext() {
+        gaplessGeneration++;
         final MediaPlayer old = nextMp;
         nextMp = null;
         nextMpIndex = -1;
@@ -1492,7 +1525,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         clearGaplessNext();
         if (Build.VERSION.SDK_INT < 16) return;
         if (mp == null || mp.getClass() != MediaPlayer.class || !prepared || !playing) return;
-        if (Mm.prefs(this).getInt("crossfade_sec", 0) > 0) return;
+        if (queueCrossfade() > 0) return;
         if (repeat == REPEAT_ONE || repeat == REPEAT_STOP || sleepEndOfTrack || sleepTracksLeft == 1) return;
         int nextIdx = index + 1;
         if (nextIdx >= queue.size()) {
@@ -1504,6 +1537,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (path == null || path.startsWith("content:") || !new File(path).exists()) return;
         final int gen = playGen;
         final int targetIdx = nextIdx;
+        final int gaplessRequest = gaplessGeneration;
         final MediaPlayer curMp = mp;
         onlineWorkers.decodeLocal(new Runnable() {
             public void run() {
@@ -1526,7 +1560,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     final MediaPlayer ready = cand;
                     h.post(new Runnable() {
                         public void run() {
-                            if (gen != playGen || mp != curMp || !playing || !prepared) {
+                            if (gen != playGen || gaplessRequest != gaplessGeneration || mp != curMp
+                                    || !playing || !prepared || targetIdx >= queue.size()
+                                    || !path.equals(queue.get(targetIdx))) {
                                 try { ready.release(); } catch (Throwable ignored) {}
                                 return;
                             }
@@ -1574,7 +1610,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         Mm.Track tr = Mm.track(cur); artist = tr != null ? tr.artist : "";
         rgLinear = computeReplayGainLinear(cur);
         setVol(1f);
-        if (Math.abs(speed - 1f) > 0.01f) setSpeed(speed);
         Mm.recordPlay(this, cur);
         saveQueue();
         notifyBar();
@@ -1661,71 +1696,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     // =====================================================================
-    //  TỐC ĐỘ, TONE, ÂM LƯỢNG DẦN
+    //  ÂM THANH VÀ ÂM LƯỢNG
     // =====================================================================
-
-    boolean usesOriginalTransport() {
-        return spatialBridge.owns(mp) || (!useFF && !dspBlocked &&
-                spatialBridge.canUseControls(spatialBridge.hasGlobalSettings() && current() != null
-                        ? localSpatialSource(current()) : current()) &&
-                !(MmOnlineExtractor.isOnlineUri(current()) && localSpatialSource(current()) == null));
-    }
-
-    private void readLegacyTransport() {
-        speed = Mm.prefs(this).getFloat("speed", 1f);
-        pitch = Mm.prefs(this).getFloat("pitch", 1f);
-    }
-
-    private void readOriginalTransport() {
-        speed = spatialBridge.speed();
-        pitch = spatialBridge.pitch();
-    }
-
-    float selectedSpeed() { return usesOriginalTransport() ? spatialBridge.speed() : speed; }
-
-    float selectedPitchSemitones() {
-        return usesOriginalTransport() ? spatialBridge.semitones() : MmSonicPitch.semitonesFromPitch(pitch);
-    }
-
-    void setSpeed(float s) {
-        if (!Float.isFinite(s)) return;
-        if (usesOriginalTransport()) {
-            spatialBridge.speed(Math.max(.5f, Math.min(2f, s)));
-            readOriginalTransport();
-        } else {
-            speed = Math.round(Math.max(.5f, Math.min(3f, s)) * 10) / 10f;
-            Mm.prefs(this).edit().putFloat("speed", speed).apply();
-        }
-        checkEngine();
-        applyParams();
-        changed();
-    }
-
-    void setPitchSemitones(int semitones) {
-        int cl = Math.max(-12, Math.min(12, semitones));
-        setPitchControl(cl, (float) Math.pow(2.0, cl / 12.0));
-    }
-
-    /** Existing Voice Assistant contract: accept a pitch ratio without changing speed. */
-    void setPitch(float ratio) {
-        if (!Float.isFinite(ratio)) return;
-        float cl = Math.max(.5f, Math.min(2f, ratio));
-        setPitchControl(MmSonicPitch.semitonesFromPitch(cl), cl);
-    }
-
-    private void setPitchControl(float semitones, float legacyRatio) {
-        if (usesOriginalTransport()) {
-            // Persist the exact semitone before deriving the factor; do not quantize 2^(1/12).
-            spatialBridge.pitch(semitones);
-            readOriginalTransport();
-        } else {
-            pitch = Math.round(legacyRatio * 100) / 100f;
-            Mm.prefs(this).edit().putFloat("pitch", pitch).apply();
-        }
-        checkEngine();
-        applyParams();
-        changed();
-    }
 
     void updateSpatialConfig(MmSpatialConfig next) {
         MmSpatialConfig prev = this.spatialConfig;
@@ -1757,19 +1729,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         changed();
     }
 
-    /** Áp tốc độ và cao độ độc lập. Chỉ áp khi đang phát (Android tự phát nếu áp lúc đang dừng). */
-    private void applyParams() {
-        if (Build.VERSION.SDK_INT < 23 || mp == null || !prepared) return;
-        try {
-            if (!mp.isPlaying()) return;
-            PlaybackParams p = mp.getPlaybackParams();
-            p.setSpeed(speed);
-            p.setPitch(pitch);
-            mp.setPlaybackParams(p);
-        } catch (Exception ignored) {
-        }
-    }
-
     private void setVol(float v) {
         vol = v;
         float real = (ducked ? v * 0.3f : v) * rgLinear;
@@ -1782,7 +1741,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     /** Cần trình phát DSP thống nhất (Steam Audio 3D / BRIR / Multi-Layer AI / AutoEQ 10 băng / Sonic WSOLA Speed & Pitch). */
     boolean needDsp() {
         if (dspBlocked || spatialBridge.canUseControls(current())) return false;
-        if (Math.abs(speed - 1.0f) > 0.01f || Math.abs(pitch - 1.0f) > 0.01f) return true;
         return spatialConfig != null && spatialConfig.needsDspEngine();
     }
 
@@ -1824,8 +1782,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return;
         }
         try {
-            if (spatialBridge.canUseControls(path)) readOriginalTransport();
-            else if (spatialBridge.hasControls()) readLegacyTransport();
             MediaPlayer m = player();
             if (path.startsWith("content:")) m.setDataSource(this, Uri.parse(path));
             else m.setDataSource(path);
@@ -1850,9 +1806,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (!spatialBridge.reset()) return false;
         Mm.prefs(this).edit().remove("boost").remove("eq_preset").remove("eq_custom")
                 .remove("speed").remove("pitch").apply();
-        speed = pitch = 1f;
         updateSpatialConfig(new MmSpatialConfig());
-        applyParams();
         attachEffects();
         changed();
         return true;
@@ -1884,7 +1838,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private final Runnable crossfadeOutJob = new Runnable() {
         public void run() {
-            int cfSec = Mm.prefs(MusicService.this).getInt("crossfade_sec", 0);
+            int cfSec = queueCrossfade();
             if (!playing || cfSec <= 0 || queue.size() <= 1 || repeat == REPEAT_ONE || repeat == REPEAT_STOP) return;
             fadeTo(0f, cfSec * 500L, new Runnable() {
                 public void run() {
@@ -1896,12 +1850,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private void scheduleCrossfadeOut() {
         h.removeCallbacks(crossfadeOutJob);
-        int cfSec = Mm.prefs(this).getInt("crossfade_sec", 0);
+        int cfSec = queueCrossfade();
         if (cfSec <= 0 || !playing || !prepared) return;
         long dur = duration(), pos = position();
         long lead = cfSec * 500L;
         if (dur > lead + 3000L && pos < dur - lead - 500L) {
-            long delay = (long) ((dur - pos - lead) / Math.max(0.5f, speed));
+            long delay = (long) ((dur - pos - lead));
             if (delay > 500L) h.postDelayed(crossfadeOutJob, delay);
         }
     }
@@ -2073,7 +2027,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         int mode = resumeMode();
         if (mode == 0 || (mode == 1 && dur < 10 * 60000L)) return 0;
         try {
-            return new JSONObject(Mm.prefs(this).getString("resume", "{}")).optLong(path, 0);
+            long saved = new JSONObject(Mm.prefs(this).getString("resume", "{}")).optLong(path, 0);
+            return MmPlaybackGuard.validResumePosition(saved, dur);
         } catch (Exception e) {
             return 0;
         }
@@ -2374,7 +2329,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (artist.length() > 0) sb.append(", ").append(artist);
         long dur = duration();
         if (dur > 0) sb.append(". ").append(Mm.spoken(position())).append(" trên ").append(Mm.spoken(dur));
-        if (Math.abs(speed - 1f) > 0.01f) sb.append(". Tốc độ ").append(speed);
         if (sleepAt > System.currentTimeMillis()) {
             long mins = Math.max(1, (sleepAt - System.currentTimeMillis() + 59999) / 60000);
             sb.append(". Hẹn tắt sau ").append(mins).append(" phút");
@@ -2451,7 +2405,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             session.setPlaybackState(new PlaybackState.Builder().setActions(acts)
                     .setState(playing ? PlaybackState.STATE_PLAYING : preparingPlayback
                                     ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED,
-                            preparingPlayback ? Math.max(0L, preparingSeekMs) : position(), playing ? speed : 0f)
+                            preparingPlayback ? Math.max(0L, preparingSeekMs) : position(), playing ? 1f : 0f)
                     .build());
             MediaMetadata.Builder mb = new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, title)
@@ -2585,54 +2539,52 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         return cur != null ? MmBpmAnalyzer.getCachedBpm(this, cur) : 0f;
     }
 
-    /**
-     * Phân tích nhịp độ (BPM) cục bộ cho hàng đợi hiện tại, sắp xếp mượt theo Nearest-Neighbor BPM
-     * và tự động điều chỉnh thời gian chuyển bài khớp nhịp (Beat-Matched Crossfade).
-     */
     void autoMixQueueByBpm(final Runnable onDone) {
-        if (queue.size() < 2) {
-            say("Hàng đợi cần ít nhất 2 bài để trộn mượt theo nhịp độ");
+        if (index < 0 || index >= queue.size() - 1) {
+            say("Cần ít nhất hai bài chưa nghe để xếp theo nhịp");
             if (onDone != null) h.post(onDone);
             return;
         }
-        final java.util.List<String> snap = new java.util.ArrayList<String>(queue);
-        final int curIdx = Math.max(0, Math.min(index, snap.size() - 1));
-        say("Đang phân tích nhịp độ BPM cục bộ cho " + snap.size() + " bài...");
-        new Thread(new Runnable() {
-            public void run() {
-                final java.util.Map<String, Float> bpmMap = new java.util.HashMap<String, Float>();
-                for (String p : snap) {
-                    float b = MmBpmAnalyzer.analyzeFileCached(MusicService.this, p);
-                    if (b > 0f) bpmMap.put(p, b);
+        final List<String> snapshot = new ArrayList<>(queue);
+        final int selected = index;
+        final int generation = playGen;
+        final int request = ++beatMixRequest;
+        say("Đang phân tích nhịp độ các bài trong máy");
+        new Thread(() -> {
+            final java.util.Map<String, Float> bpm = new java.util.HashMap<>();
+            int measured = 0;
+            for (String path : snapshot.subList(selected, snapshot.size())) {
+                if (request != beatMixRequest || generation != playGen) break;
+                if (MmOnlineExtractor.isOnlineUri(path)) continue;
+                Float value = bpm.get(path);
+                if (value == null) {
+                    value = MmBpmAnalyzer.analyzeFileCached(MusicService.this, path);
+                    bpm.put(path, value);
                 }
-                final java.util.List<String> mixed = MmBpmAnalyzer.buildAutoMixOrder(snap, curIdx, bpmMap);
-                final String curPath = snap.get(curIdx);
-                final float curBpm = bpmMap.containsKey(curPath) ? bpmMap.get(curPath) : 0f;
-                final float nextBpm = (mixed.size() > curIdx + 1 && bpmMap.containsKey(mixed.get(curIdx + 1)))
-                        ? bpmMap.get(mixed.get(curIdx + 1)) : curBpm;
-                final int cfSec = MmBpmAnalyzer.beatMatchedCrossfadeSec((curBpm > 0f && nextBpm > 0f) ? (curBpm + nextBpm) * 0.5f : Math.max(curBpm, nextBpm));
-                h.post(new Runnable() {
-                    public void run() {
-                        if (queue.size() == mixed.size()) {
-                            queue.clear();
-                            queue.addAll(mixed);
-                            int newIdx = queue.indexOf(curPath);
-                            if (newIdx >= 0) index = newIdx;
-                            saveQueue();
-                        }
-                        Mm.prefs(MusicService.this).edit().putInt("crossfade_sec", cfSec).apply();
-                        scheduleCrossfadeOut();
-                        String msg = "Đã trộn mượt " + snap.size() + " bài theo nhịp độ";
-                        if (curBpm > 0f) {
-                            msg += " (bài hiện tại " + Math.round(curBpm) + " BPM)";
-                        }
-                        msg += ", nối bài khớp nhịp " + cfSec + " giây";
-                        say(msg);
-                        changed();
-                        if (onDone != null) onDone.run();
-                    }
-                });
+                if (value > 0f) measured++;
             }
+            final int available = measured;
+            final List<String> mixed = MmBpmAnalyzer.buildRemainingMix(snapshot, selected, bpm);
+            h.post(() -> {
+                if (request != beatMixRequest) return;
+                if (!MmBpmAnalyzer.sameQueueForMix(snapshot, selected, generation, queue, index, playGen)) {
+                    say("Hàng đợi đã thay đổi, không áp dụng trộn theo nhịp");
+                } else if (available < 2) {
+                    say("Chưa đo được nhịp của ít nhất hai bài trong máy");
+                } else {
+                    queue.clear();
+                    queue.addAll(mixed);
+                    beatMixOrder = mixed;
+                    beatMixBpm = bpm;
+                    beatMixBaseCrossfade = Mm.prefs(MusicService.this).getInt("crossfade_sec", 0);
+                    saveQueue();
+                    scheduleCrossfadeOut();
+                    prepareGaplessNext();
+                    changed();
+                    say("Đã xếp các bài tiếp theo theo nhịp");
+                }
+                if (onDone != null) onDone.run();
+            });
         }, "MmBpmAutoMix").start();
     }
 
@@ -2662,7 +2614,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             it.putExtra("position_ms", position());
             it.putExtra("duration_ms", duration());
             it.putExtra("playing", playing && prepared);
-            it.putExtra("speed", speed);
+            it.putExtra("speed", 1f);
             sendBroadcast(it);
         } catch (Exception ignored) {
         }

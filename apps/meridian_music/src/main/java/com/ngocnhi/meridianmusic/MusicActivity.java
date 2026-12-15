@@ -3,7 +3,6 @@ package com.ngocnhi.meridianmusic;
 import android.content.ContentUris;
 import android.content.Intent;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
-import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -69,8 +68,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     private boolean waitingToPlay;
     private static final int REQ_PERM = 1;
     private static final int REQ_DELETE = 2;
-    private static final int REQ_WRITE = 3;
-    private static final int REQ_WRITE_PERM = 4;
 
     private int tab = TAB_LIB;
     private TextView titleTv, emptyTv;
@@ -412,15 +409,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
-        if (code == REQ_WRITE_PERM) {
-            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED && pendingWritePath != null) {
-                doWrite(pendingWritePath, pendingWriteMeta);
-            } else if (pendingWritePath != null) {
-                say("Chưa cấp quyền ghi. Thông tin chỉ đổi trong ứng dụng");
-            }
-            pendingWritePath = null;
-            return;
-        }
         updatePermBtn();
         if (hasAudioPerm()) rescan(false);
     }
@@ -1153,7 +1141,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             sb.append("Bài ").append(m.index + 1).append(" trên ").append(m.queue.size());
             if (m.queueName.length() > 0) sb.append(", ").append(m.queueName);
             sb.append(".");
-            if (Math.abs(m.speed - 1f) > 0.01f) sb.append(" Tốc độ ").append(m.speed).append(".");
             if (m.sleepAt > 0) sb.append(" Hẹn tắt sau ").append(Mm.spoken(m.sleepAt - System.currentTimeMillis())).append(".");
             if (m.sleepEndOfTrack) sb.append(" Hẹn tắt khi hết bài.");
         }
@@ -1307,12 +1294,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     public void run() { openInLyricsApp(cur, null, null, false); }
                 }));
             }
-            more.add(new Act("Tự tìm thông tin bài", new Runnable() {
-                public void run() { autoInfo(cur); }
-            }));
-            more.add(new Act("Sửa thông tin bài", new Runnable() {
-                public void run() { editForm(cur, currentMeta(cur), null); }
-            }));
             if (!cur.startsWith("content:") && !MmOnlineExtractor.isOnlineUri(cur)) more.add(new Act("Mở thư mục chứa bài", new Runnable() {
                 public void run() {
                     if (cur.startsWith("content:")) return;
@@ -1323,8 +1304,9 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             if (!MmOnlineExtractor.isOnlineUri(cur)) more.add(new Act("Chia sẻ", new Runnable() {
                 public void run() { share(one(cur)); }
             }));
+            if (isLocalFile(cur)) more.add(new Act("Mở trong Quản lý tệp", () -> openTrackInFileManager(cur)));
             if (isLocalFile(cur)) more.add(new Act("Xoá tệp", new Runnable() {
-                public void run() { askDelete(one(cur)); }
+                public void run() { askDelete(cur); }
             }));
         }
         addGroup(a, "Chi tiết và thao tác với bài", more);
@@ -1337,21 +1319,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (m.sleepEndOfFolder) return m.folderQueue ? ", hết thư mục" : ", hết hàng đợi";
         if (m.sleepAt > 0) return ", còn " + Mm.spoken(m.sleepAt - System.currentTimeMillis());
         return ", tắt";
-    }
-
-    private void speedMenu() {
-        MmOptionSheet.open(this, "Tốc độ phát", s -> {
-            MusicService music = svc();
-            int current = Math.round(music.selectedSpeed() * 10);
-            int max = music.usesOriginalTransport() ? 20 : 30;
-            for (int i = 5; i <= max; i++) {
-                int k = i;
-                s.radio(k == 10 ? "Bình thường" : k / 10f + "×", k == current, () -> {
-                    if (k != current) svc().setSpeed(k / 10f);
-                    s.close();
-                });
-            }
-        });
     }
 
     private void sleepMenu() {
@@ -2134,7 +2101,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             }));
 
         } else if (settingsGroup == 1) {
-            final MusicService msSet = MusicService.inst;
             addSettingAct(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
                 public void run() { boostMenu(); }
             }));
@@ -2142,25 +2108,15 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             MmSpatialBridge settingsBridge = new MmSpatialBridge(this);
             if (settingsBridge.hasSeparatedSettings()) {
                 addSettingAct(new Act("Bộ chỉnh âm", () -> MmSpatialMenus.openAudioControls(this, "eq")));
-                addSettingAct(new Act("Tốc độ và cao độ", () -> MmSpatialMenus.openAudioControls(this, "speed_pitch")));
                 addSettingAct(new Act("Âm trầm và âm cao", () -> MmSpatialMenus.openAudioControls(this, "bass_treble")));
-            } else if (settingsBridge.hasGlobalSettings()) {
-                addSettingAct(new Act("Bộ chỉnh âm, tốc độ và cao độ",
-                        () -> MmSpatialMenus.openAudioControls(this, "audio")));
             } else {
-                addSettingAct(new Act("Tốc độ phát", this::speedMenu));
-                int pitch = msSet == null ? 0 : Math.round(msSet.selectedPitchSemitones());
-                String pitchLabel = pitch == 0 ? "Bình thường" : (pitch > 0 ? "+" : "") + pitch + " nửa cung";
-                addSettingAct(new Act("Cao độ: " + pitchLabel, new Runnable() {
-                    public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
-                }));
                 addSettingAct(new Act("Bù tai nghe: " + MmSpatialMenus.eqLabel(this), new Runnable() {
                     public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
                 }));
             }
-            addSettingAct(new Act("Đưa âm thanh về mặc định: Tốc độ, cao độ, 3D, EQ", new Runnable() {
+            addSettingAct(new Act("Đưa âm thanh về mặc định", new Runnable() {
                 public void run() {
-                    confirm("Đưa tốc độ, cao độ, tăng âm lượng, bộ chỉnh âm, phòng âm thanh 3D và tư thế nghe về mặc định?", "Đồng ý", new Runnable() {
+                    confirm("Đặt lại tăng âm lượng, bộ chỉnh âm, Không gian 3D và tư thế nghe?", "Đồng ý", new Runnable() {
                         public void run() {
                             say(svc().resetSound()
                                     ? "Đã đưa âm thanh về mặc định"
@@ -2531,24 +2487,12 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 }
             }));
         }
-        boolean canShare = true, canDelete = true;
+        boolean canShare = true;
         for (String path : sel) {
             if (MmOnlineExtractor.isOnlineUri(path)) canShare = false;
-            if (!isLocalFile(path)) canDelete = false;
         }
         if (canShare) a.add(new Act("Chia sẻ", new Runnable() {
             public void run() { share(sel); }
-        }));
-        if (canDelete) a.add(new Act("Xoá " + n + " tệp", new Runnable() {
-            public void run() {
-                confirm("Xoá hẳn " + n + " tệp khỏi máy?", "Xoá", new Runnable() {
-                    public void run() {
-                        selMode = false;
-                        selected.clear();
-                        delete(sel);
-                    }
-                });
-            }
         }));
         a.add(new Act("Thoát chọn nhiều", new Runnable() {
             public void run() { exitSel(true); }
@@ -2680,12 +2624,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     public void run() { openInLyricsApp(p, it.tracks, it.key, browseContext() == TAB_FOLDER); }
                 }));
             }
-            more.add(new Act("Tự tìm thông tin bài", new Runnable() {
-                public void run() { autoInfo(p); }
-            }));
-            more.add(new Act("Sửa thông tin bài", new Runnable() {
-                public void run() { editForm(p, currentMeta(p), null); }
-            }));
             if (browseContext() != TAB_FOLDER && isLocalFile(p)) {
                 more.add(new Act("Mở thư mục chứa bài", new Runnable() {
                     public void run() {
@@ -2697,8 +2635,9 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             if (!MmOnlineExtractor.isOnlineUri(p)) more.add(new Act("Chia sẻ", new Runnable() {
                 public void run() { share(one(p)); }
             }));
+            if (isLocalFile(p)) more.add(new Act("Mở trong Quản lý tệp", () -> openTrackInFileManager(p)));
             if (isLocalFile(p)) more.add(new Act("Xoá tệp", new Runnable() {
-                public void run() { askDelete(one(p)); }
+                public void run() { askDelete(p); }
             }));
             addGroup(a, "Thao tác khác", more);
         } else if (it.kind == Item.FOLDER || it.kind == Item.GROUP || it.kind == Item.LIST) {
@@ -2729,11 +2668,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 a.add(new Act("Thêm vào danh sách phát", new Runnable() {
                     public void run() { addToPlaylist(tracks); }
                 }));
-                if (isFolder) {
-                    a.add(new Act("Xoá tất cả " + tracks.size() + " bài trong thư mục", new Runnable() {
-                        public void run() { askDelete(new ArrayList<>(tracks)); }
-                    }));
-                }
             }
             if (it.kind == Item.LIST && isUserList(it.key) && !Mm.FAV.equals(it.key)) {
                 final String key = it.key;
@@ -2841,62 +2775,54 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         }
     }
 
-    private void askDelete(final List<String> paths) {
-        String what = paths.size() == 1 ? Mm.title(paths.get(0)) : paths.size() + " bài";
-        confirm("Xoá hẳn tệp " + what + " khỏi máy?", "Xoá", new Runnable() {
-            public void run() { delete(paths); }
-        });
+    private void openTrackInFileManager(String path) {
+        File file = new File(path);
+        File parent = file.getParentFile();
+        if (parent == null) return;
+        Bundle extras = new Bundle();
+        extras.putString("path", parent.getAbsolutePath());
+        extras.putString("focus_name", file.getName());
+        if (!PluginHostBridge.launchProxyActivity(
+                this, MusicHost.FM_PLUGIN_ID, MusicHost.FM_ACTIVITY_CLASS, extras, false)) {
+            say("Không mở được Quản lý tệp Meridian");
+        }
     }
 
-    private void delete(List<String> paths) {
-        int ok = 0;
-        List<String> left = new ArrayList<>();
-        for (String p : paths) {
-            if (p.startsWith("content:")) continue;
-            if (new File(p).delete()) {
-                ok++;
-                afterDeleted(p);
-            } else {
-                left.add(p);
-            }
+    private void askDelete(String path) {
+        if (!isLocalFile(path)) return;
+        confirm("Xoá hẳn tệp " + Mm.title(path) + " khỏi máy?", "Xoá", () -> deleteFile(path));
+    }
+
+    private void deleteFile(String path) {
+        if (new File(path).delete()) {
+            afterDeleted(path);
+            finishDelete(1);
+            return;
         }
-        // Android 11 trở lên: nhờ hệ thống xoá, không cần quyền quản lý tất cả tệp
-        if (!left.isEmpty() && Build.VERSION.SDK_INT >= 30) {
-            List<Uri> uris = new ArrayList<>();
-            pendingDelete = new ArrayList<>();
-            for (String p : left) {
-                Uri u = mediaUri(p);
-                if (u != null) {
-                    uris.add(u);
-                    pendingDelete.add(p);
-                }
-            }
-            if (!uris.isEmpty()) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            Uri uri = mediaUri(path);
+            if (uri != null) {
                 try {
-                    android.app.PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), uris);
+                    android.app.PendingIntent pi = MediaStore.createDeleteRequest(
+                            getContentResolver(), java.util.Collections.singletonList(uri));
+                    pendingDelete = path;
                     startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
                     return;
-                } catch (Exception e) {
+                } catch (Exception failure) {
                     pendingDelete = null;
                 }
             }
+            if (!PluginHostBridge.hasAllFilesAccess()) {
+                say("Không xoá được tệp ngoài thư viện. Hãy dùng Quản lý tệp");
+                return;
+            }
         }
-        if (ok == 0 && !left.isEmpty() && Build.VERSION.SDK_INT >= 30 && !PluginHostBridge.hasAllFilesAccess()) {
-            say("Không xoá được tệp ngoài thư viện. Hãy cấp quyền Quản lý tất cả tệp cho Meridian hoặc xoá qua Quản lý tệp");
-            return;
-        }
-        finishDelete(ok);
+        finishDelete(0);
     }
 
-    private List<String> pendingDelete;
+    private String pendingDelete;
 
     // =====================================================================
-    //  SỬA THÔNG TIN BÀI: TỰ TÌM TRÊN MẠNG HOẶC TỰ GÕ
-    // =====================================================================
-
-    private String pendingWritePath;
-    private MmTag.Meta pendingWriteMeta;
-
     /** Thông tin hiện có của bài: trong tệp, rồi đến thư viện. */
     private MmTag.Meta currentMeta(String p) {
         MmTag.Meta m = new MmTag.Meta();
@@ -2917,268 +2843,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         }
         if (m.title.length() == 0) m.title = Mm.nameOf(p);
         return m;
-    }
-
-    private void autoInfo(final String p) {
-        MmTag.Meta m = currentMeta(p);
-        String file = p.startsWith("content:") ? "" : new File(p).getName();
-        askText("Tìm thông tin cho bài. Gõ tên bài, có thể thêm tên ca sĩ", "Tên bài, ca sĩ",
-                MmLookup.guessQuery(m.title, m.artist, file), false, new Input() {
-            public void done(String q) { lookup(p, q); }
-        });
-    }
-
-    private void lookup(final String p, final String q) {
-        say("Đang tìm " + q);
-        new Thread(new Runnable() {
-            public void run() {
-                final List<MmTag.Meta> res = MmLookup.search(q);
-                h.post(new Runnable() {
-                    public void run() { showResults(p, q, res); }
-                });
-            }
-        }).start();
-    }
-
-    private void showResults(final String p, final String q, final List<MmTag.Meta> res) {
-        if (isFinishing()) return;
-        if (res.isEmpty()) {
-            List<Act> a = new ArrayList<>();
-            a.add(new Act("Tìm lại với chữ khác", new Runnable() {
-                public void run() { autoInfo(p); }
-            }));
-            a.add(new Act("Sửa thông tin bài thủ công", new Runnable() {
-                public void run() { editForm(p, currentMeta(p), null); }
-            }));
-            say("Không tìm thấy, hoặc máy chưa kết nối mạng");
-            showActs("Không tìm thấy " + q, a);
-            return;
-        }
-        if (res.size() == 1) {
-            withComposer(p, res.get(0), "Tìm thấy 1 kết quả, đã điền sẵn. Kiểm tra rồi bấm Lưu");
-            return;
-        }
-        List<Act> a = new ArrayList<>();
-        for (final MmTag.Meta m : res) {
-            a.add(new Act(m.spoken(), new Runnable() {
-                public void run() { withComposer(p, m, "Đã điền sẵn. Kiểm tra rồi bấm Lưu"); }
-            }));
-        }
-        a.add(new Act("Tìm lại với chữ khác", new Runnable() {
-            public void run() { autoInfo(p); }
-        }));
-        showActs(res.size() + " kết quả, chọn thông tin đúng", a);
-    }
-
-    /** Tìm thêm người sáng tác và lời bài hát cho kết quả đã chọn, rồi mở ô sửa. */
-    private void withComposer(final String p, final MmTag.Meta found, final String note) {
-        final MmTag.Meta old = currentMeta(p);
-        final boolean needC = found.composer.length() == 0;
-        final boolean needL = found.lyrics.length() == 0 && old.lyrics.length() == 0;
-        if (!needC && !needL) {
-            editForm(p, merge(p, found), note);
-            return;
-        }
-        say("Đang tìm người sáng tác và lời bài hát");
-        new Thread(new Runnable() {
-            public void run() {
-                final String c = needC ? MmLookup.composer(found.title, found.artist) : found.composer;
-                final String ly = found.lyrics;
-                h.post(new Runnable() {
-                    public void run() {
-                        if (isFinishing()) return;
-                        MmTag.Meta m = found.copy();
-                        m.composer = c;
-                        m.lyrics = ly;
-                        String extra = "";
-                        if (c.length() == 0) extra += ". Chưa tìm được người sáng tác";
-                        if (needL && ly.length() == 0) extra += ". Chưa tìm được lời bài hát";
-                        editForm(p, merge(p, m), note + extra);
-                    }
-                });
-            }
-        }).start();
-    }
-
-    /** Kết quả tìm được; ô nào kết quả để trống thì giữ thông tin cũ. */
-    private MmTag.Meta merge(String p, MmTag.Meta found) {
-        MmTag.Meta old = currentMeta(p);
-        MmTag.Meta m = found.copy();
-        if (m.composer.length() == 0) m.composer = old.composer;
-        if (m.albumArtist.length() == 0) m.albumArtist = old.albumArtist;
-        if (m.lyrics.length() == 0) m.lyrics = old.lyrics;
-        m.hasArt = old.hasArt;
-        if (m.album.length() == 0) m.album = old.album;
-        if (m.year.length() == 0) m.year = old.year;
-        if (m.genre.length() == 0) m.genre = old.genre;
-        if (m.track.length() == 0) m.track = old.track;
-        return m;
-    }
-
-    /** Ô sửa thông tin: Tên bài, Ca sĩ, Album, Năm, Thể loại, Số thứ tự. */
-    private void editForm(final String p, final MmTag.Meta m, String note) {
-        LinearLayout box = ui.dialogContainer();
-        if (note != null) {
-            TextView n = new TextView(this);
-            n.setText(note);
-            n.setTextSize(14);
-            n.setTextColor(ui.green);
-            n.setPadding(dp(2), dp(2), dp(2), dp(8));
-            box.addView(n);
-            say(note);
-        }
-        final EditText title = field(box, "Tên bài", m.title, false);
-        final EditText artist = field(box, "Ca sĩ, nghệ sĩ", m.artist, false);
-        final EditText composer = field(box, "Sáng tác", m.composer, false);
-        final EditText album = field(box, "Album", m.album, false);
-        final EditText albumArtist = field(box, "Nghệ sĩ album", m.albumArtist, false);
-        final EditText year = field(box, "Năm", m.year, true);
-        final EditText genre = field(box, "Thể loại", m.genre, false);
-        final EditText track = field(box, "Số thứ tự bài trong album", m.track, true);
-        final EditText lyrics = field(box, "Lời bài hát", m.lyrics, false);
-        lyrics.setSingleLine(false);
-        lyrics.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        lyrics.setMinLines(3);
-        lyrics.setMaxLines(8);
-        chainFields(new EditText[]{title, artist, composer, album, albumArtist, year, genre, track, lyrics});
-        final android.widget.CheckBox artBox = new android.widget.CheckBox(this);
-        ui.checkBox(artBox);
-        if (m.artUrl.length() > 0 && isLocalFile(p) && MmTag.isMp3(p)) {
-            artBox.setText(m.hasArt ? "Thay ảnh bìa bằng ảnh tìm được" : "Thêm ảnh bìa tìm được");
-            artBox.setChecked(true);
-            box.addView(artBox);
-        }
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(ui.background);
-        sv.addView(box);
-        ui.showStyled(ui.dialogBuilder(host, "Sửa thông tin bài").setView(sv)
-                .setPositiveButton("Lưu", new android.content.DialogInterface.OnClickListener() {
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        MmTag.Meta n = new MmTag.Meta();
-                        n.title = title.getText().toString().trim();
-                        n.artist = artist.getText().toString().trim();
-                        n.composer = composer.getText().toString().trim();
-                        n.album = album.getText().toString().trim();
-                        n.year = year.getText().toString().trim();
-                        n.genre = genre.getText().toString().trim();
-                        n.track = track.getText().toString().trim();
-                        n.albumArtist = albumArtist.getText().toString().trim();
-                        n.lyrics = lyrics.getText().toString().trim();
-                        n.hasArt = m.hasArt;
-                        if (m.artUrl.length() > 0 && artBox.isChecked()) n.artUrl = m.artUrl;
-                        if (n.title.length() == 0) {
-                            say("Tên bài không được để trống");
-                            return;
-                        }
-                        saveMeta(p, n);
-                    }
-                })
-                .setNeutralButton("Tự tìm", new android.content.DialogInterface.OnClickListener() {
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        lookup(p, MmLookup.guessQuery(title.getText().toString(), artist.getText().toString(), null));
-                    }
-                })
-                .setNegativeButton("Huỷ", null));
-    }
-
-    /** Bấm Enter ở một ô thì sang ô tiếp theo, trình đọc màn hình cũng nhảy theo. */
-    private void chainFields(final EditText[] f) {
-        for (int i = 0; i < f.length - 1; i++) {
-            final EditText next = f[i + 1];
-            f[i].setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
-            f[i].setOnEditorActionListener(new TextView.OnEditorActionListener() {
-                public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent e) {
-                    boolean enter = e != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER;
-                    if (enter && e.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
-                    if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_NEXT || enter) {
-                        next.requestFocus();
-                        next.setSelection(next.getText().length());
-                        next.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
-                        return true;
-                    }
-                    return false;
-                }
-            });
-        }
-    }
-
-    private EditText field(LinearLayout box, String label, String value, boolean number) {
-        TextView l = new TextView(this);
-        l.setText(label);
-        ui.styleFieldLabel(l);
-        EditText e = new EditText(this);
-        ui.input(e);
-        e.setId(View.generateViewId());
-        e.setSingleLine(true);
-        e.setHint(label);
-        e.setText(value);
-        if (number) e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        l.setLabelFor(e.getId());
-        box.addView(l);
-        box.addView(e);
-        return e;
-    }
-
-    /** Lưu: luôn đổi trong ứng dụng; tệp MP3 thì ghi thẳng vào tệp. */
-    private void saveMeta(String p, MmTag.Meta m) {
-        Mm.saveOverride(this, p, m);
-        afterInfoChanged(p);
-        if (p.startsWith("content:") || !MmTag.isMp3(p)) {
-            say("Đã lưu trong ứng dụng. Loại tệp này chưa ghi được vào tệp");
-            return;
-        }
-        pendingWritePath = p;
-        pendingWriteMeta = m;
-        if (Build.VERSION.SDK_INT >= 30) {
-            Uri u = mediaUri(p);
-            if (u != null) {
-                try {
-                    List<Uri> l = new ArrayList<>();
-                    l.add(u);
-                    android.app.PendingIntent pi = MediaStore.createWriteRequest(getContentResolver(), l);
-                    startIntentSenderForResult(pi.getIntentSender(), REQ_WRITE, null, 0, 0, 0);
-                    return;
-                } catch (Exception ignored) {
-                }
-            }
-        } else if (Build.VERSION.SDK_INT >= 23
-                && !PluginHostBridge.hasPermission(host, "android.permission.WRITE_EXTERNAL_STORAGE")) {
-            requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, REQ_WRITE_PERM);
-            return;
-        }
-        doWrite(p, m);
-        pendingWritePath = null;
-    }
-
-    private void doWrite(final String p, final MmTag.Meta m) {
-        final MusicService s = MusicService.inst;
-        final boolean isCur = s != null && p.equals(s.current());
-        final boolean was = isCur && s.playing;
-        if (was) s.pause();
-        new Thread(new Runnable() {
-            public void run() {
-                String err = null;
-                try {
-                    if (m.artUrl.length() > 0 && m.art == null) m.art = MmLookup.download(m.artUrl);
-                    MmTag.write(new File(p), m, getCacheDir());
-                } catch (Exception e) {
-                    err = e.getMessage();
-                    MmInit.log(MusicActivity.this, "Ghi thông tin " + p, MmInit.stack(e), false);
-                }
-                final boolean ok = err == null;
-                h.post(new Runnable() {
-                    public void run() {
-                        if (isCur && MusicService.inst != null) MusicService.inst.reloadCurrent(was);
-                        if (ok) {
-                            MediaScannerConnection.scanFile(MusicActivity.this, new String[]{p}, null, null);
-                            say("Đã lưu thông tin vào tệp");
-                        } else {
-                            say("Không ghi được vào tệp. Thông tin chỉ đổi trong ứng dụng");
-                        }
-                    }
-                });
-            }
-        }).start();
     }
 
     private boolean hasLyricsPlugin() {
@@ -3260,13 +2924,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (!ok) say("Không mở được Nhắc lời Meridian");
     }
 
-    private void afterInfoChanged(String p) {
-        MusicService s = MusicService.inst;
-        if (s != null && p.equals(s.current())) s.refreshInfo();
-        if (tab != TAB_NOW) reloadList(lastRow);
-        else refreshNow();
-    }
-
     /** Tìm mục của tệp trong kho nhạc, video của máy. */
     private Uri mediaUri(String path) {
         Uri[] bases = {MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI};
@@ -3306,19 +2963,11 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     @Override
     public void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code == REQ_WRITE) {
-            if (result == RESULT_OK && pendingWritePath != null) doWrite(pendingWritePath, pendingWriteMeta);
-            else if (pendingWritePath != null) say("Chưa cho phép ghi vào tệp. Thông tin chỉ đổi trong ứng dụng");
-            pendingWritePath = null;
-            return;
-        }
         if (code != REQ_DELETE) return;
         int ok = 0;
         if (result == RESULT_OK && pendingDelete != null) {
-            for (String p : pendingDelete) {
-                afterDeleted(p);
-                ok++;
-            }
+            afterDeleted(pendingDelete);
+            ok = 1;
         }
         pendingDelete = null;
         finishDelete(ok);
@@ -3402,14 +3051,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 return true;
             case KeyEvent.KEYCODE_B:
                 m.quickBookmark();
-                return true;
-            case KeyEvent.KEYCODE_LEFT_BRACKET:
-                m.setSpeed(m.speed - 0.1f);
-                say("Tốc độ " + m.speed);
-                return true;
-            case KeyEvent.KEYCODE_RIGHT_BRACKET:
-                m.setSpeed(m.speed + 0.1f);
-                say("Tốc độ " + m.speed);
                 return true;
             case KeyEvent.KEYCODE_L:
                 if (m.current() != null) {

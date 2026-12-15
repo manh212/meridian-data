@@ -200,6 +200,25 @@ public final class MmBpmAnalyzer {
         return result;
     }
 
+    static List<String> buildRemainingMix(List<String> queue, int currentIndex, Map<String, Float> bpmMap) {
+        if (currentIndex < 0 || currentIndex >= queue.size() - 1) return new ArrayList<>(queue);
+        List<String> ordered = new ArrayList<>(queue.subList(0, currentIndex));
+        ordered.addAll(buildAutoMixOrder(queue.subList(currentIndex, queue.size()), 0, bpmMap));
+        return ordered;
+    }
+
+    static boolean sameQueueForMix(List<String> snapshot, int selected, int generation,
+                                   List<String> current, int currentIndex, int currentGeneration) {
+        return generation == currentGeneration && selected == currentIndex && snapshot.equals(current);
+    }
+
+    static int mixCrossfade(List<String> queue, int index, Map<String, Float> bpm, int fallback) {
+        if (index < 0 || index >= queue.size() - 1) return fallback;
+        float from = bpmOf(bpm, queue.get(index));
+        float to = bpmOf(bpm, queue.get(index + 1));
+        return from > 0f && to > 0f ? beatMatchedCrossfadeSec((from + to) * 0.5f) : fallback;
+    }
+
     private static float bpmOf(Map<String, Float> map, String path) {
         if (map == null || path == null) return 0f;
         Float v = map.get(path);

@@ -559,11 +559,16 @@ public class Mm {
     /** Bỏ các bài không còn tồn tại khỏi danh sách. */
     public static List<String> existing(List<String> l) {
         List<String> out = new ArrayList<>();
-        for (String p : l) if (p.startsWith("content:") || new File(p).exists()) out.add(p);
+        for (String p : l) if (isAvailableEntry(p)) out.add(p);
         return out;
     }
 
-    /** Tự dọn đường dẫn đã bị xoá khỏi máy trong danh sách nghe dở và yêu thích. */
+    static boolean isAvailableEntry(String path) {
+        return path != null && !path.isEmpty()
+                && (MmOnlineExtractor.isOnlineUri(path) || path.startsWith("content:") || new File(path).exists());
+    }
+
+    /** Tự dọn đường dẫn đã bị xoá khỏi máy trong danh sách nghe dở. */
     private static void pruneMissingEntries(Context c) {
         try {
             SharedPreferences p = prefs(c);
@@ -572,7 +577,7 @@ public class Mm {
             boolean changed = false;
             for (int i = 0; names != null && i < names.length(); i++) {
                 String k = names.getString(i);
-                if (!k.startsWith("content:") && !new File(k).exists()) {
+                if (!isAvailableEntry(k)) {
                     res.remove(k);
                     changed = true;
                 }

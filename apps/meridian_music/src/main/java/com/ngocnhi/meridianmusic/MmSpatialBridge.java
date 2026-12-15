@@ -87,6 +87,10 @@ final class MmSpatialBridge {
         }
         roomNeedsSpeaker = speakerCheck;
         config = app.getSharedPreferences("soundstage_3d_prefs", Context.MODE_PRIVATE);
+        // Earlier hosts may still consult these legacy keys when opening the native adapter.
+        if (config.contains("playback_speed") || config.contains("pitch_semitones")) {
+            config.edit().remove("playback_speed").remove("pitch_semitones").apply();
+        }
     }
 
     static boolean acceptResult(int generation, int active, Object requestPlayer, Object currentPlayer) {
@@ -176,8 +180,7 @@ final class MmSpatialBridge {
         if (supports(config.getBoolean("enabled", false), config.getString("mode", null), path, rendered(path)))
             return true;
         if (!canUseControls(path)) return false;
-        if (Math.abs(speed() - 1f) > 0.001f || Math.abs(semitones()) > 0.001f ||
-                Math.abs(config.getFloat("bass_boost_db", 0f)) >= .05f ||
+        if (Math.abs(config.getFloat("bass_boost_db", 0f)) >= .05f ||
                 Math.abs(config.getFloat("treble_boost_db", 0f)) >= .05f) return true;
         if (!config.getBoolean("graphic_eq_enabled", false))
             return !"OFF".equals(config.getString("headphone_eq_preset", "OFF"));
@@ -210,9 +213,5 @@ final class MmSpatialBridge {
         p.edit().putStringSet(RENDERED, set).apply();
     }
 
-    float speed() { return config.getFloat("playback_speed", 1f); }
-    float semitones() { return config.getFloat("pitch_semitones", 0f); }
-    float pitch() { return (float) Math.pow(2.0, semitones() / 12.0); }
-    void speed(float value) { config.edit().putFloat("playback_speed", Math.min(2f, value)).apply(); }
-    void pitch(float semitones) { config.edit().putFloat("pitch_semitones", semitones).apply(); }
+
 }

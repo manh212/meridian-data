@@ -145,4 +145,23 @@ public final class MmSpatialPlaybackTest {
         waiting.clear();
         assertFalse(waiting.active());
     }
+
+    @Test public void emptyRoomHintIsOnePerExplicitPlayOnly() {
+        MmRoomSpeakerWait queue = new MmRoomSpeakerWait();
+        queue.enter(false, 32000L); // auto select/open a room, nothing starts
+        java.util.concurrent.atomic.AtomicInteger hints = new java.util.concurrent.atomic.AtomicInteger();
+        assertEquals(0, hints.get());
+        Runnable toggle = () -> MmRoomCommands.explicitToggle(queue.requested(), true,
+                queue::pause, () -> queue.enter(true, queue.cursor()), hints::incrementAndGet);
+        toggle.run();
+        assertTrue(queue.requested());
+        assertEquals(1, hints.get());
+        toggle.run(); // pause the request, not an extra hint
+        assertFalse(queue.requested());
+        assertEquals(1, hints.get());
+        assertEquals(32000L, queue.cursor());
+        toggle.run();
+        assertEquals(2, hints.get());
+        assertTrue(queue.requested());
+    }
 }

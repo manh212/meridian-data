@@ -26,6 +26,39 @@ import static org.junit.Assert.*;
  */
 public class MeridianMusicTest {
 
+    @Test public void onlineTracksStayInSavedListsWithoutNetworkOrFiles() throws Exception {
+        File local = File.createTempFile("music-present", ".mp3");
+        try {
+            String youtube = "yt://dQw4w9WgXcQ";
+            String soundCloud = MmOnlineExtractor.toOnlineUri(MmOnlineExtractor.SOURCE_SOUNDCLOUD, "https://soundcloud.com/artist/track");
+            String content = "content://documents/track";
+            String missing = local.getAbsolutePath() + ".removed";
+            assertEquals(Arrays.asList(youtube, local.getAbsolutePath(), soundCloud, content),
+                    Mm.existing(Arrays.asList(youtube, missing, local.getAbsolutePath(), soundCloud, content, null, "")));
+            assertTrue(Mm.isAvailableEntry(youtube));
+            assertTrue(Mm.isAvailableEntry(soundCloud));
+            assertFalse(Mm.isAvailableEntry(missing));
+        } finally {
+            local.delete();
+        }
+    }
+
+    @Test public void beatMixPreservesPlayedPrefixAndRejectsStaleResults() {
+        List<String> original = Arrays.asList("played.mp3", "current.mp3", "far.mp3", "close.mp3", "yt://online");
+        java.util.Map<String, Float> bpm = new java.util.HashMap<>();
+        bpm.put("current.mp3", 65f);
+        bpm.put("far.mp3", 130f);
+        bpm.put("close.mp3", 67f);
+        List<String> mixed = MmBpmAnalyzer.buildRemainingMix(original, 1, bpm);
+        assertEquals(Arrays.asList("played.mp3", "current.mp3", "close.mp3", "far.mp3", "yt://online"), mixed);
+        assertTrue(MmBpmAnalyzer.sameQueueForMix(original, 1, 3, original, 1, 3));
+        assertFalse(MmBpmAnalyzer.sameQueueForMix(original, 1, 3, mixed, 1, 3));
+        assertFalse(MmBpmAnalyzer.sameQueueForMix(original, 1, 3, original, 1, 4));
+        assertFalse(MmBpmAnalyzer.sameQueueForMix(original, 1, 3, original, 2, 3));
+        assertEquals(4, MmBpmAnalyzer.mixCrossfade(mixed, 1, bpm, 0));
+        assertEquals(0, MmBpmAnalyzer.mixCrossfade(mixed, 3, bpm, 0));
+    }
+
     @Test
     public void testHeadphoneEqParseAutoEqTxt() {
         String sample = "Preamp: -4.2 dB\n"
@@ -747,6 +780,13 @@ public class MeridianMusicTest {
                 assertTrue(expected.getCause() instanceof java.io.IOException);
             }
         }
+    }
+
+    @Test public void aSavedResumePositionCannotStartAnotherTrackAtItsEnd() {
+        assertEquals(110_000L, MmPlaybackGuard.validResumePosition(110_000L, 300_000L));
+        assertEquals(0L, MmPlaybackGuard.validResumePosition(110_000L, 60_000L));
+        assertEquals(0L, MmPlaybackGuard.validResumePosition(50_000L, 60_000L));
+        assertEquals(0L, MmPlaybackGuard.validResumePosition(50_000L, -1L));
     }
 
     @Test public void doNotPrecacheUnboundedOrOversizedStreams() {

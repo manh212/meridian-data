@@ -138,48 +138,6 @@ public final class MusicPlugin implements PluginAppHost {
         }
     }
 
-    public static final class SpeedUp implements PluginCommandHost {
-        @Override
-        public String execute(Context context, String focused, String clipboard) {
-            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
-            final MusicService m = MusicService.inst;
-            if (m == null) return "Meridian Music chưa chạy";
-            MAIN.post(() -> {
-                m.setSpeed(m.speed + 0.1f);
-                PluginHostBridge.speak(context, "Tốc độ " + m.speed, true);
-            });
-            return null;
-        }
-    }
-
-    public static final class SpeedDown implements PluginCommandHost {
-        @Override
-        public String execute(Context context, String focused, String clipboard) {
-            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
-            final MusicService m = MusicService.inst;
-            if (m == null) return "Meridian Music chưa chạy";
-            MAIN.post(() -> {
-                m.setSpeed(m.speed - 0.1f);
-                PluginHostBridge.speak(context, "Tốc độ " + m.speed, true);
-            });
-            return null;
-        }
-    }
-
-    public static final class SpeedReset implements PluginCommandHost {
-        @Override
-        public String execute(Context context, String focused, String clipboard) {
-            if (!ReaderAccess.enabled(context)) return ReaderAccess.MESSAGE;
-            final MusicService m = MusicService.inst;
-            if (m == null) return "Meridian Music chưa chạy";
-            MAIN.post(() -> {
-                m.setSpeed(1f);
-                PluginHostBridge.speak(context, "Tốc độ bình thường 1 chấm 0", true);
-            });
-            return null;
-        }
-    }
-
     public static final class ToggleFavorite implements PluginCommandHost {
         @Override
         public String execute(Context context, String focused, String clipboard) {

@@ -6,6 +6,10 @@ import java.io.IOException;
 final class MmPlaybackGuard {
     private MmPlaybackGuard() {}
 
+    static long validResumePosition(long saved, long duration) {
+        return duration > 15_000L && saved > 0L && saved < duration - 15_000L ? saved : 0L;
+    }
+
     static int smallIcon(int applicationIcon) {
         return applicationIcon != 0 ? applicationIcon : android.R.drawable.ic_media_play;
     }
