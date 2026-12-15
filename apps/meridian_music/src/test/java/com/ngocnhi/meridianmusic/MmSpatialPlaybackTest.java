@@ -92,11 +92,12 @@ public final class MmSpatialPlaybackTest {
     private static final class Queue implements MmRoomCommands.Transport {
         long position = 32000;
         int track = 1;
-        final boolean playing;
+        boolean playing;
         Queue(boolean playing) { this.playing = playing; }
         public void seekByStep(int direction) { position += 15000L * direction; }
         public void previousTrack() { track--; }
         public void nextTrack() { track++; }
+        public void togglePlayPause() { playing = !playing; }
     }
 
     @Test public void swipesUseExistingQueueAndSeekStep() {
@@ -111,6 +112,10 @@ public final class MmSpatialPlaybackTest {
             assertTrue(MmRoomCommands.apply("next", queue));
             assertEquals(1, queue.track);
             assertEquals(playing, queue.playing);
+            assertTrue(MmRoomCommands.apply("toggle_play_pause", queue));
+            assertEquals(!playing, queue.playing);
+            assertTrue(MmRoomCommands.apply("toggle_play_pause", queue));
+            assertEquals(playing, queue.playing);
         }
     }
 
@@ -121,5 +126,23 @@ public final class MmSpatialPlaybackTest {
         assertFalse(MmRoomCommands.apply("play", queue));
         assertEquals(32000, queue.position);
         assertEquals(1, queue.track);
+    }
+    @Test public void emptyRoomPreservesSelectionPlayIntentAndSeekUntilPlacement() {
+        MmRoomSpeakerWait waiting = new MmRoomSpeakerWait();
+        waiting.enter(true, 32000L);
+        assertTrue(waiting.active());
+        assertTrue(waiting.requested());
+        assertEquals(32000, waiting.cursor());
+        waiting.seek(waiting.cursor() + 15000L);
+        assertEquals(47000, waiting.cursor());
+        waiting.pause();
+        assertTrue(waiting.active());
+        assertFalse(waiting.requested());
+        assertEquals(47000, waiting.cursor());
+        waiting.enter(false, -1L); // Switch song while Room is silent and paused.
+        assertFalse(waiting.requested());
+        assertEquals(-1, waiting.cursor());
+        waiting.clear();
+        assertFalse(waiting.active());
     }
 }

@@ -24,7 +24,7 @@ final class MmSpatialBridge {
     private final Context app;
     private final Constructor<? extends MediaPlayer> factory;
     private final SharedPreferences config;
-    private final java.lang.reflect.Method resetControls;
+    private final java.lang.reflect.Method resetControls, roomNeedsSpeaker;
     private final java.lang.reflect.Method reload, effectState, effectLayers, effectNote, effectFailure;
     private final boolean global, separatedSettings;
 
@@ -79,6 +79,13 @@ final class MmSpatialBridge {
             // Older hosts implement only the combined audio screen.
         }
         separatedSettings = separated;
+        java.lang.reflect.Method speakerCheck = null;
+        if (global) try {
+            speakerCheck = factory.getDeclaringClass().getMethod("roomNeedsSpeaker", Context.class);
+        } catch (NoSuchMethodException | LinkageError | SecurityException previousHost) {
+            // Earlier hosts do not expose the chosen Room layout.
+        }
+        roomNeedsSpeaker = speakerCheck;
         config = app.getSharedPreferences("soundstage_3d_prefs", Context.MODE_PRIVATE);
     }
 
@@ -115,6 +122,11 @@ final class MmSpatialBridge {
     boolean hasControls() { return resetControls != null; }
     boolean hasGlobalSettings() { return global; }
     boolean hasSeparatedSettings() { return separatedSettings; }
+    boolean waitsForRoomSpeaker() {
+        if (roomNeedsSpeaker == null) return false;
+        try { return Boolean.TRUE.equals(roomNeedsSpeaker.invoke(null, app)); }
+        catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) { return false; }
+    }
     boolean spatialEnabled() { return config.getBoolean("enabled", false); }
     String mode() { return config.getString("mode", "FULL_MIX"); }
     SharedPreferences configPrefs() { return config; }

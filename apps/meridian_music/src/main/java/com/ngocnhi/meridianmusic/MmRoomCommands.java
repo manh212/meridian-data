@@ -6,6 +6,7 @@ final class MmRoomCommands {
         void seekByStep(int direction);
         void previousTrack();
         void nextTrack();
+        void togglePlayPause();
     }
 
     private MmRoomCommands() {}
@@ -17,6 +18,7 @@ final class MmRoomCommands {
             case "seek_back": transport.seekByStep(-1); return true;
             case "previous": transport.previousTrack(); return true;
             case "next": transport.nextTrack(); return true;
+            case "toggle_play_pause": transport.togglePlayPause(); return true;
             default: return false;
         }
     }

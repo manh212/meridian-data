@@ -67,12 +67,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     static final String ACT_SEEK = "com.ngocnhi.meridianmusic.SEEK";
     private static final String EXTRA_FOREGROUND = "meridian.music.foreground";
     private boolean preparingPlayback;
+    private final MmRoomSpeakerWait roomSpeakerWait = new MmRoomSpeakerWait();
     private long preparingSeekMs = -1L, cancelledSeekMs = -1L;
 
-    boolean playbackRequested() { return playing || preparingPlayback; }
+    boolean playbackRequested() { return playing || preparingPlayback || roomSpeakerWait.requested(); }
 
     String playbackAction() {
-        return preparingPlayback ? "Hủy phát" : playing ? "Tạm dừng" : "Phát";
+        return preparingPlayback || roomSpeakerWait.requested() ? "Hủy phát" : playing ? "Tạm dừng" : "Phát";
     }
     static final String EXTRA_SEEK_MS = "seek_ms";
 
@@ -182,7 +183,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             getSharedPreferences("spatial_music_stems", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(stemChanges);
             android.content.SharedPreferences transport = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
             transport.registerOnSharedPreferenceChangeListener(snapshotChanges);
-            transport.edit().putBoolean("room_commands_available", true).apply();
+            transport.edit().putBoolean("room_commands_available", true)
+                    .putBoolean("room_toggle_available", true).apply();
+            getSharedPreferences("music_room_speaker_layout_v1", MODE_PRIVATE)
+                    .registerOnSharedPreferenceChangeListener(roomLayoutChanges);
         }
         spatialConfig = MmSpatialConfig.load(this);
         if (spatialBridge.paired()) spatialConfig.enabled = false; // runtime only; leave legacy preferences intact
@@ -258,10 +262,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             getSharedPreferences("spatial_music_stems", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stemChanges);
             android.content.SharedPreferences shared = getSharedPreferences("spatial_music_transport", MODE_PRIVATE);
             shared.unregisterOnSharedPreferenceChangeListener(snapshotChanges);
+            getSharedPreferences("music_room_speaker_layout_v1", MODE_PRIVATE)
+                    .unregisterOnSharedPreferenceChangeListener(roomLayoutChanges);
             shared.edit().remove("source").remove("label").putBoolean("playing", false)
                     .putString("state", "idle").putString("effect_state", "off").remove("effect_layers")
                     .remove("effect_note").remove("effect_reason")
-                    .remove("room_command").remove("room_command_seq").putBoolean("room_commands_available", false).apply();
+                    .remove("room_command").remove("room_command_seq").putBoolean("room_commands_available", false)
+                    .putBoolean("room_toggle_available", false).apply();
         }
         if (unwatch != null) {
             unwatch.run();
@@ -487,6 +494,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             };
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener stemChanges =
             (prefs, key) -> { if ("revision".equals(key)) requestSoundstageUpdate(true); };
+    private final Runnable reconcileRoomSpeaker = () -> reconcileRoomSpeakerWait();
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener roomLayoutChanges =
+            (prefs, key) -> {
+                if (current() != null && spatialBridge.spatialEnabled() && "ENVIRONMENT_3D".equals(spatialBridge.mode())) {
+                    // Geometry, volume and moves also update this file. Only react when
+                    // the selected room crosses the no-speaker boundary.
+                    h.removeCallbacks(reconcileRoomSpeaker);
+                    h.post(reconcileRoomSpeaker);
+                }
+            };
     private String lastRoomCommandSequence;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener snapshotChanges =
             (prefs, key) -> {
@@ -505,6 +522,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     public void seekByStep(int direction) { seekBy(direction * seekStep()); }
                     public void previousTrack() { MusicService.this.previousTrack(); }
                     public void nextTrack() { next(false); }
+                    public void togglePlayPause() { toggle(); }
                 });
             };
 
@@ -533,6 +551,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private void applySoundstage() {
         if (!pendingConfigChange || !spatialBridge.hasGlobalSettings()) return;
+        if (reconcileRoomSpeakerWait()) {
+            pendingConfigChange = pendingModeChange = pendingStemsChange = false;
+            return;
+        }
         if (preparingPlayback && !prepared) {
             if (bufferingSpatial && pendingModeChange && !spatialBridge.canBufferSpatial(current())) {
                 // Do not make the new selection wait behind a now-obsolete room download.
@@ -571,6 +593,46 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         playIndex(index, playing);
     }
 
+    private void enterRoomSpeakerWait(boolean requested, long cursor) {
+        // Cancel stale prepares before releasing any player, including a plain
+        // source that had been playing when the user selected the empty room.
+        stopPlayback();
+        roomSpeakerWait.enter(requested, cursor);
+        cancelledSeekMs = preparingSeekMs = pendingSeekMs = -1L;
+        h.removeCallbacks(crossfadeOutJob);
+        if (fadeJob != null) { h.removeCallbacks(fadeJob); fadeJob = null; }
+        clearGaplessNext();
+        pausedByFocus = ducked = false;
+        abandonFocus();
+        String track = current();
+        if (track != null) title = Mm.title(track);
+        saveQueue();
+        updateSession();
+        changed();
+    }
+
+    private boolean reconcileRoomSpeakerWait() {
+        if (host == null || current() == null || !spatialBridge.hasGlobalSettings()) return false;
+        if (spatialBridge.waitsForRoomSpeaker()) {
+            if (!roomSpeakerWait.active())
+                enterRoomSpeakerWait(playbackRequested(), preparingPlayback ? preparingSeekMs : position());
+            return true;
+        }
+        if (!roomSpeakerWait.active()) return false;
+        boolean requested = roomSpeakerWait.requested();
+        long cursor = roomSpeakerWait.cursor();
+        roomSpeakerWait.clear();
+        if (requested) {
+            pendingSeekMs = cursor;
+            playIndex(index, true);
+        } else {
+            cancelledSeekMs = cursor;
+            updateSession();
+            changed();
+        }
+        return true;
+    }
+
     private String effectReason() {
         if (!transportEffectFailure.isEmpty()) return transportEffectFailure;
         return spatialBridge.failure(mp);
@@ -596,14 +658,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         String source = resolvedSpatialSource != null ? resolvedSpatialSource : localSpatialSource(path);
         String uri = source == null ? null : source.startsWith("/") ? Uri.fromFile(new java.io.File(source)).toString()
                 : source.startsWith("content://") ? source : null;
-        String effect = bufferingSpatial ? "buffering" : spatialBridge.state(mp);
+        String effect = roomSpeakerWait.active() ? "waiting_speaker" : bufferingSpatial ? "buffering"
+                : mp == null && !prepared && !preparingPlayback ? "off" : spatialBridge.state(mp);
         String reason = effectReason();
         String note = MmSpatialRoute.notice(reason);
         if (note.isEmpty()) note = spatialBridge.note(mp);
         p.edit().putInt("transport_version", 3).putString("source", uri).putString("label", path == null ? null : title)
-                .putLong("position_ms", prepared ? position() : Math.max(0L, preparingSeekMs))
+                .putLong("position_ms", preparingPlayback ? Math.max(0L, preparingSeekMs) : position())
                 .putLong("duration_ms", prepared ? duration() : 0L).putBoolean("playing", active)
-                .putString("state", path == null ? "idle" : preparingPlayback ? "preparing" : active ? "playing" : "paused")
+                .putString("state", path == null ? "idle" : roomSpeakerWait.active() ? "waiting_speaker"
+                        : preparingPlayback ? "preparing" : active ? "playing" : "paused")
                 .putString("effect_state", effect).putString("effect_note", note).putString("effect_reason", reason)
                 .putString("effect_layers", spatialBridge.layers(mp)).apply();
         h.removeCallbacks(updateSpatialSnapshot);
@@ -759,6 +823,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             });
             return;
         }
+        if (spatialBridge.waitsForRoomSpeaker()) {
+            skipSpatialOnce = false;
+            enterRoomSpeakerWait(play, pendingSeekMs);
+            return;
+        }
+        roomSpeakerWait.clear();
         useFF = ff;
         noSpatialForRequest = skipSpatialOnce;
         skipSpatialOnce = false;
@@ -844,6 +914,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private void prepareResolved(int gen, int trackIdx, String path, boolean autoPlay, boolean usedFf,
                                  String resolved) {
+        if (gen != playGen || host == null) return;
+        if (spatialBridge.waitsForRoomSpeaker()) {
+            enterRoomSpeakerWait(autoPlay, preparingSeekMs);
+            return;
+        }
         final boolean remote = MmPlaybackGuard.remote(resolved);
         if (remote) {
             // A URL is never sent to the host renderer or FFmpeg.
@@ -972,6 +1047,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         preparingPlayback = false;
                         prepared = true;
                         final long explicitSeek = preparingSeekMs;
+                        if (spatialBridge.waitsForRoomSpeaker()) {
+                            enterRoomSpeakerWait(autoPlay, explicitSeek);
+                            return;
+                        }
                         preparingSeekMs = -1L;
                         directStream = remote;
                         rgLinear = gain;
@@ -1115,6 +1194,18 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     void start(boolean fade) {
+        if (current() != null && spatialBridge.waitsForRoomSpeaker()) {
+            long cursor = roomSpeakerWait.active() ? roomSpeakerWait.cursor()
+                    : preparingPlayback ? preparingSeekMs : prepared ? position() : cancelledSeekMs;
+            enterRoomSpeakerWait(true, cursor);
+            return;
+        }
+        if (roomSpeakerWait.active() || "waiting_speaker".equals(spatialBridge.state(mp))) {
+            pendingSeekMs = roomSpeakerWait.active() ? roomSpeakerWait.cursor() : position();
+            roomSpeakerWait.clear();
+            playIndex(index, true);
+            return;
+        }
         if (spatialDirty && prepared && index >= 0 && index < queue.size()) {
             pendingSeekMs = position();
             playIndex(index, true);
@@ -1177,6 +1268,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     void pause() {
+        if (roomSpeakerWait.active()) {
+            roomSpeakerWait.pause();
+            updateSession();
+            changed();
+            return;
+        }
         if (!playbackRequested()) return;
         h.removeCallbacks(crossfadeOutJob);
         clearGaplessNext();
@@ -1230,6 +1327,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private void stopPlayback() {
+        roomSpeakerWait.clear();
         playGen++;
         onlineWorkers.cancel();
         bufferingSpatial = false;
@@ -1516,6 +1614,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     // ----- Vị trí -----
 
     long position() {
+        if (roomSpeakerWait.active()) return Math.max(0L, roomSpeakerWait.cursor());
+        if (!prepared && !preparingPlayback && cancelledSeekMs >= 0L) return cancelledSeekMs;
         try {
             return prepared && mp != null ? mp.getCurrentPosition() : 0;
         } catch (Exception e) {
@@ -1532,6 +1632,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     void seekTo(long ms) {
+        if (roomSpeakerWait.active()) {
+            roomSpeakerWait.seek(ms);
+            saveQueue();
+            updateSession();
+            changed();
+            return;
+        }
         if (preparingPlayback && !prepared) {
             preparingSeekMs = Math.max(0L, ms);
             updateSession();
@@ -2020,10 +2127,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         i = cur != null && !curGone ? queue.indexOf(cur) : Math.min(Math.max(i, 0), queue.size() - 1);
         if (i < 0 || i >= queue.size()) i = 0;
         boolean ann = p.getBoolean("announce", true);
+        long pos = curGone ? 0 : p.getLong("queue_pos", 0);
         p.edit().putBoolean("announce", false).apply();
         playIndex(i, false);
         p.edit().putBoolean("announce", ann).apply();
-        long pos = curGone ? 0 : p.getLong("queue_pos", 0);
         if (pos > 0) seekTo(pos);
         if (curGone || queue.size() != q.size()) saveQueue();
     }
@@ -2071,6 +2178,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     @Override
     public void onAudioFocusChange(int change) {
+        if (roomSpeakerWait.active()) return;
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
             haveFocus = false;
             pausedByFocus = playing && Mm.prefs(this).getBoolean("resume_after_call", true);
@@ -2091,8 +2199,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             }
             if (pausedByFocus && Mm.prefs(this).getBoolean("resume_after_call", true)) {
                 pausedByFocus = false;
+                final int resumeGeneration = playGen;
                 h.postDelayed(new Runnable() {
-                    public void run() { if (!playing) start(true); }
+                    public void run() {
+                        if (resumeGeneration == playGen && !playing && !roomSpeakerWait.active()) start(true);
+                    }
                 }, 800);
             }
         }
@@ -2107,14 +2218,17 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     say("Đã rút tai nghe, tạm dừng");
                 }
             } else if (Intent.ACTION_HEADSET_PLUG.equals(act)) {
-                if (i.getIntExtra("state", 0) == 1 && !playing && current() != null
+                if (i.getIntExtra("state", 0) == 1 && !playing && !roomSpeakerWait.active() && current() != null
                         && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
                     start(true);
                 }
             } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)) {
-                if (!playing && current() != null && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
+                if (!playing && !roomSpeakerWait.active() && current() != null && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
+                    final int resumeGeneration = playGen;
                     h.postDelayed(new Runnable() {
-                        public void run() { if (!playing && current() != null) start(true); }
+                        public void run() {
+                            if (resumeGeneration == playGen && !playing && !roomSpeakerWait.active() && current() != null) start(true);
+                        }
                     }, 1200L);
                 }
             }
