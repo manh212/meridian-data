@@ -67,6 +67,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     static final String ACT_PREV = "com.ngocnhi.meridianmusic.PREV";
     static final String ACT_STOP = "com.ngocnhi.meridianmusic.STOP";
     static final String ACT_SEEK = "com.ngocnhi.meridianmusic.SEEK";
+    private static final String EXTRA_FOREGROUND = "meridian.music.foreground";
+    private boolean preparingPlayback;
     static final String EXTRA_SEEK_MS = "seek_ms";
 
     public static final int REPEAT_OFF = 0, REPEAT_ONE = 1, REPEAT_ALL = 2, REPEAT_STOP = 3;
@@ -145,9 +147,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             c.startService(i);
         } catch (IllegalStateException bg) {
             if (Build.VERSION.SDK_INT >= 26) {
-                try { c.startForegroundService(i); } catch (Throwable ignored) {}
+                try { c.startForegroundService(i.putExtra(EXTRA_FOREGROUND, true)); }
+                catch (RuntimeException e) { MmInit.log(c, "Mở dịch vụ nhạc", e.getClass().getName(), false); }
             }
-        } catch (Throwable ignored) {}
+        } catch (RuntimeException e) {
+            MmInit.log(c, "Điều khiển dịch vụ nhạc", e.getClass().getName(), false);
+        }
     }
 
     @Override
@@ -187,6 +192,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return Service.START_NOT_STICKY;
         }
         String a = i == null ? null : i.getAction();
+        // PendingIntent.getForegroundService must be promoted before waiting on the network.
+        boolean fromForeground = i != null && i.getBooleanExtra(EXTRA_FOREGROUND, false);
+        if (fromForeground && !foreground()) {
+            say("Không thể khởi động dịch vụ phát nhạc nền");
+            stopSelfSafe();
+            return Service.START_NOT_STICKY;
+        }
         if (ACT_TOGGLE.equals(a)) toggle();
         else if (ACT_NEXT.equals(a)) next(false);
         else if (ACT_PREV.equals(a)) prev();
@@ -200,7 +212,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 if (!playing) start(true);
             }
         }
+        if (fromForeground) detachIfIdle();
         return Service.START_NOT_STICKY;
+    }
+
+    private void detachIfIdle() {
+        if (host != null && !playing && !preparingPlayback) {
+            if (current() == null) host.stopForeground(true);
+            else if (Build.VERSION.SDK_INT >= 24) host.stopForeground(Service.STOP_FOREGROUND_DETACH);
+            else host.stopForeground(false);
+        }
     }
 
     @Override
@@ -431,6 +452,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 public boolean onError(MediaPlayer m, int what, int extra) {
+                    if (m != mp || host == null) return true;
                     prepared = false;
                     if (!(m instanceof MmFF) && MmFF.available() && index >= 0) {
                         // Máy không phát được: thử lại bằng FFmpeg
@@ -492,6 +514,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         dspBlocked = false;
         final int gen = ++playGen;
         final MediaPlayer m = player();
+        preparingPlayback = play;
         final long explicitSeek = pendingSeekMs;
         pendingSeekMs = -1L;
         prepared = false;
@@ -503,41 +526,53 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 if (gen != playGen) return;
                 try {
                     m.reset();
-                    String actualSource = path;
-                    if (MmOnlineExtractor.isOnlineUri(path)) {
-                        actualSource = MmOnlineCache.preparePlayableSource(MusicService.this, path);
-                    }
+                    String actualSource = MmPlaybackGuard.source(path, MmOnlineExtractor.isOnlineUri(path),
+                            uri -> MmOnlineCache.preparePlayableSource(MusicService.this, uri));
+                    if (gen != playGen) return;
                     if (actualSource.startsWith("content:")) m.setDataSource(MusicService.this, Uri.parse(actualSource));
                     else m.setDataSource(actualSource);
                     m.prepare();
                 } catch (final Exception e) {
                     h.post(new Runnable() {
                         public void run() {
-                            if (gen != playGen) return;
-                            if (!usedFf && !(m instanceof Mm8D) && MmFfPcmNative.isAvailable()) {
+                            if (gen != playGen || m != mp) return;
+                            // An unavailable source is not a codec failure. Don't fetch it again
+                            // for each decoder; still allow the normal bounded queue advance.
+                            boolean sourceFailed = e instanceof MmPlaybackGuard.SourceUnavailable;
+                            if (!sourceFailed && !usedFf && !(m instanceof Mm8D) && MmFfPcmNative.isAvailable()) {
                                 // Thử giải mã FFmpeg PCM đi chung ống dẫn DSP (Mm8D) trước khi rơi về MmFF
                                 Mm8D.applyProConfig(spatialConfig);
                                 forceDspOnce = true;
                                 playIndex(trackIdx, autoPlay, false);
                                 return;
                             }
-                            if (!usedFf && MmFF.available()) {
+                            if (!sourceFailed && !usedFf && MmFF.available()) {
                                 playIndex(trackIdx, autoPlay, true);
                                 return;
                             }
-                            consecutiveErrors++;
-                            MmInit.log(MusicService.this, "Mở bài " + path, MmInit.stack(e), false);
-                            if (consecutiveErrors >= 3) {
+                            preparingPlayback = false;
+                            playing = false;
+                            if (sourceFailed) {
+                                MmInit.log(MusicService.this, "Mở nguồn trực tuyến", e.getCause().getClass().getName(), false);
+                            } else if (MmOnlineExtractor.isOnlineUri(path)) {
+                                MmInit.log(MusicService.this, "Giải mã nhạc trực tuyến", e.getClass().getName(), false);
+                            } else {
+                                MmInit.log(MusicService.this, "Mở bài " + path, MmInit.stack(e), false);
+                            }
+                            if (++consecutiveErrors >= 3) {
                                 consecutiveErrors = 0;
-                                playing = false;
-                                say("Nhiều tệp liên tiếp không mở được, đã dừng phát");
-                                changed();
-                                return;
+                                say("Không mở được ba bài liên tiếp, đã dừng phát");
+                            } else {
+                                say(sourceFailed ? "Không mở được nguồn nhạc trực tuyến"
+                                        : "Không mở được " + Mm.nameOf(path) + ". Máy có thể không hỗ trợ định dạng " + Mm.extName(path));
+                                if (trackIdx + 1 < queue.size()) {
+                                    playIndex(trackIdx + 1, autoPlay);
+                                    return;
+                                }
                             }
-                            say("Không mở được " + Mm.nameOf(path) + ". Máy có thể không hỗ trợ định dạng " + Mm.extName(path));
-                            if (queue.size() > 1 && trackIdx + 1 < queue.size()) {
-                                playIndex(trackIdx + 1, autoPlay);
-                            }
+                            detachIfIdle();
+                            updateSession();
+                            changed();
                         }
                     });
                     return;
@@ -546,8 +581,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 final Object[] tagData = loadTagsAndArt(path);
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != playGen) return;
+                        if (gen != playGen || m != mp) return;
                         consecutiveErrors = 0;
+                        preparingPlayback = false;
                         prepared = true;
                         rgLinear = gain;
                         title = (String) tagData[0];
@@ -555,11 +591,23 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         coverArt = (Bitmap) tagData[2];
                         attachEffects();
                         if (explicitSeek == 0L) clearResume(path);
-                        long resume = explicitSeek >= 0L ? explicitSeek : resumeOf(path, m.getDuration());
-                        if (resume > 0) m.seekTo((int) resume);
+                        long resume = explicitSeek >= 0L ? explicitSeek : resumeOf(path, duration());
+                        if (resume > 0) {
+                            try {
+                                m.seekTo((int) resume);
+                            } catch (IllegalStateException | IllegalArgumentException unsupportedSeek) {
+                                resume = 0;
+                            }
+                        }
                         int cfSec = Mm.prefs(MusicService.this).getInt("crossfade_sec", 0);
                         if (autoPlay) {
+                            playing = false;
                             start(cfSec > 0);
+                            if (!playing) {
+                                detachIfIdle();
+                                changed();
+                                return;
+                            }
                             Mm.recordPlay(MusicService.this, path);
                         } else {
                             playing = false;
@@ -581,7 +629,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private float computeReplayGainLinear(String path) {
-        if (!Mm.prefs(this).getBoolean("replay_gain", true) || path == null || path.startsWith("content:")) return 1f;
+        if (!Mm.prefs(this).getBoolean("replay_gain", true) || path == null
+                || path.startsWith("content:") || MmOnlineExtractor.isOnlineUri(path)) return 1f;
         float db = MmTag.replayGainDb(new File(path));
         if (Float.isNaN(db)) return 1f;
         float lin = (float) Math.pow(10.0, db / 20.0);
@@ -593,7 +642,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         String ti = t != null ? t.title : Mm.nameOf(path);
         String ar = t != null ? t.artist : "";
         Bitmap art = null;
-        if (!path.startsWith("content:")) {
+        if (!path.startsWith("content:") && !MmOnlineExtractor.isOnlineUri(path)) {
             MediaMetadataRetriever r = new MediaMetadataRetriever();
             try {
                 r.setDataSource(path);
@@ -626,7 +675,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         Mm.Track t = Mm.track(path);
         title = t != null ? t.title : Mm.nameOf(path);
         artist = t != null ? t.artist : "";
-        if (t == null && !path.startsWith("content:")) {
+        if (t == null && !path.startsWith("content:") && !MmOnlineExtractor.isOnlineUri(path)) {
             MediaMetadataRetriever r = new MediaMetadataRetriever();
             try {
                 r.setDataSource(path);
@@ -673,7 +722,12 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (doFade) fadeTo(1f, fadeMs, null);
         scheduleCrossfadeOut();
         prepareGaplessNext();
-        foreground();
+        if (!foreground()) {
+            // A rejected foreground promotion cannot leave audio playing unnoticed.
+            pause();
+            say("Không thể khởi động dịch vụ phát nhạc nền");
+            return;
+        }
         updateSession();
         changed();
     }
@@ -708,6 +762,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private void stopPlayback() {
+        playGen++;
+        preparingPlayback = false;
         playing = false;
         try {
             if (mp != null) mp.reset();
@@ -1099,6 +1155,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     /** Đổi giữa trình phát thường và trình phát 8D, giữ nguyên bài và vị trí. */
     private void switchEngine() {
+        if (!prepared) return; // Never release the decoder while the worker is preparing it.
         long pos = position();
         boolean was = playing;
         String path = current();
@@ -1113,15 +1170,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         prepared = false;
         playing = false;
         if (path == null) return;
+        if (MmOnlineExtractor.isOnlineUri(path)) {
+            // Streaming and uncached tracks must not do network I/O on the main thread.
+            pendingSeekMs = pos;
+            playIndex(index, was);
+            return;
+        }
         try {
             MediaPlayer m = player();
-            String actualSw = path;
-            if (MmOnlineExtractor.isOnlineUri(path)) {
-                java.io.File cf = MmOnlineCache.findCachedFile(this, path);
-                actualSw = cf != null ? cf.getAbsolutePath() : MmOnlineCache.preparePlayableSource(this, path);
-            }
-            if (actualSw.startsWith("content:")) m.setDataSource(this, Uri.parse(actualSw));
-            else m.setDataSource(actualSw);
+            if (path.startsWith("content:")) m.setDataSource(this, Uri.parse(path));
+            else m.setDataSource(path);
             m.prepare();
             prepared = true;
             attachEffects();
@@ -1539,8 +1597,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             try { if (loud != null) loud.setEnabled(false); } catch (Throwable ignored) {}
             return;
         }
-        int sid = mp.getAudioSessionId();
         try {
+            int sid = mp.getAudioSessionId();
             if (Build.VERSION.SDK_INT >= 19 && loud == null) loud = new LoudnessEnhancer(sid);
             if (loud != null) {
                 int lv = Mm.prefs(this).getInt("boost", 0);
@@ -1757,6 +1815,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private PendingIntent cmd(String action, int code) {
         Intent i = MusicHost.serviceIntent(this).setAction(action);
         if (Build.VERSION.SDK_INT >= 26 && !ACT_STOP.equals(action)) {
+            i.putExtra(EXTRA_FOREGROUND, true);
             return PendingIntent.getForegroundService(this, 17000 + code, i, PendingIntent.FLAG_UPDATE_CURRENT | immutable());
         }
         return PendingIntent.getService(this, 17000 + code, i, PendingIntent.FLAG_UPDATE_CURRENT | immutable());
@@ -1774,7 +1833,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             b = new Notification.Builder(this);
         }
         Intent open = MusicHost.activityIntent(this);
-        b.setSmallIcon(getApplicationInfo().icon);
+        // The host can have an icon only on its launcher activity. An icon of zero
+        // lets Android reject the foreground notification and kill the shared process.
+        b.setSmallIcon(MmPlaybackGuard.smallIcon(getApplicationInfo().icon));
         if (coverArt != null) b.setLargeIcon(coverArt);
         b
                 .setContentTitle(title.length() > 0 ? title : "Meridian Music")
@@ -1796,16 +1857,18 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         return b.build();
     }
 
-    private void foreground() {
-        if (host == null) return;
+    private boolean foreground() {
+        if (host == null) return false;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 host.startForeground(MusicHost.NOTE_MUSIC, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             } else {
                 host.startForeground(MusicHost.NOTE_MUSIC, buildNotification());
             }
+            return true;
         } catch (Exception e) {
             MmInit.log(this, "Chạy nền", MmInit.stack(e), false);
+            return false;
         }
     }
 

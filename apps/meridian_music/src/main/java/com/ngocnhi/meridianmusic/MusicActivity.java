@@ -25,8 +25,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.CompoundButton;
+import android.widget.Switch;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -45,19 +44,32 @@ import java.util.Map;
 
 /**
  * MERIDIAN MUSIC: trình phát nhạc cho người dùng trình đọc màn hình.
- * 5 tab dưới đáy: Đang phát, Thư mục, Thư viện, Danh sách, Cài đặt.
+ * Ba thẻ duyệt nhạc; trình phát, tìm kiếm và cài đặt là các màn hình con.
  * Mọi mục trong danh sách đều có menu Thao tác của trình đọc màn hình.
  */
 public class MusicActivity extends MmBase implements MusicService.Listener {
 
     static final int TAB_NOW = 0, TAB_FOLDER = 1, TAB_LIB = 2, TAB_LISTS = 3, TAB_SET = 4;
-    static final String[] TAB_NAMES = {"Đang phát", "Thư mục", "Thư viện", "Danh sách", "Cài đặt"};
+    // Preserve the old route IDs for intents and restored instances, not visual indices.
+    static final int SEARCH = 5;
+    static final int[] BROWSE = {TAB_LIB, TAB_FOLDER, TAB_LISTS};
+    static final String[] TAB_NAMES = {"Thư viện", "Thư mục", "Danh sách"};
+    static final String[] GROUPS = {"Phát nhạc", "Âm thanh", "Tai nghe và điều khiển", "Thư viện và lưu trữ"};
+    private int settingsGroup = -1, searchSource = TAB_LIB;
+    private final ArrayList<Bundle> history = new ArrayList<>();
+    private static final int LOCAL = 0, GLOBAL = 1, NETWORK = 2;
+    private int scope = GLOBAL;
+    private boolean restoring;
+    private Button mini, find, options, scopeBtn;
+    private LinearLayout controls, tabBar;
+    private View divider;
+    private int screenGeneration, playRequest;
     private static final int REQ_PERM = 1;
     private static final int REQ_DELETE = 2;
     private static final int REQ_WRITE = 3;
     private static final int REQ_WRITE_PERM = 4;
 
-    private int tab = TAB_NOW;
+    private int tab = TAB_LIB;
     private TextView titleTv, emptyTv;
     private LinearLayout nowPane, listPane, toolbar;
     private final Button[] tabBtns = new Button[TAB_NAMES.length];
@@ -73,7 +85,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     private ListView list;
     private LinearLayout searchRow;
     private EditText searchEd;
-    private CheckBox onlineSearchCb;
     private final MmOnlineExtractor.FilterOptions onlineFilter = new MmOnlineExtractor.FilterOptions();
     private final List<MmOnlineExtractor.OnlineTrack> onlineResults = new ArrayList<>();
     private volatile int onlineSearchGen = 0;
@@ -101,12 +112,14 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     /** Một dòng trong danh sách. */
     static class Item {
         static final int FOLDER = 1, TRACK = 2, GROUP = 3, LIST = 4, SETTING = 5, VOLUME = 6;
-        static final int SEL_ALL = 7, SEL_ACTS = 8, SEL_EXIT = 9, ONLINE = 10, SECTION = 11; // các dòng chọn nhiều và kết quả trực tuyến
+        static final int SEL_ALL = 7, SEL_ACTS = 8, SEL_EXIT = 9, ONLINE = 10; // các dòng chọn nhiều và kết quả trực tuyến
         int kind;
         String label, path, key;
         List<String> tracks; // nhóm, danh sách: các bài bên trong
         Act act;              // dòng cài đặt
-        MmOnlineExtractor.OnlineTrack onlineTrack; // bài hát hoặc danh sách phát trực tuyến
+        MmOnlineExtractor.OnlineTrack onlineTrack;
+        Boolean checked;
+        int queuePosition = -1;
 
         Item(int k, String l) {
             kind = k;
@@ -124,22 +137,19 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         try { getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); } catch (Throwable ignored) {}
         MusicService.ensure(this);
         buildUi();
+        // last_tab used to point at the old player after pressing Back. Do not interpret
+        // that legacy index as a launch preference. Restore only an actual Android session.
         if (b != null) {
-            tab = b.getInt("st_tab", prefs.getInt("last_tab", TAB_NOW));
-            String sd = b.getString("st_dir", null);
-            if (sd != null && new File(sd).isDirectory()) curDir = new File(sd);
-            libMode = b.getInt("st_lib_mode", 0);
-            libGroup = b.getString("st_lib_group", null);
-            openList = b.getString("st_open_list", null);
-            lastRow = b.getInt("st_last_row", -1);
+            ArrayList<Bundle> pages = b.getParcelableArrayList("music_pages");
+            if (pages != null) history.addAll(pages);
+            restorePage(b);
         } else {
             String last = prefs.getString("last_dir", null);
             if (last != null && new File(last).isDirectory()) curDir = new File(last);
-            tab = prefs.getInt("last_tab", TAB_NOW);
+            showTab(TAB_LIB, false);
         }
-        askPermissions();
-        showTab(tab, false);
-        if (lastRow >= 0 && tab != TAB_NOW) focusListItem(list, lastRow);
+        if (!prefs.getBoolean("asked_audio", false)) askPermissions();
+        updatePermBtn();
         handleOpen(getIntent());
         rescan(false);
     }
@@ -148,12 +158,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     public void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         if (out == null) return;
-        out.putInt("st_tab", tab);
-        if (curDir != null) out.putString("st_dir", curDir.getPath());
-        out.putInt("st_lib_mode", libMode);
-        if (libGroup != null) out.putString("st_lib_group", libGroup);
-        if (openList != null) out.putString("st_open_list", openList);
-        out.putInt("st_last_row", lastRow);
+        savePage(out);
+        out.putParcelableArrayList("music_pages", history);
     }
 
     @Override
@@ -178,6 +184,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     public void onPause() {
         if (!initialized) return;
         super.onPause();
+        playRequest++;
         if (MusicService.listener == this) MusicService.listener = null;
         h.removeCallbacks(progress);
         MusicService s = MusicService.inst;
@@ -365,7 +372,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     }
 
     private void updatePermBtn() {
-        permBtn.setVisibility(hasAudioPerm() ? View.GONE : View.VISIBLE);
+        boolean needed = tab == TAB_LIB || tab == TAB_FOLDER || tab == TAB_LISTS || (tab == SEARCH && scope != NETWORK);
+        permBtn.setVisibility(!needed || hasAudioPerm() ? View.GONE : View.VISIBLE);
     }
 
     private void openAppSettings() {
@@ -392,14 +400,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                         setExcluded(all, "Đã bỏ tất cả. Chạm vào thư mục muốn lấy");
                     }
                 }, true));
-                final boolean vid = prefs.getBoolean("lib_video", true);
-                a.add(new Act("Lấy cả video vào thư viện: " + (vid ? "bật" : "tắt"), new Runnable() {
-                    public void run() {
-                        prefs.edit().putBoolean("lib_video", !vid).apply();
-                        say(vid ? "Đã tắt" : "Đã bật");
-                        rescan(false);
-                    }
-                }, true));
                 for (final String[] d : dirs) {
                     final boolean off = ex.contains(d[0]);
                     a.add(new Act((off ? "Đang bỏ: " : "Đang lấy: ") + new File(d[0]).getName() + ", " + d[1] + " bài, trong "
@@ -421,7 +421,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         Mm.saveStringList(this, "lib_excluded", l);
         int n = Mm.applyFilter(this).size();
         say(msg + ". Thư viện còn " + n + " bài");
-        if (tab == TAB_LIB || tab == TAB_LISTS) reloadList(-1);
+        if (tab == TAB_LIB || tab == TAB_LISTS || tab == TAB_SET) reloadList(-1);
     }
 
     /** Quét lại thư viện nhạc ở luồng nền. */
@@ -433,7 +433,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 h.post(new Runnable() {
                     public void run() {
                         if (speak) say("Thư viện có " + l.size() + " bài");
-                        if (tab == TAB_LIB || tab == TAB_FOLDER || tab == TAB_LISTS) reloadList(-1);
+                        if (tab != TAB_NOW && tab != TAB_SET && !isOnlineSearch() && !isDestroyed()) reloadList(-1);
                     }
                 });
             }
@@ -456,15 +456,16 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         header.setPadding(0, 0, 0, dp(6));
         header.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button optBtn = button("⋮", new View.OnClickListener() {
-            public void onClick(View v) { nowMenu(); }
-        });
-        optBtn.setContentDescription("Tùy chọn bài đang phát");
-        optBtn.setMinWidth(dp(48));
-        optBtn.setMinimumWidth(dp(48));
+        find = button("Tìm", v -> openSearch());
+        find.setContentDescription("Tìm kiếm");
+        header.addView(find);
+        options = button("⋮", v -> nowMenu());
+        options.setContentDescription("Tùy chọn khác");
+        options.setMinWidth(dp(48));
+        options.setMinimumWidth(dp(48));
         LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        optLp.leftMargin = dp(8);
-        header.addView(optBtn, optLp);
+        optLp.leftMargin = dp(6);
+        header.addView(options, optLp);
         root.addView(header);
 
         permBtn = primaryButton("Cho phép đọc nhạc trong máy", new View.OnClickListener() {
@@ -567,7 +568,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         listPane.setOrientation(LinearLayout.VERTICAL);
         toolbar = new LinearLayout(this);
         toolbar.setPadding(0, dp(2), 0, dp(8));
-        listPane.addView(toolbar);
         searchRow = new LinearLayout(this);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         searchRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -575,7 +575,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         searchEd = new EditText(this);
         ui.input(searchEd);
         searchEd.setHint("Tìm bài, nghệ sĩ, album");
-        searchEd.setContentDescription("Ô tìm kiếm thư viện nhạc");
+        // Keep the native editable value accessible; use a dynamic hint for its purpose.
         searchEd.setSingleLine(true);
         searchEd.setInputType(InputType.TYPE_CLASS_TEXT);
         searchEd.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -583,11 +583,13 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
                 if (actionId == EditorInfo.IME_ACTION_SEARCH
                         || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                    if (onlineSearchCb != null && onlineSearchCb.isChecked()) {
+                    hideKeyboard();
+                    if (isOnlineSearch()) {
                         h.removeCallbacks(onlineSearchDebounce);
                         triggerOnlineSearch(true);
-                        return true;
-                    }
+                    } else if (!items.isEmpty()) focusListItem(list, 0);
+                    else say(emptyTv.getText().toString());
+                    return true;
                 }
                 return false;
             }
@@ -598,17 +600,22 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
 
             public void afterTextChanged(Editable s) {
-                if (tab != TAB_LIB) return;
-                if (onlineSearchCb != null && onlineSearchCb.isChecked()) {
+                if (tab != SEARCH || restoring) return;
+                if (selMode) { selMode = false; selected.clear(); }
+                lastRow = -1;
+                if (isOnlineSearch()) {
+                    onlineSearchGen++;
+                    onlineResults.clear();
                     h.removeCallbacks(onlineSearchDebounce);
                     String cur = s == null ? "" : s.toString().trim();
                     if (cur.isEmpty()) {
-                        onlineSearchGen++;
                         onlineSearching = false;
                         lastOnlineQuery = "";
                         onlineResults.clear();
                         reloadList(-1);
                     } else {
+                        onlineSearching = true;
+                        reloadList(-1);
                         h.postDelayed(onlineSearchDebounce, 650);
                     }
                 } else {
@@ -617,36 +624,10 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             }
         });
         searchRow.addView(searchEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        onlineSearchCb = new CheckBox(this);
-        onlineSearchCb.setText("Tìm kiếm trực tuyến");
-        ui.checkBox(onlineSearchCb);
-        onlineSearchCb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                h.removeCallbacks(onlineSearchDebounce);
-                if (isChecked) {
-                    searchEd.setHint("Tìm nhạc trên YouTube và SoundCloud");
-                    searchEd.setContentDescription("Ô tìm kiếm nhạc trực tuyến trên YouTube và SoundCloud");
-                    say("Đã bật tìm kiếm trực tuyến trên YouTube và SoundCloud");
-                    String cur = searchEd.getText().toString().trim();
-                    if (!cur.isEmpty()) {
-                        triggerOnlineSearch(true);
-                    } else {
-                        reloadList(-1);
-                    }
-                } else {
-                    onlineSearchGen++;
-                    onlineSearching = false;
-                    searchEd.setHint("Tìm bài, nghệ sĩ, album");
-                    searchEd.setContentDescription("Ô tìm kiếm thư viện nhạc");
-                    say("Đã tắt tìm kiếm trực tuyến");
-                    reloadList(-1);
-                }
-            }
-        });
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cbLp.leftMargin = dp(6);
-        searchRow.addView(onlineSearchCb, cbLp);
+        scopeBtn = button("Phạm vi", v -> chooseScope());
+        searchRow.addView(scopeBtn);
         listPane.addView(searchRow);
+        listPane.addView(toolbar);
         emptyTv = new TextView(this);
         ui.styleEmpty(emptyTv);
         listPane.addView(emptyTv);
@@ -662,7 +643,9 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         });
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
-                if (pos < items.size()) showActs("Thao tác", rowActs(items.get(pos)));
+                if (pos >= 0 && pos < items.size() && items.get(pos).kind != Item.SETTING && items.get(pos).queuePosition < 0)
+                    showActs("Thao tác", rowActs(items.get(pos)));
+                else return false;
                 return true;
             }
         });
@@ -673,10 +656,13 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         divLp.topMargin = dp(4);
         divLp.bottomMargin = dp(6);
-        root.addView(ui.divider(), divLp);
-
-        // ----- Hàng nút điều khiển, sát đáy, ngay trên 5 tab (có ở mọi tab) -----
-        LinearLayout controls = new LinearLayout(this);
+        divider = ui.divider();
+        root.addView(divider, divLp);
+        mini = button("", v -> showTab(TAB_NOW, true));
+        mini.setSingleLine(true);
+        mini.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        root.addView(mini, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        controls = new LinearLayout(this);
         controls.setPadding(0, 0, 0, dp(6));
         Button prevBtn = small(button("Bài trước", new View.OnClickListener() {
             public void onClick(View v) { svc().prev(); }
@@ -722,21 +708,19 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         controls.addView(nextBtn, weight());
         root.addView(controls);
 
-        // ----- Thanh 5 tab dưới đáy chuẩn Meridian -----
-        LinearLayout tabBar = new LinearLayout(this);
+        tabBar = new LinearLayout(this);
         tabBar.setPadding(0, dp(2), 0, dp(2));
         for (int i = 0; i < TAB_NAMES.length; i++) {
-            final int k = i;
+            final int k = BROWSE[i];
             tabBtns[i] = button(TAB_NAMES[i], new View.OnClickListener() {
                 public void onClick(View v) { showTab(k, true); }
             });
-            ui.tabButton(tabBtns[i], i == tab);
+            ui.tabButton(tabBtns[i], k == tab);
             tabBtns[i].setAccessibilityDelegate(new View.AccessibilityDelegate() {
                 @Override
                 public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
                     info.setSelected(tab == k);
-                    if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(tab == k ? "đang mở" : "");
                 }
             });
             tabBar.addView(tabBtns[i], weight());
@@ -863,25 +847,199 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         }
     }
 
+    private void savePage(Bundle state) {
+        state.putInt("st_tab", tab);
+        if (curDir != null) state.putString("st_dir", curDir.getPath());
+        state.putInt("st_lib_mode", libMode);
+        state.putString("st_lib_group", libGroup);
+        state.putString("st_open_list", openList);
+        state.putInt("st_group", settingsGroup);
+        state.putInt("st_last_row", lastRow);
+        state.putInt("st_first", list.getFirstVisiblePosition());
+        View top = list.getChildAt(0);
+        if (top != null) state.putInt("st_top", top.getTop());
+        if (tab == SEARCH) {
+            state.putInt("st_origin", searchSource);
+            state.putInt("st_scope", scope);
+            state.putString("st_query", searchEd.getText().toString());
+        }
+    }
+
+    private void restorePage(Bundle state) {
+        String dir = state.getString("st_dir");
+        curDir = dir == null ? null : new File(dir);
+        if (curDir != null && !curDir.isDirectory()) curDir = null;
+        libMode = state.getInt("st_lib_mode", 0);
+        if (libMode < 0 || libMode >= LIB_MODES.length) libMode = 0;
+        libGroup = state.getString("st_lib_group");
+        openList = state.getString("st_open_list");
+        settingsGroup = state.getInt("st_group", -1);
+        if (settingsGroup >= GROUPS.length) settingsGroup = -1;
+        int target = state.getInt("st_tab", TAB_LIB);
+        restoring = true;
+        try {
+            if (target == SEARCH) {
+                searchSource = state.getInt("st_origin", TAB_LIB);
+                scope = state.getInt("st_scope", GLOBAL);
+                String query = state.getString("st_query", "");
+                searchEd.setText(query);
+                searchEd.setSelection(query.length());
+                if (!query.equals(lastOnlineQuery)) onlineResults.clear();
+            }
+            showTab(target, false);
+        } finally {
+            restoring = false;
+        }
+        if (isOnlineSearch() && onlineResults.isEmpty() && searchEd.length() > 0)
+            triggerOnlineSearch(false);
+        lastRow = state.getInt("st_last_row", -1);
+        if (tab != TAB_NOW) {
+            list.setSelectionFromTop(state.getInt("st_first", 0), state.getInt("st_top", 0));
+            if (lastRow >= 0 && lastRow < items.size() && !returning) {
+                final int row = lastRow, generation = screenGeneration;
+                list.post(() -> {
+                    if (screenGeneration != generation) return;
+                    View v = list.getChildAt(row - list.getFirstVisiblePosition());
+                    if (v != null) v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                });
+            }
+        }
+    }
+
+    private boolean returning;
+
+    private void closePage() {
+        int from = tab;
+        if (history.isEmpty()) showTab(TAB_LIB, true);
+        else {
+            returning = true;
+            try { restorePage(history.remove(history.size() - 1)); }
+            finally { returning = false; }
+            if (from == TAB_NOW && mini.isShown()) focus(mini);
+            else if (from == SEARCH && find.isShown()) focus(find);
+            else if (from == TAB_SET && options.isShown()) focus(options);
+            else if (lastRow < 0) focus(titleTv);
+        }
+    }
+
+    private void hideKeyboard() {
+        android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager)
+                getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(searchEd.getWindowToken(), 0);
+        searchEd.clearFocus();
+    }
+
     void showTab(int t, boolean speak) {
         boolean changed = t != tab;
-        if (changed && selMode) {
+        if (changed && !restoring) {
+            if (t == TAB_SET || t == TAB_NOW || t == SEARCH) {
+                if (history.size() >= 16) history.remove(0);
+                Bundle previous = new Bundle();
+                savePage(previous);
+                history.add(previous);
+            } else history.clear();
+            if (t == TAB_SET) settingsGroup = -1;
+            if (t == SEARCH) {
+                searchSource = tab;
+                scope = hasLocalScope() ? LOCAL : GLOBAL;
+                searchEd.setText("");
+                onlineResults.clear();
+                lastOnlineQuery = "";
+            }
+        }
+        if (changed && tab == SEARCH) {
+            stopSearch();
+            hideKeyboard();
+        }
+        if (changed) {
             selMode = false;
             selected.clear();
+            lastRow = -1;
+            screenGeneration++;
         }
         tab = t;
-        prefs.edit().putInt("last_tab", t).apply();
-        nowPane.setVisibility(t == TAB_NOW ? View.VISIBLE : View.GONE);
+        updatePermBtn();
         ((View) nowPane.getParent()).setVisibility(t == TAB_NOW ? View.VISIBLE : View.GONE);
         listPane.setVisibility(t == TAB_NOW ? View.GONE : View.VISIBLE);
-        searchRow.setVisibility(t == TAB_LIB ? View.VISIBLE : View.GONE);
+        searchRow.setVisibility(t == SEARCH ? View.VISIBLE : View.GONE);
+        find.setVisibility(t == TAB_SET || t == SEARCH ? View.GONE : View.VISIBLE);
+        options.setVisibility(t == TAB_SET ? View.GONE : View.VISIBLE);
+        tabBar.setVisibility(t == TAB_LIB || t == TAB_FOLDER || t == TAB_LISTS ? View.VISIBLE : View.GONE);
         for (int i = 0; i < tabBtns.length; i++) {
-            tabBtns[i].setSelected(i == t);
-            if (ui != null) ui.tabButton(tabBtns[i], i == t);
+            tabBtns[i].setSelected(BROWSE[i] == t);
+            ui.tabButton(tabBtns[i], BROWSE[i] == t);
         }
-        if (t == TAB_NOW) refreshNow();
-        else reloadList(-1);
+        if (t != TAB_NOW) {
+            reloadList(-1);
+            if (changed && !restoring) list.setSelection(0);
+        }
+        refreshNow();
         if (speak && changed) focus(titleTv);
+    }
+
+    private void openSearch() {
+        if (tab == TAB_SET) return;
+        if (tab != SEARCH) showTab(SEARCH, false);
+        searchEd.requestFocus();
+        focus(searchEd);
+        searchEd.post(() -> {
+            if (tab != SEARCH || !searchEd.hasFocus()) return;
+            android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE);
+            if (im != null) im.showSoftInput(searchEd, 0);
+        });
+    }
+
+    private void stopSearch() {
+        h.removeCallbacks(onlineSearchDebounce);
+        onlineSearchGen++;
+        onlineSearching = false;
+    }
+
+    @Override public void onDestroy() {
+        stopSearch();
+        super.onDestroy();
+    }
+
+    private boolean isOnlineSearch() { return tab == SEARCH && scope == NETWORK; }
+
+    private boolean hasLocalScope() {
+        return (searchSource == TAB_NOW && MusicService.inst != null && !MusicService.inst.queue.isEmpty()) ||
+                searchSource == TAB_FOLDER || searchSource == TAB_LISTS ||
+                (searchSource == TAB_LIB && (libMode != 0 || libGroup != null));
+    }
+
+    private String contextLabel() {
+        if (searchSource == TAB_NOW) return "Hàng đợi";
+        if (searchSource == TAB_FOLDER) return curDir == null ? "Bộ nhớ" : "Thư mục này";
+        if (searchSource == TAB_LISTS) return openList == null ? "Danh sách phát" : "Danh sách này";
+        return libGroup == null ? LIB_MODES[libMode] : "Nhóm này";
+    }
+
+    private void chooseScope() {
+        List<Act> choices = new ArrayList<>();
+        if (hasLocalScope()) choices.add(new Act(contextLabel(), () -> setScope(LOCAL)));
+        choices.add(new Act("Toàn bộ thư viện", () -> setScope(GLOBAL)));
+        choices.add(new Act("Trực tuyến", () -> setScope(NETWORK)));
+        showActs("Phạm vi tìm kiếm", choices);
+    }
+
+    private void setScope(int next) {
+        if (tab != SEARCH || next == scope) return;
+        stopSearch();
+        selMode = false;
+        selected.clear();
+        lastRow = -1;
+        scope = next;
+        updatePermBtn();
+        onlineResults.clear();
+        reloadList(-1);
+        if (scope == NETWORK && searchEd.length() != 0) triggerOnlineSearch(true);
+        else focus(searchEd);
+    }
+
+    private int browseContext() {
+        return tab == SEARCH ? (scope == LOCAL ? searchSource : TAB_LIB) : tab;
     }
 
     // =====================================================================
@@ -890,7 +1048,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     public void onState() {
         refreshNow(); // nút Phát nằm ở mọi tab
-        if (tab != TAB_NOW) adapter.notifyDataSetChanged(); // cập nhật chữ "đang phát"
+        if (tab == SEARCH && scope == LOCAL && searchSource == TAB_NOW) reloadList(-1);
+        else if (tab != TAB_NOW) adapter.notifyDataSetChanged(); // cập nhật chữ "đang phát"
     }
 
     public void onSay(String text) {
@@ -905,15 +1064,28 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     private void refreshNow() {
         MusicService m = MusicService.inst;
-        if (tab == TAB_NOW) titleTv.setText(m == null || m.current() == null ? "Chưa phát bài nào" : m.title);
+        boolean hasTrack = m != null && m.current() != null;
+        boolean show = hasTrack && tab != TAB_SET;
+        controls.setVisibility(show ? View.VISIBLE : View.GONE);
+        divider.setVisibility(show ? View.VISIBLE : View.GONE);
+        mini.setVisibility(show && tab != TAB_NOW ? View.VISIBLE : View.GONE);
+        if (hasTrack) {
+            String label = m.title;
+            if (label == null || label.isEmpty()) label = Mm.title(m.current());
+            if (!label.contentEquals(mini.getText())) {
+                mini.setText(label);
+                mini.setContentDescription("Mở trình phát: " + label);
+            }
+        }
+        if (tab == TAB_NOW) titleTv.setText(hasTrack ? mini.getText() : "Chưa phát bài nào");
         if (m == null) {
-            infoTv.setText("Chọn bài trong tab Thư mục, Thư viện hoặc Danh sách");
+            infoTv.setText("Chọn bài trong Thư viện, Thư mục hoặc Danh sách");
             if (downloadOnlineBtn != null) downloadOnlineBtn.setVisibility(View.GONE);
             return;
         }
         StringBuilder sb = new StringBuilder();
         if (m.current() == null) {
-            sb.append("Chọn bài trong tab Thư mục, Thư viện hoặc Danh sách");
+            sb.append("Chọn bài trong Thư viện, Thư mục hoặc Danh sách");
         } else {
             if (m.artist.length() > 0) sb.append(m.artist).append(". ");
             sb.append("Bài ").append(m.index + 1).append(" trên ").append(m.queue.size());
@@ -1002,17 +1174,16 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         return a;
     }
 
-    /** Nút Thao tác ở tab Đang phát. */
+    /** Menu chung; cài đặt không phụ thuộc vào dịch vụ phát nhạc. */
     private void nowMenu() {
-        menu("Thao tác", new Menu() {
+        menu("Tùy chọn khác", new Menu() {
             public List<Act> build() {
-                final MusicService m = svc();
                 List<Act> a = new ArrayList<>();
+                a.add(new Act("Cài đặt", () -> showTab(TAB_SET, true)));
+                final MusicService m = MusicService.inst;
+                if (m == null || m.current() == null) return a;
                 a.add(new Act("Tốc độ: " + m.speed, new Runnable() {
                     public void run() { speedMenu(); }
-                }));
-                a.add(new Act("Cao độ: " + String.format(Locale.US, "%.2fx", m.pitch), new Runnable() {
-                    public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
                 }));
                 a.add(new Act("Hẹn giờ tắt" + sleepState(m), new Runnable() {
                     public void run() { sleepMenu(); }
@@ -1046,11 +1217,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                         public void run() { addToPlaylist(one(cur)); }
                     }));
                 }
-                if (cur != null && MmOnlineExtractor.isOnlineUri(cur)) {
-                    a.add(new Act("Tải xuống", new Runnable() {
-                        public void run() { m.downloadCurrentOnlineTrack(); }
-                    }));
-                }
                 List<Act> more = new ArrayList<>();
                 more.add(new Act("Tua đến phút", new Runnable() {
                     public void run() { jumpTo(); }
@@ -1058,22 +1224,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 more.add(new Act("Đường ra âm thanh", new Runnable() {
                     public void run() { outputMenu(); }
                 }));
-                more.add(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
-                    public void run() { boostMenu(); }
-                }));
-                more.add(new Act("Phòng âm thanh & Sân khấu 3D: " + MmSpatialMenus.summaryLabel(m), new Runnable() {
-                    public void run() { MmSpatialMenus.soundstageMenu(MusicActivity.this); }
-                }));
-                more.add(new Act("Bộ chỉnh âm & Bù tai nghe (10 băng): " + MmSpatialMenus.eqLabel(m), new Runnable() {
-                    public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
-                }));
-                if (m.queue.size() >= 2) {
-                    float bpm = m.getCurrentTrackBpm();
-                    String bpmLbl = bpm > 0f ? " (đang " + Math.round(bpm) + " BPM)" : "";
-                    more.add(new Act("Trộn hàng đợi mượt theo nhịp độ (Auto-Mix BPM)" + bpmLbl, new Runnable() {
-                        public void run() { m.autoMixQueueByBpm(null); }
-                    }));
-                }
                 if (cur != null) {
                     more.add(new Act("Thông tin bài", new Runnable() {
                         public void run() { info(cur); }
@@ -1089,7 +1239,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     more.add(new Act("Sửa thông tin bài", new Runnable() {
                         public void run() { editForm(cur, currentMeta(cur), null); }
                     }));
-                    more.add(new Act("Mở thư mục chứa bài", new Runnable() {
+                    if (!cur.startsWith("content:") && !MmOnlineExtractor.isOnlineUri(cur)) more.add(new Act("Mở thư mục chứa bài", new Runnable() {
                         public void run() {
                             if (cur.startsWith("content:")) return;
                             curDir = new File(cur).getParentFile();
@@ -1103,7 +1253,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                         public void run() { askDelete(one(cur)); }
                     }));
                 }
-                addGroup(a, "Thao tác khác", more);
+                addGroup(a, "Chi tiết và thao tác với bài", more);
                 return a;
             }
         });
@@ -1244,7 +1394,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     /** Tìm kiếm trực tuyến đồng thời trên YouTube và SoundCloud với bộ lọc hiện tại. */
     private void triggerOnlineSearch(final boolean announce) {
-        if (onlineSearchCb == null || !onlineSearchCb.isChecked()) return;
+        if (!isOnlineSearch() || isDestroyed() || isFinishing()) return;
+        h.removeCallbacks(onlineSearchDebounce);
         final String q = searchEd.getText().toString().trim();
         if (q.isEmpty()) {
             if (announce) say("Hãy nhập từ khóa tìm kiếm trước");
@@ -1254,7 +1405,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         final MmOnlineExtractor.FilterOptions snap = onlineFilter.copy();
         onlineSearching = true;
         lastOnlineQuery = q;
-        if (tab == TAB_LIB) reloadList(-1);
+        onlineResults.clear();
+        reloadList(-1);
         if (announce) say("Đang tìm " + q + " trên YouTube và SoundCloud...");
         new Thread(new Runnable() {
             public void run() {
@@ -1262,13 +1414,12 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                         MmOnlineExtractor.searchWithFilter(MusicActivity.this, q, snap);
                 h.post(new Runnable() {
                     public void run() {
-                        if (gen != onlineSearchGen) return;
+                        if (gen != onlineSearchGen || !isOnlineSearch() || isDestroyed() || isFinishing()) return;
                         onlineSearching = false;
                         onlineResults.clear();
                         onlineResults.addAll(results);
-                        if (tab == TAB_LIB && onlineSearchCb.isChecked()) {
-                            reloadList(-1);
-                        }
+                        reloadList(-1);
+                        if (MusicService.listener != MusicActivity.this) return;
                         if (results.isEmpty()) {
                             say("Không tìm thấy kết quả phù hợp");
                         } else {
@@ -1396,6 +1547,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     private void playOnlineItem(final MmOnlineExtractor.OnlineTrack t) {
         if (t == null) return;
+        final int request = ++playRequest;
         if (t.isPlaylist) {
             say("Đang mở danh sách phát " + t.title + "...");
             new Thread(new Runnable() {
@@ -1404,6 +1556,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                             MmOnlineExtractor.extractPlaylistTracks(MusicActivity.this, t);
                     h.post(new Runnable() {
                         public void run() {
+                            if (request != playRequest || isFinishing() || isDestroyed()) return;
                             if (tracks.isEmpty()) {
                                 say("Không tải được bài hát nào trong danh sách phát này");
                                 return;
@@ -1411,7 +1564,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                             List<String> uris = new ArrayList<>();
                             for (MmOnlineExtractor.OnlineTrack tr : tracks) uris.add(tr.uri);
                             play(uris, 0, t.title, false);
-                            showTab(TAB_NOW, true);
                         }
                     });
                 }
@@ -1428,7 +1580,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         }
         if (allUris.isEmpty()) allUris.add(t.uri);
         play(allUris, idx, "Trực tuyến: " + lastOnlineQuery, false);
-        showTab(TAB_NOW, true);
     }
 
     private void downloadOnlinePlaylist(final MmOnlineExtractor.OnlineTrack playlist) {
@@ -1513,7 +1664,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 }
                 return a;
             }
-        }, m.index);
+        }, m.index + (m.queue.size() >= 2 ? 1 : 0));
     }
 
     // =====================================================================
@@ -1530,18 +1681,17 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     void reloadList(int focusAt) {
         items.clear();
         String empty = "";
-        if (tab == TAB_FOLDER) {
+        if (tab == SEARCH) {
+            buildSearch();
+            if (isOnlineSearch() && onlineSearching) empty = "Đang tìm kiếm";
+            else if (isOnlineSearch() && searchEd.length() == 0) empty = "Nhập tên bài hát hoặc danh sách phát";
+            else empty = "Không tìm thấy kết quả phù hợp";
+        } else if (tab == TAB_FOLDER) {
             buildFolder();
             empty = curDir == null ? "Không thấy bộ nhớ" : "Thư mục này không có nhạc";
         } else if (tab == TAB_LIB) {
             buildLibrary();
-            if (onlineSearchCb != null && onlineSearchCb.isChecked()) {
-                if (onlineSearching) empty = "Đang tìm kiếm trên YouTube và SoundCloud...";
-                else if (searchEd.getText().toString().trim().isEmpty()) empty = "Nhập tên bài hát hoặc danh sách phát để tìm trực tuyến";
-                else empty = "Không tìm thấy kết quả phù hợp";
-            } else {
-                empty = hasAudioPerm() ? "Không có bài nào" : "Cần cho phép đọc nhạc trong máy";
-            }
+            empty = hasAudioPerm() ? "Không có bài nào" : "";
         } else if (tab == TAB_LISTS) {
             buildLists();
             empty = "Danh sách trống";
@@ -1550,7 +1700,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         }
         if (selMode) addSelectionRows();
         emptyTv.setText(empty);
-        emptyTv.setVisibility(items.isEmpty() && tab != TAB_SET ? View.VISIBLE : View.GONE);
+        emptyTv.setVisibility(items.isEmpty() && !empty.isEmpty() ? View.VISIBLE : View.GONE);
         adapter.notifyDataSetChanged();
         if (focusAt >= 0 && !items.isEmpty()) focusListItem(list, Math.min(focusAt, items.size() - 1));
     }
@@ -1641,9 +1791,13 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     // ----- Thư viện -----
 
-    private void buildLibrary() {
-        if (onlineSearchCb != null && onlineSearchCb.isChecked()) {
-            titleTv.setText("Tìm kiếm trực tuyến");
+    private void buildSearch() {
+        String label = isOnlineSearch() ? "Trực tuyến" : scope == GLOBAL ? "Thư viện" : contextLabel();
+        scopeBtn.setText(label);
+        scopeBtn.setContentDescription("Phạm vi: " + label);
+        searchEd.setHint(isOnlineSearch() ? "YouTube, SoundCloud" : "Tìm nhạc");
+        if (isOnlineSearch()) {
+            titleTv.setText("Tìm kiếm");
             Button filterBtn = button("Bộ lọc", new View.OnClickListener() {
                 public void onClick(View v) { onlineFilterMenu(); }
             });
@@ -1663,8 +1817,56 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             }
             return;
         }
-        final List<Mm.Track> lib = Mm.library();
         String q = Mm.fold(searchEd.getText().toString().trim());
+        if (scope == GLOBAL) {
+            List<String> paths = new ArrayList<>();
+            for (Mm.Track t : Mm.library()) {
+                if (matches(t.path, q)) paths.add(t.path);
+            }
+            for (String p : paths) items.add(trackItem(p, paths, "Thư viện"));
+        } else {
+            if (searchSource == TAB_NOW) {
+                MusicService current = MusicService.inst;
+                if (current != null) {
+                    List<String> queue = new ArrayList<>(current.queue);
+                    for (int i = 0; i < queue.size(); i++) {
+                        Item it = trackItem(queue.get(i), queue, "Hàng đợi");
+                        it.queuePosition = i;
+                        items.add(it);
+                    }
+                }
+            } else if (searchSource == TAB_FOLDER) buildFolder();
+            else if (searchSource == TAB_LISTS) buildLists();
+            else buildLibrary();
+            List<String> paths = new ArrayList<>();
+            List<Item> filtered = new ArrayList<>();
+            for (Item it : items) {
+                if (it.kind == Item.TRACK ? !matches(it.path, q) : !Mm.fold(it.label).contains(q)) {
+                    continue;
+                } else {
+                    if (it.kind == Item.TRACK) {
+                        paths.add(it.path);
+                        if (it.queuePosition < 0) it.tracks = paths;
+                    }
+                    filtered.add(it);
+                }
+            }
+            items.clear();
+            items.addAll(filtered);
+        }
+        titleTv.setText("Tìm kiếm");
+        setToolbar();
+    }
+
+    private boolean matches(String path, String query) {
+        if (query.isEmpty()) return true;
+        Mm.Track t = Mm.track(path);
+        String meta = t == null ? Mm.title(path) : t.title + " " + t.artist + " " + t.album;
+        return Mm.fold(meta + " " + Mm.nameOf(path) + " " + trackExt(path)).contains(query);
+    }
+
+    private void buildLibrary() {
+        final List<Mm.Track> lib = Mm.library();
         if (libGroup != null) {
             titleTv.setText(libGroup);
             final List<String> paths = new ArrayList<>();
@@ -1680,7 +1882,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             for (String p : paths) items.add(trackItem(p, paths, libGroup));
             return;
         }
-        titleTv.setText("Thư viện, " + LIB_MODES[libMode]);
+        titleTv.setText("Thư viện");
         setToolbar(button("Xem: " + LIB_MODES[libMode], new View.OnClickListener() {
             public void onClick(View v) { chooseLibMode(); }
         }), button("Quét lại", new View.OnClickListener() {
@@ -1706,7 +1908,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             }
             final List<String> paths = new ArrayList<>();
             for (Mm.Track t : l) {
-                if (q.length() > 0 && !Mm.fold(t.title + " " + t.artist + " " + t.album + " " + trackExt(t.path)).contains(q)) continue;
                 paths.add(t.path);
             }
             for (String p : paths) items.add(trackItem(p, paths, LIB_MODES[libMode]));
@@ -1715,7 +1916,6 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         Map<String, List<String>> groups = new LinkedHashMap<>();
         for (Mm.Track t : lib) {
             String g = groupName(libMode == 1 ? t.artist : libMode == 2 ? t.album : trackExt(t.path));
-            if (q.length() > 0 && !Mm.fold(g).contains(q)) continue;
             List<String> l = groups.get(g);
             if (l == null) {
                 l = new ArrayList<>();
@@ -1838,7 +2038,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 }
                 Mm.savePlaylist(MusicActivity.this, n, addPaths == null ? new ArrayList<String>() : addPaths);
                 say("Đã tạo " + n + (addPaths != null ? ", có " + addPaths.size() + " bài" : ""));
-                if (tab == TAB_LISTS) reloadList(-1);
+                if (browseContext() == TAB_LISTS) reloadList(-1);
             }
         });
     }
@@ -1860,15 +2060,16 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     // ----- Cài đặt -----
 
-    private Act toggle(String label, final String key, final boolean def) {
+    private void addSwitch(String label, final String key, boolean def) {
         final boolean on = prefs.getBoolean(key, def);
-        return new Act(label + ": " + (on ? "bật" : "tắt"), new Runnable() {
-            public void run() { prefs.edit().putBoolean(key, !on).apply(); }
+        Item row = new Item(Item.SETTING, label);
+        row.checked = on;
+        row.act = new Act(label, () -> {
+            prefs.edit().putBoolean(key, !on).apply();
+            if ("auto_play_headset".equals(key)) MusicService.syncBootReceiver(MusicActivity.this);
+            if ("lib_video".equals(key)) rescan(false);
         }, true);
-    }
-
-    private void addSettingSection(String title) {
-        items.add(new Item(Item.SECTION, title));
+        items.add(row);
     }
 
     private void addSettingAct(Act x) {
@@ -1878,156 +2079,151 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     }
 
     private void buildSettings() {
-        titleTv.setText("Cài đặt");
         setToolbar();
-
-        // Nhóm 1: Phát nhạc & Điều hướng
-        addSettingSection("Phát nhạc & Điều hướng");
-        final int step = prefs.getInt("seek_step", 10);
-        addSettingAct(new Act("Mỗi lần tua: " + step + " giây", new Runnable() {
-            public void run() {
-                List<Act> c = new ArrayList<>();
-                for (final int s : new int[]{5, 10, 15, 30, 60}) {
-                    c.add(new Act((s == step ? "Đang dùng: " : "") + s + " giây", new Runnable() {
-                        public void run() {
-                            prefs.edit().putInt("seek_step", s).apply();
-                            reloadList(lastRow);
-                        }
-                    }));
-                }
-                showActs("Mỗi lần tua", c);
+        if (settingsGroup < 0) {
+            titleTv.setText("Cài đặt");
+            for (int i = 0; i < GROUPS.length; i++) {
+                final int group = i;
+                addSettingAct(new Act(GROUPS[i], () -> {
+                    settingsGroup = group;
+                    lastRow = -1;
+                    reloadList(-1);
+                    list.setSelection(0);
+                    focus(titleTv);
+                }));
             }
-        }));
-        final int rm = prefs.getInt("resume_mode", 1);
-        final String[] rmNames = {"Tắt", "Bài dài trên 10 phút", "Mọi bài"};
-        addSettingAct(new Act("Nhớ chỗ nghe dở: " + rmNames[rm], new Runnable() {
-            public void run() {
-                List<Act> c = new ArrayList<>();
-                for (int i = 0; i < rmNames.length; i++) {
-                    final int k = i;
-                    c.add(new Act((k == rm ? "Đang dùng: " : "") + rmNames[k], new Runnable() {
-                        public void run() {
-                            prefs.edit().putInt("resume_mode", k).apply();
-                            reloadList(lastRow);
-                        }
-                    }));
-                }
-                showActs("Nhớ chỗ nghe dở", c);
-            }
-        }));
-        addSettingAct(toggle("Hết thư mục thì tự sang thư mục tiếp", "next_folder", true));
-        addSettingAct(toggle("Đọc tên bài khi chuyển bài", "announce", true));
-        addSettingAct(toggle("Âm lượng tăng, giảm dần khi phát, dừng", "fade", true));
-        final int cfSec = prefs.getInt("crossfade_sec", 0);
-        addSettingAct(new Act("Nối bài mượt (Crossfade): " + (cfSec == 0 ? "Tắt, liền mạch" : cfSec + " giây"), new Runnable() {
-            public void run() {
-                List<Act> c = new ArrayList<>();
-                for (final int sec : new int[]{0, 2, 4}) {
-                    String lbl = sec == 0 ? "Tắt (phát liền mạch)" : (sec + " giây");
-                    c.add(new Act((sec == cfSec ? "Đang dùng: " : "") + lbl, new Runnable() {
-                        public void run() {
-                            prefs.edit().putInt("crossfade_sec", sec).apply();
-                            reloadList(lastRow);
-                        }
-                    }));
-                }
-                showActs("Nối bài mượt (Crossfade)", c);
-            }
-        }));
-
-        // Nhóm 2: Âm thanh, 3D & Phòng thu
-        addSettingSection("Âm thanh & Không gian 3D");
-        final MusicService msSet = MusicService.inst;
-        String pitchLbl = msSet != null ? String.format(Locale.US, "%.2fx", msSet.pitch) : "1.00x";
-        String spatialLbl = msSet != null ? MmSpatialMenus.summaryLabel(msSet) : "Mở để chỉnh";
-        String eqLbl = msSet != null ? MmSpatialMenus.eqLabel(msSet) : "Mở để chỉnh";
-        addSettingAct(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
-            public void run() { boostMenu(); }
-        }));
-        addSettingAct(toggle("Cân bằng âm lượng giữa các bài (ReplayGain)", "replay_gain", true));
-        addSettingAct(new Act("Cao độ (Pitch Sonic): " + pitchLbl, new Runnable() {
-            public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
-        }));
-        addSettingAct(new Act("Phòng âm thanh & Sân khấu 3D: " + spatialLbl, new Runnable() {
-            public void run() { MmSpatialMenus.soundstageMenu(MusicActivity.this); }
-        }));
-        addSettingAct(new Act("Bộ chỉnh âm & Bù tai nghe (10 băng): " + eqLbl, new Runnable() {
-            public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
-        }));
-        addSettingAct(new Act("Đưa âm thanh về mặc định: Tốc độ, cao độ, 3D, EQ", new Runnable() {
-            public void run() {
-                confirm("Đưa tốc độ, cao độ, tăng âm lượng, bộ chỉnh âm, phòng âm thanh 3D và tư thế nghe về mặc định?", "Đồng ý", new Runnable() {
-                    public void run() {
-                        svc().resetSound();
-                        say("Đã đưa âm thanh về mặc định");
-                        reloadList(lastRow);
+            return;
+        }
+        titleTv.setText(GROUPS[settingsGroup]);
+        if (settingsGroup == 0) {
+            final int step = prefs.getInt("seek_step", 10);
+            addSettingAct(new Act("Mỗi lần tua: " + step + " giây", new Runnable() {
+                public void run() {
+                    List<Act> c = new ArrayList<>();
+                    for (final int s : new int[]{5, 10, 15, 30, 60}) {
+                        c.add(new Act((s == step ? "Đang dùng: " : "") + s + " giây", new Runnable() {
+                            public void run() {
+                                prefs.edit().putInt("seek_step", s).apply();
+                                reloadList(lastRow);
+                            }
+                        }));
                     }
-                });
-            }
-        }));
+                    showActs("Mỗi lần tua", c);
+                }
+            }));
+            final int rm = prefs.getInt("resume_mode", 1);
+            final String[] rmNames = {"Tắt", "Bài dài trên 10 phút", "Mọi bài"};
+            addSettingAct(new Act("Nhớ chỗ nghe dở: " + rmNames[rm], new Runnable() {
+                public void run() {
+                    List<Act> c = new ArrayList<>();
+                    for (int i = 0; i < rmNames.length; i++) {
+                        final int k = i;
+                        c.add(new Act((k == rm ? "Đang dùng: " : "") + rmNames[k], new Runnable() {
+                            public void run() {
+                                prefs.edit().putInt("resume_mode", k).apply();
+                                reloadList(lastRow);
+                            }
+                        }));
+                    }
+                    showActs("Nhớ chỗ nghe dở", c);
+                }
+            }));
+            addSwitch("Hết thư mục thì tự sang thư mục tiếp", "next_folder", true);
+            addSwitch("Đọc tên bài khi chuyển bài", "announce", true);
+            addSwitch("Âm lượng tăng, giảm dần khi phát, dừng", "fade", true);
+            final int cfSec = prefs.getInt("crossfade_sec", 0);
+            addSettingAct(new Act("Nối bài mượt (Crossfade): " + (cfSec == 0 ? "Tắt, liền mạch" : cfSec + " giây"), new Runnable() {
+                public void run() {
+                    List<Act> c = new ArrayList<>();
+                    for (final int sec : new int[]{0, 2, 4}) {
+                        String lbl = sec == 0 ? "Tắt (phát liền mạch)" : (sec + " giây");
+                        c.add(new Act((sec == cfSec ? "Đang dùng: " : "") + lbl, new Runnable() {
+                            public void run() {
+                                prefs.edit().putInt("crossfade_sec", sec).apply();
+                                reloadList(lastRow);
+                            }
+                        }));
+                    }
+                    showActs("Nối bài mượt (Crossfade)", c);
+                }
+            }));
 
-        // Nhóm 3: Tai nghe, Hẹn giờ & Tương tác
-        addSettingSection("Tai nghe, Hẹn giờ & Tương tác");
-        final int hm = prefs.getInt("headset_mode", 0);
-        final String[] hmNames = {"Chuyển bài tiếp / trước", "Đánh dấu trang / Đọc tên bài"};
-        addSettingAct(new Act("Bấm đúp, bấm ba nút tai nghe: " + hmNames[Math.max(0, Math.min(1, hm))], new Runnable() {
-            public void run() {
-                List<Act> c = new ArrayList<>();
-                for (int i = 0; i < hmNames.length; i++) {
-                    final int k = i;
-                    c.add(new Act((k == hm ? "Đang dùng: " : "") + hmNames[k], new Runnable() {
+        } else if (settingsGroup == 1) {
+            final MusicService msSet = MusicService.inst;
+            String pitchLbl = msSet != null ? String.format(Locale.US, "%.2fx", msSet.pitch) : "1.00x";
+            String spatialLbl = msSet != null ? MmSpatialMenus.summaryLabel(msSet) : "Mở để chỉnh";
+            String eqLbl = msSet != null ? MmSpatialMenus.eqLabel(msSet) : "Mở để chỉnh";
+            addSettingAct(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
+                public void run() { boostMenu(); }
+            }));
+            addSwitch("Cân bằng âm lượng giữa các bài (ReplayGain)", "replay_gain", true);
+            addSettingAct(new Act("Cao độ (Pitch Sonic): " + pitchLbl, new Runnable() {
+                public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
+            }));
+            addSettingAct(new Act("Phòng âm thanh & Sân khấu 3D: " + spatialLbl, new Runnable() {
+                public void run() { MmSpatialMenus.soundstageMenu(MusicActivity.this); }
+            }));
+            addSettingAct(new Act("Bộ chỉnh âm & Bù tai nghe (10 băng): " + eqLbl, new Runnable() {
+                public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
+            }));
+            addSettingAct(new Act("Đưa âm thanh về mặc định: Tốc độ, cao độ, 3D, EQ", new Runnable() {
+                public void run() {
+                    confirm("Đưa tốc độ, cao độ, tăng âm lượng, bộ chỉnh âm, phòng âm thanh 3D và tư thế nghe về mặc định?", "Đồng ý", new Runnable() {
                         public void run() {
-                            prefs.edit().putInt("headset_mode", k).apply();
+                            svc().resetSound();
+                            say("Đã đưa âm thanh về mặc định");
                             reloadList(lastRow);
                         }
-                    }));
+                    });
                 }
-                showActs("Chế độ nút tai nghe", c);
-            }
-        }));
-        addSettingAct(toggle("Dừng khi rút tai nghe", "pause_unplug", true));
-        final boolean apOn = prefs.getBoolean("auto_play_headset", false);
-        addSettingAct(new Act("Tự phát khi cắm tai nghe hoặc nối Bluetooth: " + (apOn ? "Bật" : "Tắt"), new Runnable() {
-            public void run() {
-                prefs.edit().putBoolean("auto_play_headset", !apOn).apply();
-                MusicService.syncBootReceiver(MusicActivity.this);
-                reloadList(lastRow);
-            }
-        }));
-        addSettingAct(toggle("Tự phát tiếp sau cuộc gọi", "resume_after_call", true));
-        addSettingAct(toggle("Lắc máy gia hạn hẹn giờ thêm 10 phút", "shake_extend_sleep", true));
+            }));
 
-        // Nhóm 4: Thư viện, Trực tuyến & Hệ thống
-        addSettingSection("Thư viện, Trực tuyến & Hệ thống");
-        int exN = Mm.stringList(this, "lib_excluded").size();
-        addSettingAct(new Act("Thư mục cho thư viện: " + (exN == 0 ? "Lấy tất cả" : "Bỏ " + exN + " thư mục"), new Runnable() {
-            public void run() { libFoldersMenu(); }
-        }));
-        addSettingAct(new Act("Quét lại thư viện nhạc: Cập nhật bài mới", new Runnable() {
-            public void run() { rescan(true); }
-        }));
-        long cacheBytes = MmOnlineCache.cacheSizeBytes(this);
-        String cacheMb = String.format(Locale.US, "%.1f MB", cacheBytes / 1048576.0);
-        addSettingAct(new Act("Bộ nhớ đệm nhạc trực tuyến: " + cacheMb + " / 200 MB", new Runnable() {
-            public void run() {
-                confirm("Xóa toàn bộ bộ nhớ đệm phát nhanh nhạc trực tuyến (không ảnh hưởng các bài đã tải về thư mục Music)?", "Xóa bộ nhớ đệm", new Runnable() {
-                    public void run() {
-                        long freed = MmOnlineCache.clearCache(MusicActivity.this);
-                        say(String.format(Locale.US, "Đã xóa %.1f MB bộ nhớ đệm nhạc trực tuyến", freed / 1048576.0));
-                        reloadList(lastRow);
+        } else if (settingsGroup == 2) {
+            final int hm = prefs.getInt("headset_mode", 0);
+            final String[] hmNames = {"Chuyển bài tiếp / trước", "Đánh dấu trang / Đọc tên bài"};
+            addSettingAct(new Act("Bấm đúp, bấm ba nút tai nghe: " + hmNames[Math.max(0, Math.min(1, hm))], new Runnable() {
+                public void run() {
+                    List<Act> c = new ArrayList<>();
+                    for (int i = 0; i < hmNames.length; i++) {
+                        final int k = i;
+                        c.add(new Act((k == hm ? "Đang dùng: " : "") + hmNames[k], new Runnable() {
+                            public void run() {
+                                prefs.edit().putInt("headset_mode", k).apply();
+                                reloadList(lastRow);
+                            }
+                        }));
                     }
-                });
-            }
-        }));
-        addSettingAct(new Act("Đặt làm trình phát nhạc mặc định: Mở cài đặt", new Runnable() {
-            public void run() { openDefaultPlayerSettings(); }
-        }));
-        addSettingAct(new Act("Quyền đọc nhạc: " + (hasAudioPerm() ? "Đã cấp" : "Chưa cấp"), new Runnable() {
-            public void run() {
-                if (hasAudioPerm()) say("Đã cấp quyền đọc nhạc");
-                else askPermissions();
-            }
-        }));
+                    showActs("Chế độ nút tai nghe", c);
+                }
+            }));
+            addSwitch("Dừng khi rút tai nghe", "pause_unplug", true);
+            addSwitch("Tự phát khi kết nối tai nghe hoặc Bluetooth", "auto_play_headset", false);
+            addSwitch("Tự phát tiếp sau cuộc gọi", "resume_after_call", true);
+            addSwitch("Lắc máy gia hạn hẹn giờ thêm 10 phút", "shake_extend_sleep", true);
+
+        } else {
+            addSwitch("Thêm video vào thư viện", "lib_video", true);
+            int exN = Mm.stringList(this, "lib_excluded").size();
+            addSettingAct(new Act("Thư mục cho thư viện: " + (exN == 0 ? "Lấy tất cả" : "Bỏ " + exN + " thư mục"), new Runnable() {
+                public void run() { libFoldersMenu(); }
+            }));
+            long cacheBytes = MmOnlineCache.cacheSizeBytes(this);
+            String cacheMb = String.format(Locale.US, "%.1f MB", cacheBytes / 1048576.0);
+            addSettingAct(new Act("Bộ nhớ đệm nhạc trực tuyến: " + cacheMb + " / 200 MB", new Runnable() {
+                public void run() {
+                    confirm("Xóa toàn bộ bộ nhớ đệm phát nhanh nhạc trực tuyến (không ảnh hưởng các bài đã tải về thư mục Music)?", "Xóa bộ nhớ đệm", new Runnable() {
+                        public void run() {
+                            long freed = MmOnlineCache.clearCache(MusicActivity.this);
+                            say(String.format(Locale.US, "Đã xóa %.1f MB bộ nhớ đệm nhạc trực tuyến", freed / 1048576.0));
+                            reloadList(lastRow);
+                        }
+                    });
+                }
+            }));
+            addSettingAct(new Act("Đặt làm trình phát nhạc mặc định: Mở cài đặt", new Runnable() {
+                public void run() { openDefaultPlayerSettings(); }
+            }));
+        }
     }
 
     // =====================================================================
@@ -2038,6 +2234,13 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (pos >= items.size()) return;
         Item it = items.get(pos);
         lastRow = pos;
+        if (tab == SEARCH && (it.kind == Item.FOLDER || it.kind == Item.VOLUME ||
+                it.kind == Item.GROUP || it.kind == Item.LIST)) {
+            hideKeyboard();
+            int source = searchSource;
+            if (!history.isEmpty()) history.remove(history.size() - 1);
+            showTab(source, false);
+        }
         if (selMode) {
             if (it.kind == Item.TRACK) {
                 toggleSel(it.path);
@@ -2066,7 +2269,12 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 focus(titleTv);
                 break;
             case Item.TRACK:
-                play(it.tracks, it.tracks.indexOf(it.path), it.key, tab == TAB_FOLDER);
+                if (it.queuePosition >= 0) {
+                    MusicService player = svc();
+                    if (it.queuePosition < player.queue.size() && it.path.equals(player.queue.get(it.queuePosition)))
+                        player.playIndex(it.queuePosition, true);
+                    else reloadList(-1);
+                } else play(it.tracks, it.tracks.indexOf(it.path), it.key, browseContext() == TAB_FOLDER);
                 break;
             case Item.GROUP:
                 libGroup = it.key;
@@ -2094,8 +2302,16 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
 
     void playAt(List<String> l, int start, String name, boolean folder, long seekMs) {
         if (l == null || l.isEmpty()) return;
+        final int request = ++playRequest;
+        final List<String> queue = new ArrayList<>(l);
         try {
-            svc().playListAt(new ArrayList<>(l), Math.max(0, start), name, folder, seekMs);
+            svc().playListAt(queue, Math.max(0, start), name, folder, seekMs);
+        } catch (NotReady loading) {
+            whenReady(() -> {
+                if (request != playRequest || MusicService.listener != MusicActivity.this ||
+                        isDestroyed() || isFinishing() || MusicService.inst == null) return;
+                MusicService.inst.playListAt(queue, Math.max(0, start), name, folder, seekMs);
+            });
         } catch (IllegalStateException ignored) {
         }
     }
@@ -2168,14 +2384,11 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 if (path.equals(m.current())) {
                     m.seekTo(mk.positionMs);
                     if (!m.playing) m.toggle();
-                    showTab(TAB_NOW, true);
                     say("Đến " + mk.title + ", " + Mm.spoken(mk.positionMs));
                 } else if (tracks != null && !tracks.isEmpty()) {
                     playAt(tracks, Math.max(0, tracks.indexOf(path)), listName, isFolder, mk.positionMs);
-                    showTab(TAB_NOW, true);
                 } else {
                     playAt(one(path), 0, Mm.nameOf(path), false, mk.positionMs);
-                    showTab(TAB_NOW, true);
                 }
             }
         }));
@@ -2319,7 +2532,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 exitSel(false);
             }
         }));
-        if (tab == TAB_LISTS && openList != null && isUserList(openList)) {
+        if (browseContext() == TAB_LISTS && openList != null && isUserList(openList)) {
             final String ln = openList;
             a.add(new Act("Bỏ " + n + " bài khỏi danh sách này", new Runnable() {
                 public void run() {
@@ -2405,20 +2618,20 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (it.kind == Item.TRACK) {
             final String p = it.path;
             a.add(new Act("Phát", new Runnable() {
-                public void run() { play(it.tracks, it.tracks.indexOf(p), it.key, tab == TAB_FOLDER); }
+                public void run() { play(it.tracks, it.tracks.indexOf(p), it.key, browseContext() == TAB_FOLDER); }
             }));
             if (svc().savedResumeOf(p) > 5000) {
                 a.add(new Act("Phát lại từ đầu", new Runnable() {
                     public void run() {
                         svc().clearResume(p);
-                        playAt(it.tracks, it.tracks.indexOf(p), it.key, tab == TAB_FOLDER, 0L);
+                        playAt(it.tracks, it.tracks.indexOf(p), it.key, browseContext() == TAB_FOLDER, 0L);
                     }
                 }));
             }
             int markCount = MmMarks.list(prefs, p).size();
             if (markCount > 0) {
                 a.add(new Act("Dấu trang âm thanh (" + markCount + ")", new Runnable() {
-                    public void run() { bookmarksMenu(p, it.tracks, it.key, tab == TAB_FOLDER); }
+                    public void run() { bookmarksMenu(p, it.tracks, it.key, browseContext() == TAB_FOLDER); }
                 }));
             }
             a.add(new Act("Phát tiếp theo", new Runnable() {
@@ -2437,7 +2650,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             a.add(new Act(fav ? "Bỏ khỏi Yêu thích" : "Thêm vào Yêu thích", new Runnable() {
                 public void run() {
                     say(Mm.toggleFav(MusicActivity.this, p) ? "Đã thêm vào Yêu thích" : "Đã bỏ khỏi Yêu thích");
-                    if (tab == TAB_LISTS) reloadList(lastRow);
+                    if (browseContext() == TAB_LISTS) reloadList(lastRow);
                 }
             }));
             a.add(new Act("Chọn nhiều bài", new Runnable() {
@@ -2447,7 +2660,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             more.add(new Act("Thêm vào danh sách phát", new Runnable() {
                 public void run() { addToPlaylist(one(p)); }
             }));
-            if (tab == TAB_LISTS && openList != null && isUserList(openList)) {
+            if (browseContext() == TAB_LISTS && openList != null && isUserList(openList)) {
                 final String ln = openList;
                 more.add(new Act("Bỏ khỏi danh sách này", new Runnable() {
                     public void run() {
@@ -2470,7 +2683,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             }));
             if (hasLyricsPlugin() && findLyricsText(p) != null) {
                 more.add(new Act("Mở lời bài hát", new Runnable() {
-                    public void run() { openInLyricsApp(p, it.tracks, it.key, tab == TAB_FOLDER); }
+                    public void run() { openInLyricsApp(p, it.tracks, it.key, browseContext() == TAB_FOLDER); }
                 }));
             }
             more.add(new Act("Tự tìm thông tin bài", new Runnable() {
@@ -2479,7 +2692,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             more.add(new Act("Sửa thông tin bài", new Runnable() {
                 public void run() { editForm(p, currentMeta(p), null); }
             }));
-            if (tab != TAB_FOLDER && !p.startsWith("content:")) {
+            if (browseContext() != TAB_FOLDER && !p.startsWith("content:")) {
                 more.add(new Act("Mở thư mục chứa bài", new Runnable() {
                     public void run() {
                         curDir = new File(p).getParentFile();
@@ -3134,6 +3347,16 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             exitSel(true);
             return true;
         }
+        if (tab == TAB_SET && settingsGroup >= 0) {
+            lastRow = settingsGroup;
+            settingsGroup = -1;
+            reloadList(lastRow);
+            return true;
+        }
+        if (tab == TAB_NOW || tab == TAB_SET || tab == SEARCH) {
+            closePage();
+            return true;
+        }
         if (tab == TAB_FOLDER && curDir != null) {
             folderUp();
             return true;
@@ -3146,8 +3369,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             listBack();
             return true;
         }
-        if (tab != TAB_NOW) {
-            showTab(TAB_NOW, true);
+        if (tab != TAB_LIB) {
+            showTab(TAB_LIB, true);
             return true;
         }
         // Đóng giao diện, dịch vụ phát nhạc vẫn chạy nền
@@ -3210,11 +3433,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                 }
                 break;
             case KeyEvent.KEYCODE_F:
-                showTab(TAB_LIB, true);
-                if (searchEd != null) {
-                    searchEd.requestFocus();
-                    focus(searchEd);
-                }
+                if (tab == TAB_SET) return false;
+                openSearch();
                 return true;
             case KeyEvent.KEYCODE_VOLUME_UP:
                 if (e != null && e.getRepeatCount() == 0 && m.extendSleepIfFading()) return true;
@@ -3264,24 +3484,30 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         public int getItemViewType(int pos) {
             if (pos >= items.size()) return 0;
             int k = items.get(pos).kind;
+            if (items.get(pos).checked != null) return 2;
             if (k == Item.SETTING) return 1;
-            if (k == Item.SECTION) return 2;
             return 0;
         }
 
         @Override
         public boolean isEnabled(int pos) {
-            return pos < items.size() && items.get(pos).kind != Item.SECTION;
+            return pos < items.size();
         }
 
         public View getView(final int pos, View cv, ViewGroup parent) {
             final Item it = items.get(pos);
-            if (it.kind == Item.SECTION) {
-                TextView htv = cv instanceof TextView ? (TextView) cv : new TextView(MusicActivity.this);
-                ui.styleSectionTitle(htv);
-                htv.setText(it.label);
-                htv.setAccessibilityDelegate(null);
-                return htv;
+            if (it.checked != null) {
+                Switch sw = cv instanceof Switch ? (Switch) cv : new Switch(host);
+                sw.setText(it.label);
+                sw.setTextColor(ui.ink);
+                sw.setTextSize(16);
+                sw.setPadding(dp(12), dp(8), dp(12), dp(8));
+                sw.setMinimumHeight(dp(56));
+                sw.setChecked(it.checked);
+                sw.setFocusable(false);
+                sw.setClickable(false); // The ListView owns the single activation, including TalkBack.
+                sw.setLongClickable(false);
+                return sw;
             }
             if (it.kind == Item.SETTING) {
                 LinearLayout card = ui.settingsCard(cv, it.act.label);
@@ -3301,7 +3527,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     && (it.kind == Item.TRACK || (it.kind == Item.ONLINE && it.onlineTrack != null && !it.onlineTrack.isPlaylist));
             ui.cardRow(t, isPlaying, isSel);
             t.setText(label);
-            if (it.kind == Item.VOLUME || (it.kind >= Item.SEL_ALL && it.kind != Item.ONLINE)) {
+            if (it.queuePosition >= 0 || it.kind == Item.VOLUME || (it.kind >= Item.SEL_ALL && it.kind != Item.ONLINE)) {
                 t.setAccessibilityDelegate(null);
             } else {
                 attachActions(t, new Acts() {

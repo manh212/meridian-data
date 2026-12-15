@@ -678,4 +678,37 @@ public class MeridianMusicTest {
         out.write((v >> 16) & 0xFF);
         out.write((v >> 24) & 0xFF);
     }
+
+    @Test public void playbackIconWorksWithActivityOnlyHost() {
+        assertNotEquals(0, MmPlaybackGuard.smallIcon(0));
+        assertEquals(android.R.drawable.ic_media_play, MmPlaybackGuard.smallIcon(0));
+        assertEquals(1234, MmPlaybackGuard.smallIcon(1234));
+    }
+
+    @Test public void playbackPreservesLocalAndContentSources() throws Exception {
+        for (String path : new String[]{"/Music/test.mp3", "content://media/123"}) {
+            assertEquals(path, MmPlaybackGuard.source(path, false, uri -> {
+                throw new AssertionError("No network request for local playback");
+            }));
+        }
+    }
+
+    @Test public void playbackPassesThroughCachedAndStreamingSources() throws Exception {
+        assertEquals("/cache/audio.m4a", MmPlaybackGuard.source("yt://a", true, uri -> "/cache/audio.m4a"));
+        assertEquals("https://example.org/index.m3u8",
+                MmPlaybackGuard.source("sc://b", true, uri -> "https://example.org/index.m3u8"));
+    }
+
+    @Test public void failedOnlineSourceNeverReachesDecoder() {
+        for (MmPlaybackGuard.Resolver resolver : new MmPlaybackGuard.Resolver[]{
+                uri -> null, uri -> "", uri -> { throw new java.io.IOException("timeout"); },
+                uri -> { throw new NoClassDefFoundError("extractor"); }}) {
+            try {
+                MmPlaybackGuard.source("yt://a", true, resolver);
+                fail("A source failure must be distinct from a codec failure");
+            } catch (MmPlaybackGuard.SourceUnavailable expected) {
+                assertNotNull(expected.getCause());
+            }
+        }
+    }
 }
