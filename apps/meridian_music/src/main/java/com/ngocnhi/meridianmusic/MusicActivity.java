@@ -1307,17 +1307,29 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
                     });
                 }
             });
-            s.child("Theo số bài", "", sub -> {
+            // Track counters run in onTrackEnd, which crossfade bypasses. Repeat-stop
+            // already stops after this track. An active timer can always be cancelled.
+            if (m.repeat == MusicService.REPEAT_STOP) return;
+            boolean crossfade = m.repeat != MusicService.REPEAT_ONE && m.queue.size() > 1
+                    && prefs.getInt("crossfade_sec", 0) > 0;
+            if (!crossfade) s.child("Theo số bài", "", sub -> {
+                MusicService current = svc();
+                if (current.current() == null || current.repeat == MusicService.REPEAT_STOP) return;
+                boolean continues = current.repeat != MusicService.REPEAT_OFF
+                        || (current.folderQueue && prefs.getBoolean("next_folder", true));
                 for (int count : new int[]{1, 2, 3, 5}) {
-                    boolean selected = count == 1 ? svc().sleepEndOfTrack : svc().sleepTracksLeft == count;
-                    sub.radio(count == 1 ? "Hết bài này" : "Sau " + count + " bài", selected, () -> {
+                    if (!continues && count > 1 && count > current.queue.size() - current.index) continue;
+                    boolean selected = count == 1 ? current.sleepEndOfTrack || current.sleepTracksLeft == 1
+                            : current.sleepTracksLeft == count;
+                    String unit = current.repeat == MusicService.REPEAT_ONE ? " lượt" : " bài";
+                    sub.radio(count == 1 ? "Hết bài này" : "Sau " + count + unit, selected, () -> {
                         if (count == 1) svc().sleepAfterTrack();
                         else svc().sleepAfterTracks(count);
                         sub.close();
                     });
                 }
             });
-            if (!m.sleepEndOfFolder)
+            if (!m.sleepEndOfFolder && m.repeat == MusicService.REPEAT_OFF)
                 s.action("end", m.folderQueue ? "Hết thư mục" : "Hết hàng đợi", () -> svc().sleepAfterFolder());
         });
     }
