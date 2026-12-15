@@ -78,8 +78,18 @@ final class MmOptionSheet {
     }
 
     void child(String label, String value, Page page) {
-        action(label, value.isEmpty() ? label : label + ": " + value,
-                () -> new MmOptionSheet(a, this, label, page).show());
+        child(label, value, null, page);
+    }
+
+    void child(String label, String value, Runnable enter, Page page) {
+        action(label, value.isEmpty() ? label : label + ": " + value, () -> {
+            if (enter != null) enter.run();
+            new MmOptionSheet(a, this, label, page).show();
+        });
+    }
+
+    void note(String text) {
+        rows.add(new Row(text, text, ACTION, false, null));
     }
 
     void custom(String label, String value, boolean selected, Page page) {
@@ -129,6 +139,8 @@ final class MmOptionSheet {
         public int getCount() { return rows.size(); }
         public Object getItem(int i) { return rows.get(i); }
         public long getItemId(int i) { return i; }
+        public boolean areAllItemsEnabled() { return false; }
+        public boolean isEnabled(int i) { return rows.get(i).run != null; }
         public int getViewTypeCount() { return 3; }
         public int getItemViewType(int i) { return rows.get(i).type; }
         public View getView(int i, View previous, ViewGroup parentView) {
@@ -178,6 +190,7 @@ final class MmOptionSheet {
         list.setOnItemClickListener((lv, view, i, id) -> {
             if (i < 0 || i >= rows.size() || a.optionSheet != this) return;
             Row row = rows.get(i);
+            if (row.run == null) return;
             anchor = row.key;
             position = i;
             a.safely(row.run);

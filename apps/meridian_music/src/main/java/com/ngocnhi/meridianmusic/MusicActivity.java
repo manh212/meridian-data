@@ -97,6 +97,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
     private final Adapter adapter = new Adapter();
     private int lastRow = -1;
     MmOptionSheet optionSheet;
+    String stemSource; // Explicit separation input, independent of the play queue.
 
     void childClosed() {
         if (tab == TAB_SET) reloadList(lastRow);
@@ -151,6 +152,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (b != null) {
             ArrayList<Bundle> pages = b.getParcelableArrayList("music_pages");
             if (pages != null) history.addAll(pages);
+            stemSource = b.getString("music_stem_source");
             restorePage(b);
         } else {
             String last = prefs.getString("last_dir", null);
@@ -168,6 +170,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         super.onSaveInstanceState(out);
         if (out == null) return;
         savePage(out);
+        if (stemSource != null) out.putString("music_stem_source", stemSource);
         out.putParcelableArrayList("music_pages", history);
     }
 
@@ -209,18 +212,17 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             say("Không tìm thấy tệp đã chọn");
             return;
         }
-        MusicService m = svc();
-        MmSpatialConfig next = m.spatialConfig.copy();
+        MmSpatialConfig next = MmSpatialMenus.config(this).copy();
         if ("brir".equals(key)) {
             next.brirPreset = MmSpatialConfig.BRIR_CUSTOM;
             next.customBrirPath = f.getAbsolutePath();
             next.enabled = true;
-            m.updateSpatialConfig(next);
+            MmSpatialMenus.apply(this, next);
             say("Đã nạp tệp phòng loa BRIR " + f.getName());
         } else if ("sofa".equals(key)) {
             next.customSofaPath = f.getAbsolutePath();
             next.enabled = true;
-            m.updateSpatialConfig(next);
+            MmSpatialMenus.apply(this, next);
             say("Đã nạp tệp HRTF " + f.getName());
         } else if ("autoeq".equals(key)) {
             MmHeadphoneEq.Profile prof = MmHeadphoneEq.resolve(MmHeadphoneEq.PRESET_CUSTOM_AUTOEQ, f.getAbsolutePath());
@@ -230,11 +232,11 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             }
             next.headphoneEqPreset = MmHeadphoneEq.PRESET_CUSTOM_AUTOEQ;
             next.customEqPath = f.getAbsolutePath();
-            m.updateSpatialConfig(next);
+            MmSpatialMenus.apply(this, next);
             say("Đã nạp AutoEQ " + f.getName() + " với " + prof.bands.size() + " băng tần");
         } else if ("onnx".equals(key)) {
             next.customStemModelPath = f.getAbsolutePath();
-            m.updateSpatialConfig(next);
+            MmSpatialMenus.apply(this, next);
             say("Đã chọn mô hình AI Demucs " + f.getName());
         }
         if (optionSheet != null) optionSheet.refresh(true);
@@ -248,11 +250,11 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         if (pickedKey != null && !pickedKey.isEmpty() && pickedPath != null && !pickedPath.isEmpty()) {
             i.removeExtra(MusicHost.EXTRA_PICKED_KEY);
             i.removeExtra(MusicHost.EXTRA_PICKED_PATH);
-            whenReady(new Runnable() {
-                public void run() {
-                    applyPickedAsset(pickedKey, pickedPath);
-                }
-            });
+            if (MmSpatialMenus.STEM_SOURCE.equals(pickedKey)) {
+                MmSpatialMenus.pickedSource(this, pickedPath);
+            } else {
+                applyPickedAsset(pickedKey, pickedPath);
+            }
             return;
         }
         String wantTab = i.getStringExtra(MusicHost.EXTRA_TAB);
@@ -2067,8 +2069,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         } else if (settingsGroup == 1) {
             final MusicService msSet = MusicService.inst;
             String pitchLbl = msSet != null ? String.format(Locale.US, "%.2fx", msSet.pitch) : "1.00x";
-            String spatialLbl = msSet != null ? MmSpatialMenus.summaryLabel(msSet) : "Mở để chỉnh";
-            String eqLbl = msSet != null ? MmSpatialMenus.eqLabel(msSet) : "Mở để chỉnh";
+            String spatialLbl = MmSpatialMenus.summaryLabel(this);
+            String eqLbl = MmSpatialMenus.eqLabel(this);
             addSettingAct(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
                 public void run() { boostMenu(); }
             }));
@@ -2076,7 +2078,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             addSettingAct(new Act("Cao độ (Pitch Sonic): " + pitchLbl, new Runnable() {
                 public void run() { MmSpatialMenus.pitchMenu(MusicActivity.this); }
             }));
-            addSettingAct(new Act("Phòng âm thanh & Sân khấu 3D: " + spatialLbl, new Runnable() {
+            addSettingAct(new Act("Tách nhạc và chỉnh âm 3D: " + spatialLbl, new Runnable() {
                 public void run() { MmSpatialMenus.soundstageMenu(MusicActivity.this); }
             }));
             addSettingAct(new Act("Bộ chỉnh âm & Bù tai nghe (10 băng): " + eqLbl, new Runnable() {

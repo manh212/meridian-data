@@ -1146,7 +1146,13 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         Mm8D.applyProConfig(this.spatialConfig);
         if (mp instanceof Mm8D) ((Mm8D) mp).setProConfig(this.spatialConfig);
         boolean modeChanged = prev != null && (prev.mode != this.spatialConfig.mode || prev.enabled != this.spatialConfig.enabled);
-        if (mp != null && !useFF && modeChanged && this.spatialConfig.mode == MmSpatialConfig.MODE_MULTI_LAYER) {
+        // Mm8D selects the four-stem source in prepare(). Updating effect parameters
+        // alone cannot return an already separated song to the original full mix.
+        boolean leavingStems = modeChanged && prev.enabled && prev.mode == MmSpatialConfig.MODE_MULTI_LAYER
+                && mp instanceof Mm8D && !MmOnlineExtractor.isOnlineUri(current())
+                && current() != null && MmStemSeparator.hasStems(this, current());
+        if (mp != null && !useFF && modeChanged &&
+                (this.spatialConfig.mode == MmSpatialConfig.MODE_MULTI_LAYER || leavingStems)) {
             switchEngine();
         } else {
             checkEngine();
