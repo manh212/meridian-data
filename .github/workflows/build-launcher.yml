@@ -170,6 +170,5 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/launcher"
-          python3 scripts/clear_unlisted_authors.py "$out/catalog.json"
           gh release upload plugins-v1 "$out"/meridian_launcher-*.mpk "$out/meridian-launcher-mpk-project.zip" --clobber
           gh release upload plugins-v1 "$out/catalog.json" --clobber

@@ -3,7 +3,7 @@
   "id": "meridian_launcher",
   "type": "app",
   "name": "Meridian Launcher",
-  "author": null,
+  "author": "Ngọc nhi",
   "minHostApi": 17,
   "entryClass": "com.ngocnhi.meridian.MeridianLauncherPlugin",
   "summary": "Màn hình chính thiết kế riêng cho trình đọc màn hình, kèm 37 tiện ích đọc nhanh và ghi chuỗi thao tác.",

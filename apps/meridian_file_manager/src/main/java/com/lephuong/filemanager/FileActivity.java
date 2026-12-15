@@ -1321,11 +1321,11 @@ public class FileActivity extends ContextWrapper implements FileOps.Listener {
 
         addSpacedCard(settingsBody, appStyle.makeActionCard(
                 "Tác giả Quản lý tệp Meridian",
-                "Huỳnh Ngọc Nghi và Phương Lê",
+                "Huỳnh Ngọc Nhi và Phương Lê",
                 false,
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        say("Tác giả Quản lý tệp Meridian: Huỳnh Ngọc Nghi và Phương Lê");
+                        say("Tác giả Quản lý tệp Meridian: Huỳnh Ngọc Nhi và Phương Lê");
                     }
                 }));
     }
