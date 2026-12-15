@@ -1243,6 +1243,7 @@ public class LauncherActivity extends ContextWrapper {
     private void attachNotificationBridge() {
         if (stopRuntimeWatch != null || !ReaderAccess.enabled(this)) return;
         stopRuntimeWatch = ReaderAccess.watch(this, this::suspendRuntime);
+        MeridianNotificationService.setHostPackage(getPackageName());
         MeridianNotificationService.attach(runtime, getSharedPreferences(LauncherBadgeSeen.STORE, MODE_PRIVATE));
         MeridianNotificationService.listener = new MeridianNotificationService.Listener() {
             public void onCountsChanged() {
@@ -2219,7 +2220,7 @@ public class LauncherActivity extends ContextWrapper {
         if (!LauncherShortcutProfile.personal(app.userHandle)) return;
         runtimeRefresh.request(); // Discard a snapshot that was already in flight.
         try {
-            MeridianNotificationService.opened(app.packageName,System.currentTimeMillis());
+            MeridianNotificationService.opened(notifKey(app),System.currentTimeMillis());
         } catch (RuntimeException ignored) {
             Log.w("MeridianLauncher","Could not refresh Launcher counters");
         }
@@ -3307,14 +3308,21 @@ public class LauncherActivity extends ContextWrapper {
         return sb.toString();
     }
 
+    private String notifKey(AppItem item) {
+        if (item == null) return null;
+        if (item.pluginId != null && !item.pluginId.isEmpty()) return "plugin:" + item.pluginId;
+        if (item.packageName == null || getPackageName().equals(item.packageName)) return null;
+        return item.packageName;
+    }
+
     /** Số thông báo chưa đọc của một ứng dụng (cần bật quyền Truy cập thông báo). */
     private int notifCount(AppItem item) {
         if (!ReaderAccess.enabled(this)) return 0;
         // Aggregate counts have no profile identifier. Never copy them to another profile.
         if (!LauncherShortcutProfile.personal(item.userHandle)) return 0;
-        String pkg = item.packageName;
-        if (pkg == null) return 0;
-        Integer n = MeridianNotificationService.counts.get(pkg);
+        String key = notifKey(item);
+        if (key == null) return 0;
+        Integer n = MeridianNotificationService.counts.get(key);
         return n == null ? 0 : n;
     }
 

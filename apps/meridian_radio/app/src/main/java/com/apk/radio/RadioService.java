@@ -433,7 +433,9 @@ public final class RadioService implements PluginServiceHost {
             nm.createNotificationChannel(ch);
         }
         if (nm.getNotificationChannel(NOTICE_CHANNEL) == null) {
-            nm.createNotificationChannel(new NotificationChannel(NOTICE_CHANNEL, "Thông báo Radio & Lịch phát sóng", NotificationManager.IMPORTANCE_DEFAULT));
+            NotificationChannel noticeCh = new NotificationChannel(NOTICE_CHANNEL, "Thông báo Radio & Lịch phát sóng", NotificationManager.IMPORTANCE_DEFAULT);
+            noticeCh.setShowBadge(false);
+            nm.createNotificationChannel(noticeCh);
         }
     }
 

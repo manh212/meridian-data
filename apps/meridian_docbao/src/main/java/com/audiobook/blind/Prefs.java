@@ -105,6 +105,16 @@ final class Prefs {
     String source() { return p.getString("source", Catalog.ALL.get(0).id()); }
     int topic() { return p.getInt("topic", 0); }
     void place(String source, int topic) { p.edit().putString("source", source).putInt("topic", topic).apply(); }
+    String homeSource() { return p.getString("home_source", ""); }
+    String homeCommon() { return p.getString("home_common", Catalog.Common.LATEST.name()); }
+    String homeCategory() { return p.getString("home_category", ""); }
+    void saveHomeSelection(String sourceId, String commonName, String categoryKey) {
+        p.edit()
+                .putString("home_source", sourceId == null ? "" : sourceId)
+                .putString("home_common", commonName == null ? Catalog.Common.LATEST.name() : commonName)
+                .putString("home_category", categoryKey == null ? "" : categoryKey)
+                .apply();
+    }
 
     // ---------- điểm tin nhanh ----------
     Set<String> briefSources() {

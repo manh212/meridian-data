@@ -119,8 +119,10 @@ public final class FootballFollowService extends ContextWrapper {
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager manager = getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Hoạt động nền",
-                    NotificationManager.IMPORTANCE_LOW));
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Hoạt động nền",
+                    NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            manager.createNotificationChannel(ch);
             builder = new Notification.Builder(this, CHANNEL);
         } else builder = new Notification.Builder(this);
         coordinator.promoteForeground(DocBaoHost.SVC_FOOTBALL, NOTIFICATION, builder.setSmallIcon(android.R.drawable.ic_media_play)

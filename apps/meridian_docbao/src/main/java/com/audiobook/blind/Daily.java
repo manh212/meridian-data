@@ -63,7 +63,7 @@ final class Daily {
     static final int AUDIO_JOB = JOB + 1; // Tạo âm thanh do người dùng yêu cầu, không hẹn bản tin.
     static final String ALL = "all", MY = "my:", WEEK = "week";
     /** Kênh thông báo bản tin mới (bản 2.3: có âm thanh hệ thống; kênh cũ không có tiếng nên đổi tên kênh). */
-    private static final String CHANNEL = "doc_bao_ban_tin_moi", OLD_CHANNEL = "doc_bao_ban_tin";
+    private static final String CHANNEL = "doc_bao_ban_tin_v2", OLD_CHANNEL = "doc_bao_ban_tin", LEGACY_CHANNEL = "doc_bao_ban_tin_moi";
     /** Bản tin đặc biệt "Tuần qua có gì": 20 giờ tối Chủ nhật. */
     static final int WEEK_HOUR = 20, WEEK_COUNT = 12;
     static final String WEEK_TITLE = "Tuần qua có gì";
@@ -1699,12 +1699,20 @@ final class Daily {
 
     static final String EXTRA_SLOT = "vn.docbao.DAILY_SLOT";
 
+    private static String channelId(NotificationManager nm) {
+        if (Build.VERSION.SDK_INT < 26) return CHANNEL;
+        // Keep existing user choices (including blocked or silent notifications).
+        if (nm.getNotificationChannel(CHANNEL) != null) return CHANNEL;
+        if (nm.getNotificationChannel(LEGACY_CHANNEL) != null) return LEGACY_CHANNEL;
+        return nm.getNotificationChannel(OLD_CHANNEL) != null ? OLD_CHANNEL : CHANNEL;
+    }
+
     static void channel(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null || Build.VERSION.SDK_INT < 26) return;
-        try { nm.deleteNotificationChannel(OLD_CHANNEL); } catch (RuntimeException ignored) { }
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Bản tin mới", NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel ch = new NotificationChannel(channelId(nm), "Bản tin mới", NotificationManager.IMPORTANCE_DEFAULT);
         ch.setDescription("Báo khi bản tin đã tổng hợp xong, có âm thanh thông báo của hệ thống.");
+        ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
         Hot.channel(c);
     }
@@ -1718,12 +1726,13 @@ final class Daily {
         int noteId = 16200 + Math.abs(id % 100);
         Intent open = DocBaoHost.activityIntent(c, DocBaoActivity.class).putExtra(EXTRA_SLOT, extra).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, noteId, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, channelId(nm)) : new Notification.Builder(c);
         b.setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
                 .setContentTitle("Bản tin đã sẵn sàng: " + title)
                 .setContentText((made.size() > 1 ? made.size() + " bản tin, " : "") + stories + " tin. Chạm để nghe.")
                 .setContentIntent(pi)
                 .setAutoCancel(true);
+        if (Build.VERSION.SDK_INT >= 26) b.setBadgeIconType(Notification.BADGE_ICON_NONE);
         if (Build.VERSION.SDK_INT < 26) b.setDefaults(Notification.DEFAULT_SOUND);
         try { nm.notify(noteId, b.build()); } catch (SecurityException ignored) { }
     }

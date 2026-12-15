@@ -156,6 +156,7 @@ public final class DownloadWatcher {
                 NotificationChannel ch = new NotificationChannel(
                         CHANNEL_ID, "Tệp mới tải về thông minh", NotificationManager.IMPORTANCE_DEFAULT);
                 ch.setDescription("Đề xuất OCR, tóm tắt, xem bảng hoặc giải nén ngay khi có tệp mới tải về");
+                ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
 

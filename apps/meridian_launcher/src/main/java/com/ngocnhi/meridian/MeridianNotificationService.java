@@ -26,8 +26,32 @@ public final class MeridianNotificationService {
     public static boolean connected;
     public static List<StatusBarNotification> active = new ArrayList<>();
     private static MeridianLauncherRuntimeHost host;
+    private static String hostPackage = "io.github.aaron_gh.meridian";
 
     private MeridianNotificationService() {}
+
+    public static void setHostPackage(String pkg) {
+        if (pkg != null && !pkg.isEmpty()) hostPackage = pkg;
+    }
+
+    static String notificationBucket(StatusBarNotification item) {
+        if (item == null) return null;
+        String pkg = item.getPackageName();
+        if (pkg == null || pkg.isEmpty()) return null;
+        if (!hostPackage.equals(pkg)) return pkg;
+        Notification notice = item.getNotification();
+        if (notice == null || android.os.Build.VERSION.SDK_INT < 26) return null;
+        String ch = notice.getChannelId();
+        if (ch == null || ch.isEmpty()) return null;
+        if (ch.startsWith("doc_bao_")) return "plugin:meridian_docbao";
+        if ("tin_moi".equals(ch) || "tin_moi_am_rieng".equals(ch) || "thong_tin".equals(ch)) return "plugin:meridian_sms";
+        if ("incoming".equals(ch) || "ongoing".equals(ch) || "missed".equals(ch) || "blocked".equals(ch) || "sos".equals(ch)) return "plugin:meridian_phone";
+        if ("fm_smart_downloads".equals(ch) || "file_ops".equals(ch) || "wifi_share".equals(ch)) return "plugin:meridian_file_manager";
+        if ("radio_playback".equals(ch) || "radio_notice".equals(ch)) return "plugin:meridian_radio";
+        if ("meridian_music_playback".equals(ch)) return "plugin:meridian_music";
+        if ("recording".equals(ch) || "recording_done".equals(ch) || "recorder_playback".equals(ch) || "call_speaker".equals(ch)) return "plugin:meridian_recorder";
+        return null;
+    }
 
     private static LauncherBadgeSeen seen;
     private static Map<String,Integer> rawTotals = new HashMap<>();
@@ -85,8 +109,9 @@ public final class MeridianNotificationService {
     }
 
     static int unreadCount(StatusBarNotification item) {
-        if (item == null || !counts.containsKey(item.getPackageName())
-                || !unread.hasConsistentDetails(item.getPackageName(),System.currentTimeMillis())) return 0;
+        String bucket = notificationBucket(item);
+        if (bucket == null || !counts.containsKey(bucket)
+                || !unread.hasConsistentDetails(bucket,System.currentTimeMillis())) return 0;
         return unreadByKey.getOrDefault(item.getKey(),0);
     }
 
@@ -158,7 +183,7 @@ public final class MeridianNotificationService {
             for (StatusBarNotification item : snapshot) {
                 if (item == null || item.getNotification() == null
                         || !android.os.Process.myUserHandle().equals(item.getUser())) continue;
-                String pkg = item.getPackageName();
+                String pkg = notificationBucket(item);
                 Notification notice = item.getNotification();
                 Parcelable[] extras;
                 try {
@@ -169,7 +194,7 @@ public final class MeridianNotificationService {
                     continue;
                 }
                 messages.add(item);
-                if ("android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
+                if (pkg == null || "android".equals(pkg) || item.isOngoing() || !item.isClearable()) continue;
                 notificationTimes.merge(pkg, Math.max(item.getPostTime(), latestMessageTime(extras)), Math::max);
                 if ((notice.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
                     if (notice.number > 0) {
@@ -199,6 +224,7 @@ public final class MeridianNotificationService {
             });
             summaryOnly.forEach(totals::putIfAbsent);
             if (countsBundle != null) for (String pkg : countsBundle.keySet()) {
+                if (hostPackage.equals(pkg)) continue;
                 int total = countsBundle.getInt(pkg,0);
                 if (total > totals.getOrDefault(pkg,0)) {
                     totals.put(pkg,total);

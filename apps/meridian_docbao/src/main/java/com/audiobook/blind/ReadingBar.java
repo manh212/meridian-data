@@ -40,7 +40,8 @@ final class ReadingBar extends LinearLayout {
     }
 
     static void bind(Button key, String label, int image) {
-        if (!label.contentEquals(key.getText())) key.setText(label);
+        CharSequence currentText = key.getText();
+        if (currentText == null || !label.contentEquals(currentText)) key.setText(label);
         Key slot = (Key) key;
         if (slot.image == image) return;
         slot.image = image;

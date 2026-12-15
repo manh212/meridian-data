@@ -332,7 +332,9 @@ public class WifiShareService extends Service {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Chép tệp qua Wi-Fi", NotificationManager.IMPORTANCE_LOW));
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Chép tệp qua Wi-Fi", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
         }
     }
 

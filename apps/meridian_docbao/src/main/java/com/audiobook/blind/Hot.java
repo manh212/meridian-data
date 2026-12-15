@@ -42,7 +42,8 @@ final class Hot {
     private Hot() {}
 
     static final int JOB = DocBaoHost.JOB_HOT;
-    static final String CHANNEL = "doc_bao_tin_nong";
+    static final String CHANNEL = "doc_bao_tin_nong_v2";
+    private static final String OLD_CHANNEL = "doc_bao_tin_nong";
     static final String EXTRA = "vn.docbao.HOT_STORY";
     static final int MIN_SOURCES = 3;
     static final long WINDOW = 3 * 3600_000L;
@@ -256,11 +257,19 @@ final class Hot {
         } catch (Exception ignored) { }
     }
 
+    private static String channelId(NotificationManager nm) {
+        if (Build.VERSION.SDK_INT < 26) return CHANNEL;
+        // Keep existing user choices (including blocked or silent notifications).
+        if (nm.getNotificationChannel(CHANNEL) != null) return CHANNEL;
+        return nm.getNotificationChannel(OLD_CHANNEL) != null ? OLD_CHANNEL : CHANNEL;
+    }
+
     static void channel(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null || Build.VERSION.SDK_INT < 26) return;
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Tin nóng", NotificationManager.IMPORTANCE_HIGH);
+        NotificationChannel ch = new NotificationChannel(channelId(nm), "Tin nóng", NotificationManager.IMPORTANCE_HIGH);
         ch.setDescription("Sự việc được nhiều báo cùng đưa tin. Có âm thanh thông báo của hệ thống.");
+        ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
 
@@ -273,7 +282,7 @@ final class Hot {
         int id = 16500 + Math.abs(e.story.url.hashCode() % 400);
         Intent open = DocBaoHost.activityIntent(c, DocBaoActivity.class).putExtra(EXTRA, json).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, channelId(nm)) : new Notification.Builder(c);
         b.setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle("Tin nóng: " + e.story.title)
                 .setContentText(e.sources + " báo cùng đưa tin. Chạm để nghe.")
@@ -281,6 +290,7 @@ final class Hot {
                 .setCategory(Notification.CATEGORY_RECOMMENDATION)
                 .setContentIntent(pi)
                 .setAutoCancel(true);
+        if (Build.VERSION.SDK_INT >= 26) b.setBadgeIconType(Notification.BADGE_ICON_NONE);
         if (Build.VERSION.SDK_INT < 26) b.setDefaults(Notification.DEFAULT_SOUND).setPriority(Notification.PRIORITY_HIGH);
         try { nm.notify(id, b.build()); } catch (SecurityException ignored) { }
     }

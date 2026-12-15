@@ -107,6 +107,7 @@ public class DocBaoActivity extends DocBaoScreen {
         TRANSLATED = app.translated;
         app.applyWindowBars(hostActivity());
         prefs = new Prefs(this);
+        restoreHomeSelection();
         Online.init(this);
         Translate.init(this);
         root = new LinearLayout(this);
@@ -1041,7 +1042,7 @@ public class DocBaoActivity extends DocBaoScreen {
         topicFilter = action(bar, "Chủ đề", this::topics, 1);
         actions(sourceFilter, out -> {
             out.add(new Act("Tất cả nguồn" + (source == null ? ", đang chọn" : ""), () -> chooseSource(null)));
-            out.add(new Act("Thể thao: tin thể thao của tất cả nguồn", () -> { source = null; common = Catalog.Common.SPORTS; category = null; loadFeed(); }));
+            out.add(new Act("Thể thao: tin thể thao của tất cả nguồn", () -> { source = null; common = Catalog.Common.SPORTS; category = null; saveHomeSelection(); loadFeed(); }));
             for (Catalog.Source e : Catalog.ALL) if (Catalog.sports(e))
                 out.add(new Act("Thể thao: " + e.name + (e == source ? ", đang chọn" : ""), () -> chooseSource(e)));
             String[] groups = {"Trong nước", "Quốc tế", "Địa phương"};
@@ -1180,6 +1181,7 @@ public class DocBaoActivity extends DocBaoScreen {
                     source = null;
                     common = Catalog.Common.SPORTS;
                     category = null;
+                    saveHomeSelection();
                     loadFeed();
                     announceSelection(sourceFilter, "Chọn tin thể thao của tất cả nguồn");
                     return;
@@ -1204,10 +1206,43 @@ public class DocBaoActivity extends DocBaoScreen {
         showGroup[0].accept(source == null ? (common == Catalog.Common.SPORTS ? SPORT : VN) : Catalog.sourceGroup(source));
     }
 
+    private void restoreHomeSelection() {
+        String savedSource = prefs.homeSource();
+        source = (savedSource == null || savedSource.isEmpty()) ? null : Catalog.find(savedSource);
+        String savedCommon = prefs.homeCommon();
+        try {
+            common = (savedCommon == null || savedCommon.isEmpty())
+                    ? Catalog.Common.LATEST : Catalog.Common.valueOf(savedCommon);
+        } catch (IllegalArgumentException ignored) {
+            common = Catalog.Common.LATEST;
+        }
+        category = null;
+        if (source != null) {
+            String savedCat = prefs.homeCategory();
+            if (savedCat != null && !savedCat.isEmpty()) {
+                for (int i = 1; i < source.topics.size(); i++) {
+                    Catalog.Topic t = source.topics.get(i);
+                    if (savedCat.equals(t.url) || savedCat.equals(t.name)) {
+                        category = t;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private void saveHomeSelection() {
+        prefs.saveHomeSelection(
+                source == null ? "" : source.id(),
+                common == null ? Catalog.Common.LATEST.name() : common.name(),
+                category == null ? "" : category.url);
+    }
+
     private void chooseSource(Catalog.Source s) {
         source = s;
         common = Catalog.Common.LATEST;
         category = null;
+        saveHomeSelection();
         loadFeed();
         announceSelection(sourceFilter, "Chọn nguồn báo " + sourceLabel());
     }
@@ -1215,6 +1250,7 @@ public class DocBaoActivity extends DocBaoScreen {
     /** Chọn chủ đề: chủ đề chung (khi chọn Tất cả nguồn) hoặc chủ đề của một nguồn (null là Tin mới). */
     private void chooseTopic(Catalog.Common c, Catalog.Topic t) {
         if (source == null) common = c == null ? Catalog.Common.LATEST : c; else category = t;
+        saveHomeSelection();
         loadFeed();
         announceSelection(topicFilter, "Chọn chủ đề " + topicLabel());
     }
@@ -1227,6 +1263,7 @@ public class DocBaoActivity extends DocBaoScreen {
             showDialog(new AlertDialog.Builder(this).setTitle("Chọn chủ đề").setSingleChoiceItems(names, Math.max(0, entries.indexOf(common)), (d, w) -> {
                 d.dismiss();
                 common = entries.get(w);
+                saveHomeSelection();
                 loadFeed();
                 announceSelection(topicFilter, "Chọn chủ đề " + topicLabel());
             }).setNegativeButton("Đóng", null));
@@ -1239,6 +1276,7 @@ public class DocBaoActivity extends DocBaoScreen {
         showDialog(new AlertDialog.Builder(this).setTitle("Chọn chủ đề").setSingleChoiceItems(names, category == null ? 0 : entries.indexOf(category) + 1, (d, w) -> {
             d.dismiss();
             category = w == 0 ? null : entries.get(w - 1);
+            saveHomeSelection();
             loadFeed();
             announceSelection(topicFilter, "Chọn chủ đề " + topicLabel());
         }).setNegativeButton("Đóng", null));
@@ -2179,6 +2217,13 @@ public class DocBaoActivity extends DocBaoScreen {
                 () -> { if (isPlaying(b)) NewsService.command(this, NewsService.FORWARD); else say("Bấm Phát để nghe bản tin."); },
                 "Tin trước", () -> { if (isPlaying(b)) NewsService.command(this, NewsService.PREV); else playDaily(b, 1); },
                 "Tin sau", () -> { if (isPlaying(b)) NewsService.command(this, NewsService.NEXT); else playDaily(b, 1); });
+        if (!b.stories.isEmpty()) {
+            Button playAllBtn = button(content, "Phát tất cả tin (" + b.stories.size() + " tin)", () -> {
+                playDaily(b, 0);
+                main.postDelayed(this::refreshPlayer, 300);
+            });
+            playAllBtn.setTextColor(ACCENT);
+        }
         heading("Các tin trong bản tin");
         storyButtons.clear();
         for (int i = 0; i < b.stories.size(); i++) {
