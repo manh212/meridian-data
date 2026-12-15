@@ -1,6 +1,7 @@
 package com.ngocnhi.meridianmusic;
 
 import android.os.Bundle;
+import android.content.Intent;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import java.io.File;
 import java.util.ArrayList;
@@ -44,7 +45,7 @@ final class MmSpatialMenus {
         return MmHeadphoneEq.PRESET_NAMES[idx];
     }
 
-    /** Mở meridian_file_manager ở chế độ chọn tệp lọc theo đuôi (.wav, .sofa, .txt, .onnx). */
+    /** Mở meridian_file_manager ở chế độ chọn tệp lọc theo đuôi (.wav, .sofa, .txt). */
     static void pickViaFileManager(final MusicActivity a, String key, String exts, String title) {
         Bundle extras = new Bundle();
         extras.putBoolean(MusicHost.FM_EXTRA_PICK_MODE, true);
@@ -129,7 +130,35 @@ final class MmSpatialMenus {
     }
 
     static void addEntry(MusicActivity a, MmOptionSheet options) {
-        options.child("Âm thanh không gian và tách nhạc", summaryLabel(a), s -> spatial(a, s));
+        String label = "Âm thanh không gian và tách nhạc";
+        Intent target = new Intent().setClassName(a.getPackageName(),
+                MmSpatialBridge.ACTIVITY);
+        // The player and this row must agree. A missing class, stripped constructor,
+        // unavailable module or an exported destination leaves the old menu working.
+        if (new MmSpatialBridge(a).paired()) {
+            options.action("spatial", label, () -> openOriginal(a, target));
+            return;
+        }
+        options.child("Âm thanh 3D và bản tách cũ", summaryLabel(a), s -> spatial(a, s));
+    }
+
+    private static void openOriginal(MusicActivity a, Intent target) {
+        if (a.isFinishing() || a.isDestroyed()) return;
+        Intent request = new Intent(target);
+        MusicService music = MusicService.inst;
+        String path = music != null ? music.current() : null;
+        if (local(path)) {
+            request.putExtra("music.spatial.source", path);
+            request.putExtra("music.spatial.label", Mm.title(path));
+            request.putExtra("music.spatial.position", music.position());
+        }
+        try {
+            a.startActivityForResult(request, MmSpatialBridge.REQUEST);
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            a.say("Không mở được Không gian 3D. Hãy cập nhật Meridian.");
+            return;
+        }
+        if (music != null) music.pause();
     }
 
     private static boolean usesBrir(MmSpatialConfig c) {
@@ -167,7 +196,7 @@ final class MmSpatialMenus {
         } else {
             // Preparing a song is independent of enabling its spatial output.
             String song = source(a);
-            s.child("Tách nhạc", song == null ? "Chọn bài trên máy" : Mm.title(song),
+            s.child("Bản đã tách trước đây", song == null ? "Chọn bài trên máy" : Mm.title(song),
                     sub -> separation(a, sub, false));
             if (MmStemSeparator.isBusy()) s.action("cancel", "Hủy tác vụ AI", MmStemSeparator::cancel);
             if (!c.enabled) return;
@@ -321,7 +350,7 @@ final class MmSpatialMenus {
             return;
         }
         a.stemSource = path;
-        if (a.optionSheet == null) MmOptionSheet.open(a, "Tách nhạc", s -> separation(a, s, false));
+        if (a.optionSheet == null) MmOptionSheet.open(a, "Bản đã tách trước đây", s -> separation(a, s, false));
         else a.optionSheet.refresh(true);
     }
 
@@ -337,12 +366,9 @@ final class MmSpatialMenus {
         }
         final String track = song;
         boolean split = track != null && MmStemSeparator.hasStems(a, track);
-        boolean runtime = MmStemSeparator.isOnnxRuntimeAvailable();
-        String path = config(a).customStemModelPath;
-        boolean model = MmStemSeparator.resolveModelFile(a, path) != null;
         String label = track == null ? "" : (split ? "Đã tách, " : "") + Mm.title(track);
         if (track == null && MmOnlineExtractor.isOnlineUri(current()))
-            s.note("Bài đang phát trực tuyến. Chọn tệp đã tải về để tách.");
+            s.note("Bài đang phát trực tuyến. Chọn tệp đã tải về để mở bản đã tách.");
         s.child("Chọn bài trên máy", label, new Sources(a));
         if (split) {
             boolean same = track.equals(current());
@@ -360,38 +386,10 @@ final class MmSpatialMenus {
                             }
                         });
             }
-        } else if (runtime && model && track != null) {
-            s.action("split", "Tách 4 nhạc cụ", () -> {
-                if (local(track) && !MmStemSeparator.isBusy()) {
-                    a.stemSource = track;
-                    MmStemSeparator.separateTrack(a, track, path, progress(a, track));
-                } else a.say("Hãy chọn lại bài trên máy");
-            });
-        } else if (!runtime) {
-            s.note("Thiếu bộ xử lý ONNX. Vẫn có thể mở bài đã tách.");
-        } else if (!model) {
-            s.action("download", "Tải mô hình Demucs (304 MB)", () ->
-                    MmStemSeparator.downloadModel(a, progress(a, null)));
         }
-        String[] cache = MmStemSeparator.stemsCacheRoot(a).list();
-        if (runtime || (cache != null && cache.length > 0)) {
-            s.child("Dữ liệu AI", runtime && model ? "Đã có mô hình" : "", sub -> {
-                if (MmStemSeparator.isBusy()) return;
-                String file = config(a).customStemModelPath;
-                if (MmStemSeparator.isOnnxRuntimeAvailable()) {
-                    asset(a, sub, "Mô hình Demucs", "onnx", ".onnx", file, !file.isEmpty(),
-                            () -> change(a, x -> x.customStemModelPath = ""));
-                }
-                String[] entries = MmStemSeparator.stemsCacheRoot(a).list();
-                if (entries != null && entries.length != 0) {
-                    sub.action("cache", "Xóa bộ nhớ đệm nhạc cụ", () ->
-                            a.confirm("Xóa các bài đã tách khỏi bộ nhớ đệm?", "Xóa", () -> {
-                                if (!MmStemSeparator.isBusy()) MmStemSeparator.clearStemCache(a);
-                                sub.refresh(true);
-                            }));
-                }
-            });
-        }
+        // Unpaired hosts can audition existing PCM. Never compute a new result
+        // via the former Java port or infer a checkpoint from an arbitrary file.
+        s.note("Cập nhật Meridian để tách bài mới bằng mô hình gốc.");
     }
 
     private static void useStems(MusicActivity a, String path) {
@@ -425,10 +423,10 @@ final class MmSpatialMenus {
         public void build(MmOptionSheet s) {
             s.action("file", "Chọn tệp âm thanh", () -> {
                 s.close();
-                pickViaFileManager(a, STEM_SOURCE, android.text.TextUtils.join(",", Mm.EXTS), "Chọn bài để tách");
+                pickViaFileManager(a, STEM_SOURCE, android.text.TextUtils.join(",", Mm.EXTS), "Chọn bài đã tách");
             });
             s.action("path", "Nhập đường dẫn", () ->
-                    a.askText("Chọn bài để tách", "Đường dẫn tệp âm thanh", "", false, path -> {
+                    a.askText("Chọn bài đã tách", "Đường dẫn tệp âm thanh", "", false, path -> {
                         pickedSource(a, path.trim());
                         s.close();
                     }));
@@ -496,40 +494,6 @@ final class MmSpatialMenus {
                 sheet.refresh(false);
             });
         }
-    }
-
-    private static MmStemSeparator.ProgressListener progress(MusicActivity a, String track) {
-        return new MmStemSeparator.ProgressListener() {
-            private int lastSpoken = -25;
-            public void onProgress(int percent, String message) {
-                if (percent - lastSpoken < 20) return;
-                lastSpoken = percent;
-                a.h.post(() -> {
-                    if (!a.isFinishing() && !a.isDestroyed()) a.say(message);
-                });
-            }
-
-            public void onDone(boolean ok, String message) {
-                a.h.postDelayed(() -> {
-                    MusicService m = MusicService.inst;
-                    if (ok && track != null && MmStemSeparator.hasStems(a, track)) {
-                        List<String> paths = Mm.stringList(a, STEM_HISTORY);
-                        if (!paths.contains(track)) {
-                            paths.add(track);
-                            Mm.saveStringList(a, STEM_HISTORY, paths);
-                        }
-                    }
-                    // The user may have changed tracks or turned the effect off during separation.
-                    if (ok && track != null && m != null && track.equals(m.current())
-                            && m.spatialConfig.enabled && m.spatialConfig.mode == MODE_MULTI_LAYER) {
-                        m.reloadSpatialEngine();
-                    }
-                    if (a.isFinishing() || a.isDestroyed()) return;
-                    a.say(message);
-                    if (a.optionSheet != null) a.optionSheet.refresh(true);
-                }, 100);
-            }
-        };
     }
 
     private static boolean solo(MmSpatialConfig c) {

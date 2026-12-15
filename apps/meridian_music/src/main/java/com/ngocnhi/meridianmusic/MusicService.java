@@ -178,7 +178,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         repeat = p.getInt("repeat", REPEAT_OFF);
         speed = p.getFloat("speed", 1f);
         pitch = Math.max(0.5f, Math.min(2.0f, p.getFloat("pitch", 1f)));
+        spatialBridge = new MmSpatialBridge(this);
         spatialConfig = MmSpatialConfig.load(this);
+        if (spatialBridge.paired()) spatialConfig.enabled = false; // runtime only; leave legacy preferences intact
         syncBoostToSpatial();
         Mm8D.applyProConfig(spatialConfig);
         setupSession();
@@ -350,6 +352,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     void reloadCurrent(boolean was) {
         if (index < 0 || index >= queue.size()) return;
         long pos = position();
+        if (spatialBridge.owns(mp) || spatialBridge.wants(current())) {
+            pendingSeekMs = pos;
+            playIndex(index, was);
+            return;
+        }
         if (was) {
             try {
                 mp.pause();
@@ -436,9 +443,21 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private boolean directStream;
     private boolean forceDspOnce = false;
 
+    private MmSpatialBridge spatialBridge;
+    private boolean spatialDirty;
+
+    void returnFromSpatial() {
+        if (!spatialBridge.paired()) return;
+        // The editor pauses the queue. Re-open the selected source with the current
+        // preferences only on an explicit resume, retaining the paused playhead.
+        if (prepared && !playing && (spatialBridge.owns(mp) || spatialBridge.wants(current()))) spatialDirty = true;
+        else if (prepared && playing && (spatialBridge.owns(mp) || spatialBridge.wants(current()))) switchEngine();
+    }
+
     private MediaPlayer player() {
-        int want = useFF ? 2 : ((forceDspOnce || needDsp()) ? 1 : 0);
-        int have = mp == null ? -1 : (mp instanceof MmFF ? 2 : (mp instanceof Mm8D ? 1 : 0));
+        int want = useFF ? 2 : !dspBlocked && spatialBridge.wants(current()) ? 3
+                : ((forceDspOnce || needDsp()) ? 1 : 0);
+        int have = mp == null ? -1 : spatialBridge.owns(mp) ? 3 : (mp instanceof MmFF ? 2 : (mp instanceof Mm8D ? 1 : 0));
         if (mp != null && have != want) {
             // Đổi loại trình phát: bỏ trình cũ và hiệu ứng gắn với nó
             try {
@@ -450,7 +469,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             prepared = false;
         }
         if (mp == null) {
-            mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());
+            if (want == 3) {
+                try {
+                    mp = spatialBridge.create();
+                } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
+                    MmInit.log(this, "Khởi tạo Không gian 3D", failure.getClass().getName(), false);
+                    return null;
+                }
+            } else mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());
             mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             if (Build.VERSION.SDK_INT >= 21) {
                 mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -467,6 +493,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     // Pausing during a fade must not re-arm playback on a late decoder error.
                     if (!playing) return true;
                     final int failedGeneration = playGen;
+                    if (spatialBridge.owns(m)) {
+                        spatialFailure();
+                        return true;
+                    }
                     if (directStream) {
                         playing = false;
                         preparingPlayback = index + 1 < queue.size();
@@ -564,7 +594,25 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             try { if (mp.isPlaying()) mp.pause(); } catch (IllegalStateException ignored) {}
         }
         playing = false;
+        spatialDirty = false;
+        // One Exo session per source prevents late decoder callbacks crossing tracks.
+        if (spatialBridge.owns(mp)) {
+            mp.release();
+            mp = null;
+        }
+        if (spatialBridge.paired()) {
+            speed = Mm.prefs(this).getFloat("speed", 1f);
+            pitch = Mm.prefs(this).getFloat("pitch", 1f);
+        }
         final MediaPlayer m = player();
+        if (m == null) {
+            spatialFailure();
+            return;
+        }
+        if (spatialBridge.owns(m)) {
+            speed = spatialBridge.speed();
+            pitch = spatialBridge.pitch();
+        }
         forceDspOnce = false;
         preparingPlayback = play;
         final long explicitSeek = pendingSeekMs;
@@ -604,6 +652,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                             if (gen != playGen || m != mp) return;
                             // An unavailable source is not a codec failure. Don't fetch it again
                             // for each decoder; still allow the normal bounded queue advance.
+                            if (spatialBridge.owns(m)) {
+                                spatialFailure();
+                                return;
+                            }
                             boolean sourceFailed = e instanceof MmPlaybackGuard.SourceUnavailable;
                             boolean network = MmPlaybackGuard.remote(failedSource);
                             if (network && platformStream == null && (m instanceof Mm8D || usedFf)) {
@@ -772,7 +824,27 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     /** Bắt đầu hoặc tiếp tục phát. */
+    private void spatialFailure() {
+        playing = preparingPlayback = prepared = false;
+        preparingSeekMs = pendingSeekMs = -1L;
+        h.removeCallbacks(crossfadeOutJob);
+        if (fadeJob != null) { h.removeCallbacks(fadeJob); fadeJob = null; }
+        if (spatialBridge.owns(mp)) {
+            mp.release();
+            mp = null;
+        }
+        detachIfIdle();
+        updateSession();
+        changed();
+        say("Không phát được với cấu hình Không gian 3D đã chọn");
+    }
+
     void start(boolean fade) {
+        if (spatialDirty && prepared && index >= 0 && index < queue.size()) {
+            pendingSeekMs = position();
+            playIndex(index, true);
+            return;
+        }
         if (preparingPlayback) return;
         if (!prepared) {
             if (current() != null) {
@@ -796,6 +868,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             mp.start();
             applyParams();
         } catch (Exception e) {
+            if (spatialBridge.owns(mp)) spatialFailure();
             return;
         }
         playing = true;
@@ -1024,6 +1097,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             else return;
         }
         final String path = queue.get(nextIdx);
+        if (spatialBridge.wants(path)) return;
         if (path == null || path.startsWith("content:") || !new File(path).exists()) return;
         final int gen = playGen;
         final int targetIdx = nextIdx;
@@ -1174,7 +1248,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     void setSpeed(float s) {
         speed = Math.round(Math.max(0.5f, Math.min(3.0f, s)) * 10) / 10f;
-        Mm.prefs(this).edit().putFloat("speed", speed).apply();
+        if (spatialBridge.owns(mp)) {
+            speed = Math.min(2f, speed);
+            spatialBridge.speed(speed);
+        } else Mm.prefs(this).edit().putFloat("speed", speed).apply();
         checkEngine();
         applyParams();
         changed();
@@ -1182,7 +1259,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     void setPitch(float pt) {
         pitch = Math.round(Math.max(0.5f, Math.min(2.0f, pt)) * 100) / 100f;
-        Mm.prefs(this).edit().putFloat("pitch", pitch).apply();
+        if (spatialBridge.owns(mp)) spatialBridge.pitch(pitch);
+        else Mm.prefs(this).edit().putFloat("pitch", pitch).apply();
         checkEngine();
         applyParams();
         changed();
@@ -1198,6 +1276,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         this.spatialConfig = next != null ? next.copy() : new MmSpatialConfig();
         syncBoostToSpatial();
         this.spatialConfig.save(this);
+        if (spatialBridge.paired()) this.spatialConfig.enabled = false;
         Mm8D.applyProConfig(this.spatialConfig);
         if (mp instanceof Mm8D) ((Mm8D) mp).setProConfig(this.spatialConfig);
         boolean modeChanged = prev != null && (prev.mode != this.spatialConfig.mode || prev.enabled != this.spatialConfig.enabled);
@@ -1257,6 +1336,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     /** Đổi trình phát nếu loại đang dùng không còn hợp (giữ bài và vị trí). */
     void checkEngine() {
         if (mp == null || useFF) return;
+        if (spatialBridge.owns(mp) || spatialBridge.wants(current())) {
+            if (spatialBridge.owns(mp) != spatialBridge.wants(current())) switchEngine();
+            return;
+        }
         boolean isDsp = mp instanceof Mm8D;
         if (isDsp != needDsp()) switchEngine();
     }
@@ -1278,7 +1361,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         prepared = false;
         playing = false;
         if (path == null) return;
-        if (MmOnlineExtractor.isOnlineUri(path)) {
+        if (MmOnlineExtractor.isOnlineUri(path) || spatialBridge.wants(path)) {
             // Streaming and uncached tracks must not do network I/O on the main thread.
             pendingSeekMs = pos;
             playIndex(index, was);
@@ -1699,7 +1782,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     private void attachEffects() {
         syncBoostToSpatial();
-        if (mp == null) return;
+        if (mp == null || spatialBridge.owns(mp)) return;
         if (mp instanceof Mm8D) {
             ((Mm8D) mp).setProConfig(spatialConfig);
             try { if (loud != null) loud.setEnabled(false); } catch (Throwable ignored) {}

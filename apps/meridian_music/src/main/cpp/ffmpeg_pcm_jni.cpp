@@ -10,6 +10,7 @@
 #include <string.h>
 #include <algorithm>
 #include <vector>
+#include <mutex>
 
 #define FFLOGI(...) __android_log_print(ANDROID_LOG_INFO, "MmFfPcm", __VA_ARGS__)
 #define FFLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MmFfPcm", __VA_ARGS__)
@@ -109,14 +110,32 @@ struct FfSyms {
     int (*swr_convert)(void*, uint8_t**, int, const uint8_t**, int) = nullptr;
     void (*swr_free)(void**) = nullptr;
 
+    // Resolve in the plugin namespace only. The host also embeds FFmpegKit,
+    // whose ABI is not compatible with these FFmpeg 4.2.2 struct layouts.
     bool init() {
-        if (loaded) return true;
-        libAvUtil = dlopen("libavutil.so", RTLD_NOW | RTLD_GLOBAL);
-        libSwResample = dlopen("libswresample.so", RTLD_NOW | RTLD_GLOBAL);
-        libAvCodec = dlopen("libavcodec.so", RTLD_NOW | RTLD_GLOBAL);
-        libAvFormat = dlopen("libavformat.so", RTLD_NOW | RTLD_GLOBAL);
+        static std::once_flag once;
+        std::call_once(once, [this] { loadSymbols(); });
+        return loaded;
+    }
+
+    bool loadSymbols() {
+        libAvUtil = dlopen("libavutil.so", RTLD_NOW | RTLD_LOCAL);
+        libSwResample = dlopen("libswresample.so", RTLD_NOW | RTLD_LOCAL);
+        libAvCodec = dlopen("libavcodec.so", RTLD_NOW | RTLD_LOCAL);
+        libAvFormat = dlopen("libavformat.so", RTLD_NOW | RTLD_LOCAL);
         if (!libAvUtil || !libSwResample || !libAvCodec || !libAvFormat) {
             FFLOGE("Khong nap duoc thu vien FFmpeg .so");
+            return false;
+        }
+        auto matches = [](void* lib, const char* symbol, unsigned expectedMajor) {
+            auto version = reinterpret_cast<unsigned (*)()>(dlsym(lib, symbol));
+            return version && (version() >> 16) == expectedMajor;
+        };
+        if (!matches(libAvUtil, "avutil_version", 56) ||
+            !matches(libSwResample, "swresample_version", 3) ||
+            !matches(libAvCodec, "avcodec_version", 58) ||
+            !matches(libAvFormat, "avformat_version", 58)) {
+            FFLOGE("Incompatible FFmpeg ABI for legacy PCM");
             return false;
         }
         auto load = [](void* lib, const char* name) -> void* { return dlsym(lib, name); };

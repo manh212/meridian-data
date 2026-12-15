@@ -279,21 +279,23 @@ jobs:
           mkdir -p "$jni_out"
           xz -dc apps/meridian_music/libs/arm64-v8a/libphonon.so.xz > "$jni_out/libphonon.so"
           echo "05b953634ad38fb6b1307cadd4d3be78e61c07205e38db958789ca14f4c70487  $jni_out/libphonon.so" | sha256sum -c -
+          echo "efa9e41e1ae2e2c3555eae9d421cc84a8b1cda7d71a7c7d387255b869f28bbd9  $jni_out/libSDL2.so" | sha256sum -c -
+          echo "cc4eb94f085b9b265d35285ff5ca019db68e3b1d9d47b1fbcb324afa4652ae41  $jni_out/libffmpeg_mediaplayer_jni.so" | sha256sum -c -
           ndk_dir="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
           if [ -z "$ndk_dir" ] || [ ! -d "$ndk_dir" ]; then
             ndk_dir=$(ls -1d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
           fi
           if [ -z "$ndk_dir" ] || [ ! -d "$ndk_dir" ]; then
-            echo "Android NDK not found; skipping native libmeridian_spatial.so build (Java DSP fallback remains active)"
-            exit 0
+            echo "Android NDK required to package Meridian Music"
+            exit 1
           fi
           clangxx="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android23-clang++"
           if [ ! -x "$clangxx" ]; then
             clangxx=$(ls -1 "$ndk_dir"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android*-clang++ 2>/dev/null | sort -V | head -n 1 || true)
           fi
           if [ -z "$clangxx" ] || [ ! -x "$clangxx" ]; then
-            echo "ARM64 NDK clang++ not found; skipping native libmeridian_spatial.so build"
-            exit 0
+            echo "ARM64 NDK clang++ required to package Meridian Music"
+            exit 1
           fi
           cpp_dir="apps/meridian_music/src/main/cpp"
           "$clangxx" -shared -fPIC -O3 -std=c++17 -fno-exceptions -fno-rtti \
@@ -302,7 +304,7 @@ jobs:
             "$cpp_dir/multi_object_spatial_jni.cpp" \
             "$cpp_dir/ffmpeg_pcm_jni.cpp" \
             -L"$jni_out" -lphonon -landroid -llog -ldl \
-            -Wl,-rpath,'$ORIGIN' \
+            -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384 -Wl,-rpath,'$ORIGIN' \
             -o "$jni_out/libmeridian_spatial.so"
           ls -lh "$jni_out/libmeridian_spatial.so"
 
@@ -598,7 +600,8 @@ jobs:
               if [ "$id" = "meridian_music" ]; then
                 echo "Bundling ONNX Runtime Android (for Demucs 4-stems AI separation) in meridian_music"
                 mkdir -p "$work/ort-aar"
-                curl -fsSL --retry 3 -o "$work/ort-aar/ort.aar" "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.20.0/onnxruntime-android-1.20.0.aar"
+                curl -fsSL --retry 3 -o "$work/ort-aar/ort.aar" "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.29.0/onnxruntime-android-1.29.0.aar"
+                echo "e97540ca78fe36f6fe2013f82843414fb843b6c7681fb04644cba5e1406662dd  $work/ort-aar/ort.aar" | sha256sum -c -
                 unzip -qo "$work/ort-aar/ort.aar" -d "$work/ort-aar/unpacked"
                 if [ -f "$work/ort-aar/unpacked/classes.jar" ]; then
                   stub_cp="$work/ort-aar/unpacked/classes.jar:$stub_cp"
@@ -626,6 +629,8 @@ jobs:
                   test_class=com.lephuong.filemanager.FmUpgradeTest
                   if [ "$id" = "meridian_music" ]; then
                     test_class=com.ngocnhi.meridianmusic.MeridianMusicTest
+                    javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/com/ngocnhi/meridianmusic/MmSpatialBridgeTest.java"
+                    java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore com.ngocnhi.meridianmusic.MmSpatialBridgeTest
                   fi
                   javac --release 17 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/${test_class//.//}.java"
                   java -cp "$work/test-classes:$test_cp" org.junit.runner.JUnitCore "$test_class"
@@ -776,6 +781,14 @@ jobs:
                 --catalog "$catalog"
             fi
           done
+
+      - name: Verify the Music payload and ARM64 page alignment
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_music ')
+        run: |
+          set -euo pipefail
+          packages=("$RUNNER_TEMP/plugins-out"/meridian_music-*.mpk)
+          test "${#packages[@]}" -eq 1
+          python3 apps/meridian_music/check-package.py "${packages[0]}"
 
       - name: Verify new Store packages against the published host APK
         env:
