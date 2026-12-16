@@ -6,6 +6,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class MmSpatialBridgeTest {
+    @Test public void restoreOnlyTheUnreplacedCustomBrir() {
+        assertTrue(MmSpatialBridge.restoreCustomRoom("BRIR_ROOM", null, "/room.wav"));
+        assertFalse(MmSpatialBridge.restoreCustomRoom("BRIR_ROOM", "builtin_a", "/room.wav"));
+        assertFalse(MmSpatialBridge.restoreCustomRoom("FULL_MIX", null, "/room.wav"));
+        assertFalse(MmSpatialBridge.restoreCustomRoom("ENVIRONMENT_3D", null, "/room.wav"));
+        assertFalse(MmSpatialBridge.restoreCustomRoom("BRIR_ROOM", null, " "));
+    }
+
     @Test public void exactOriginalModelContractRequired() {
         assertTrue(MmSpatialBridge.matches("meridian-spatial/v1:5581135300e51288fa08d23e49cbeb5a81fcc13184f53008a9dfda7453260254"));
         assertFalse(MmSpatialBridge.matches(null));

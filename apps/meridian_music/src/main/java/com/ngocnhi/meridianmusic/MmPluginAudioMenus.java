@@ -263,7 +263,7 @@ final class MmPluginAudioMenus {
     static void openSpatial(MusicActivity a) {
         MmOptionSheet.open(a, "Không gian 3D", s -> {
             SharedPreferences p = prefs(a);
-            boolean enabled = p.getBoolean("enabled", true);
+            boolean enabled = p.getBoolean("enabled", false);
             String mode = normalizeMode(p);
             int modeIdx = indexOf(MODE_KEYS, mode, 0);
 
@@ -273,6 +273,9 @@ final class MmPluginAudioMenus {
                 SharedPreferences.Editor ed = p.edit().putString("mode", chosen);
                 if ("FULL_MIX".equals(chosen)) {
                     ed.putString("brir_preset", "NONE");
+                } else if (MmSpatialBridge.restoreCustomRoom(chosen, p.getString("selected_brir_room_id", null),
+                        p.getString("custom_brir_path", null))) {
+                    ed.putString("brir_preset", "CUSTOM");
                 }
                 ed.apply();
             });
@@ -307,7 +310,7 @@ final class MmPluginAudioMenus {
         s.choice("Phòng nghe", ROOM_LABELS, roomIdx,
                 idx -> p.edit().putString("room_preset", ROOM_KEYS[idx]).apply());
 
-        boolean hasHeadSensor = hasGameRotationSensor(a);
+        boolean hasHeadSensor = hasRotationSensor(a);
         String[] motionKeys = hasHeadSensor
                 ? new String[]{"STATIC", "ORBIT_360", "SWAY_FRONT", "HEAD_TRACKING"}
                 : new String[]{"STATIC", "ORBIT_360", "SWAY_FRONT"};
@@ -371,7 +374,9 @@ final class MmPluginAudioMenus {
 
         String sofaPath = p.getString("custom_sofa_path", null);
         String sofaLabel = (sofaPath != null && new File(sofaPath).isFile())
-                ? new File(sofaPath).getName() : "Mặc định";
+                ? (sofaPath.equals(p.getString("music_sofa_path", null))
+                    ? p.getString("music_sofa_label", new File(sofaPath).getName()) : new File(sofaPath).getName())
+                : "Mặc định";
         s.child("Tệp HRTF (.sofa)", sofaLabel, sub -> {
             sub.action("pick_sofa", "Chọn tệp HRTF (.sofa)", () -> {
                 sub.close();
@@ -481,6 +486,8 @@ final class MmPluginAudioMenus {
         List<BrirEntry> rooms = loadBrirRooms(a);
         String selectedId = p.getString("selected_brir_room_id", null);
         String brirPreset = p.getString("brir_preset", "NONE");
+        if ("NONE".equals(brirPreset) && MmSpatialBridge.restoreCustomRoom("BRIR_ROOM", selectedId,
+                p.getString("custom_brir_path", null))) brirPreset = "CUSTOM";
         int activeIdx = -1;
         for (int i = 0; i < rooms.size(); i++) {
             if (rooms.get(i).id.equals(selectedId)) {
@@ -562,44 +569,46 @@ final class MmPluginAudioMenus {
             a.say("Đã nạp AutoEQ " + f.getName() + " với " + prof.bands.size() + " băng tần");
             return true;
         }
-        if (PICK_HOST_BRIR.equals(key)) {
-            if (!isValidWavHeader(f) || f.length() > 16L * 1024L * 1024L) {
-                a.say("Tệp BRIR không hợp lệ hoặc vượt quá 16 MB");
-                return true;
-            }
-            String ext = f.getName().toLowerCase(Locale.US).endsWith(".irs") ? ".irs" : ".wav";
-            File copied = copyToPrivateDir(a, f, "brir_rooms", "custom_", ext, 16L * 1024L * 1024L);
-            if (copied == null) {
-                a.say("Không lưu được tệp BRIR");
-                return true;
-            }
-            p.edit().putBoolean("enabled", true)
-                    .putString("mode", "BRIR_ROOM")
-                    .remove("selected_brir_room_id")
-                    .putString("brir_preset", "CUSTOM")
-                    .putString("custom_brir_path", copied.getAbsolutePath()).apply();
-            a.say("Đã nạp phòng BRIR " + f.getName());
+        boolean brir = PICK_HOST_BRIR.equals(key);
+        Context app = a.getApplicationContext();
+        if (!IMPORTING.compareAndSet(false, true)) {
+            a.say("Đang nhập tệp âm thanh. Vui lòng chờ.");
             return true;
         }
-        if (PICK_HOST_SOFA.equals(key)) {
-            p.edit().putString("custom_sofa_path", f.getAbsolutePath()).apply();
-            a.say("Đã nạp tệp HRTF " + f.getName());
-            return true;
-        }
-        return false;
+        new Thread(() -> {
+            String result;
+            try {
+                String value = MmSpatialBridge.importAsset(app, f, brir);
+                if (value == null || value.isEmpty()) throw new IllegalArgumentException();
+                if (brir) {
+                    p.edit().putBoolean("enabled", true).putString("mode", "BRIR_ROOM")
+                            .putString("selected_brir_room_id", value).putString("brir_preset", "NONE")
+                            .remove("custom_brir_path").apply();
+                } else {
+                    p.edit().putString("custom_sofa_path", value)
+                            .putString("music_sofa_label", f.getName()).putString("music_sofa_path", value).apply();
+                }
+                result = (brir ? "Đã nhập phòng BRIR " : "Đã nhập HRTF ") + f.getName();
+            } catch (NoSuchMethodException | ClassNotFoundException oldHost) {
+                result = "Hãy cập nhật Meridian để nhập tệp âm thanh 3D.";
+            } catch (Exception | LinkageError failure) {
+                result = brir ? "Không nhập được BRIR. Cần WAV 2, 4, 14 hoặc 16 kênh, tối đa 16 MB."
+                        : "Không nhập được HRTF. Hãy kiểm tra tệp SOFA và dung lượng trống.";
+            } finally {
+                IMPORTING.set(false);
+            }
+            String message = result;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (a.optionSheet != null) a.optionSheet.refresh(true);
+                a.say(message);
+            });
+        }, "MusicAssetImport").start();
+        return true;
     }
 
-    private static boolean isValidWavHeader(File f) {
-        if (f == null || !f.isFile() || f.length() < 44L) return false;
-        byte[] header = new byte[12];
-        try (InputStream in = new FileInputStream(f)) {
-            if (in.read(header) < 12) return false;
-            return header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F'
-                    && header[8] == 'W' && header[9] == 'A' && header[10] == 'V' && header[11] == 'E';
-        } catch (Exception e) {
-            return false;
-        }
-    }
+    private static final java.util.concurrent.atomic.AtomicBoolean IMPORTING =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private static File copyToPrivateDir(Context c, File src, String dirName, String prefix, String ext, long maxBytes) {
         if (src == null || !src.isFile() || src.length() > maxBytes) return null;
@@ -625,10 +634,11 @@ final class MmPluginAudioMenus {
         }
     }
 
-    private static boolean hasGameRotationSensor(Context c) {
+    private static boolean hasRotationSensor(Context c) {
         try {
             SensorManager sm = (SensorManager) c.getSystemService(Context.SENSOR_SERVICE);
-            return sm != null && sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) != null;
+            return sm != null && (sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) != null
+                    || sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null);
         } catch (Exception e) {
             return false;
         }

@@ -7,7 +7,7 @@
   "name": "Meridian Music",
   "author": null,
   "versionCode": 12,
-  "versionName": "1.2.8",
+  "versionName": "1.2.9",
   "minHostApi": 23,
   "entryClass": "com.ngocnhi.meridianmusic.MusicPlugin",
   "summary": "Nghe nhạc, quản lý thư viện, tìm kiếm trực tuyến và chỉnh âm thanh không gian trong Meridian.",

@@ -2254,7 +2254,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (Build.VERSION.SDK_INT < 23) return false;
         try {
             boolean ok = player().setPreferredDevice(d);
-            if (playing && mp.isPlaying()) {
+            if (ok && playing && mp.isPlaying() && !spatialBridge.owns(mp)) {
                 mp.pause();
                 mp.start();
             }

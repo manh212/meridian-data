@@ -112,6 +112,17 @@ final class MmSpatialBridge {
         }
     }
 
+    static boolean restoreCustomRoom(String mode, String selected, String customPath) {
+        return "BRIR_ROOM".equals(mode) && selected == null && customPath != null && !customPath.trim().isEmpty();
+    }
+
+    static String importAsset(Context app, File file, boolean brir) throws ReflectiveOperationException {
+        Class<?> type = app.getClassLoader().loadClass(PLAYER);
+        if (!matches(type.getMethod("spatialContract").invoke(null))) throw new NoSuchMethodException();
+        return (String) type.getMethod("importMusicAsset", Context.class, String.class, boolean.class)
+                .invoke(null, app, file.getAbsolutePath(), brir);
+    }
+
     boolean paired() { return factory != null; }
     boolean owns(MediaPlayer m) { return m != null && paired() && factory.getDeclaringClass().isInstance(m); }
     MediaPlayer create() throws ReflectiveOperationException { return factory.newInstance(app); }

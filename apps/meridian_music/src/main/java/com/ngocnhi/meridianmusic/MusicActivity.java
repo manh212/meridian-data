@@ -1402,8 +1402,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
         List<Act> a = new ArrayList<>();
         a.add(new Act("Theo máy, tự chọn", new Runnable() {
             public void run() {
-                svc().setOutput(null);
-                say("Đã để máy tự chọn");
+                say(svc().setOutput(null) ? "Đã để máy tự chọn" : "Không đổi được đường ra âm thanh");
             }
         }));
         for (final AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
@@ -1416,7 +1415,7 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             else continue;
             final String n = name;
             a.add(new Act(name, new Runnable() {
-                public void run() { say(svc().setOutput(d) ? "Đã chuyển sang " + n : "Máy không cho chọn đường ra này"); }
+                public void run() { say(svc().setOutput(d) ? "Đã yêu cầu phát qua " + n : "Máy không cho chọn đường ra này"); }
             }));
         }
         showActs("Phát nhạc ra đâu", a);
