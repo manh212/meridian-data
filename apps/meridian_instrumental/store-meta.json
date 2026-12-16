@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "id": "meridian_instrumental",
+  "type": "app",
+  "showOnHome": true,
+  "showInTools": true,
+  "name": "Meridian Studio",
+  "versionCode": 320,
+  "versionName": "3.2.0",
+  "minHostApi": 19,
+  "entryClass": "vn.meridian.instrumental.InstrumentalPlugin",
+  "summary": "Soạn nhạc theo ô nhịp, chơi đàn và phối nhiều lớp bằng Meridian.",
+  "description": "Nhập nốt bằng bàn phím, chữ hoặc thiết bị MIDI. Vuốt để chọn thao tác riêng cho nốt, ô nhịp và lớp. Chỉnh trường độ, cao độ, lực đánh, gảy dây, rung và tremolo. Nhập tệp âm thanh, phối bằng SoundFont, xuất cả bài hoặc từng lớp.",
+  "highlights": "Bàn phím liên tục, lưới chỉnh nhịp, diễn tấu từng nốt, hiệu ứng từng lớp và lệnh nhanh.",
+  "changelog": "Giữ nốt ngoài vùng dán. Sửa xuất MIDI nhịp 6/8, kênh trống, tốc độ chậm và đuôi tiếng SoundFont. Thêm nhập lớp âm thanh, biểu diễn trực tiếp và xuất từng lớp.",
+  "commands": [
+    {
+      "id": "play",
+      "title": "Meridian Studio: Phát hoặc dừng",
+      "actionClass": "vn.meridian.instrumental.Commands$Play"
+    },
+    {
+      "id": "bar",
+      "title": "Meridian Studio: Nghe ô hiện tại",
+      "actionClass": "vn.meridian.instrumental.Commands$Bar"
+    },
+    {
+      "id": "prev",
+      "title": "Meridian Studio: Ô trước",
+      "actionClass": "vn.meridian.instrumental.Commands$Prev"
+    },
+    {
+      "id": "next",
+      "title": "Meridian Studio: Ô sau",
+      "actionClass": "vn.meridian.instrumental.Commands$Next"
+    },
+    {
+      "id": "prevlayer",
+      "title": "Meridian Studio: Lớp trước",
+      "actionClass": "vn.meridian.instrumental.Commands$PrevLayer"
+    },
+    {
+      "id": "nextlayer",
+      "title": "Meridian Studio: Lớp sau",
+      "actionClass": "vn.meridian.instrumental.Commands$NextLayer"
+    },
+    {
+      "id": "keys",
+      "title": "Meridian Studio: Mở bàn phím nhập nốt",
+      "actionClass": "vn.meridian.instrumental.Commands$Keys"
+    },
+    {
+      "id": "undo",
+      "title": "Meridian Studio: Hoàn tác",
+      "actionClass": "vn.meridian.instrumental.Commands$Undo"
+    },
+    {
+      "id": "redo",
+      "title": "Meridian Studio: Làm lại",
+      "actionClass": "vn.meridian.instrumental.Commands$Redo"
+    },
+    {
+      "id": "marka",
+      "title": "Meridian Studio: Đặt điểm A",
+      "actionClass": "vn.meridian.instrumental.Commands$MarkA"
+    },
+    {
+      "id": "markb",
+      "title": "Meridian Studio: Đặt điểm B",
+      "actionClass": "vn.meridian.instrumental.Commands$MarkB"
+    },
+    {
+      "id": "metro",
+      "title": "Meridian Studio: Bật hoặc tắt đếm nhịp",
+      "actionClass": "vn.meridian.instrumental.Commands$Metro"
+    },
+    {
+      "id": "solo",
+      "title": "Meridian Studio: Nghe riêng lớp",
+      "actionClass": "vn.meridian.instrumental.Commands$Solo"
+    },
+    {
+      "id": "save",
+      "title": "Meridian Studio: Lưu dự án",
+      "actionClass": "vn.meridian.instrumental.Commands$Save"
+    },
+    {
+      "id": "erase",
+      "title": "Meridian Studio: Xóa nốt cuối ô",
+      "actionClass": "vn.meridian.instrumental.Commands$Erase"
+    }
+  ]
+}

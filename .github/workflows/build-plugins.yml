@@ -313,6 +313,15 @@ jobs:
           "$d8" --min-api 31 --lib "$android_jar" --output "$shell_dir/recorder-shell.jar" "$shell_dir/classes.jar"
           cp "$shell_dir/recorder-shell.jar" apps/meridian_recorder/src/main/assets/recorder-shell.jar
 
+      - name: Build and test Meridian Studio
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_instrumental ')
+        run: |
+          set -euo pipefail
+          cd apps/meridian_instrumental
+          g++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Isrc/test/cpp src/test/cpp/StudioAudioTest.cpp -o "$RUNNER_TEMP/studio-audio-test"
+          "$RUNNER_TEMP/studio-audio-test"
+          bash build_native.sh
+
       - name: Build native Steam Audio spatial library for Meridian Music
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_music ')
         run: |
@@ -455,7 +464,7 @@ jobs:
             fi
 
             src_zip=""
-            if [[ "$id" =~ ^(casio_calculator|meridian_music|meridian_file_manager|meridian_lyrics)$ ]] && [ -d "apps/$id/src/main/java" ]; then
+            if [[ "$id" =~ ^(casio_calculator|meridian_music|meridian_instrumental|meridian_file_manager|meridian_lyrics)$ ]] && [ -d "apps/$id/src/main/java" ]; then
               cp "apps/$id/store-meta.json" "$meta"
             elif gh release download "$SOURCE_RELEASE" --pattern "$id-source.zip" --dir "$work" --clobber 2>/dev/null; then
               src_zip="$work/$id-source.zip"
@@ -662,6 +671,13 @@ jobs:
                 done
               fi
               if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
+                if [ "$id" = "meridian_instrumental" ]; then
+                  mkdir -p "$work/test-classes"
+                  curl -fsSL --retry 3 -o "$work/json.jar" "https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar"
+                  test_cp="$work/classes:$work/json.jar:$stub_cp"
+                  javac --release 8 -cp "$test_cp" -d "$work/test-classes" "$src_root/src/test/java/vn/meridian/instrumental/StudioTest.java"
+                  java -cp "$work/test-classes:$test_cp" vn.meridian.instrumental.StudioTest
+                fi
                 if [[ "$id" == "meridian_file_manager" || "$id" == "meridian_music" || "$id" == "meridian_phone" ]]; then
                   mkdir -p "$work/junit" "$work/test-classes"
                   curl -fsSL --retry 3 -o "$work/junit/junit.jar" "https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar"
@@ -829,6 +845,19 @@ jobs:
             fi
           done
 
+      - name: Verify Meridian Studio native libraries
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_instrumental ')
+        run: |
+          set -euo pipefail
+          packages=("$RUNNER_TEMP/plugins-out"/meridian_instrumental-*.mpk)
+          test "${#packages[@]}" -eq 1
+          for abi in arm64-v8a armeabi-v7a; do
+            binary="lib/$abi/libmeridian_instrumental.so"
+            unzip -p "${packages[0]}" "$binary" > "$RUNNER_TEMP/studio-$abi.so"
+            cmp "apps/meridian_instrumental/src/main/jniLibs/$abi/libmeridian_instrumental.so" "$RUNNER_TEMP/studio-$abi.so"
+            readelf -lW "$RUNNER_TEMP/studio-$abi.so" | awk '$1=="LOAD"{seen=1; if ($NF!="0x4000" && $NF!="0x10000") bad=1} END{exit bad || !seen}'
+          done
+
       - name: Verify the Music payload and ARM64 page alignment
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_music ')
         run: |
@@ -880,4 +909,3 @@ jobs:
               --title "Meridian Plugin Store (v1)" \
               --notes "Independent .mpk plugin packages for Meridian."
           fi
-
