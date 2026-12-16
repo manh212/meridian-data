@@ -90,7 +90,7 @@ public final class StudioTest {
             SoundShelf.Pack pack=new SoundShelf.Pack("Piano điện","id"+i,"EP "+i);
             File file=new File("pack"+i,"004.sf3");
             for(int n=0;n<3;n++)pack.tones.add(new SoundShelf.Tone(file,
-                    new SoundFontBank.Preset("Tone "+n,n,0,0,1)));
+                    new SoundFontBank.Preset("Tone "+n,n,0,0,1),pack.key,pack.label));
             shelf.add(pack);
         }
         ArrangementProject project=ArrangementProject.createDefault();

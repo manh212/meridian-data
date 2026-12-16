@@ -8,10 +8,11 @@ import java.text.Normalizer;
 final class SoundShelf {
     static final String MIXED="Gói tổng hợp";
     static final class Tone {
-        final String path,name;
+        final String path,name,packKey,packLabel;
         final int bank,program;
-        Tone(File f, SoundFontBank.Preset preset) {
+        Tone(File f, SoundFontBank.Preset preset, String packKey, String packLabel) {
             path=f.getAbsolutePath();name=preset.name;bank=preset.bank;program=preset.preset;
+            this.packKey=packKey;this.packLabel=packLabel;
         }
         boolean matches(ArrangementProject.Layer l) {
             return path.equals(l.sfPath)&&bank==l.sfBank&&program==l.sfPreset;
@@ -86,7 +87,7 @@ final class SoundShelf {
                         String family=family(hint,p,gm);
                         Pack pack=split.get(family);
                         if(pack==null){pack=new Pack(family,id,name);split.put(family,pack);}
-                        pack.tones.add(new Tone(f,p));
+                        pack.tones.add(new Tone(f,p,id,name));
                     }
                 } catch(Exception failure){out.unreadable++;}
             }
@@ -126,5 +127,24 @@ final class SoundShelf {
     Pack adjacent(Pack selected,int delta){
         List<Pack> list=groups.get(selected.family);
         return list.get((list.indexOf(selected)+delta+list.size())%list.size());
+    }
+    List<Tone> tonesInFamily(String family){
+        List<Tone> all=new ArrayList<>();
+        List<Pack> list=groups.get(family);
+        if(list!=null)for(Pack p:list)all.addAll(p.tones);
+        return all;
+    }
+    int familyPosition(String family,ArrangementProject.Layer l){
+        List<Tone> all=tonesInFamily(family);
+        for(int i=0;i<all.size();i++)if(all.get(i).matches(l))return i;
+        return 0;
+    }
+    Tone stepInFamily(String family,ArrangementProject.Layer l,int delta){
+        List<Tone> all=tonesInFamily(family);
+        if(all.isEmpty())return null;
+        int cur=-1;
+        for(int i=0;i<all.size();i++)if(all.get(i).matches(l)){cur=i;break;}
+        int next=cur<0?0:(cur+delta+all.size())%all.size();
+        return all.get(next);
     }
 }

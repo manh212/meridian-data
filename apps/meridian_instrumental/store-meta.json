@@ -5,14 +5,14 @@
   "showOnHome": true,
   "showInTools": true,
   "name": "Meridian Studio",
-  "versionCode": 330,
-  "versionName": "3.3.0",
+  "versionCode": 331,
+  "versionName": "3.3.1",
   "minHostApi": 19,
   "entryClass": "vn.meridian.instrumental.InstrumentalPlugin",
   "summary": "Soạn nhạc theo ô nhịp, chơi đàn và phối nhiều lớp bằng Meridian.",
   "description": "Nhập nốt bằng bàn phím, chữ hoặc thiết bị MIDI. Vuốt để chọn thao tác riêng cho nốt, ô nhịp và lớp. Chỉnh trường độ, cao độ, lực đánh, gảy dây, rung và tremolo. Nhập tệp âm thanh, phối bằng SoundFont, xuất cả bài hoặc từng lớp.",
-  "highlights": "Chọn nhạc cụ, chuyển gói và đổi tiếng độc lập. Tìm theo tên hoặc đến thẳng số gói. Nghe và lặp từng đoạn.",
-  "changelog": "Thêm đàn tranh VCSL và nhiều gói SF3. Tách gói trong bộ chọn, tải theo lựa chọn, sửa danh mục khi chạy trong Meridian. Rút gọn thao tác trên nốt. Chơi SoundFont theo lực đánh.",
+  "highlights": "Vuốt lên hoặc xuống để đổi tiếng trong cùng danh mục. Nhấn hai lần vào Tiếng để chọn danh mục khác.",
+  "changelog": "Gộp bộ chọn tiếng theo danh mục nhạc cụ. Bổ sung thao tác vuốt chỉnh trường độ, quãng tám và cao độ nốt. Thu gọn bố cục bàn phím và thư viện SoundFont.",
   "commands": [
     {
       "id": "play",

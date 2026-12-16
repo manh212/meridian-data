@@ -12,9 +12,15 @@ class Actions extends View.AccessibilityDelegate {
 
     private MainActivity owner;
     private Runnable forward,backward;
+    private int rangeCur=0, rangeMax=1;
     Actions steps(String next,Runnable f,String prev,Runnable b){
         forward=f;backward=b;
         return add(next,f).add(prev,b);
+    }
+    Actions range(int cur,int max){
+        this.rangeMax=Math.max(1,max);
+        this.rangeCur=Math.max(0,Math.min(this.rangeMax,cur));
+        return this;
     }
     Actions(View view,int group,MainActivity owner){this(view,group);this.owner=owner;}
     @Override public void sendAccessibilityEvent(View v,int type){
@@ -37,8 +43,11 @@ class Actions extends View.AccessibilityDelegate {
     @Override public void onInitializeAccessibilityNodeInfo(View view,AccessibilityNodeInfo node){
         super.onInitializeAccessibilityNodeInfo(view,node);
         if(forward!=null){
+            node.setClassName(android.widget.SeekBar.class.getName());
             node.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
             node.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            node.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
+                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, rangeMax, rangeCur));
         }
         for(int i=0;i<names.size();i++)node.addAction(new AccessibilityNodeInfo.AccessibilityAction(base+i,names.get(i)));
     }
