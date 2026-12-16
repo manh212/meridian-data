@@ -139,5 +139,5 @@
       "actionClass": "vn.ghiam.cuocgoi.RecorderCommands$TrimRemoveAB"
     }
   ],
-  "changelog": "Khi ghi cuộc gọi ở chế độ Tự động và dùng micro, Ghi âm chuyển sang micro thường khi loa ngoài bật, kể cả khi bật giữa cuộc gọi. Ưu tiên 48 kHz nếu máy hỗ trợ. Khi tắt loa ngoài, ứng dụng tự chọn lại nguồn thu. Chất lượng giọng người bên kia còn phụ thuộc vào thiết bị."
+  "changelog": "Nếu vừa chọn bản ghi, Tạm dừng và Dừng áp dụng cho bản vừa chọn. Thông báo của bản cũ không điều khiển nhầm sang bản mới."
 }

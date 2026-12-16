@@ -45,12 +45,12 @@ public class MeridianMusicTest {
     }
 
     @Test public void oldToneRoutesOpenTheSameEqualizerWithoutASubmenu() {
-        assertTrue(MmPluginAudioMenus.opensEqualizer("eq"));
-        assertTrue(MmPluginAudioMenus.opensEqualizer("audio"));
-        assertTrue(MmPluginAudioMenus.opensEqualizer("speed_pitch"));
-        assertTrue(MmPluginAudioMenus.opensEqualizer("bass_treble"));
-        assertFalse(MmPluginAudioMenus.opensEqualizer(null));
-        assertFalse(MmPluginAudioMenus.opensEqualizer("spatial"));
+        assertTrue(MmUserPrefs.opensEqualizer("eq"));
+        assertTrue(MmUserPrefs.opensEqualizer("audio"));
+        assertTrue(MmUserPrefs.opensEqualizer("speed_pitch"));
+        assertTrue(MmUserPrefs.opensEqualizer("bass_treble"));
+        assertFalse(MmUserPrefs.opensEqualizer(null));
+        assertFalse(MmUserPrefs.opensEqualizer("spatial"));
     }
 
     @Test public void staleNotificationCannotReviveOrStopAReplacementSelection() {
@@ -63,6 +63,35 @@ public class MeridianMusicTest {
         state.renewNotification(546L);
         assertFalse(state.acceptsNotification(281L));
         assertTrue(state.acceptsNotification(546L));
+    }
+
+    @Test public void queuedHeadsetPressCannotActAfterCloseOrExternalTakeover() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        state.audiblePlaybackStarted();
+        state.renewNotification(78L);
+        long queued = state.notificationEpoch();
+        assertTrue(state.canRunQueuedHeadset(queued, state.permitsGeneric(true, false, false)));
+        assertFalse(state.canRunQueuedHeadset(queued, state.permitsGeneric(true, false, true)));
+        assertTrue(state.releaseIfCompeting(true));
+        assertFalse(state.canRunQueuedHeadset(queued, state.permitsGeneric(true, false, false)));
+        state.audiblePlaybackStarted();
+        state.renewNotification(79L);
+        assertFalse(state.canRunQueuedHeadset(queued, state.permitsGeneric(true, true, false)));
+        assertTrue(state.canRunQueuedHeadset(79L, state.permitsGeneric(true, true, false)));
+    }
+
+    @Test public void queuedTransientGainRechecksOwnershipTrackAndCompetingAudioAtDelivery() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        int ticket = state.newFocusRequest();
+        state.transientLoss(true);
+        assertTrue(state.takeResume(ticket));
+        assertTrue(state.canRunQueuedFocusResume(ticket, 21, 21, false));
+        assertFalse(state.canRunQueuedFocusResume(ticket, 21, 21, true));
+        assertFalse(state.canRunQueuedFocusResume(ticket, 21, 22, false));
+        state.abandonFocus();
+        assertFalse(state.canRunQueuedFocusResume(ticket, 21, 21, false));
+        int nextOwner = state.newFocusRequest();
+        assertFalse(state.takeResume(nextOwner));
     }
 
     @Test public void olderOnlinePrepareYieldsToNewButNotPreexistingExternalAudio() {

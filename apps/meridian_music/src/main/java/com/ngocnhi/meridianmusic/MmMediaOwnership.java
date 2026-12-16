@@ -22,6 +22,14 @@ final class MmMediaOwnership {
 
     boolean acceptsNotification(long epoch) { return epoch > 0L && notificationEpoch == epoch; }
 
+    boolean canRunQueuedHeadset(long epoch, boolean transportEligible) {
+        return transportEligible && acceptsNotification(epoch);
+    }
+
+    boolean canRunQueuedFocusResume(int ticket, int requestedTrack, int currentTrack, boolean competingAudio) {
+        return matches(ticket) && requestedTrack == currentTrack && !competingAudio;
+    }
+
     void beginPreparation(boolean competing) {
         if (preparing) return;
         preparing = true;

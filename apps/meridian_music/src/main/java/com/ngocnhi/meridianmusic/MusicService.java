@@ -2265,6 +2265,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
         headsetResume = null;
         h.removeCallbacks(headsetRun);
         headsetClicks = 0;
+        headsetEpoch = 0L;
     }
 
     private void releaseControls() {
@@ -2406,11 +2407,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
             final int generation = playGen;
             focusResume = () -> {
                 focusResume = null;
-                if (!mediaOwnership.matches(ticket) || generation != playGen || host == null
-                        || !ReaderAccess.enabled(host) || playbackRequested()
+                if (host == null || !ReaderAccess.enabled(host) || playbackRequested()
                         || roomSpeakerWait.active()) return;
-                if (hasCompetingAudio() || !Mm.prefs(this).getBoolean("resume_after_call", true)) {
-                    abandonFocus();
+                if (!mediaOwnership.canRunQueuedFocusResume(ticket, generation, playGen, hasCompetingAudio())
+                        || !Mm.prefs(this).getBoolean("resume_after_call", true)) {
+                    if (mediaOwnership.matches(ticket) && generation == playGen) abandonFocus();
                     return;
                 }
                 start(true);
@@ -2516,11 +2517,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
     // =====================================================================
 
     private int headsetClicks = 0;
+    private long headsetEpoch;
     private final Runnable headsetRun = new Runnable() {
         public void run() {
             int n = headsetClicks;
+            long epoch = headsetEpoch;
             headsetClicks = 0;
-            if (!allowSystemControls()) return;
+            headsetEpoch = 0L;
+            if (!mediaOwnership.canRunQueuedHeadset(epoch, allowSystemControls())) return;
             int hm = Mm.prefs(MusicService.this).getInt("headset_mode", 0);
             if (n == 1) {
                 toggle();
@@ -2646,6 +2650,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
                         || k.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
                     // Nút tai nghe: 1 lần phát/dừng, 2 lần bài tiếp, 3 lần bài trước
                     if (k.getAction() == KeyEvent.ACTION_DOWN && k.getRepeatCount() == 0) {
+                        long epoch = mediaOwnership.notificationEpoch();
+                        if (headsetEpoch != epoch) headsetClicks = 0;
+                        headsetEpoch = epoch;
                         headsetClicks++;
                         h.removeCallbacks(headsetRun);
                         h.postDelayed(headsetRun, 400);

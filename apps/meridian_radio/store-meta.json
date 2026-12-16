@@ -134,5 +134,6 @@
       "actionClass": "com.apk.radio.RadioQuickCommands$PlayFocusedChannel",
       "voicePhrases": ["phát kênh đang chọn", "mở kênh đang trỏ"]
     }
-  ]
+  ],
+  "changelog": "Tua bản phát lại đang tạm dừng không tự bật phát. Khi chuyển sang Nghe nhạc, bản ghi Radio chạy nền không bị dừng theo."
 }

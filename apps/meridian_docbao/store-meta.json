@@ -73,5 +73,6 @@
         "tỉ số bóng đá hôm nay"
       ]
     }
-  ]
+  ],
+  "changelog": "Đọc Báo không tự đọc lại khi đã nhường quyền phát cho ứng dụng khác. Bạn vẫn có thể chọn Phát trực tiếp trong Đọc Báo."
 }

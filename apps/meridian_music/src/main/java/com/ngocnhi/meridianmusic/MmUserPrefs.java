@@ -33,6 +33,11 @@ final class MmUserPrefs {
 
     private MmUserPrefs() {}
 
+    static boolean opensEqualizer(String panel) {
+        return "eq".equals(panel) || "audio".equals(panel) || "speed_pitch".equals(panel)
+                || "bass_treble".equals(panel);
+    }
+
     static boolean replayGainEnabled(SharedPreferences prefs) {
         return prefs != null && prefs.getBoolean(KEY_REPLAY_GAIN, REPLAY_GAIN_DEFAULT);
     }

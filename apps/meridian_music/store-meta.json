@@ -153,5 +153,6 @@
       ]
     }
   ],
-  "toolProviderClass": "com.ngocnhi.meridianmusic.MusicToolProvider"
+  "toolProviderClass": "com.ngocnhi.meridianmusic.MusicToolProvider",
+  "changelog": "Nghe nhạc không tự phát lại khi đã nhường âm thanh cho ứng dụng khác. Nút tai nghe và thông báo cũ không điều khiển phiên đã đóng. Cài đặt giữ bộ chỉnh âm 10 băng; Cân bằng âm lượng (ReplayGain) mặc định tắt."
 }

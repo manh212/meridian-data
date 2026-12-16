@@ -90,13 +90,8 @@ final class MmPluginAudioMenus {
         return fallback;
     }
 
-    static boolean opensEqualizer(String panel) {
-        return "eq".equals(panel) || "audio".equals(panel) || "speed_pitch".equals(panel)
-                || "bass_treble".equals(panel);
-    }
-
     static boolean openPanel(MusicActivity a, String panel) {
-        if (opensEqualizer(panel)) {
+        if (MmUserPrefs.opensEqualizer(panel)) {
             openEqualizer(a);
             return true;
         }
