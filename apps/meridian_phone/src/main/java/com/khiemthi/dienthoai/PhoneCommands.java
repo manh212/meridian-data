@@ -297,6 +297,11 @@ public final class PhoneCommands {
                 return "Đã chuyển đầu ra âm thanh";
             }
             if (CallManager.hasCalls()) {
+                String label = CallManager.cycleAudioRoute();
+                if (label != null) {
+                    CallManager.postChanged();
+                    return "Đã chuyển sang " + label;
+                }
                 boolean next = !CallManager.speakerOn();
                 CallManager.setSpeaker(next);
                 CallManager.postChanged();

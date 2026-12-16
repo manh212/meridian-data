@@ -226,6 +226,9 @@ public class SettingsActivity extends Activity {
         choice("Cách đọc khi bấm phím", Prefs.KEY_ECHO, Prefs.KEY_ECHO_NAMES);
         choice("Âm thanh khi bấm phím", Prefs.KEY_SOUND, Prefs.KEY_SOUND_NAMES);
         choice("Rung khi bấm phím", Prefs.KEY_VIBRATE, Prefs.KEY_VIBRATE_NAMES);
+        toggle("Gợi ý số khi bấm bàn phím", Prefs.DIAL_SUGGESTIONS);
+        toggle("Xác nhận trước khi gọi từ bàn phím", Prefs.CONFIRM_DIAL);
+        toggle("Giữ số trên bàn phím sau khi gọi", Prefs.KEEP_DIAL_NUMBER);
     }
 
     private void callPage() {
@@ -260,6 +263,7 @@ public class SettingsActivity extends Activity {
         toggle("Rung khi cuộc gọi được kết nối", Prefs.VIBRATE_CONNECT);
         toggle("Rung khi cuộc gọi kết thúc", Prefs.VIBRATE_END);
         toggle("Tắt màn hình khi áp tai (cảm biến tiệm cận)", Prefs.PROXIMITY);
+        toggle("Bảng thao tác nhanh sau cuộc gọi", Prefs.AFTER_CALL);
         link("Thông tin SIM", () -> {
             List<SimCards.Sim> sims = SimCards.list(this);
             StringBuilder t = new StringBuilder();

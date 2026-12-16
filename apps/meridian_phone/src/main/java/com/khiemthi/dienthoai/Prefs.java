@@ -25,11 +25,15 @@ final class Prefs {
     static final String KEY_ECHO = "key_echo";                     // 0 không đọc, 1 đọc ký tự, 2 đọc cả dãy số
     static final String KEY_SOUND = "key_sound";                   // 0 tắt, 1 âm phím điện thoại, 2 tiếng gõ của máy
     static final String KEY_VIBRATE = "key_vibrate";               // 0 tắt, 1 nhẹ, 2 vừa, 3 mạnh
+    static final String DIAL_SUGGESTIONS = "dial_suggestions";     // gợi ý số và tên T9 khi bấm bàn phím
+    static final String CONFIRM_DIAL = "confirm_dial";             // xác nhận trước khi gọi từ bàn phím
+    static final String KEEP_DIAL_NUMBER = "keep_dial_number";     // giữ số trên bàn phím sau khi gọi
 
     // Cài đặt cuộc gọi
     static final String VIBRATE_CONNECT = "vibrate_connect";
     static final String VIBRATE_END = "vibrate_end";
     static final String PROXIMITY = "proximity";
+    static final String AFTER_CALL = "after_call";                 // bảng thao tác nhanh sau cuộc gọi (mặc định tắt)
     static final String SPEAKER_OUT = "speaker_out";               // tự bật loa ngoài khi gọi đi
     static final String SPEAKER_IN = "speaker_in";                 // tự bật loa ngoài khi nghe cuộc gọi đến
     static final String DEFAULT_SIM = "default_sim";               // 0 luôn hỏi, 1 SIM 1, 2 SIM 2
@@ -83,7 +87,7 @@ final class Prefs {
 
     static boolean defaultBool(String key) {
         switch (key) {
-            case ANNOUNCE: case VIBRATE_CONNECT: case VIBRATE_END: case PROXIMITY: case BLOCK_NOTIFY: return true;
+            case ANNOUNCE: case VIBRATE_CONNECT: case VIBRATE_END: case PROXIMITY: case BLOCK_NOTIFY: case DIAL_SUGGESTIONS: return true;
             default: return false;
         }
     }

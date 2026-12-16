@@ -49,6 +49,9 @@ public class AutoBackup extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         Context c = context.getApplicationContext();
+        if (intent != null && Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+            CallbackAlarm.rescheduleAll(c);
+        }
         int mode = mode(c);
         if (mode == OFF) return;
         long every = mode == DAILY ? 24 * 3600_000L : 7 * 24 * 3600_000L;

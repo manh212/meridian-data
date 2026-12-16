@@ -55,10 +55,9 @@ final class CallManager {
                     return;
                 }
                 prefs.edit().putString("recording_speaker_handled", token).apply();
-                CallAudioState audio = service.getCallAudioState();
-                if (call == null || isFake(call) || calls.size() != 1 || audio == null
-                        || audio.getRoute() != CallAudioState.ROUTE_EARPIECE
-                        || (audio.getSupportedRouteMask() & CallAudioState.ROUTE_SPEAKER) == 0
+                if (call == null || isFake(call) || calls.size() != 1
+                        || !service.isEarpieceRoute()
+                        || !service.canSelectSpeaker()
                         || prefs.getInt("auto_call_speaker", 0) != 1) return;
                 setSpeaker(true);
                 speakerOwner = call;
@@ -151,7 +150,12 @@ final class CallManager {
             // a relative of the SOS list who keeps calling gets your position
             SosService.missedCall(ctx, number(call));
         }
-        boolean wasConnected = connectedAt.remove(call) != null;
+        boolean fake = isFake(call);
+        String endedNumber = number(call);
+        String endedName = app != null ? name(app, call) : "";
+        Long connAt = connectedAt.remove(call);
+        boolean wasConnected = connAt != null;
+        long durationSec = wasConnected ? Math.max(0L, (System.currentTimeMillis() - connAt) / 1000L) : 0L;
         stopTimer(call);
         calls.remove(call);
         names.remove(call);
@@ -164,7 +168,13 @@ final class CallManager {
         if (calls.isEmpty()) MeridianRecorderBridge.stopIfStarted(app);
         if (wasConnected && app != null && Prefs.bool(app, Prefs.VIBRATE_END)) vibrate(new long[]{0, 120, 120, 120});
         if (ringing() == null) stopAnnounce();
-        if (calls.isEmpty()) stopWatchers();
+        if (calls.isEmpty()) {
+            stopWatchers();
+            if (!fake && app != null && !endedNumber.isEmpty() && !Forwarding.isCode(endedNumber)
+                    && Prefs.bool(app, Prefs.AFTER_CALL)) {
+                AfterCall.onCallEnded(app, endedNumber, endedName, wasConnected, durationSec);
+            }
+        }
         notifyChanged();
     }
 
@@ -357,22 +367,22 @@ final class CallManager {
         else c.disconnect();
     }
 
-    @SuppressWarnings("deprecation")
     static boolean speakerOn() {
-        CallAudioState s = service == null ? null : service.getCallAudioState();
-        return s != null && s.getRoute() == CallAudioState.ROUTE_SPEAKER;
+        return service != null && service.speakerOn();
     }
 
-    @SuppressWarnings("deprecation")
     static void setSpeaker(boolean on) {
         speakerOwner = null;
-        if (service != null) service.setAudioRoute(on ? CallAudioState.ROUTE_SPEAKER : CallAudioState.ROUTE_WIRED_OR_EARPIECE);
+        if (service != null) service.selectSpeaker(on);
     }
 
-    @SuppressWarnings("deprecation")
+    static String cycleAudioRoute() {
+        speakerOwner = null;
+        return service == null ? null : service.cycleRoute();
+    }
+
     static boolean muted() {
-        CallAudioState s = service == null ? null : service.getCallAudioState();
-        return s != null && s.isMuted();
+        return service != null && service.callMuted();
     }
 
     static void setMuted(boolean on) { if (service != null) service.setMuted(on); }

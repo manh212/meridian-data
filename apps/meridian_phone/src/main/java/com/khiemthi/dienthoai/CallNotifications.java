@@ -108,6 +108,7 @@ final class CallNotifications {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
             String a = intent.getAction();
+            if (CallbackAlarm.handleAction(context, intent)) return;
             if (ACTION_ANSWER.equals(a)) { CallManager.answer(CallManager.ringing()); CallManager.showScreen(); }
             else if (ACTION_REJECT.equals(a)) CallManager.reject(CallManager.ringing());
             else if (ACTION_END.equals(a)) CallManager.end(CallManager.primary());

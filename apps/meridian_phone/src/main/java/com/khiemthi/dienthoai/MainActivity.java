@@ -90,7 +90,11 @@ public class MainActivity extends Activity {
     // Bàn phím
     private EditText numberField;
     private TextView numberInfo;
+    private ScrollView suggestionScroll;
+    private LinearLayout suggestionRow;
+    private View keypadSpacer;
     private Button newContactButton;
+    private final DialSuggestions dialSuggestions = new DialSuggestions();
     private LinearLayout simRow;
     private boolean cleaning;
 
@@ -136,7 +140,9 @@ public class MainActivity extends Activity {
         String searchName = "", searchNote = "";
         PhoneSearch.Number searchNumber;
         long id; String number = ""; String name = ""; String note = ""; int type; long date; long duration;
+        boolean isRead = true; int unreadMissedCount = 0;
         int groupCount = 1; boolean groupSameType = true; final List<Long> groupIds = new ArrayList<>();
+        final List<CallEntry> groupEntries = new ArrayList<>();
     }
 
     static final class Contact {
@@ -236,6 +242,8 @@ public class MainActivity extends Activity {
             initialLoad = false;
             refreshAll();
         }
+        updateNumberInfo();
+        maybeShowAfterCall();
     }
 
     @Override
@@ -276,6 +284,20 @@ public class MainActivity extends Activity {
             }
         }
         String action = intent.getAction();
+        if (CallbackAlarm.ACTION_CALL.equals(action)) {
+            intent.setAction(null);
+            String cbNumber = CallbackAlarm.takeCall(this, intent);
+            if (cbNumber != null && !cbNumber.isEmpty()) {
+                CallbackAlarm.cancel(this, cbNumber);
+                callChoosingSim(cbNumber);
+            }
+            return;
+        }
+        if (AfterCall.ACTION_SHOW.equals(action)) {
+            intent.setAction(null);
+            maybeShowAfterCall();
+            return;
+        }
         String extraNumber = intent.getStringExtra(MissedCalls.EXTRA_NUMBER);
         if (MissedCalls.ACTION_SHOW.equals(action)) {
             // tapping the missed-call notification: open the call log showing missed calls
@@ -423,7 +445,7 @@ public class MainActivity extends Activity {
         page.setPadding(dp(8), 0, dp(8), dp(4));
 
         numberField = new EditText(this);
-        numberField.setTextSize(30);
+        numberField.setTextSize(26);
         numberField.setTextColor(ui.ink);
         numberField.setHintTextColor(ui.secondary);
         numberField.setGravity(Gravity.CENTER);
@@ -445,9 +467,22 @@ public class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
                 if (cleaning) return;
-                String raw = s.toString(), clean = PhoneNumbers.extract(raw);
+                String raw = s.toString();
+                String clean = PhoneNumbers.extract(raw);
                 if (!raw.equals(clean)) {
-                    // số dán vào có dấu chấm, khoảng trắng, chữ… chỉ giữ lại phần quay số được
+                    // Nếu dán cả đoạn tin nhắn có lẫn nhiều chữ/số, tự tách đúng số điện thoại hợp lệ
+                    List<PastedNumbers.Candidate> pasted = raw.length() > clean.length() + 2
+                            ? PastedNumbers.find(raw) : java.util.Collections.emptyList();
+                    if (pasted.size() == 1) {
+                        clean = pasted.get(0).number;
+                    } else if (pasted.size() > 1) {
+                        cleaning = true;
+                        s.replace(0, s.length(), "");
+                        cleaning = false;
+                        choosePastedNumber(pasted);
+                        updateNumberInfo();
+                        return;
+                    }
                     cleaning = true;
                     s.replace(0, s.length(), clean);
                     cleaning = false;
@@ -464,9 +499,20 @@ public class MainActivity extends Activity {
         numberInfo.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         page.addView(numberInfo, new LinearLayout.LayoutParams(-1, -2));
 
+        suggestionScroll = new ScrollView(this);
+        suggestionScroll.setVisibility(View.GONE);
+        suggestionRow = new LinearLayout(this);
+        suggestionRow.setOrientation(LinearLayout.VERTICAL);
+        suggestionRow.setPadding(0, dp(2), 0, dp(4));
+        suggestionScroll.addView(suggestionRow, new FrameLayout.LayoutParams(-1, -2));
+        page.addView(suggestionScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        keypadSpacer = new View(this);
+        page.addView(keypadSpacer, new LinearLayout.LayoutParams(-1, 0, 0.35f));
+
         newContactButton = button("＋ Tạo liên hệ mới", "Tạo liên hệ mới với số này", v -> addContact(numberField.getText().toString()));
         ui.styleSoftButton(newContactButton);
-        newContactButton.setTextSize(16);
+        newContactButton.setTextSize(15);
         newContactButton.setVisibility(View.GONE);
         page.addView(newContactButton, new LinearLayout.LayoutParams(-1, -2));
 
@@ -480,12 +526,12 @@ public class MainActivity extends Activity {
                 String[] k = keys[r * 3 + c];
                 row.addView(key(k[0], k[1]), new LinearLayout.LayoutParams(0, -1, 1f));
             }
-            grid.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+            grid.addView(row, new LinearLayout.LayoutParams(-1, dp(56)));
         }
-        page.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1f));
+        page.addView(grid, new LinearLayout.LayoutParams(-1, -2));
 
         simRow = new LinearLayout(this);
-        page.addView(simRow, new LinearLayout.LayoutParams(-1, dp(72)));
+        page.addView(simRow, new LinearLayout.LayoutParams(-1, dp(60)));
         buildSimRow();
         return page;
     }
@@ -502,7 +548,7 @@ public class MainActivity extends Activity {
             if (!say.isEmpty()) announce(say);
         });
         ui.styleKey(b);
-        b.setTextSize(24);
+        b.setTextSize(21);
         if (digit.equals("0")) {
             b.setContentDescription("0. Nhấn giữ để nhập dấu cộng");
             b.setOnLongClickListener(v -> { type("+"); announce("Cộng"); return true; });
@@ -554,6 +600,116 @@ public class MainActivity extends Activity {
         if (name != null && !name.isEmpty()) info.append(name);
         if (!origin.isEmpty()) info.append(info.length() > 0 ? " · " : "").append(origin);
         numberInfo.setText(info.toString());
+        updateDialSuggestions(number);
+    }
+
+    private void updateDialSuggestions(String entered) {
+        if (suggestionRow == null || suggestionScroll == null) return;
+        suggestionRow.removeAllViews();
+        if (!Prefs.bool(this, Prefs.DIAL_SUGGESTIONS) || entered == null || entered.isEmpty()) {
+            suggestionScroll.setVisibility(View.GONE);
+            if (keypadSpacer != null) keypadSpacer.setVisibility(View.VISIBLE);
+            return;
+        }
+        List<DialSuggestions.Entry> matches = dialSuggestions.find(entered, 6);
+        if (matches.isEmpty()) {
+            suggestionScroll.setVisibility(View.GONE);
+            if (keypadSpacer != null) keypadSpacer.setVisibility(View.VISIBLE);
+            return;
+        }
+        for (DialSuggestions.Entry match : matches) {
+            String pretty = PhoneNumbers.pretty(match.number);
+            boolean hasName = !match.name.isEmpty() && !match.name.equals(pretty);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(ui.cardDrawable(false));
+            card.setPadding(dp(12), dp(8), dp(12), dp(8));
+            card.setClickable(true);
+            card.setFocusable(true);
+
+            TextView title = new TextView(this);
+            title.setText(hasName ? match.name : pretty);
+            title.setTextSize(17);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setTextColor(ui.ink);
+            card.addView(title);
+
+            if (hasName) {
+                TextView sub = new TextView(this);
+                sub.setText(pretty);
+                sub.setTextSize(14);
+                sub.setTextColor(ui.secondary);
+                card.addView(sub);
+            }
+
+            String spoken = hasName
+                    ? match.name + ". Số " + PhoneNumbers.spoken(match.number)
+                    : PhoneNumbers.spoken(match.number);
+            card.setContentDescription(spoken);
+
+            CallEntry fallbackEntry = match.contact == null ? match.callEntry : null;
+            if (match.contact == null && fallbackEntry == null) {
+                fallbackEntry = new CallEntry();
+                fallbackEntry.number = match.number;
+                fallbackEntry.name = match.name;
+            }
+            final CallEntry actionEntry = fallbackEntry;
+            card.setAccessibilityDelegate(rowActions(actionEntry, match.contact));
+            card.setOnClickListener(v -> callFromSuggestion(match));
+            card.setOnLongClickListener(v -> {
+                if (match.contact != null) showContactActions(match.contact);
+                else showCallActions(actionEntry);
+                return true;
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(4);
+            suggestionRow.addView(card, lp);
+        }
+        suggestionScroll.setVisibility(View.VISIBLE);
+        if (keypadSpacer != null) keypadSpacer.setVisibility(View.GONE);
+    }
+
+    private void callFromSuggestion(DialSuggestions.Entry match) {
+        String target = match.number;
+        String spokenTarget = !match.name.isEmpty() ? match.name : display(target);
+        Runnable proceed = () -> {
+            callChoosingSim(target);
+            prefs.edit().putString("last_dialed", target).apply();
+            if (!Prefs.bool(this, Prefs.KEEP_DIAL_NUMBER)) numberField.setText("");
+        };
+        if (Prefs.bool(this, Prefs.CONFIRM_DIAL)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Xác nhận gọi")
+                    .setMessage("Gọi " + spokenTarget + "?")
+                    .setPositiveButton("Gọi", (d, w) -> proceed.run())
+                    .setNegativeButton("Hủy", null)
+                    .show();
+            return;
+        }
+        proceed.run();
+    }
+
+    private void choosePastedNumber(List<PastedNumbers.Candidate> candidates) {
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            PastedNumbers.Candidate c = candidates.get(i);
+            String pretty = PhoneNumbers.pretty(c.number);
+            labels[i] = c.context.isEmpty() || c.context.equals(c.number) ? pretty : pretty + " · " + c.context;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Chọn số vừa dán")
+                .setItems(labels, (d, w) -> {
+                    String num = candidates.get(w).number;
+                    cleaning = true;
+                    numberField.setText(num);
+                    numberField.setSelection(num.length());
+                    cleaning = false;
+                    updateNumberInfo();
+                    announce("Đã điền " + display(num));
+                })
+                .setNegativeButton("Hủy", null)
+                .show();
     }
 
     /** Row between the keypad and the tabs: one call button per SIM with its network, and Xóa under "#". */
@@ -610,32 +766,44 @@ public class MainActivity extends Activity {
             return;
         }
         SpeedDial.Entry speed = SpeedDial.get(this, number);
-        if (speed != null) {
-            announce("Gọi nhanh " + (speed.name.isEmpty() ? PhoneNumbers.spoken(speed.number) : speed.name));
-            numberField.setText("");
-            prefs.edit().putString("last_dialed", speed.number).apply();
-            call(speed.number, sim);
+        String target = speed != null ? speed.number : number;
+        String spokenTarget = speed != null
+                ? (speed.name.isEmpty() ? PhoneNumbers.spoken(speed.number) : speed.name)
+                : display(target);
+        Runnable proceed = () -> {
+            if (speed != null) announce("Gọi nhanh " + spokenTarget);
+            if (call(target, sim)) {
+                prefs.edit().putString("last_dialed", target).apply();
+                if (!Prefs.bool(this, Prefs.KEEP_DIAL_NUMBER)) numberField.setText("");
+            }
+        };
+        if (Prefs.bool(this, Prefs.CONFIRM_DIAL)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Xác nhận gọi")
+                    .setMessage("Gọi " + spokenTarget + "?")
+                    .setPositiveButton("Gọi", (d, w) -> proceed.run())
+                    .setNegativeButton("Hủy", null)
+                    .show();
             return;
         }
-        // the number goes away as soon as the call is placed, whether it connects or not
-        numberField.setText("");
-        prefs.edit().putString("last_dialed", number).apply();
-        call(number, sim);
+        proceed.run();
     }
 
-    private void call(String number, SimCards.Sim sim) {
+    private boolean call(String number, SimCards.Sim sim) {
         if (BlockList.isBlocked(this, number)) {
             announce("Số " + PhoneNumbers.spoken(number) + " đang bị chặn. Bỏ chặn trong Cài đặt cuộc gọi, Chặn cuộc gọi.");
-            return;
+            return false;
         }
         if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             announce("Chưa cấp quyền gọi điện cho Meridian.");
-            return;
+            return false;
         }
         try {
             SimCards.call(this, number, sim);
+            return true;
         } catch (Exception e) {
             announce("Không gọi được: " + e.getMessage());
+            return false;
         }
     }
 
@@ -851,6 +1019,9 @@ public class MainActivity extends Activity {
                 who = labelName.isEmpty() ? display(c.number) : labelName;
                 String origin = PhoneNumbers.origin(c.number);
                 StringBuilder d = new StringBuilder();
+                if (c.unreadMissedCount > 0) {
+                    d.append(c.unreadMissedCount).append(" cuộc gọi chưa đọc · ");
+                }
                 if (c.groupCount > 1) {
                     if (c.groupSameType) {
                         d.append(c.groupCount).append(" ").append(typeName(c.type).toLowerCase(Locale.ROOT))
@@ -868,14 +1039,15 @@ public class MainActivity extends Activity {
                 top = who;
                 bottom = d.toString();
                 String spokenWho = labelName.isEmpty() ? PhoneNumbers.spoken(c.number) : labelName;
+                String unreadPrefix = c.unreadMissedCount > 0 ? c.unreadMissedCount + " cuộc gọi chưa đọc, " : "";
                 if (c.groupCount > 1) {
-                    spoken = spokenWho + ", "
+                    spoken = spokenWho + ", " + unreadPrefix
                             + (c.groupSameType ? c.groupCount + " " + typeName(c.type).toLowerCase(Locale.ROOT) : c.groupCount + " cuộc gọi")
                             + ", gần nhất " + (!c.groupSameType ? typeName(c.type).toLowerCase(Locale.ROOT) + " " : "") + when(c.date)
                             + (!labelName.isEmpty() ? ". Số " + PhoneNumbers.spoken(c.number) : "")
                             + (origin.isEmpty() ? "" : ". " + origin);
                 } else {
-                    spoken = spokenWho + ". " + typeName(c.type) + ". " + when(c.date)
+                    spoken = spokenWho + ", " + unreadPrefix + typeName(c.type) + ". " + when(c.date)
                             + (c.duration > 0 ? ". " + PhoneNumbers.duration(c.duration) : "")
                             + (!labelName.isEmpty() ? ". Số " + PhoneNumbers.spoken(c.number) : "")
                             + (origin.isEmpty() ? "" : ". " + origin);
@@ -888,8 +1060,16 @@ public class MainActivity extends Activity {
                     textPart.setOnClickListener(v -> toggleCallSelection(c));
                     textPart.setOnLongClickListener(v -> { showBulkActions(); return true; });
                 } else {
-                    textPart.setOnClickListener(v -> showCallActions(c));
-                    textPart.setOnLongClickListener(v -> { showCallActions(c); return true; });
+                    textPart.setOnClickListener(v -> {
+                        markCallGroupRead(c);
+                        if (c.groupCount > 1) showCallGroupHistory(c);
+                        else showCallActions(c);
+                    });
+                    textPart.setOnLongClickListener(v -> {
+                        markCallGroupRead(c);
+                        showCallActions(c);
+                        return true;
+                    });
                 }
                 textPart.setAccessibilityDelegate(rowActions(c, null));
             } else {
@@ -1158,7 +1338,7 @@ public class MainActivity extends Activity {
         return name != null ? name : PhoneNumbers.pretty(number);
     }
 
-    private static String typeName(int type) {
+    static String typeName(int type) {
         switch (type) {
             case CallLog.Calls.INCOMING_TYPE: return "Cuộc gọi đến";
             case CallLog.Calls.OUTGOING_TYPE: return "Cuộc gọi đi";
@@ -1224,6 +1404,11 @@ public class MainActivity extends Activity {
                 nameByNumber.clear();
                 contactByNumber.clear();
                 for (Contact c : finalContacts) for (String n : c.numbers) { nameByNumber.put(PhoneNumbers.key(n), c.name); contactByNumber.put(PhoneNumbers.key(n), c); }
+                dialSuggestions.clear();
+                for (Contact c : finalContacts) dialSuggestions.addContact(c);
+                for (CallEntry c : allCalls) {
+                    dialSuggestions.addCall(c);
+                }
                 callsEmpty.setTag(callsOk ? null : "no-permission");
                 contactsEmpty.setTag(contactsOk ? null : "no-permission");
                 applyFilters();
@@ -1338,7 +1523,8 @@ public class MainActivity extends Activity {
 
     private CallPage readCalls() {
         CallPage out = new CallPage();
-        String[] cols = {CallLog.Calls._ID, CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION};
+        Set<String> seenMissed = prefs.getStringSet("seen_missed_ids", Collections.emptySet());
+        String[] cols = {CallLog.Calls._ID, CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION, CallLog.Calls.IS_READ};
         try (Cursor c = getContentResolver().query(CallLog.Calls.CONTENT_URI, cols, null, null, CallLog.Calls.DATE + " DESC")) {
             if (c == null) { out.unavailable = true; return out; }
             while (c.moveToNext()) {
@@ -1350,6 +1536,8 @@ public class MainActivity extends Activity {
                 e.type = c.getInt(3);
                 e.date = c.getLong(4);
                 e.duration = c.getLong(5);
+                int readFlag = c.getColumnCount() > 6 && !c.isNull(6) ? c.getInt(6) : 1;
+                e.isRead = e.type != CallLog.Calls.MISSED_TYPE || readFlag != 0 || seenMissed.contains(String.valueOf(e.id));
                 out.add(e);
             }
         } catch (Exception failed) {
@@ -1434,32 +1622,11 @@ public class MainActivity extends Activity {
                 filtered.add(c);
             }
         }
-        if (!newestFirst) Collections.reverse(filtered);
         shownCalls.clear();
         if (query.isEmpty()) {
-            for (CallEntry c : filtered) {
-                String k = CallLogRemoval.identity(c.number);
-                CallEntry prev = shownCalls.isEmpty() ? null : shownCalls.get(shownCalls.size() - 1);
-                if (prev != null && !k.isEmpty() && k.equals(CallLogRemoval.identity(prev.number))) {
-                    prev.groupCount++;
-                    prev.groupIds.add(c.id);
-                    if (prev.type != c.type) prev.groupSameType = false;
-                } else {
-                    CallEntry g = new CallEntry();
-                    g.id = c.id;
-                    g.number = c.number;
-                    g.name = c.name;
-                    g.note = c.note;
-                    g.type = c.type;
-                    g.date = c.date;
-                    g.duration = c.duration;
-                    g.groupCount = 1;
-                    g.groupSameType = true;
-                    g.groupIds.add(c.id);
-                    shownCalls.add(g);
-                }
-            }
+            shownCalls.addAll(ContactCallHistory.groupByPerson(filtered, contactByNumber, newestFirst));
         } else {
+            if (!newestFirst) Collections.reverse(filtered);
             shownCalls.addAll(filtered);
         }
         shownContacts.clear();
@@ -1532,6 +1699,8 @@ public class MainActivity extends Activity {
         if (!c.number.isEmpty()) {
             addCallChoices(c.number, labels, actions);
             labels.add("Nhắn tin"); actions.add(() -> sms(c.number));
+            String cbName = !c.name.isEmpty() ? c.name : c.note;
+            labels.add("Hẹn nhắc gọi lại"); actions.add(() -> showCallbackReminderDialog(c.number, cbName));
             labels.add("Sửa số trước khi gọi"); actions.add(() -> editNumberBeforeCall(c.number));
             labels.add("Nghe lại bản ghi cuộc gọi"); actions.add(() -> openCallRecordings(c.number, !c.name.isEmpty() ? c.name : c.note, c.date));
         }
@@ -1546,7 +1715,7 @@ public class MainActivity extends Activity {
             actions.add(() -> showCustomAlertDialog(c.number, !c.name.isEmpty() ? c.name : (!c.note.isEmpty() ? c.note : PhoneNumbers.pretty(c.number))));
             labels.add("Sao chép số"); actions.add(() -> copy(c.number));
             labels.add("Chia sẻ số"); actions.add(() -> shareNumber(c.number, c.name));
-            labels.add("Xem lịch sử gọi với số này"); actions.add(() -> showHistoryForNumber(c.number));
+            labels.add("Xem lịch sử gọi với số này"); actions.add(() -> showCallGroupHistory(c));
             addMessengerChoices(c.number, null, labels, actions);
             addBlockChoice(c.number, c.name, labels, actions);
         }
@@ -1575,7 +1744,7 @@ public class MainActivity extends Activity {
         }
         if (!c.numbers.isEmpty()) {
             labels.add("Nhắn tin"); actions.add(() -> pickNumber(c, this::sms));
-            labels.add("Xem lịch sử gọi với người này"); actions.add(() -> pickNumber(c, this::showHistoryForNumber));
+            labels.add("Xem lịch sử gọi với người này"); actions.add(() -> showContactCallHistory(c));
             labels.add("Nghe lại bản ghi cuộc gọi"); actions.add(() -> openCallRecordings(c.numbers.get(0), c.name, 0L));
             labels.add("Nhạc chuông và rung riêng"); actions.add(() -> pickNumber(c, n -> showCustomAlertDialog(n, c.name)));
             labels.add("Gán phím gọi nhanh"); actions.add(() -> assignSpeedDialForContact(c));
@@ -1596,6 +1765,139 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title)
                 .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
                 .setNegativeButton("Đóng", null).show();
+    }
+
+    private void markCallGroupRead(CallEntry c) {
+        if (c == null || c.unreadMissedCount <= 0) return;
+        final Set<Long> ids = new LinkedHashSet<>();
+        if (c.groupIds.isEmpty()) ids.add(c.id);
+        else ids.addAll(c.groupIds);
+
+        Set<String> seen = new LinkedHashSet<>(prefs.getStringSet("seen_missed_ids", Collections.emptySet()));
+        for (Long id : ids) seen.add(String.valueOf(id));
+        if (seen.size() > 250) {
+            List<String> list = new ArrayList<>(seen);
+            seen = new LinkedHashSet<>(list.subList(list.size() - 200, list.size()));
+        }
+        prefs.edit().putStringSet("seen_missed_ids", seen).apply();
+
+        c.unreadMissedCount = 0;
+        c.isRead = true;
+        for (CallEntry e : c.groupEntries) e.isRead = true;
+        for (CallEntry e : allCalls) {
+            if (ids.contains(e.id)) e.isRead = true;
+        }
+        callsAdapter.notifyDataSetChanged();
+
+        if (granted(Manifest.permission.WRITE_CALL_LOG) && !ids.isEmpty()) {
+            final Context appCtx = getApplicationContext();
+            background.execute(() -> {
+                try {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(CallLog.Calls.IS_READ, 1);
+                    cv.put(CallLog.Calls.NEW, 0);
+                    for (Long id : ids) {
+                        appCtx.getContentResolver().update(
+                                CallLog.Calls.CONTENT_URI,
+                                cv,
+                                CallLog.Calls._ID + "=?",
+                                new String[]{String.valueOf(id)});
+                    }
+                    MissedCalls.update(appCtx);
+                } catch (Exception ignored) {}
+            });
+        }
+    }
+
+    private void showCallGroupHistory(CallEntry c) {
+        List<CallEntry> history = !c.groupEntries.isEmpty()
+                ? c.groupEntries
+                : ContactCallHistory.forEntry(allCalls, c, contactByNumber);
+        if (history.isEmpty()) {
+            showCallActions(c);
+            return;
+        }
+        String who = !c.name.isEmpty() ? c.name : (!c.note.isEmpty() ? c.note : PhoneNumbers.pretty(c.number));
+        boolean multiNumber = ContactCallHistory.hasMultipleNumbers(history);
+        String[] items = new String[history.size() + 1];
+        items[0] = "Thao tác (Gọi, Nhắn tin, Hẹn gọi lại...)";
+        for (int i = 0; i < history.size(); i++) {
+            items[i + 1] = ContactCallHistory.rowLabel(history.get(i), multiNumber);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(who + " (" + history.size() + " cuộc gọi)")
+                .setItems(items, (d, w) -> {
+                    if (w == 0) showCallActions(c);
+                    else showCallActions(history.get(w - 1));
+                })
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void showContactCallHistory(Contact c) {
+        List<CallEntry> history = ContactCallHistory.forContact(allCalls, c);
+        if (history.isEmpty()) {
+            announce("Chưa có cuộc gọi nào với " + c.name);
+            return;
+        }
+        boolean multi = c.numbers.size() > 1;
+        String[] items = new String[history.size()];
+        for (int i = 0; i < history.size(); i++) {
+            items[i] = ContactCallHistory.rowLabel(history.get(i), multi);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Lịch sử gọi: " + c.name + " (" + history.size() + ")")
+                .setItems(items, (d, w) -> showCallActions(history.get(w)))
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void showCallbackReminderDialog(String number, String name) {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        for (int i = 0; i < CallbackAlarm.PRESET_MINUTES.length; i++) {
+            final int mins = CallbackAlarm.PRESET_MINUTES[i];
+            labels.add(CallbackAlarm.PRESET_LABELS[i]);
+            actions.add(() -> {
+                CallbackAlarm.schedule(this, number, name, System.currentTimeMillis() + mins * 60_000L);
+                announce("Đã hẹn nhắc gọi lại " + (name != null && !name.isEmpty() ? name : display(number)) + " sau " + mins + " phút");
+            });
+        }
+        CallbackAlarm.Reminder existing = CallbackAlarm.findForNumber(this, number);
+        if (existing != null) {
+            labels.add("Hủy lời nhắc đang hẹn");
+            actions.add(() -> {
+                CallbackAlarm.cancel(this, number);
+                announce("Đã hủy nhắc gọi lại");
+            });
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hẹn nhắc gọi lại: " + (name != null && !name.isEmpty() ? name : PhoneNumbers.pretty(number)))
+                .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void maybeShowAfterCall() {
+        if (!Prefs.bool(this, Prefs.AFTER_CALL)) return;
+        AfterCall.Summary s = AfterCall.consumePending(System.currentTimeMillis());
+        if (s == null || s.number.isEmpty()) return;
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        labels.add("Gọi lại"); actions.add(() -> callChoosingSim(s.number));
+        labels.add("Nhắn tin"); actions.add(() -> sms(s.number));
+        if (!nameByNumber.containsKey(PhoneNumbers.key(s.number))) {
+            labels.add("Thêm vào danh bạ"); actions.add(() -> addContact(s.number));
+            String curNote = CallerNotes.get(this, s.number);
+            labels.add(curNote.isEmpty() ? "Ghi chú nhanh cho số lạ" : "Sửa ghi chú số lạ (" + curNote + ")");
+            actions.add(() -> editCallerNote(s.number));
+        }
+        labels.add("Hẹn nhắc gọi lại"); actions.add(() -> showCallbackReminderDialog(s.number, s.name));
+        new AlertDialog.Builder(this)
+                .setTitle(s.title())
+                .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
+                .setNegativeButton("Đóng", null)
+                .show();
     }
 
     private interface NumberAction { void run(String number); }
