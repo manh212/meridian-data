@@ -17,6 +17,8 @@ final class MmUserPrefs {
     static final String KEY_LAST_DIR = "last_dir";
     static final String KEY_SEARCH_SCOPE = "last_search_scope";
     static final String KEY_SHUFFLE = "shuffle";
+    static final String KEY_REPLAY_GAIN = "replay_gain";
+    static final boolean REPLAY_GAIN_DEFAULT = false;
 
     static final String KEY_ONLINE_TYPE = "online_filter_type";
     static final String KEY_ONLINE_SOURCE = "online_filter_source";
@@ -30,6 +32,10 @@ final class MmUserPrefs {
     static final int SCOPE_NETWORK = 2;
 
     private MmUserPrefs() {}
+
+    static boolean replayGainEnabled(SharedPreferences prefs) {
+        return prefs != null && prefs.getBoolean(KEY_REPLAY_GAIN, REPLAY_GAIN_DEFAULT);
+    }
 
     /**
      * Khôi phục phạm vi tìm kiếm cuối cùng.

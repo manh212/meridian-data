@@ -105,6 +105,50 @@ public class RadioAppTest {
         assertFalse(RadioPlaybackPolicy.isSameSelection("vov1", null));
     }
 
+    @Test public void lateHeadsetTapCannotResumeRadioAcrossAppsOrSelections() {
+        RadioPlaybackPolicy.Ownership ownership = new RadioPlaybackPolicy.Ownership();
+        assertFalse(ownership.matches(ownership.generation()));
+        ownership.grant();
+        long active = ownership.generation();
+        assertTrue(ownership.matches(active));
+        ownership.interrupt();
+        assertFalse(ownership.matches(active));
+        ownership.grant();
+        assertFalse(ownership.matches(active));
+        long current = ownership.generation();
+        assertTrue(ownership.matches(current));
+        ownership.selectionChanged();
+        assertFalse(ownership.matches(current));
+        ownership.revoke();
+        assertFalse(ownership.matches(ownership.generation()));
+    }
+
+    @Test public void seekingReplayDoesNotMakePausedOrFinishedRadioAudible() {
+        assertFalse(RadioPlaybackPolicy.keepPlayingAfterSeek(false, false));
+        assertFalse(RadioPlaybackPolicy.keepPlayingAfterSeek(false, true));
+        assertFalse(RadioPlaybackPolicy.keepPlayingAfterSeek(true, true));
+        assertTrue(RadioPlaybackPolicy.keepPlayingAfterSeek(true, false));
+    }
+
+    @Test public void aForegroundStartExecutesOnlyItsStillPendingPlaybackRequest() {
+        RadioPlaybackPolicy.ForegroundRequest requests = new RadioPlaybackPolicy.ForegroundRequest();
+        Runnable selected = () -> {};
+        long stale = requests.request(() -> {});
+        long active = requests.request(selected);
+        assertNull(requests.take(stale));
+        assertSame(selected, requests.take(active));
+        assertNull(requests.take(active));
+        long immediatelyStopped = requests.request(selected);
+        requests.clear();
+        assertNull(requests.take(immediatelyStopped));
+    }
+
+    @Test public void aLateSourceCannotStartAnAudibleStationAfterPauseOrFocusLoss() {
+        assertTrue(RadioPlaybackPolicy.mayPlayPreparedSource(false, true));
+        assertFalse(RadioPlaybackPolicy.mayPlayPreparedSource(false, false));
+        assertTrue(RadioPlaybackPolicy.mayPlayPreparedSource(true, false));
+    }
+
     @Test public void idleRadioToolReturnsStatusWithoutHumanSpeechOrStartingAnything() throws Exception {
         org.json.JSONObject data = RadioPlaybackPolicy.idleData();
         assertEquals(1, data.length());

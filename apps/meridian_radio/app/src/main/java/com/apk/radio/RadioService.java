@@ -34,6 +34,7 @@ import org.json.JSONObject;
 @Keep
 public final class RadioService implements PluginServiceHost {
     static final String ACTION_SHOW = "com.apk.radio.SHOW";
+    static final String EXTRA_PLAYBACK_REQUEST = "com.apk.radio.PLAYBACK_REQUEST";
     static final String ACTION_START_PLAN = "com.apk.radio.START_PLAN";
     static final String ACTION_STOP_ALL = "com.apk.radio.STOP_ALL";
     static final String ACTION_TOGGLE_REC = "com.apk.radio.TOGGLE_REC";
@@ -73,6 +74,7 @@ public final class RadioService implements PluginServiceHost {
         if (host == null || mediaSession != null) return;
         try {
             mediaSession = new MediaSession(host, "RadioMeridian");
+            mediaSession.setMediaButtonReceiver(null);
             mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
             mediaSession.setCallback(new MediaSession.Callback() {
                 @Override
@@ -122,7 +124,7 @@ public final class RadioService implements PluginServiceHost {
 
     private String transportChannelKey() {
         RadioEngine engine = RadioEngine.peek();
-        if (host == null || engine == null || !engine.hasListening()) return null;
+        if (host == null || engine == null || !engine.acceptsTransport()) return null;
         ChannelCatalog.Channel channel = engine.listening().channel;
         String key = channel == null ? null : channel.key;
         return RadioPlaybackPolicy.ownsMediaSession(ReaderAccess.enabled(host), key) ? key : null;
@@ -131,17 +133,24 @@ public final class RadioService implements PluginServiceHost {
     private void cancelHeadsetTaps() {
         headsetTapCount = 0;
         headsetChannel = null;
+        headsetGeneration = -1;
         if (headsetTapCommit != null) main.removeCallbacks(headsetTapCommit);
         headsetTapCommit = null;
     }
 
     private String headsetChannel;
+    private long headsetGeneration = -1;
 
     private void handleHeadsetMultiTap() {
         String channel = transportChannelKey();
-        if (channel == null) return;
-        if (!RadioPlaybackPolicy.isSameSelection(headsetChannel, channel)) cancelHeadsetTaps();
+        RadioEngine engine = RadioEngine.peek();
+        if (channel == null || engine == null) return;
+        long generation = engine.transportGeneration();
+        if (headsetGeneration != generation || !RadioPlaybackPolicy.isSameSelection(headsetChannel, channel)) {
+            cancelHeadsetTaps();
+        }
         headsetChannel = channel;
+        headsetGeneration = generation;
         headsetTapCount++;
         if (headsetTapCommit != null) main.removeCallbacks(headsetTapCommit);
         if (headsetTapCount >= 3) {
@@ -152,7 +161,8 @@ public final class RadioService implements PluginServiceHost {
         headsetTapCommit = () -> {
             int taps = headsetTapCount;
             cancelHeadsetTaps();
-            if (!RadioPlaybackPolicy.isSameSelection(channel, transportChannelKey())) return;
+            if (!engine.isCurrentTransport(generation)
+                    || !RadioPlaybackPolicy.isSameSelection(channel, transportChannelKey())) return;
             if (taps == 1) {
                 togglePlayPause();
             } else if (taps == 2) {
@@ -215,7 +225,9 @@ public final class RadioService implements PluginServiceHost {
             if (running == this) { if (!engine.active()) finish(); else update(); }
             return Service.START_NOT_STICKY;
         }
-        if (ACTION_START_PLAN.equals(action)) {
+        if (ACTION_SHOW.equals(action)) {
+            engine.serviceForeground(intent.getLongExtra(EXTRA_PLAYBACK_REQUEST, -1));
+        } else if (ACTION_START_PLAN.equals(action)) {
             String id = intent.getStringExtra("id");
             if (id != null) engine.startPlan(id);
         } else if (ACTION_STOP_ALL.equals(action)) {
@@ -374,8 +386,10 @@ public final class RadioService implements PluginServiceHost {
                 text.append(engine.currentProgrammeLabel);
             }
             b.addAction(action(s.recording() ? "Tắt ghi âm" : "Bật ghi âm", ACTION_TOGGLE_REC, 1));
-            b.addAction(action(s.isPaused() ? "Phát" : "Tạm dừng", ACTION_PAUSE, 3));
-            b.addAction(action("Kênh tiếp", ACTION_NEXT_FAV, 4));
+            if (transportChannelKey() != null) {
+                b.addAction(action(s.isPaused() ? "Phát" : "Tạm dừng", ACTION_PAUSE, 3));
+                b.addAction(action("Kênh tiếp", ACTION_NEXT_FAV, 4));
+            }
         }
         long sleepRem = engine.sleepTimerRemainingMs();
         if (sleepRem > 0) {

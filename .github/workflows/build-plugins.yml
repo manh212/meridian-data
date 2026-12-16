@@ -211,6 +211,17 @@ jobs:
             apps/casio_calculator/src/test/java/vn/sosang/calculator/CasioAssistantCoverageTest.java
           java -cp "$out" vn.sosang.calculator.CasioAssistantCoverageTest
 
+      - name: Test DocBao media ownership
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_docbao ')
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/docbao-media-tests"
+          mkdir -p "$out"
+          javac --release 8 -d "$out" \
+            apps/meridian_docbao/src/main/java/com/audiobook/blind/NewsMediaOwnership.java \
+            apps/meridian_docbao/src/test/java/com/audiobook/blind/NewsMediaOwnershipTest.java
+          java -cp "$out" com.audiobook.blind.NewsMediaOwnershipTest
+
       - name: Download existing plugin catalog
         if: steps.select.outputs.has_targets == 'true'
         env:
@@ -268,6 +279,10 @@ jobs:
             apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/RecorderNavigation.java \
             apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/RecorderNavigationTest.java
           java -cp "$out" vn.ghiam.cuocgoi.RecorderNavigationTest
+          javac --release 8 -d "$out" \
+            apps/meridian_recorder/src/main/java/vn/ghiam/cuocgoi/RecorderMediaOwnership.java \
+            apps/meridian_recorder/src/test/java/vn/ghiam/cuocgoi/RecorderMediaOwnershipTest.java
+          java -cp "$out" vn.ghiam.cuocgoi.RecorderMediaOwnershipTest
 
       - name: Test Recorder file accessibility actions
         if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_recorder ')

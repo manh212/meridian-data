@@ -2120,11 +2120,11 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             addSettingAct(new Act("Tăng âm lượng: " + MusicService.BOOST_NAMES[prefs.getInt("boost", 0)], new Runnable() {
                 public void run() { boostMenu(); }
             }));
-            addSwitch("Cân bằng âm lượng giữa các bài (ReplayGain)", "replay_gain", true);
+            addSwitch("Cân bằng âm lượng giữa các bài (ReplayGain)",
+                    MmUserPrefs.KEY_REPLAY_GAIN, MmUserPrefs.REPLAY_GAIN_DEFAULT);
             MmSpatialBridge settingsBridge = new MmSpatialBridge(this);
             if (settingsBridge.hasSeparatedSettings()) {
                 addSettingAct(new Act("Bộ chỉnh âm", () -> MmSpatialMenus.openAudioControls(this, "eq")));
-                addSettingAct(new Act("Âm trầm và âm cao", () -> MmSpatialMenus.openAudioControls(this, "bass_treble")));
             } else {
                 addSettingAct(new Act("Bù tai nghe: " + MmSpatialMenus.eqLabel(this), new Runnable() {
                     public void run() { MmSpatialMenus.headphoneEqMenu(MusicActivity.this); }
@@ -3044,7 +3044,8 @@ public class MusicActivity extends MmBase implements MusicService.Listener {
             showTab(TAB_LIB, true);
             return true;
         }
-        // Đóng giao diện, dịch vụ phát nhạc vẫn chạy nền
+        MusicService service = MusicService.inst;
+        if (service != null) service.onMusicTaskRemoved();
         finish();
         return true;
     }

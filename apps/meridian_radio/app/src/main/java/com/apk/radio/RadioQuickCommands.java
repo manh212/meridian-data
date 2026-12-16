@@ -51,10 +51,10 @@ public final class RadioQuickCommands implements PluginCommandHost {
                 RadioSession s = engine.listening();
                 String name = s.channel == null ? "Radio" : s.channel.name;
                 if (s.isPaused()) {
-                    s.resume();
+                    engine.resumeListening();
                     return "Tiếp tục phát " + name;
                 }
-                s.pause();
+                engine.pauseListening();
                 return "Đã tạm dừng " + name;
             }
             List<ChannelCatalog.Channel> recent = RecentChannels.load(context);
@@ -172,7 +172,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
                 return s.channel.name + " chỉ có 1 nguồn phát";
             }
             int nextIdx = (s.index + 1) % count;
-            s.switchTo(nextIdx);
+            engine.switchListeningSource(nextIdx);
             return "Đã chuyển sang nguồn " + (nextIdx + 1) + " trên " + count + " của " + s.channel.name;
         }
     }
@@ -214,7 +214,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
             if (!s.isReplay()) {
                 return "Kênh phát trực tiếp không hỗ trợ tua";
             }
-            s.seekBy(-30_000L);
+            engine.seekListeningBy(-30_000L);
             return "Đã tua lùi 30 giây";
         }
     }
@@ -232,7 +232,7 @@ public final class RadioQuickCommands implements PluginCommandHost {
             if (!s.isReplay()) {
                 return "Kênh phát trực tiếp không hỗ trợ tua";
             }
-            s.seekBy(30_000L);
+            engine.seekListeningBy(30_000L);
             return "Đã tua tới 30 giây";
         }
     }

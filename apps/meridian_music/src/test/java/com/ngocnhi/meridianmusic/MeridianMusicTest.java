@@ -1,5 +1,6 @@
 package com.ngocnhi.meridianmusic;
 
+import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -25,6 +26,116 @@ import static org.junit.Assert.*;
  * Mm (tiếng Việt, sắp xếp tự nhiên, định dạng), MmStemSeparator và store-meta.json.
  */
 public class MeridianMusicTest {
+
+    @Test public void replayGainDefaultsOffAndRespectsExistingChoices() {
+        assertFalse(MmUserPrefs.REPLAY_GAIN_DEFAULT);
+        assertFalse(MmUserPrefs.replayGainEnabled(replayGainPrefs(null)));
+        assertTrue(MmUserPrefs.replayGainEnabled(replayGainPrefs(true)));
+        assertFalse(MmUserPrefs.replayGainEnabled(replayGainPrefs(false)));
+    }
+
+    private static SharedPreferences replayGainPrefs(Boolean value) {
+        return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(), new Class<?>[]{SharedPreferences.class},
+                (proxy, method, args) -> {
+                    assertEquals("getBoolean", method.getName());
+                    assertEquals("replay_gain", args[0]);
+                    return value == null ? args[1] : value;
+                });
+    }
+
+    @Test public void oldToneRoutesOpenTheSameEqualizerWithoutASubmenu() {
+        assertTrue(MmPluginAudioMenus.opensEqualizer("eq"));
+        assertTrue(MmPluginAudioMenus.opensEqualizer("audio"));
+        assertTrue(MmPluginAudioMenus.opensEqualizer("speed_pitch"));
+        assertTrue(MmPluginAudioMenus.opensEqualizer("bass_treble"));
+        assertFalse(MmPluginAudioMenus.opensEqualizer(null));
+        assertFalse(MmPluginAudioMenus.opensEqualizer("spatial"));
+    }
+
+    @Test public void staleNotificationCannotReviveOrStopAReplacementSelection() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        assertFalse(state.acceptsNotification(0L));
+        state.renewNotification(281L);
+        assertTrue(state.acceptsNotification(281L));
+        state.releaseMediaControls();
+        assertFalse(state.acceptsNotification(281L));
+        state.renewNotification(546L);
+        assertFalse(state.acceptsNotification(281L));
+        assertTrue(state.acceptsNotification(546L));
+    }
+
+    @Test public void olderOnlinePrepareYieldsToNewButNotPreexistingExternalAudio() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        state.beginPreparation(false);
+        assertFalse(state.newCompetitionDuringPreparation(false));
+        state.beginPreparation(true);
+        assertTrue(state.newCompetitionDuringPreparation(true));
+        state.releaseMediaControls();
+        assertFalse(state.newCompetitionDuringPreparation(true));
+        state.beginPreparation(true);
+        assertFalse(state.newCompetitionDuringPreparation(true));
+        state.finishPreparation();
+        state.beginPreparation(false);
+        assertTrue(state.newCompetitionDuringPreparation(true));
+    }
+
+    @Test public void restoredQueueDoesNotClaimMediaButtonsOrPublishMediaSession() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        assertFalse(state.advertises(true, false));
+        assertFalse(state.permitsGeneric(true, false, false));
+        assertFalse(state.permitsGeneric(true, false, true));
+        assertTrue(state.permitsGeneric(true, true, false));
+        assertFalse(state.permitsGeneric(false, true, false));
+    }
+
+    @Test public void homeAndLegitimatePauseKeepTheCurrentSessionUntilExternalPlayback() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        state.audiblePlaybackStarted();
+        assertTrue(state.permitsGeneric(true, true, false));
+        assertTrue(state.permitsGeneric(true, false, false));
+        assertFalse(state.permitsGeneric(true, false, true));
+        assertTrue(state.releaseIfCompeting(true));
+        assertFalse(state.permitsGeneric(true, false, false));
+        state.audiblePlaybackStarted();
+        assertTrue(state.permitsGeneric(true, false, false));
+    }
+
+    @Test public void pausedCardClosedOrStoppedCannotBeReactivatedBySystemPlay() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        state.audiblePlaybackStarted();
+        assertTrue(state.advertises(true, false));
+        state.releaseMediaControls();
+        assertFalse(state.advertises(true, false));
+        assertFalse(state.permitsGeneric(true, false, false));
+    }
+
+    @Test public void onlyConfirmedTransientLossCanResumeAndGainIsConsumedOnce() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        int initial = state.newFocusRequest();
+        assertFalse(state.takeResume(initial));
+        state.transientLoss(false);
+        assertFalse(state.takeResume(initial));
+        state.transientLoss(true);
+        assertTrue(state.takeResume(initial));
+        assertFalse(state.takeResume(initial));
+    }
+
+    @Test public void explicitPausePermanentLossAndNewRequestClearOlderFocusGain() {
+        MmMediaOwnership state = new MmMediaOwnership();
+        int previous = state.newFocusRequest();
+        state.transientLoss(true);
+        state.abandonFocus();
+        assertFalse(state.matches(previous));
+        assertFalse(state.takeResume(previous));
+        int active = state.newFocusRequest();
+        state.transientLoss(true);
+        assertFalse(state.takeResume(previous));
+        state.cancelResume();
+        assertFalse(state.takeResume(active));
+        state.transientLoss(true);
+        assertTrue(state.takeResume(active));
+    }
 
     @Test public void onlineTracksStayInSavedListsWithoutNetworkOrFiles() throws Exception {
         File local = File.createTempFile("music-present", ".mp3");

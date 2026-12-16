@@ -21,25 +21,64 @@ final class PlaybackDock {
     private static volatile PlaybackDock activeDock;
     private final Activity context;private final RecordingStore store;private final Listener listener;
     private final AudioManager audio;private AudioFocusRequest focusRequest;private final MediaSession session;
+    private final RecorderMediaOwnership ownership = new RecorderMediaOwnership();
+    private AudioManager.OnAudioFocusChangeListener focusListener;
     private MediaPlayer player;private volatile boolean ready;private boolean video,completed,shouldPlay;private String id="",title="";private List<String> queue=new ArrayList<>();
     private float speed=1;private long lastSaved;private long markA=-1L,markB=-1L;private TextView summary,timer;private PlaybackProgress seek;private Button toggle,previous,next,speedButton;
     private final SurfaceView preview;
     private boolean compactMode;
     private boolean localPlayback;
     private long pendingAudioStart;
-    private final AudioManager.OnAudioFocusChangeListener focus=change->{if(change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)volume(.2f);else if(change==AudioManager.AUDIOFOCUS_GAIN)volume(1f);else if(change<0)pause();};
+    private String audioOwner = "";
+    private boolean deferredAudio;
+    private void focusChanged(long request, int change) {
+        if (!ownership.isCurrent(request)) return;
+        if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            volume(.2f);
+        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            ownership.grant(request);
+            volume(1f);
+            update();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            ownership.interrupt(request, false);
+            pause();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            revokeTransport();
+            pause();
+        }
+    }
     private void volume(float value){if(player!=null)try{player.setVolume(value,value);}catch(Exception ignored){}}
     PlaybackDock(Activity c,RecordingStore s,Listener l){context=c;activeDock=this;store=s;listener=l;audio=(AudioManager)c.getSystemService(Context.AUDIO_SERVICE);preview=new SurfaceView(c);preview.setContentDescription("Hình ảnh video đang phát");
         preview.getHolder().addCallback(new SurfaceHolder.Callback(){public void surfaceCreated(SurfaceHolder holder){display(holder);}public void surfaceChanged(SurfaceHolder h,int f,int w,int height){display(h);}public void surfaceDestroyed(SurfaceHolder holder){display(null);}});
-        session=new MediaSession(c,"GhiAm-Playback");session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS|MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);session.setCallback(new MediaSession.Callback(){public void onPlay(){resume();}public void onPause(){pause();}public void onStop(){stop();listener.changed();}public void onSeekTo(long position){seekTo(position);}public void onSkipToNext(){adjacent(1);}public void onSkipToPrevious(){adjacent(-1);}});
+        session = new MediaSession(c, "GhiAm-Playback");
+        session.setMediaButtonReceiver(null);
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setCallback(new MediaSession.Callback() {
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                return ownsTransport() && super.onMediaButtonEvent(intent);
+            }
+            @Override public void onPlay() { if (ownsTransport()) resume(); }
+            @Override public void onPause() { if (ownsTransport()) pause(); }
+            @Override public void onStop() { if (ownsTransport()) { stop(); listener.changed(); } }
+            @Override public void onSeekTo(long position) { if (ownsTransport()) seekTo(position); }
+            @Override public void onSkipToNext() { if (ownsTransport()) adjacent(1); }
+            @Override public void onSkipToPrevious() { if (ownsTransport()) adjacent(-1); }
+        });
         syncAudio();
     }
     private int dp(int value){return (int)(value*context.getResources().getDisplayMetrics().density+.5f);}
-    private PlaybackService.Snapshot audioState(){return localPlayback?null:PlaybackService.snapshot();}
+    private PlaybackService.Snapshot audioState() {
+        if (localPlayback || deferredAudio) return null;
+        PlaybackService.Snapshot state = PlaybackService.snapshot();
+        if (state != null && pendingAudioStart != 0
+                && !RecorderMediaOwnership.sameOwner(audioOwner, state.dockOwner)) return null;
+        return state;
+    }
     private void syncAudio(){
         if(localPlayback)return;
         PlaybackService.Snapshot state=audioState();
-        if(state!=null){id=state.id;title=state.title;queue=new ArrayList<>(state.queue);speed=state.speed;ready=state.ready;completed=state.completed;pendingAudioStart=0;}
+        if (deferredAudio) return;
+        if(state!=null){id=state.id;title=state.title;audioOwner=state.dockOwner;queue=new ArrayList<>(state.queue);speed=state.speed;ready=state.ready;completed=state.completed;if(state.ready)pendingAudioStart=0;}
         else if(!id.isEmpty()&&pendingAudioStart==0){id="";title="";ready=false;listener.changed();}
         else if(!id.isEmpty()&&SystemClock.elapsedRealtime()-pendingAudioStart>5000){id="";title="";ready=false;pendingAudioStart=0;listener.changed();}
     }
@@ -55,21 +94,115 @@ final class PlaybackDock {
         boolean nextVideo=store.mime(file).startsWith("video/");
         boolean nextLocal=nextVideo||FileVault.protectedFile(context,file)||context.getSharedPreferences("recorder",0).contains("pin_hash");
         if(nextLocal||player!=null)stop();
+        deferredAudio = false;
         activeDock=this;completed=false;shouldPlay=autoplay;try{JSONObject row=store.read(file);id=file;title=row.optString("title","Bản ghi");queue=new ArrayList<>(playlist);if(!queue.contains(file))queue.add(file);video=nextVideo;localPlayback=nextLocal;
             speed=context.getSharedPreferences("recorder",0).getFloat("playback_speed",1f);
-            if(!localPlayback){ready=false;pendingAudioStart=SystemClock.elapsedRealtime();PlaybackService.open(context,file,queue);listener.changed();update();return;}
+            if (!localPlayback) {
+                ready = false;
+                deferredAudio = !autoplay;
+                if (autoplay) {
+                    pendingAudioStart = SystemClock.elapsedRealtime();
+                    audioOwner = java.util.UUID.randomUUID().toString();
+                    PlaybackService.open(context, file, queue, audioOwner);
+                }
+                listener.changed();
+                update();
+                return;
+            }
             player=new MediaPlayer();MediaPlayer current=player;
             current.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());current.setDataSource(FileVault.playable(context,file).getAbsolutePath());
-            current.setOnPreparedListener(mp->{if(current!=player)return;ready=true;mp.seekTo((int)Math.max(0,Math.min(row.optLong("position"),Math.max(0,mp.getDuration()-300))));if(video&&preview.getHolder().getSurface().isValid())display(preview.getHolder());applySpeed();if(shouldPlay)resume();else pause();update();});
+            current.setOnPreparedListener(mp->{if(current!=player)return;ready=true;mp.seekTo((int)Math.max(0,Math.min(row.optLong("position"),Math.max(0,mp.getDuration()-300))));if(video&&preview.getHolder().getSurface().isValid())display(preview.getHolder());if(shouldPlay)resume();else pause();update();});
             current.setOnErrorListener((mp,what,extra)->{if(current==player){stop();listener.changed();listener.error("Không phát được tệp này");}return true;});
-            current.setOnCompletionListener(mp->{if(current!=player)return;completed=true;saveAt(0);if(context.getSharedPreferences("recorder",0).getBoolean("play_next",false)&&hasAdjacent(1))adjacent(1);else update();});
-            context.getSharedPreferences("recorder",0).edit().putString("last_played",id).apply();session.setActive(true);session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());listener.changed();current.prepareAsync();
+            current.setOnCompletionListener(mp -> {
+                if (current != player) return;
+                boolean autoNext = ownsTransport() && context.getSharedPreferences("recorder", 0)
+                        .getBoolean("play_next", false) && hasAdjacent(1);
+                completed = true;
+                saveAt(0);
+                if (autoNext) adjacent(1);
+                else { revokeTransport(); update(); }
+            });
+            context.getSharedPreferences("recorder",0).edit().putString("last_played",id).apply();session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());listener.changed();current.prepareAsync();
         }catch(Exception e){stop();listener.changed();listener.error("Không mở được bản ghi: "+e.getMessage());}
     }
-    void restore(String file){try{PlaybackService.Snapshot state=PlaybackService.snapshot();if(state!=null&&file.equals(state.id)){syncAudio();return;}if(store.media(file).isFile()){List<String> all=new ArrayList<>();for(JSONObject row:store.list())all.add(row.optString("id"));load(file,all,false);}}catch(Exception ignored){}}
-    void toggle(){if(playing())pause();else resume();}
-    void pause(){shouldPlay=false;if(!localPlayback&&active()){PlaybackService.command(context,PlaybackService.PAUSE,0);update();return;}if(player!=null&&ready)try{player.pause();save();}catch(Exception ignored){}update();}
-    void resume(){shouldPlay=true;if(!localPlayback&&active()){PlaybackService.command(context,PlaybackService.PLAY,0);update();return;}if(player==null||!ready)return;try{int granted;if(Build.VERSION.SDK_INT>=26){focusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setOnAudioFocusChangeListener(focus).setWillPauseWhenDucked(false).build();granted=audio.requestAudioFocus(focusRequest);}else granted=audio.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN);if(granted!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){listener.error("Âm thanh đang được ứng dụng khác sử dụng");return;}if(completed){player.seekTo(0);completed=false;}player.start();}catch(Exception e){listener.error("Chưa phát được bản ghi");}update();}
+    void restore(String file){try{PlaybackService.Snapshot state=PlaybackService.snapshot();if(state!=null){syncAudio();return;}if(store.media(file).isFile()){List<String> all=new ArrayList<>();for(JSONObject row:store.list())all.add(row.optString("id"));load(file,all,false);}}catch(Exception ignored){}}
+    private boolean playingOrStarting() {
+        return playing() || !localPlayback && pendingAudioStart != 0 && shouldPlay;
+    }
+
+    void toggle(){if(playingOrStarting())pause();else resume();}
+    void pause(){shouldPlay=false;if(!localPlayback&&active()&&!deferredAudio){PlaybackService.command(context,audioOwner,PlaybackService.PAUSE,0);update();return;}if(player!=null&&ready)try{player.pause();save();}catch(Exception ignored){}update();}
+    void resume() {
+        shouldPlay = true;
+        if (!localPlayback && active()) {
+            if (deferredAudio) load(id, new ArrayList<>(queue), true);
+            else PlaybackService.command(context,audioOwner, PlaybackService.PLAY, 0);
+            update();
+            return;
+        }
+        if (player == null || !ready) return;
+        try {
+            if (!requestFocus()) {
+                shouldPlay = false;
+                listener.error("Âm thanh đang được ứng dụng khác sử dụng");
+                update();
+                return;
+            }
+            if (completed) { player.seekTo(0); completed = false; }
+            player.start();
+            applySpeed();
+        } catch (Exception e) {
+            shouldPlay = false;
+            revokeTransport();
+            listener.error("Chưa phát được bản ghi");
+        }
+        update();
+    }
+
+    private boolean ownsTransport() {
+        return localPlayback && ready && !completed && ownership.hasFocus();
+    }
+
+    private boolean requestFocus() {
+        if (audio == null) return false;
+        if (ownership.hasFocus()) return true;
+        revokeTransport();
+        long request = ownership.newRequest();
+        AudioManager.OnAudioFocusChangeListener listener =
+                change -> context.runOnUiThread(() -> focusChanged(request, change));
+        focusListener = listener;
+        int grant;
+        if (Build.VERSION.SDK_INT >= 26) {
+            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setOnAudioFocusChangeListener(listener).build();
+            grant = audio.requestAudioFocus(focusRequest);
+        } else {
+            grant = audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
+        if (grant == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) ownership.grant(request);
+        else revokeTransport();
+        return ownership.hasFocus();
+    }
+
+    private void revokeTransport() {
+        ownership.release();
+        AudioManager.OnAudioFocusChangeListener previous = focusListener;
+        AudioFocusRequest request = focusRequest;
+        focusListener = null;
+        focusRequest = null;
+        if (audio != null && previous != null) {
+            if (Build.VERSION.SDK_INT >= 26 && request != null) audio.abandonAudioFocusRequest(request);
+            else audio.abandonAudioFocus(previous);
+        }
+        session.setActive(false);
+    }
+
+    void pauseForBackground() {
+        revokeTransport();
+        pause();
+    }
     void seek(int offset){
         long total=duration();
         if(!prepared()||total<=0){readTime();return;}
@@ -81,12 +214,12 @@ final class PlaybackDock {
     private void announceTime(long current,long total){
         if(summary!=null)summary.announceForAccessibility(PlaybackProgress.spoken(current,total));
     }
-    void seekTo(long target){if(!localPlayback&&active()){PlaybackService.command(context,PlaybackService.SEEK,target);update();return;}if(player!=null&&ready)try{player.seekTo((int)Math.max(0,Math.min(duration(),target)));}catch(Exception ignored){}update();}
+    void seekTo(long target){if(!localPlayback&&active()&&!deferredAudio){PlaybackService.command(context,audioOwner,PlaybackService.SEEK,target);update();return;}if(player!=null&&ready)try{player.seekTo((int)Math.max(0,Math.min(duration(),target)));}catch(Exception ignored){}update();}
     private int adjacentIndex(int step){int at=queue.indexOf(id);for(int n=at+step;n>=0&&n<queue.size();n+=step)try{if(store.media(queue.get(n)).isFile()&&FileVault.unlocked(context,queue.get(n))&&(localPlayback||!FileVault.protectedFile(context,queue.get(n))))return n;}catch(Exception ignored){}return -1;}
     boolean hasAdjacent(int step){return active()&&adjacentIndex(step)>=0;}
-    void adjacent(int step){if(!localPlayback&&active()){PlaybackService.command(context,step>0?PlaybackService.NEXT:PlaybackService.PREVIOUS,0);syncAudio();update();return;}int index=adjacentIndex(step);if(index>=0)load(queue.get(index),new ArrayList<>(queue),true);}
-    void speed(float value){speed=value;context.getSharedPreferences("recorder",0).edit().putFloat("playback_speed",value).apply();if(!localPlayback&&active())PlaybackService.command(context,PlaybackService.SPEED,Float.floatToIntBits(value));else applySpeed();update();}
-    private void applySpeed(){if(player==null||!ready)return;boolean playing=playing();try{player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));if(!playing)player.pause();}catch(Exception e){listener.error("Thiết bị chưa hỗ trợ tốc độ này");}}
+    void adjacent(int step){if(!localPlayback&&active()&&!deferredAudio){PlaybackService.command(context,audioOwner,step>0?PlaybackService.NEXT:PlaybackService.PREVIOUS,0);syncAudio();update();return;}int index=adjacentIndex(step);if(index>=0)load(queue.get(index),new ArrayList<>(queue),true);}
+    void speed(float value){speed=value;context.getSharedPreferences("recorder",0).edit().putFloat("playback_speed",value).apply();if(!localPlayback&&active())PlaybackService.command(context,audioOwner,PlaybackService.SPEED,Float.floatToIntBits(value));else applySpeed();update();}
+    private void applySpeed(){if(player==null||!ownsTransport()||!playing())return;try{player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));}catch(Exception e){listener.error("Thiết bị chưa hỗ trợ tốc độ này");}}
     private Button control(String label,String spoken,Runnable action){Button button=new Button(context);new RecorderAppearance(context).button(button,false);button.setText(label);button.setTextSize(14);button.setAllCaps(false);button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(dp(56));button.setPadding(dp(2),dp(4),dp(2),dp(4));button.setContentDescription(spoken);button.setOnClickListener(v->action.run());return button;}
     View compact(Runnable expand){
         compactMode=true;timer=null;seek=null;toggle=null;previous=null;next=null;speedButton=null;
@@ -129,12 +262,24 @@ final class PlaybackDock {
     void tick(){update();if(ready&&SystemClock.elapsedRealtime()-lastSaved>5000)save();}
     private void label(TextView view,String value){if(!android.text.TextUtils.equals(view.getText(),value))view.setText(value);}
     private void description(View view,CharSequence value){if(!android.text.TextUtils.equals(view.getContentDescription(),value))view.setContentDescription(value);}
-    private void update(){syncAudio();if(!active())return;if(summary!=null){String status=prepared()?(playing()?"Đang phát":"Tạm dừng"):"Đang mở tệp";String value=compactMode?status+" · "+title:title;label(summary,value);description(summary,compactMode?"Trình phát: "+value:value+", "+status);}if(timer!=null){
+    private void update(){syncAudio();if(!active())return;if(summary!=null){String status=deferredAudio?"Chưa phát":prepared()?(playing()?"Đang phát":"Tạm dừng"):"Đang mở tệp";String value=compactMode?status+" · "+title:title;label(summary,value);description(summary,compactMode?"Trình phát: "+value:value+", "+status);}if(timer!=null){
             long pos=position(),total=duration();
             label(timer,clock(pos)+" / "+clock(total));
             if(seek!=null)seek.tick(pos,total);
         }
-        if(toggle!=null){label(toggle,playing()?"Tạm dừng":"Phát");description(toggle,playing()?"Tạm dừng phát":"Phát bản ghi");toggle.setEnabled(prepared());}if(previous!=null)previous.setEnabled(hasAdjacent(-1));if(next!=null)next.setEnabled(hasAdjacent(1));if(speedButton!=null){label(speedButton,speed+"×");description(speedButton,"Tốc độ phát: "+speed+" lần");}if(localPlayback)session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_STOP).setState(playing()?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,position(),speed).build());}
+        if(toggle!=null){label(toggle,playingOrStarting()?"Tạm dừng":"Phát");description(toggle,playingOrStarting()?"Tạm dừng phát":"Phát bản ghi");toggle.setEnabled(prepared() || deferredAudio || pendingAudioStart != 0);}if(previous!=null)previous.setEnabled(hasAdjacent(-1));if(next!=null)next.setEnabled(hasAdjacent(1));if(speedButton!=null){label(speedButton,speed+"×");description(speedButton,"Tốc độ phát: "+speed+" lần");}if (localPlayback) {
+            boolean owned = ownsTransport();
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(owned ? PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                            | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO
+                            | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                            | PlaybackState.ACTION_STOP : 0)
+                    .setState(!owned ? PlaybackState.STATE_NONE
+                            : playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            position(), playing() ? speed : 0f).build());
+            session.setActive(owned);
+        }
+    }
     private static String clock(long milliseconds){long seconds=milliseconds/1000;return (seconds/60)+":"+(seconds%60<10?"0":"")+(seconds%60);}
     void save(){if(localPlayback&&ready)saveAt(completed?0:position());}
     private void saveAt(long position){if(!active())return;try{JSONObject row=store.read(id);store.save(row.put("position",position));lastSaved=SystemClock.elapsedRealtime();}catch(Exception ignored){}}
@@ -149,6 +294,6 @@ final class PlaybackDock {
     static boolean markStartAActive(){PlaybackDock d=activeDock;if(d==null||!d.active())return false;d.context.runOnUiThread(d::markStartA);return true;}
     static boolean markEndBActive(){PlaybackDock d=activeDock;if(d==null||!d.active())return false;d.context.runOnUiThread(d::markEndB);return true;}
     static boolean trimMarkedActive(boolean removeSegment){PlaybackDock d=activeDock;if(d==null||!d.active())return false;d.context.runOnUiThread(()->d.trimMarked(removeSegment));return true;}
-    void stop(){if(activeDock==this)activeDock=null;if(!localPlayback&&active())PlaybackService.command(context,PlaybackService.STOP,0);save();MediaPlayer old=player;player=null;ready=false;id="";pendingAudioStart=0;if(old!=null){try{old.stop();}catch(Exception ignored){}old.release();}if(Build.VERSION.SDK_INT>=26&&focusRequest!=null)audio.abandonAudioFocusRequest(focusRequest);else audio.abandonAudioFocus(focus);session.setActive(false);}
+    void stop(){if(activeDock==this)activeDock=null;if(!localPlayback&&active()&&!deferredAudio)PlaybackService.command(context,audioOwner,PlaybackService.STOP,0);save();MediaPlayer old=player;player=null;ready=false;deferredAudio=false;id="";audioOwner="";pendingAudioStart=0;if(old!=null){try{old.stop();}catch(Exception ignored){}old.release();}revokeTransport();}
     void release(){if(localPlayback)stop();else if(activeDock==this)activeDock=null;session.release();}
 }

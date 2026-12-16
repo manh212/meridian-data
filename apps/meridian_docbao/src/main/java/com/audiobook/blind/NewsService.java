@@ -156,8 +156,10 @@ public final class NewsService extends ContextWrapper {
 
     static void command(Context c, String action) {
         if (!STOP.equals(action) && !EXIT.equals(action) && !ReaderAccess.enabled(c)) return;
-        if (instance == null && !PLAY.equals(action)) return;
-        c.startService(DocBaoHost.serviceIntent(c, DocBaoHost.SVC_NEWS).setAction(action));
+        NewsService running = instance;
+        if (running != null) running.main.post(() -> {
+            if (instance == running && !running.closing) running.runTransport(action);
+        });
     }
 
     static boolean pendingUtility(Program owner) { return owner != null && pending == owner; }
@@ -216,8 +218,8 @@ public final class NewsService extends ContextWrapper {
     private final List<Online.Call> calls = Collections.synchronizedList(new ArrayList<Online.Call>());
     private MediaSession session;
     private AudioManager audio;
-    private AudioFocusRequest focus;
-    private boolean resumeOnGain;
+    private volatile AudioFocusRequest focus;
+    private final NewsMediaOwnership ownership = new NewsMediaOwnership();
     private PowerManager.WakeLock wake;
     private volatile boolean buffering;
     /** Đã bấm đóng hẳn: không đăng lại thông báo nữa. */
@@ -256,25 +258,26 @@ public final class NewsService extends ContextWrapper {
         }
         session = new MediaSession(this, "DocBao");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { resume(); }
-            @Override public void onPause() { pause(); }
-            @Override public void onSkipToNext() { nextItem(); }
-            @Override public void onSkipToPrevious() { prevItem(); }
-            @Override public void onFastForward() { forward(); }
-            @Override public void onRewind() { back(); }
-            @Override public void onStop() { stopPlaying(); }
+            @Override public void onPlay() { if (ownsTransport()) resume(); }
+            @Override public void onPause() { if (ownsTransport()) pause(); }
+            @Override public void onSkipToNext() { if (ownsTransport()) nextItem(); }
+            @Override public void onSkipToPrevious() { if (ownsTransport()) prevItem(); }
+            @Override public void onFastForward() { if (ownsTransport()) forward(); }
+            @Override public void onRewind() { if (ownsTransport()) back(); }
+            @Override public void onStop() { if (ownsTransport()) stopPlaying(); }
             @Override public void onCustomAction(String action, Bundle extras) {
+                if (!ownsTransport()) return;
                 if ("back".equals(action)) back();
                 else if ("forward".equals(action)) forward();
                 else if ("restart".equals(action)) restartItem();
             }
-            @Override public boolean onMediaButtonEvent(Intent i) { return mediaButton(i) || super.onMediaButtonEvent(i); }
+            @Override public boolean onMediaButtonEvent(Intent i) { return ownsTransport() && mediaButton(i); }
         });
         //noinspection deprecation
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         // Android 13 trở lên hiện trình phát ở thanh thông báo theo phiên phát: chạm vào tiêu đề sẽ mở hoạt động này.
         session.setSessionActivity(openPlayer(this));
-        session.setActive(true);
+        session.setMediaButtonReceiver(null);
         android.content.IntentFilter noisy = new android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplugged, noisy);
@@ -286,15 +289,24 @@ public final class NewsService extends ContextWrapper {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (!ReaderAccess.enabled(this)) { pending = null; stopSelf(); return Service.START_NOT_STICKY; }
         String a = intent == null ? null : intent.getAction();
-        if (PLAY.equals(a)) closing = false;
-        if (!closing) foreground();
-        if (a == null) return Service.START_NOT_STICKY;
-        switch (a) {
-            case PLAY:
-                closing = false;
-                if (pending != null) { Program p = pending; pending = null; play(p); }
-                else if (program() == null) stopSelf();
-                break;
+        if (PLAY.equals(a)) {
+            Program next = pending;
+            if (next == null) {
+                if (program() == null) stopSelf();
+                return Service.START_NOT_STICKY;
+            }
+            pending = null;
+            closing = false;
+            foreground();
+            play(next);
+        } else if (a != null && (ownsTransport() || EXIT.equals(a) && program() != null && !closing)) {
+            runTransport(a);
+        }
+        return Service.START_NOT_STICKY;
+    }
+
+    private void runTransport(String action) {
+        switch (action) {
             case TOGGLE: toggle(); break;
             case BACK: back(); break;
             case FORWARD: forward(); break;
@@ -303,7 +315,11 @@ public final class NewsService extends ContextWrapper {
             case STOP: stopPlaying(); break;
             case EXIT: exit(); break;
         }
-        return Service.START_NOT_STICKY;
+    }
+
+    private boolean ownsTransport() {
+        return alive && !closing && active() && ownership.acceptsTransport()
+                && ReaderAccess.enabled(this);
     }
 
     private void stopSelf() { if (coordinator != null) coordinator.stopSubService(DocBaoHost.SVC_NEWS); }
@@ -320,10 +336,10 @@ public final class NewsService extends ContextWrapper {
         if (tts != null) tts.shutdown();
         if (trTts != null) trTts.shutdown();
         try { unregisterReceiver(unplugged); } catch (RuntimeException ignored) { }
-        main.removeCallbacks(clickDone);
+        clearHeadset();
         main.removeCallbacks(refresh);
-        session.release();
         abandonFocus();
+        session.release();
         if (wake.isHeld()) wake.release();
         instance = null;
         status = "";
@@ -430,13 +446,15 @@ public final class NewsService extends ContextWrapper {
 
     void play(Program p) {
         if (!ReaderAccess.enabled(this)) return;
-        if (p.utilitySegments != null) {
-            synchronized (lock) { playing = false; gen++; lock.notifyAll(); }
-            cancelSynth();
-            stopAudio();
-            requestFocus();
-            status = "Đang đọc";
+        clearHeadset();
+        boolean granted = requestFocus();
+        synchronized (lock) {
+            playing = false;
+            gen++;
+            lock.notifyAll();
         }
+        cancelSynth();
+        stopAudio();
         synchronized (lock) {
             program = p;
             restoredUrl = null;
@@ -447,51 +465,62 @@ public final class NewsService extends ContextWrapper {
             segsItem = -1;
             bodies.clear();
             errors.clear();
-            playing = true;
+            playing = granted;
             paused = false;
             done = false;
             gen++;
             lock.notifyAll();
         }
-        if (p.utilitySegments == null) {
-            cancelSynth();
-            stopAudio();
-            requestFocus();
-            status = p.brief ? "Đang phát " + p.title : "Đang đọc";
-        }
+        status = !granted ? "Âm thanh đang được ứng dụng khác sử dụng"
+                : p.brief ? "Đang phát " + p.title : "Đang đọc";
         changed();
     }
 
     void toggle() { if (playing()) pause(); else resume(); }
 
     void pause() {
+        if (Looper.myLooper() != main.getLooper()) {
+            pauseAudio();
+            main.post(() -> {
+                if (!playing()) {
+                    ownership.cancelResume();
+                    clearHeadset();
+                }
+            });
+            return;
+        }
+        ownership.cancelResume();
+        clearHeadset();
+        pauseAudio();
+    }
+
+    private void pauseAudio() {
         synchronized (lock) { if (!playing || paused) return; paused = true; lock.notifyAll(); }
         MediaPlayer a, b;
         synchronized (lock) { a = media; b = media2; }
         for (MediaPlayer m : new MediaPlayer[]{a, b}) if (m != null) { try { if (m.isPlaying()) m.pause(); } catch (IllegalStateException ignored) { } }
         if (tts != null) tts.stop();
+        TextToSpeech translated = trTts;
+        if (translated != null) translated.stop();
         status = "Tạm dừng";
         changed();
     }
 
     void resume() {
-        if (!ReaderAccess.enabled(this)) return;
+        if (!ReaderAccess.enabled(this) || program() == null || !requestFocus()) return;
         synchronized (lock) {
-            if (program == null) return;
             if (done || !playing) { playing = true; done = false; if (seg >= (segs == null ? 0 : segs.size()) && item + 1 < program.count()) { item++; seg = 0; } }
             paused = false;
             lock.notifyAll();
         }
-        requestFocus();
         status = "Đang đọc";
         changed();
     }
 
     /** Đọc lại từ đầu mục đang phát. */
     void restartItem() {
-        if (!ReaderAccess.enabled(this)) return;
+        if (!ReaderAccess.enabled(this) || program() == null || !requestFocus()) return;
         synchronized (lock) {
-            if (program == null) return;
             seg = 0; playing = true; paused = false; done = false; gen++;
             lock.notifyAll();
         }
@@ -505,15 +534,24 @@ public final class NewsService extends ContextWrapper {
     /** Rút tai nghe (hoặc ngắt loa Bluetooth): tạm dừng ngay để không phát ra loa ngoài. */
     private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction()) && playing()) { resumeOnGain = false; pause(); status = "Đã tạm dừng vì tai nghe được rút ra"; changed(); }
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction()) && playing()) { pause(); status = "Đã tạm dừng vì tai nghe được rút ra"; changed(); }
         }
     };
     private int clicks;
-    private long downAt;
+    private long downAt = -1;
     private boolean held;
+
+    private void clearHeadset() {
+        main.removeCallbacks(clickDone);
+        clicks = 0;
+        downAt = -1;
+        held = false;
+    }
+
     private final Runnable clickDone = () -> {
         int n = clicks;
         clicks = 0;
+        if (!ownsTransport()) return;
         if (n == 1) toggle();
         else if (n == 2) nextItem();
         else if (n >= 3) prevItem();
@@ -533,10 +571,12 @@ public final class NewsService extends ContextWrapper {
             case android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 if (down) {
                     if (k.getRepeatCount() == 0) { downAt = k.getEventTime(); held = false; }
-                    else if (!held && k.getEventTime() - downAt >= 700) { held = true; clicks = 0; main.removeCallbacks(clickDone); restartItem(); }
+                    else if (downAt >= 0 && !held && k.getEventTime() - downAt >= 700) { held = true; clicks = 0; main.removeCallbacks(clickDone); restartItem(); }
                 } else if (up) {
-                    if (held) { held = false; return true; }
-                    if (downAt > 0 && k.getEventTime() - downAt >= 900) { clicks = 0; main.removeCallbacks(clickDone); restartItem(); return true; }
+                    long started = downAt;
+                    downAt = -1;
+                    if (started < 0 || held || k.isCanceled()) { held = false; return true; }
+                    if (k.getEventTime() - started >= 900) { clearHeadset(); restartItem(); return true; }
                     clicks++;
                     main.removeCallbacks(clickDone);
                     if (clicks >= 3) clickDone.run(); else main.postDelayed(clickDone, 450);
@@ -548,7 +588,7 @@ public final class NewsService extends ContextWrapper {
             case android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS: if (up) prevItem(); return true;
             case android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: if (up) forward(); return true;
             case android.view.KeyEvent.KEYCODE_MEDIA_REWIND: if (up) back(); return true;
-            case android.view.KeyEvent.KEYCODE_MEDIA_STOP: if (up) pause(); return true;
+            case android.view.KeyEvent.KEYCODE_MEDIA_STOP: if (up) stopPlaying(); return true;
             default: return false;
         }
     }
@@ -562,9 +602,9 @@ public final class NewsService extends ContextWrapper {
 
     /** Nhảy tới bài thứ index của chương trình đang phát. */
     void goTo(int index) {
-        if (!ReaderAccess.enabled(this)) return;
+        if (!ReaderAccess.enabled(this) || program() == null || !requestFocus()) return;
+        clearHeadset();
         synchronized (lock) {
-            if (program == null) return;
             item = Math.max(0, Math.min(program.count() - 1, index));
             seg = 0; playing = true; paused = false; done = false; gen++;
             lock.notifyAll();
@@ -574,30 +614,36 @@ public final class NewsService extends ContextWrapper {
     }
 
     void seekUtility(Program owner, int position, boolean playAfter) {
-        if (!ReaderAccess.enabled(this)) return;
+        if (!ReaderAccess.enabled(this) || program() != owner) return;
+        boolean granted = playAfter && requestFocus();
+        if (!playAfter) ownership.cancelResume();
         synchronized (lock) {
             if (program != owner) return;
             seg = position;
-            playing = playAfter;
-            paused = !playAfter;
+            playing = granted || !playAfter && ownership.acceptsTransport();
+            paused = !granted;
             done = false;
             gen++;
             lock.notifyAll();
         }
         stopAudio();
-        if (playAfter) requestFocus();
-        status = playAfter ? "Đang đọc" : "Tạm dừng";
+        status = granted ? "Đang đọc" : "Tạm dừng";
         changed();
     }
 
     private void jump(int items, int segments) {
-        if (!ReaderAccess.enabled(this)) return;
+        if (!ReaderAccess.enabled(this) || program() == null) return;
         synchronized (lock) {
-            if (program == null) return;
+            if (item + items < 0 || item + items >= program.count()) {
+                say(items > 0 ? "Đã là bài cuối" : "Đã là bài đầu");
+                return;
+            }
+        }
+        if (!requestFocus()) return;
+        clearHeadset();
+        synchronized (lock) {
             if (items != 0) {
-                int to = item + items;
-                if (to < 0 || to >= program.count()) { say(items > 0 ? "Đã là bài cuối" : "Đã là bài đầu"); return; }
-                item = to; seg = 0;
+                item += items; seg = 0;
                 Haptics.nextStory(this);
             } else {
                 int size = segs == null || segsItem != item ? 0 : segs.size();
@@ -619,9 +665,9 @@ public final class NewsService extends ContextWrapper {
 
     void stopPlaying() {
         synchronized (lock) { playing = false; paused = false; gen++; lock.notifyAll(); }
+        abandonFocus();
         cancelSynth();
         stopAudio();
-        abandonFocus();
         main.removeCallbacks(sleeper);
         sleepAt = 0;
         status = "Đã dừng";
@@ -685,7 +731,15 @@ public final class NewsService extends ContextWrapper {
                     if (trackPos) prefs.articlePosition(curStory.url, 0);
                     boolean more = it + 1 < p.count() && (p.brief || prefs.continuous());
                     if (more) { item = it + 1; seg = 0; Haptics.nextStory(this); }
-                    else { playing = false; done = true; status = p.brief ? "Đã phát xong " + p.title : p.utilitySegments != null ? "Đã đọc hết nội dung" : "Đã đọc xong bài"; }
+                    else {
+                        playing = false;
+                        done = true;
+                        status = p.brief ? "Đã phát xong " + p.title : p.utilitySegments != null ? "Đã đọc hết nội dung" : "Đã đọc xong bài";
+                        main.post(() -> {
+                            synchronized (lock) { if (g != gen || !done || playing) return; }
+                            abandonFocus();
+                        });
+                    }
                     changed();
                     if (!more && wake.isHeld()) wake.release();
                     continue;
@@ -1246,8 +1300,11 @@ public final class NewsService extends ContextWrapper {
             float base = prefs.sfxGain();
             if (base <= 0.001f) return true;
             mp.setVolume(base, base);
-            synchronized (lock) { media = mp; }
-            mp.start();
+            synchronized (lock) {
+                if (g != gen || !alive || !playing || paused) return true;
+                media = mp;
+                mp.start();
+            }
             long stopAt = System.currentTimeMillis() + max;
             synchronized (lock) {
                 while (!end[0]) {
@@ -1501,9 +1558,12 @@ public final class NewsService extends ContextWrapper {
         try {
             a = open(files.original, s.volume, aEnd);
             mediaBase = 1f;
-            synchronized (lock) { media = a; }
-            speed(a, prefs.playSpeed());
-            a.start();
+            synchronized (lock) {
+                if (g != gen || !alive || !playing || paused) return false;
+                media = a;
+                speed(a, prefs.playSpeed());
+                a.start();
+            }
             long heard = 0, last = System.currentTimeMillis();
             boolean wasPaused = false, bDone = files.translated.isEmpty();
             while (true) {
@@ -1523,7 +1583,10 @@ public final class NewsService extends ContextWrapper {
                     wasPaused = isPaused;
                     for (MediaPlayer m : new MediaPlayer[]{aEnd[0] ? null : a, b == null || bEnd[0][0] ? null : b}) {
                         if (m == null) continue;
-                        try { if (isPaused) m.pause(); else m.start(); } catch (IllegalStateException ignored) { }
+                        synchronized (lock) {
+                            if (g != gen || !alive || !playing) return false;
+                            try { if (paused) m.pause(); else m.start(); } catch (IllegalStateException ignored) { }
+                        }
                     }
                     continue;
                 }
@@ -1540,9 +1603,13 @@ public final class NewsService extends ContextWrapper {
                     String piece = s.pairTr.get(Math.min(next - 1, s.pairTr.size() - 1));
                     float even = online && prefs.evenVoices() ? evenFactor(piece.length(), b.getDuration()) : 1f;
                     media2Base = online ? prefs.onlineSpeed() * even : 1f;
-                    synchronized (lock) { media2 = b; }
-                    speed(b, media2Base * prefs.playSpeed());
-                    b.start();
+                    synchronized (lock) {
+                        while (g == gen && alive && playing && paused) lock.wait();
+                        if (g != gen || !alive || !playing) return false;
+                        media2 = b;
+                        speed(b, media2Base * prefs.playSpeed());
+                        b.start();
+                    }
                 }
             }
             return !stale(g);
@@ -1572,20 +1639,45 @@ public final class NewsService extends ContextWrapper {
 
     // ---------- tiêu điểm âm thanh ----------
 
-    private void requestFocus() {
-        if (focus == null) {
-            focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setOnAudioFocusChangeListener(change -> {
-                        if (change == AudioManager.AUDIOFOCUS_LOSS) { resumeOnGain = false; pause(); }
-                        else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) { resumeOnGain = playing(); pause(); }
-                        else if (change == AudioManager.AUDIOFOCUS_GAIN && resumeOnGain) { resumeOnGain = false; resume(); }
-                    }, main).build();
-        }
-        audio.requestAudioFocus(focus);
+    private boolean requestFocus() {
+        if (audio == null || closing) return false;
+        if (ownership.hasFocus()) return true;
+        abandonFocus();
+        int request = ownership.newRequest();
+        AudioFocusRequest next = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setOnAudioFocusChangeListener(change -> focusChanged(request, change), main).build();
+        focus = next;
+        boolean granted = audio.requestAudioFocus(next) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        if (granted) ownership.granted(request);
+        else abandonFocus();
+        return granted;
     }
 
-    private void abandonFocus() { if (focus != null) audio.abandonAudioFocusRequest(focus); }
+    private void focusChanged(int request, int change) {
+        if (!ownership.isCurrent(request)) return;
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            abandonFocus();
+            pauseAudio();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            ownership.interrupt(request, playing());
+            clearHeadset();
+            pauseAudio();
+        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            if (ownership.granted(request)) resume();
+        }
+        changed();
+    }
+
+    private void abandonFocus() {
+        ownership.release();
+        clearHeadset();
+        AudioFocusRequest old = focus;
+        focus = null;
+        if (old != null) audio.abandonAudioFocusRequest(old);
+        session.setActive(false);
+    }
 
     // ---------- thông báo ----------
 
@@ -1613,6 +1705,12 @@ public final class NewsService extends ContextWrapper {
     }
 
     private void updateSession() {
+        if (!ownsTransport()) {
+            session.setPlaybackState(new PlaybackState.Builder().setActions(0)
+                    .setState(PlaybackState.STATE_NONE, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build());
+            session.setActive(false);
+            return;
+        }
         PlaybackState.Builder b = new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_STOP);
         // Android 13 trở lên vẽ nút điều khiển từ trạng thái phát, không từ các nút của thông báo: thêm Lùi/Tới ở đây.
@@ -1629,6 +1727,7 @@ public final class NewsService extends ContextWrapper {
         m.putString(android.media.MediaMetadata.METADATA_KEY_TITLE, s != null ? s.title : p != null ? p.title : "Đọc Báo");
         m.putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, s != null ? s.source : "Đọc Báo");
         session.setMetadata(m.build());
+        session.setActive(true);
     }
 
     private PendingIntent action(String a, int code) {
@@ -1669,14 +1768,14 @@ public final class NewsService extends ContextWrapper {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setDeleteIntent(action(STOP, 9))
-                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Bài trước", action(PREV, 2)).build())
+                .setDeleteIntent(action(EXIT, 9));
+        if (ownsTransport()) b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Bài trước", action(PREV, 2)).build())
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_rew, "Lùi lại", action(BACK, 3)).build())
                 .addAction(new Notification.Action.Builder(on ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, on ? "Tạm dừng" : "Phát", action(TOGGLE, 4)).build())
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_ff, "Tua tới", action(FORWARD, 5)).build())
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Bài sau", action(NEXT, 6)).build())
-                .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Đóng", action(EXIT, 8)).build())
                 .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 2, 4));
-        return b.build();
+        return b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,
+                "Đóng", action(EXIT, 8)).build()).build();
     }
 }

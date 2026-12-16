@@ -340,6 +340,7 @@ final class Sfx {
         try {
             t.write(pcm, 0, pcm.length);
             t.setVolume(volume);
+            if (stop != null && stop.now()) return;
             t.play();
             long end = System.currentTimeMillis() + (long) (pcm.length * 1000.0 / RATE) + 150;
             while (System.currentTimeMillis() < end) {

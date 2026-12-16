@@ -15,6 +15,7 @@ import android.media.MediaMetadata;
 import android.media.MediaPlayer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -35,11 +36,14 @@ public final class PlaybackService extends Service {
     static final String SPEED = "recorder_playback_speed";
     private static final int NOTIFICATION_ID = 4187;
     private static final String CHANNEL_ID = "recorder_playback";
+    private static final String DOCK_OWNER = "recorder_dock_owner";
     private static volatile PlaybackService activeService;
+    private static volatile RecorderMediaOwnership.OpenRequest pendingOpen;
 
     static final class Snapshot {
         final String id;
         final String title;
+        final String dockOwner;
         final List<String> queue;
         final boolean ready;
         final boolean playing;
@@ -48,10 +52,11 @@ public final class PlaybackService extends Service {
         final long duration;
         final float speed;
 
-        Snapshot(String id, String title, List<String> queue, boolean ready, boolean playing,
-                 boolean completed, long position, long duration, float speed) {
+        Snapshot(String id, String title, String dockOwner, List<String> queue, boolean ready,
+                 boolean playing, boolean completed, long position, long duration, float speed) {
             this.id = id;
             this.title = title;
+            this.dockOwner = dockOwner;
             this.queue = queue;
             this.ready = ready;
             this.playing = playing;
@@ -70,11 +75,13 @@ public final class PlaybackService extends Service {
     private MediaPlayer player;
     private String id = "";
     private String title = "";
+    private String dockOwner = "";
     private float speed = 1f;
     private boolean ready;
     private boolean shouldPlay;
     private boolean completed;
-    private boolean resumeAfterFocus;
+    private final RecorderMediaOwnership ownership = new RecorderMediaOwnership();
+    private AudioManager.OnAudioFocusChangeListener focusListener;
     private long lastSaved;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable saveProgress = new Runnable() {
@@ -83,23 +90,22 @@ public final class PlaybackService extends Service {
             handler.postDelayed(this, 5000);
         }
     };
-    private final AudioManager.OnAudioFocusChangeListener focus = change -> {
+    private void focusChanged(long request, int change) {
+        if (!ownership.isCurrent(request)) return;
         if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             if (player != null) player.setVolume(.2f, .2f);
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
             if (player != null) player.setVolume(1f, 1f);
-            if (resumeAfterFocus) {
-                resumeAfterFocus = false;
-                resume();
-            }
+            if (ownership.grant(request)) resume();
+            else publish();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            resumeAfterFocus = playing();
-            pause();
+            ownership.interrupt(request, shouldPlay || playing());
+            pauseAudio();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            resumeAfterFocus = false;
-            pause();
+            revokeTransport();
+            pauseAudio();
         }
-    };
+    }
 
     static Snapshot snapshot() {
         PlaybackService current = activeService;
@@ -107,25 +113,42 @@ public final class PlaybackService extends Service {
     }
 
     static void stopIfActive() {
+        RecorderMediaOwnership.OpenRequest waiting = pendingOpen;
+        if (waiting != null) waiting.stop();
         PlaybackService current = activeService;
         if (current != null && !current.id.isEmpty()) current.stopPlayback();
     }
 
-    static void open(Context context, String fileId, List<String> playlist) {
+    static void open(Context context, String fileId, List<String> playlist, String owner) {
+        RecorderMediaOwnership.OpenRequest next = new RecorderMediaOwnership.OpenRequest(owner);
+        RecorderMediaOwnership.OpenRequest previous = pendingOpen;
+        if (previous != null) previous.stop();
+        pendingOpen = next;
         Intent intent = new Intent(context, PlaybackService.class).setAction(OPEN)
-                .putExtra("recording_id", fileId)
+                .putExtra("recording_id", fileId).putExtra(DOCK_OWNER, owner)
                 .putStringArrayListExtra("playlist", new ArrayList<>(playlist));
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
-        else context.startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
+            else context.startService(intent);
+        } catch (RuntimeException error) {
+            if (pendingOpen == next) pendingOpen = null;
+            throw error;
+        }
     }
 
-    static void command(Context context, String action, long value) {
-        PlaybackService current = activeService;
-        if (current != null) {
-            current.execute(action, value);
-        } else {
-            context.startService(new Intent(context, PlaybackService.class)
-                    .setAction(action).putExtra("value", value));
+    static void command(Context context, String owner, String action, long value) {
+        if (owner == null || owner.isEmpty()) return;
+        RecorderMediaOwnership.OpenRequest waiting = pendingOpen;
+        if (waiting != null && waiting.matches(owner)) {
+            if (STOP.equals(action)) waiting.stop();
+            else if (PAUSE.equals(action)) waiting.requestPlay(false);
+            else if (PLAY.equals(action)) waiting.requestPlay(true);
+        }
+        try {
+            context.startService(new Intent(context, PlaybackService.class).setAction(action)
+                    .putExtra(DOCK_OWNER, owner).putExtra("value", value));
+        } catch (RuntimeException unavailable) {
+            DebugJournal.failure("playback_control", unavailable);
         }
     }
 
@@ -135,25 +158,24 @@ public final class PlaybackService extends Service {
         store = new RecordingStore(this);
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setOnAudioFocusChangeListener(focus).build();
             NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Phát bản ghi âm",
                     NotificationManager.IMPORTANCE_LOW);
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(channel);
         }
         session = new MediaSession(this, "MeridianRecorderPlayback");
+        session.setMediaButtonReceiver(null);
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
                 | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { resume(); }
-            @Override public void onPause() { pause(); }
-            @Override public void onStop() { stopPlayback(); }
-            @Override public void onSkipToNext() { adjacent(1); }
-            @Override public void onSkipToPrevious() { adjacent(-1); }
-            @Override public void onSeekTo(long position) { seekTo(position); }
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                return ownsTransport() && super.onMediaButtonEvent(intent);
+            }
+            @Override public void onPlay() { if (ownsTransport()) resume(); }
+            @Override public void onPause() { if (ownsTransport()) pause(); }
+            @Override public void onStop() { if (ownsTransport()) stopPlayback(); }
+            @Override public void onSkipToNext() { if (ownsTransport()) adjacent(1); }
+            @Override public void onSkipToPrevious() { if (ownsTransport()) adjacent(-1); }
+            @Override public void onSeekTo(long position) { if (ownsTransport()) seekTo(position); }
         });
         activeService = this;
         handler.postDelayed(saveProgress, 5000);
@@ -165,16 +187,33 @@ public final class PlaybackService extends Service {
         if (OPEN.equals(action)) {
             try {
                 enterForeground();
-                List<String> playlist = intent.getStringArrayListExtra("playlist");
-                load(intent.getStringExtra("recording_id"), playlist, true);
+                RecorderMediaOwnership.OpenRequest request = pendingOpen;
+                String owner = intent.getStringExtra(DOCK_OWNER);
+                if (request != null && request.matches(owner)) {
+                    dockOwner = owner;
+                    if (request.stopped()) {
+                        pendingOpen = null;
+                        stopPlayback();
+                    } else {
+                        List<String> playlist = intent.getStringArrayListExtra("playlist");
+                        load(intent.getStringExtra("recording_id"), playlist, true, request);
+                    }
+                } else if (request == null && player == null) {
+                    stopPlayback();
+                }
             } catch (RuntimeException error) {
                 DebugJournal.failure("playback_start", error);
                 stopPlayback();
             }
-        } else if (action != null) {
-            execute(action, intent.getLongExtra("value", 0));
         } else if (player == null) {
             stopSelf(startId);
+        } else if (action != null) {
+            String owner = intent.getStringExtra(DOCK_OWNER);
+            boolean currentNotification = !supersededByOpen() && controlUri().equals(intent.getData())
+                    && (STOP.equals(action) || ownsTransport());
+            if (owner == null ? currentNotification : RecorderMediaOwnership.sameOwner(dockOwner, owner)) {
+                execute(action, intent.getLongExtra("value", 0));
+            }
         }
         return START_NOT_STICKY;
     }
@@ -188,8 +227,14 @@ public final class PlaybackService extends Service {
         }
     }
 
+    private String selectionToken = "";
+
+    private Uri controlUri() {
+        return Uri.parse("recorder-playback:" + selectionToken);
+    }
+
     private PendingIntent action(String action, int requestCode) {
-        Intent intent = new Intent(this, PlaybackService.class).setAction(action);
+        Intent intent = new Intent(this, PlaybackService.class).setAction(action).setData(controlUri());
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getService(this, requestCode, intent, flags);
@@ -209,15 +254,15 @@ public final class PlaybackService extends Service {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(playing())
                 .setOnlyAlertOnce(true)
-                .setContentIntent(PendingIntent.getActivity(this, 4200, launch, flags))
-                .addAction(android.R.drawable.ic_media_previous, "Bản trước", action(PREVIOUS, 4201))
+                .setContentIntent(PendingIntent.getActivity(this, 4200, launch, flags));
+        if (ownsTransport()) builder.addAction(android.R.drawable.ic_media_previous, "Bản trước", action(PREVIOUS, 4201))
                 .addAction(playing() ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
                         playing() ? "Tạm dừng" : "Tiếp tục", action(playing() ? PAUSE : PLAY, 4202))
                 .addAction(android.R.drawable.ic_media_next, "Bản tiếp", action(NEXT, 4203))
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Đóng", action(STOP, 4204))
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
-        return builder.build();
+        return builder.addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                "Đóng", action(STOP, 4204)).build();
     }
 
     private boolean playing() {
@@ -236,11 +281,12 @@ public final class PlaybackService extends Service {
     }
 
     private Snapshot current() {
-        return new Snapshot(id, title, new ArrayList<>(queue), ready, playing(), completed,
+        return new Snapshot(id, title, dockOwner, new ArrayList<>(queue), ready, playing(), completed,
                 position(), duration(), speed);
     }
 
-    private void load(String fileId, List<String> playlist, boolean autoplay) {
+    private void load(String fileId, List<String> playlist, boolean autoplay,
+                      RecorderMediaOwnership.OpenRequest request) {
         closePlayer();
         if (!RecordingStore.validId(fileId)
                 || !PlaybackBackgroundPolicy.canContinue(false, FileVault.protectedFile(this, fileId),
@@ -252,6 +298,7 @@ public final class PlaybackService extends Service {
             JSONObject row = store.read(fileId);
             if (store.mime(fileId).startsWith("video/")) throw new IllegalArgumentException();
             id = fileId;
+            selectionToken = java.util.UUID.randomUUID().toString();
             title = row.optString("title", "Bản ghi");
             queue.clear();
             if (playlist != null) queue.addAll(playlist);
@@ -272,16 +319,27 @@ public final class PlaybackService extends Service {
                 ready = true;
                 mp.seekTo((int) Math.max(0, Math.min(row.optLong("position"),
                         Math.max(0, mp.getDuration() - 300))));
-                applySpeed();
+                if (request != null) {
+                    if (pendingOpen != request) return;
+                    pendingOpen = null;
+                    if (request.stopped()) {
+                        stopPlayback();
+                        return;
+                    }
+                    shouldPlay = request.playOnReady();
+                }
                 if (shouldPlay) resume();
                 else publish();
             });
             opened.setOnCompletionListener(mp -> {
                 if (mp != player) return;
+                boolean autoNext = ownsTransport()
+                        && getSharedPreferences("recorder", 0).getBoolean("play_next", false);
                 shouldPlay = false;
                 completed = true;
                 saveAt(0);
-                if (getSharedPreferences("recorder", 0).getBoolean("play_next", false) && adjacent(1)) return;
+                if (autoNext && adjacent(1)) return;
+                revokeTransport();
                 publish();
             });
             opened.setOnErrorListener((mp, what, extra) -> {
@@ -291,7 +349,6 @@ public final class PlaybackService extends Service {
                 }
                 return true;
             });
-            session.setActive(true);
             session.setMetadata(new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, "Bản ghi âm")
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, "Meridian Recorder").build());
@@ -332,7 +389,7 @@ public final class PlaybackService extends Service {
             String nextId = queue.get(index);
             if (store.media(nextId).isFile() && !FileVault.protectedFile(this, nextId)
                     && !getSharedPreferences("recorder", 0).contains("pin_hash")) {
-                load(nextId, new ArrayList<>(queue), true);
+                load(nextId, new ArrayList<>(queue), true, null);
                 return true;
             }
         }
@@ -347,20 +404,55 @@ public final class PlaybackService extends Service {
     }
 
     private void applySpeed() {
-        if (!ready || player == null) return;
-        boolean wasPlaying = playing();
-        try {
-            player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));
-            if (!wasPlaying) player.pause();
-        } catch (RuntimeException ignored) {}
+        if (player == null || !ownsTransport() || !playing()) return;
+        try { player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed)); }
+        catch (RuntimeException ignored) {}
     }
 
     private boolean requestFocus() {
         if (audio == null) return false;
-        int grant = Build.VERSION.SDK_INT >= 26
-                ? audio.requestAudioFocus(focusRequest)
-                : audio.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-        return grant == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        if (ownership.hasFocus()) return true;
+        revokeTransport();
+        long request = ownership.newRequest();
+        AudioManager.OnAudioFocusChangeListener listener = change ->
+                handler.post(() -> focusChanged(request, change));
+        focusListener = listener;
+        int result;
+        if (Build.VERSION.SDK_INT >= 26) {
+            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setOnAudioFocusChangeListener(listener, handler).build();
+            result = audio.requestAudioFocus(focusRequest);
+        } else {
+            result = audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN);
+        }
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) ownership.grant(request);
+        else revokeTransport();
+        return ownership.hasFocus();
+    }
+
+    private boolean supersededByOpen() {
+        RecorderMediaOwnership.OpenRequest pending = pendingOpen;
+        return pending != null && !pending.matches(dockOwner);
+    }
+
+    private boolean ownsTransport() {
+        return !supersededByOpen() && !id.isEmpty() && ready && !completed && ownership.hasFocus();
+    }
+
+    private void revokeTransport() {
+        ownership.release();
+        AudioManager.OnAudioFocusChangeListener previous = focusListener;
+        AudioFocusRequest request = focusRequest;
+        focusListener = null;
+        focusRequest = null;
+        if (audio != null && previous != null) {
+            if (Build.VERSION.SDK_INT >= 26 && request != null) audio.abandonAudioFocusRequest(request);
+            else audio.abandonAudioFocus(previous);
+        }
+        if (session != null) session.setActive(false);
     }
 
     private void resume() {
@@ -382,14 +474,21 @@ public final class PlaybackService extends Service {
                 completed = false;
             }
             player.start();
+            applySpeed();
         } catch (RuntimeException error) {
             DebugJournal.failure("playback_resume", error);
             shouldPlay = false;
+            revokeTransport();
         }
         publish();
     }
 
     private void pause() {
+        ownership.cancelResume();
+        pauseAudio();
+    }
+
+    private void pauseAudio() {
         shouldPlay = false;
         if (ready && player != null) {
             try { player.pause(); }
@@ -422,21 +521,20 @@ public final class PlaybackService extends Service {
             try { old.stop(); } catch (RuntimeException ignored) {}
             old.release();
         }
-        if (audio != null) {
-            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) audio.abandonAudioFocusRequest(focusRequest);
-            else audio.abandonAudioFocus(focus);
-        }
+        revokeTransport();
     }
 
     private void publish() {
         if (id.isEmpty()) return;
         long state = playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+        boolean owned = ownsTransport();
         session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                .setActions(owned ? PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                         | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
                         | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_SKIP_TO_NEXT
-                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-                .setState((int) state, position(), playing() ? speed : 0f).build());
+                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS : 0)
+                .setState(owned ? (int) state : PlaybackState.STATE_NONE, position(), playing() ? speed : 0f).build());
+        session.setActive(owned);
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION_ID, notification());
     }
 
@@ -446,7 +544,10 @@ public final class PlaybackService extends Service {
         title = "";
         queue.clear();
         completed = false;
-        resumeAfterFocus = false;
+        selectionToken = "";
+        RecorderMediaOwnership.OpenRequest waiting = pendingOpen;
+        if (waiting != null && waiting.matches(dockOwner)) pendingOpen = null;
+        dockOwner = "";
         RecorderHostBridge.setPlaybackActive(false);
         session.setActive(false);
         stopForeground(true);

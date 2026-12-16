@@ -46,6 +46,16 @@ public final class MusicHost {
 
     private MusicHost() {}
 
+    static boolean supportsNotificationEpoch() {
+        try {
+            Class<?> type = Class.forName(MUSIC_SERVICE, false,
+                    com.google.android.accessibility.talkback.appstore.PluginHostBridge.class.getClassLoader());
+            return Boolean.TRUE.equals(type.getMethod("supportsNotificationEpoch").invoke(null));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     public static Intent activityIntent(Context c) {
         Intent i = new Intent();
         i.setClassName(c.getPackageName(), PROXY_ACTIVITY);

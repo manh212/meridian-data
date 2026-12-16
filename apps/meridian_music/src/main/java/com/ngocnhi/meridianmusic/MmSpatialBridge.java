@@ -191,8 +191,6 @@ final class MmSpatialBridge {
         if (supports(config.getBoolean("enabled", false), config.getString("mode", null), path, rendered(path)))
             return true;
         if (!canUseControls(path)) return false;
-        if (Math.abs(config.getFloat("bass_boost_db", 0f)) >= .05f ||
-                Math.abs(config.getFloat("treble_boost_db", 0f)) >= .05f) return true;
         if (!config.getBoolean("graphic_eq_enabled", false))
             return !"OFF".equals(config.getString("headphone_eq_preset", "OFF"));
         String gains = config.getString("graphic_eq_gains_db", "");

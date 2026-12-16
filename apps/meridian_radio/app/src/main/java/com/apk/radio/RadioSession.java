@@ -58,6 +58,7 @@ final class RadioSession {
     private static final ExecutorService RESOLVER = Executors.newSingleThreadExecutor();
 
     boolean silent;
+    private boolean playRequested;
     final ExoPlayer player;
     private final Context context;
     private final Owner owner;
@@ -85,10 +86,10 @@ final class RadioSession {
         if (!isReplay() || !ready) return;
         long d = player.getDuration();
         long to = Math.max(0, player.getCurrentPosition() + ms);
-        if (d > 0) to = Math.min(to, d - 1000);
+        if (d > 0) to = Math.min(to, Math.max(0, d - 1000));
+        player.setPlayWhenReady(RadioPlaybackPolicy.keepPlayingAfterSeek(playRequested, ended));
         ended = false;
         player.seekTo(to);
-        if (!player.getPlayWhenReady()) player.play();
     }
     boolean stopped = true;
     float volume = 1f;
@@ -125,6 +126,13 @@ final class RadioSession {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) { onState(state); }
             @Override public void onPlayerError(PlaybackException error) { onError(error); }
+            @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
+                if (!silent && !ready && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                    playRequested = false;
+                    status = "Đã tạm dừng";
+                    owner.changed(RadioSession.this);
+                }
+            }
             @Override public void onVideoSizeChanged(VideoSize size) {
                 if (size.width > 0 && size.height > 0) { aspect = size.width * size.pixelWidthHeightRatio / size.height; owner.changed(RadioSession.this); }
             }
@@ -153,6 +161,7 @@ final class RadioSession {
         failedAll = false;
         ended = false;
         stopped = false;
+        playRequested = true;
         startSource(Math.max(0, Math.min(startIndex, c.sources.size() - 1)));
     }
 
@@ -162,6 +171,7 @@ final class RadioSession {
         failedInRow = 0;
         failedAll = false;
         stopped = false;
+        playRequested = true;
         startSource(sourceIndex);
     }
 
@@ -178,6 +188,7 @@ final class RadioSession {
     void stop() {
         generation++;
         stopped = true;
+        playRequested = false;
         main.removeCallbacksAndMessages(null);
         player.stop();
         ready = false;
@@ -191,16 +202,17 @@ final class RadioSession {
         player.release();
     }
 
-    void pause() { player.pause(); status = "Đã tạm dừng"; owner.changed(this); }
+    void pause() { playRequested = false; player.pause(); status = "Đã tạm dừng"; owner.changed(this); }
 
     void resume() {
         if (!ReaderAccess.enabled(context)) return;
+        playRequested = true;
         if (ended) { ended = false; player.seekTo(0); player.play(); owner.changed(this); return; }
         if (player.getPlaybackState() == Player.STATE_IDLE && channel != null) { switchTo(index); return; }
         player.play(); owner.changed(this);
     }
 
-    boolean isPaused() { return !stopped && !player.getPlayWhenReady(); }
+    boolean isPaused() { return !stopped && !playRequested; }
 
     void setVolume(float v) { volume = v; if (!silent) player.setVolume(v); }
 
@@ -278,7 +290,7 @@ final class RadioSession {
             }
             player.setMediaSource(factory.createMediaSource(item.build()));
             player.prepare();
-            player.setPlayWhenReady(true);
+            player.setPlayWhenReady(RadioPlaybackPolicy.mayPlayPreparedSource(silent, playRequested));
         } catch (Throwable t) {
             RadioDiagnostics.log("PlayerPrepare", channel.name + " src#" + (index + 1) + " err=" + t.getClass().getSimpleName());
             next();
@@ -325,6 +337,7 @@ final class RadioSession {
             if (isReplay()) {
                 generation++;
                 ended = true;
+                playRequested = false;
                 status = "Đã nghe hết " + channel.name;
                 owner.changed(this);
                 return;
@@ -397,6 +410,7 @@ final class RadioSession {
             }
             generation++;
             failedAll = true;
+            playRequested = false;
             player.stop();
             if (isReplay()) {
                 status = "Chưa có bản nghe lại cho chương trình này";

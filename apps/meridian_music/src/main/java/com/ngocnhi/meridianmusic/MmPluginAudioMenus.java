@@ -90,26 +90,14 @@ final class MmPluginAudioMenus {
         return fallback;
     }
 
+    static boolean opensEqualizer(String panel) {
+        return "eq".equals(panel) || "audio".equals(panel) || "speed_pitch".equals(panel)
+                || "bass_treble".equals(panel);
+    }
+
     static boolean openPanel(MusicActivity a, String panel) {
-        if ("bass_treble".equals(panel)) {
-            openBassTreble(a);
-            return true;
-        }
-        if ("eq".equals(panel)) {
+        if (opensEqualizer(panel)) {
             openEqualizer(a);
-            return true;
-        }
-        if ("audio".equals(panel) || "speed_pitch".equals(panel)) {
-            MmOptionSheet.open(a, "Âm thanh", s -> {
-                s.action("eq", "Bộ chỉnh âm", () -> {
-                    s.close();
-                    openEqualizer(a);
-                });
-                s.action("bass_treble", "Âm trầm và âm cao", () -> {
-                    s.close();
-                    openBassTreble(a);
-                });
-            });
             return true;
         }
         if (panel == null) {
@@ -118,26 +106,6 @@ final class MmPluginAudioMenus {
         }
         return false;
     }
-
-    // =========================================================================
-    //  1. ÂM TRẦM VÀ ÂM CAO
-    // =========================================================================
-
-    static void openBassTreble(MusicActivity a) {
-        MmOptionSheet.open(a, "Âm trầm và âm cao", s -> {
-            SharedPreferences p = prefs(a);
-            int bass = Math.round(clamp(p.getFloat("bass_boost_db", 0f), -6f, 9f));
-            int treble = Math.round(clamp(p.getFloat("treble_boost_db", 0f), -6f, 6f));
-            s.range("Âm trầm", bass, -6, 9, 1, " dB",
-                    v -> p.edit().putFloat("bass_boost_db", (float) v).apply());
-            s.range("Âm cao", treble, -6, 6, 1, " dB",
-                    v -> p.edit().putFloat("treble_boost_db", (float) v).apply());
-        });
-    }
-
-    // =========================================================================
-    //  2. BỘ CHỈNH ÂM (EQ 10 BĂNG + AUTOEQ)
-    // =========================================================================
 
     private static int[] readGraphicGains(SharedPreferences p) {
         int[] out = new int[10];
@@ -396,8 +364,6 @@ final class MmPluginAudioMenus {
                 .putBoolean("enabled", true)
                 .putString("mode", "FULL_MIX")
                 .putString("brir_preset", "NONE")
-                .putFloat("bass_boost_db", 0f)
-                .putFloat("treble_boost_db", 0f)
                 .putFloat("azimuth_deg", 0f);
         ed.putBoolean("preserve_bass", true);
         switch (idx) {

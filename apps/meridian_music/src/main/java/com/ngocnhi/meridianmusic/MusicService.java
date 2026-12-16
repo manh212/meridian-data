@@ -24,6 +24,7 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
@@ -53,7 +54,7 @@ import java.util.Random;
  * Phát cả khi tắt màn hình hoặc mở ứng dụng khác; điều khiển trên thanh thông báo, màn hình khoá,
  * tai nghe, Bluetooth. Giao diện chỉ gửi lệnh tới đây và nghe trạng thái qua Listener.
  */
-public class MusicService extends ContextWrapper implements PluginServiceHost, AudioManager.OnAudioFocusChangeListener {
+public class MusicService extends ContextWrapper implements PluginServiceHost {
     private Service host;
     private Runnable unwatch;
     public MusicService() { super(null); }
@@ -75,6 +76,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         return preparingPlayback || roomSpeakerWait.requested() ? "Hủy phát" : playing ? "Tạm dừng" : "Phát";
     }
     static final String EXTRA_SEEK_MS = "seek_ms";
+    private static final String EXTRA_EXPLICIT = "meridian.music.explicit_command";
+    private static final String EXTRA_NOTIFICATION_EPOCH = "meridian.music.notification_epoch";
 
     public static final int REPEAT_OFF = 0, REPEAT_ONE = 1, REPEAT_ALL = 2, REPEAT_STOP = 3;
     public static final String[] REPEAT_NAMES = {"Tắt lặp lại", "Lặp lại bài đang phát", "Lặp lại cả danh sách",
@@ -99,7 +102,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private boolean prepared = false;
     private MediaSession session;
     private AudioManager am;
-    private boolean haveFocus = false, pausedByFocus = false, ducked = false;
+    private boolean haveFocus = false, ducked = false;
+    private final MmMediaOwnership mediaOwnership = new MmMediaOwnership();
+    private AudioManager.OnAudioFocusChangeListener focusListener;
+    private Runnable focusResume;
+    private Runnable headsetResume;
+    private Object playbackMonitor;
+    private boolean taggedNotifications;
+    private final PendingIntent[] mediaNotificationButtons = new PendingIntent[4];
     private LoudnessEnhancer loud;
 
     // Hàng đợi
@@ -151,7 +161,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     static void sendAction(Context c, String action) {
         if (c == null || !ReaderAccess.enabled(c)) return;
         if (ACT_STOP.equals(action) && inst == null) return;
-        Intent i = MusicHost.serviceIntent(c).setAction(action);
+        Intent i = MusicHost.serviceIntent(c).setAction(action).putExtra(EXTRA_EXPLICIT, true);
         try {
             c.startService(i);
         } catch (IllegalStateException bg) {
@@ -175,7 +185,17 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 stopSelfSafe();
             }
         });
+        taggedNotifications = MusicHost.supportsNotificationEpoch();
+        if (taggedNotifications) cancelLegacyMusicNotificationButtons();
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && am != null) {
+            try {
+                AudioPlaybackMonitor monitor = new AudioPlaybackMonitor();
+                am.registerAudioPlaybackCallback(monitor, h);
+                playbackMonitor = monitor;
+            } catch (RuntimeException unavailable) {
+            }
+        }
         android.content.SharedPreferences p = Mm.prefs(this);
         repeat = p.getInt("repeat", REPEAT_OFF);
         shuffle = p.getBoolean(MmUserPrefs.KEY_SHUFFLE, false);
@@ -218,6 +238,21 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         String a = i == null ? null : i.getAction();
         // PendingIntent.getForegroundService must be promoted before waiting on the network.
         boolean fromForeground = i != null && i.getBooleanExtra(EXTRA_FOREGROUND, false);
+        if (taggedNotifications && isTransportAction(a)) {
+            long epoch = i.getLongExtra(EXTRA_NOTIFICATION_EPOCH, 0L);
+            boolean admitted = epoch > 0L
+                    ? mediaOwnership.acceptsNotification(epoch)
+                        && (playbackControlsActive() || allowSystemControls())
+                    : i.getBooleanExtra(EXTRA_EXPLICIT, false);
+            if (!admitted) {
+                if (fromForeground && !playbackControlsActive()) {
+                    host.stopForeground(true);
+                    if (advertisesSystemControls()) notifyBar();
+                    else stopSelfSafe();
+                }
+                return Service.START_NOT_STICKY;
+            }
+        }
         if (fromForeground && !foreground()) {
             say("Không thể khởi động dịch vụ phát nhạc nền");
             stopSelfSafe();
@@ -227,17 +262,25 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         else if (ACT_NEXT.equals(a)) next(false);
         else if (ACT_PREV.equals(a)) prev();
         else if (ACT_STOP.equals(a)) {
-            pause();
+            releaseControls();
+            abandonFocus();
+            pausePlayback(false);
+            relinquishMedia();
             stopSelfSafe();
         } else if (ACT_SEEK.equals(a)) {
             long ms = i.getLongExtra(EXTRA_SEEK_MS, -1L);
-            if (ms >= 0L && current() != null) {
+            if (ms >= 0L && allowSystemControls()) {
                 seekTo(ms);
-                if (!playing) start(true);
+                if (!playbackRequested()) start(true);
             }
         }
         if (fromForeground) detachIfIdle();
         return Service.START_NOT_STICKY;
+    }
+
+    private static boolean isTransportAction(String action) {
+        return ACT_TOGGLE.equals(action) || ACT_NEXT.equals(action)
+                || ACT_PREV.equals(action) || ACT_STOP.equals(action);
     }
 
     private void detachIfIdle() {
@@ -280,6 +323,15 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             unwatch = null;
         }
         saveQueue();
+        releaseControls();
+        clearMusicNotification();
+        if (Build.VERSION.SDK_INT >= 26 && am != null && playbackMonitor != null) {
+            try {
+                am.unregisterAudioPlaybackCallback((AudioPlaybackMonitor) playbackMonitor);
+            } catch (RuntimeException unavailable) {
+            }
+        }
+        playbackMonitor = null;
         playGen++;
         unregisterShake();
         h.removeCallbacksAndMessages(null);
@@ -303,9 +355,14 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         host = null;
     }
 
-    public void onTaskRemoved(Intent root) {
-        // Vuốt bỏ ứng dụng khỏi danh sách gần đây: nếu đang dừng thì tắt hẳn
-        if (!playing) if (host != null) host.stopSelf();
+    public void onMusicTaskRemoved() {
+        if (host == null || playbackControlsActive()) return;
+        roomSpeakerWait.pause();
+        releaseControls();
+        abandonFocus();
+        updateSession(false);
+        clearMusicNotification();
+        stopSelfSafe();
     }
 
     // =====================================================================
@@ -632,7 +689,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         h.removeCallbacks(crossfadeOutJob);
         if (fadeJob != null) { h.removeCallbacks(fadeJob); fadeJob = null; }
         clearGaplessNext();
-        pausedByFocus = ducked = false;
         abandonFocus();
         String track = current();
         if (track != null) title = Mm.title(track);
@@ -654,7 +710,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             return true;
         }
         if (!roomSpeakerWait.active()) return false;
-        boolean requested = roomSpeakerWait.requested();
+        boolean requested = roomSpeakerWait.requested() && !hasCompetingAudio();
         long cursor = roomSpeakerWait.cursor();
         roomSpeakerWait.clear();
         if (requested) {
@@ -780,7 +836,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         preparingPlayback = index + 1 < queue.size();
                         MmInit.log(MusicService.this, "Phát luồng trực tuyến", what + "/" + extra, false);
                         say("Không phát được luồng nhạc trực tuyến");
-                        detachIfIdle();
+                        if (!preparingPlayback) relinquishMedia();
+                        else detachIfIdle();
                         updateSession();
                         changed();
                         h.postDelayed(() -> {
@@ -830,9 +887,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
 
     // A failed remote DSP attempt may fall back to Android's streaming player
     // once, with the same source and position. Never persist a signed URL.
-    private void playIndex(int i, boolean play, boolean ff, final String sourceOverride, String retryReason) {
+    private void playIndex(int i, boolean requestedPlay, boolean ff, final String sourceOverride, String retryReason) {
         clearGaplessNext();
         if (i < 0 || i >= queue.size()) return;
+        cancelDeferredControls();
         saveResume();
         index = i;
         final String path = queue.get(i);
@@ -849,22 +907,26 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 else if (host != null) host.stopForeground(true);
                 updateSession();
                 changed();
-                if (play) say("Các bài trong hàng đợi không còn trong máy");
+                if (requestedPlay) say("Các bài trong hàng đợi không còn trong máy");
                 return;
             }
             final int ni = Math.min(i, queue.size() - 1);
-            final boolean pl = play;
+            final boolean pl = requestedPlay;
+            final int generation = playGen;
             h.post(new Runnable() {
-                public void run() { playIndex(ni, pl); }
+                public void run() { if (host != null && generation == playGen) playIndex(ni, pl); }
             });
             return;
         }
         if (spatialBridge.waitsForRoomSpeaker()) {
             skipSpatialOnce = false;
-            enterRoomSpeakerWait(play && roomSpeakerWait.requested(), pendingSeekMs);
+            enterRoomSpeakerWait(requestedPlay && roomSpeakerWait.requested(), pendingSeekMs);
             return;
         }
         roomSpeakerWait.clear();
+        final boolean play = requestedPlay;
+        if (play) mediaOwnership.beginPreparation(hasCompetingAudio());
+        if (play || mediaOwnership.notificationEpoch() > 0L) renewNotificationButtons();
         useFF = ff;
         noSpatialForRequest = skipSpatialOnce;
         skipSpatialOnce = false;
@@ -905,6 +967,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             title = Mm.title(path);
             artist = "";
             coverArt = null;
+            if (!haveFocus && Build.VERSION.SDK_INT >= 35) foreground();
             updateSession();
             changed();
         }
@@ -939,7 +1002,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                         playIndex(i + 1, play);
                     } else {
                         consecutiveErrors = 0;
-                        detachIfIdle();
+                        relinquishMedia();
                         updateSession();
                         changed();
                     }
@@ -1052,7 +1115,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                                     return;
                                 }
                             }
-                            detachIfIdle();
+                            relinquishMedia();
                             updateSession();
                             changed();
                         }
@@ -1146,7 +1209,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private float computeReplayGainLinear(String path) {
-        if (!Mm.prefs(this).getBoolean("replay_gain", true) || path == null
+        if (!MmUserPrefs.replayGainEnabled(Mm.prefs(this)) || path == null
                 || path.startsWith("content:") || MmOnlineExtractor.isOnlineUri(path)) return 1f;
         float db = MmTag.replayGainDb(new File(path));
         if (Float.isNaN(db)) return 1f;
@@ -1261,8 +1324,19 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             }
             return;
         }
-        stopOtherMeridianAudio();
-        if (!requestFocus()) {
+        cancelDeferredControls();
+        if (fadeJob != null) {
+            h.removeCallbacks(fadeJob);
+            fadeJob = null;
+        }
+        if (!haveFocus && mediaOwnership.newCompetitionDuringPreparation(hasCompetingAudio())) {
+            relinquishMedia();
+            return;
+        }
+        mediaOwnership.finishPreparation();
+        if (mediaOwnership.notificationEpoch() == 0L) renewNotificationButtons();
+        if (!beginPlaybackFocus()) {
+            relinquishMedia();
             say("Máy đang bận âm thanh khác");
             return;
         }
@@ -1282,6 +1356,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 playIndex(index, true, false, resolvedSpatialSource,
                         reason.isEmpty() ? "effect_output" : reason);
             } else if (spatialBridge.owns(mp)) spatialFailure();
+            else relinquishMedia();
             return;
         }
         playing = true;
@@ -1289,23 +1364,44 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         scheduleCrossfadeOut();
         prepareGaplessNext();
         if (!foreground()) {
-            // A rejected foreground promotion cannot leave audio playing unnoticed.
-            pause();
+            releaseControls();
+            abandonFocus();
+            pausePlayback(false);
             say("Không thể khởi động dịch vụ phát nhạc nền");
             return;
         }
+        mediaOwnership.audiblePlaybackStarted();
         updateSession();
         changed();
     }
 
     void pause() {
+        cancelDeferredControls();
+        mediaOwnership.finishPreparation();
+        pausePlayback(true);
+        if (fadeJob == null) abandonFocus();
+    }
+
+    private void pausePlayback(boolean useFade) {
+        boolean interruptedFade = !useFade && fadeJob != null;
+        if (interruptedFade) {
+            h.removeCallbacks(fadeJob);
+            fadeJob = null;
+        }
         if (roomSpeakerWait.active()) {
             roomSpeakerWait.pause();
             updateSession();
             changed();
             return;
         }
-        if (!playbackRequested()) return;
+        if (!playbackRequested()) {
+            if (interruptedFade) {
+                try { if (mp != null && mp.isPlaying()) mp.pause(); }
+                catch (RuntimeException ignored) {}
+                setVol(1f);
+            }
+            return;
+        }
         h.removeCallbacks(crossfadeOutJob);
         clearGaplessNext();
         if (preparingPlayback) {
@@ -1333,7 +1429,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         }
         playing = false;
         saveResume();
-        final boolean doFade = Mm.prefs(this).getBoolean("fade", true);
+        final boolean doFade = useFade && Mm.prefs(this).getBoolean("fade", true);
         Runnable stop = new Runnable() {
             public void run() {
                 try {
@@ -1341,6 +1437,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 } catch (Exception ignored) {
                 }
                 setVol(1f);
+                if (useFade && !playbackRequested()) abandonFocus();
+                yieldIfCompetingAudio();
             }
         };
         if (doFade) fadeTo(0f, 500, stop);
@@ -1367,6 +1465,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         resolvedSpatialSource = null;
         preparingPlayback = false;
         playing = false;
+        relinquishMedia();
         try {
             if (mp != null) mp.release();
         } catch (Exception ignored) {
@@ -1393,6 +1492,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (auto && sleepEndOfFolder) {
             sleepEndOfFolder = false;
             playing = false;
+            relinquishMedia();
             if (host != null) host.stopForeground(false);
             notifyBar();
             updateSession();
@@ -1403,6 +1503,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         if (folderQueue && Mm.prefs(this).getBoolean("next_folder", true) && nextFolder(1, true)) return;
         if (auto) {
             playing = false;
+            relinquishMedia();
             if (host != null) host.stopForeground(false);
             notifyBar();
             updateSession();
@@ -1466,6 +1567,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             if (sleepTracksLeft == 0) {
                 sleepAt = 0;
                 playing = false;
+                relinquishMedia();
                 if (host != null) host.stopForeground(false);
                 notifyBar();
                 updateSession();
@@ -1478,6 +1580,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             sleepEndOfTrack = false;
             sleepAt = 0;
             playing = false;
+            relinquishMedia();
             if (host != null) host.stopForeground(false);
             notifyBar();
             updateSession();
@@ -1495,6 +1598,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         }
         if (repeat == REPEAT_STOP) {
             playing = false;
+            relinquishMedia();
             if (host != null) host.stopForeground(false);
             notifyBar();
             updateSession();
@@ -1887,7 +1991,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
             sleepFadeStarted = false;
             unregisterShake();
             if (playbackRequested()) {
-                pause();
+                releaseControls();
+                abandonFocus();
+                pausePlayback(false);
+                relinquishMedia();
                 setVol(1f);
                 feedback("sleep_end", 60);
                 say("Hết giờ hẹn, đã dừng phát");
@@ -1986,16 +2093,6 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         shakeRegistered = false;
         try {
             if (sensorMgr != null) sensorMgr.unregisterListener(shakeListener);
-        } catch (Throwable ignored) {}
-    }
-
-    private void stopOtherMeridianAudio() {
-        try {
-            List<String> ids = PluginHostBridge.getInstalledPluginIds(this);
-            if (ids == null) return;
-            if (ids.contains("meridian_radio")) {
-                PluginHostBridge.executePluginCommand(this, "meridian_radio", "stop_radio");
-            }
         } catch (Throwable ignored) {}
     }
 
@@ -2109,51 +2206,194 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     //  TIÊU ĐIỂM ÂM THANH, RÚT TAI NGHE
     // =====================================================================
 
+    private boolean playbackControlsActive() {
+        return playing || preparingPlayback;
+    }
+
+    private boolean advertisesSystemControls() {
+        return mediaOwnership.advertises(MmPlaybackGuard.ownsMediaSession(current()), playbackControlsActive());
+    }
+
+    private boolean allowSystemControls() {
+        if (host == null || inst != this || !ReaderAccess.enabled(host)) return false;
+        if (preparingPlayback && !haveFocus && hasCompetingAudio()) return false;
+        boolean competing = !playbackControlsActive() && hasCompetingAudio();
+        if (mediaOwnership.releaseIfCompeting(competing)) relinquishMedia();
+        return mediaOwnership.permitsGeneric(MmPlaybackGuard.ownsMediaSession(current()),
+                playbackControlsActive(), competing);
+    }
+
+    private boolean hasCompetingAudio() {
+        if (am == null) return false;
+        try {
+            if (!am.isMusicActive()) return false;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        try {
+            return mp == null || !mp.isPlaying();
+        } catch (RuntimeException unavailable) {
+            return true;
+        }
+    }
+
+    @android.annotation.TargetApi(26)
+    private final class AudioPlaybackMonitor extends AudioManager.AudioPlaybackCallback {
+        @Override
+        public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+            if (host != null && preparingPlayback && !haveFocus
+                    && mediaOwnership.newCompetitionDuringPreparation(hasCompetingAudio())) {
+                releaseControls();
+                pausePlayback(false);
+                relinquishMedia();
+                return;
+            }
+            yieldIfCompetingAudio();
+        }
+    }
+
+    private void yieldIfCompetingAudio() {
+        if (host == null || inst != this || playbackControlsActive()) return;
+        if (mediaOwnership.releaseIfCompeting(hasCompetingAudio())) relinquishMedia();
+    }
+
+    private void cancelDeferredControls() {
+        mediaOwnership.cancelResume();
+        if (focusResume != null) h.removeCallbacks(focusResume);
+        focusResume = null;
+        if (headsetResume != null) h.removeCallbacks(headsetResume);
+        headsetResume = null;
+        h.removeCallbacks(headsetRun);
+        headsetClicks = 0;
+    }
+
+    private void releaseControls() {
+        mediaOwnership.releaseMediaControls();
+        cancelNotificationButtons();
+        cancelDeferredControls();
+    }
+
+    private void cancelNotificationButtons() {
+        for (int i = 0; i < mediaNotificationButtons.length; i++) {
+            if (mediaNotificationButtons[i] != null) mediaNotificationButtons[i].cancel();
+            mediaNotificationButtons[i] = null;
+        }
+    }
+
+    private void renewNotificationButtons() {
+        cancelNotificationButtons();
+        mediaOwnership.renewNotification(
+                java.util.concurrent.ThreadLocalRandom.current().nextLong(1L, Long.MAX_VALUE));
+    }
+
+    private void cancelLegacyMusicNotificationButtons() {
+        String[] actions = {ACT_PREV, ACT_TOGGLE, ACT_NEXT, ACT_STOP};
+        String[] components = {MusicHost.serviceIntent(this).getComponent().getClassName(), MusicHost.PROXY_SERVICE};
+        for (String component : components) {
+            for (int index = 0; index < actions.length; index++) {
+                Intent old = MusicHost.serviceIntent(this).setClassName(getPackageName(), component)
+                        .setAction(actions[index]);
+                int flags = PendingIntent.FLAG_NO_CREATE | immutable();
+                try {
+                    PendingIntent stored = Build.VERSION.SDK_INT >= 26 && index != 3
+                            ? PendingIntent.getForegroundService(this, 17010 + index, old, flags)
+                            : PendingIntent.getService(this, 17010 + index, old, flags);
+                    if (stored != null) stored.cancel();
+                } catch (RuntimeException unavailable) {
+                }
+            }
+        }
+    }
+
+    private void clearMusicNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(MusicHost.NOTE_MUSIC);
+        } catch (RuntimeException unavailable) {
+        }
+    }
+
+    private void relinquishMedia() {
+        releaseControls();
+        abandonFocus();
+        if (host != null && !playbackControlsActive()) host.stopForeground(true);
+        updateSession(false);
+        clearMusicNotification();
+    }
+
+    private boolean beginPlaybackFocus() {
+        if (!haveFocus && Build.VERSION.SDK_INT >= 35 && !foreground()) return false;
+        return requestFocus();
+    }
+
     private boolean requestFocus() {
         if (haveFocus) return true;
-        int r;
-        if (Build.VERSION.SDK_INT >= 26) {
-            boolean longSpeech = duration() >= 10 * 60000L;
-            AudioAttributes attr = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(longSpeech ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-            focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attr)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setWillPauseWhenDucked(longSpeech)
-                    .setOnAudioFocusChangeListener(this, h)
-                    .build();
-            r = am.requestAudioFocus(focusReq);
-        } else {
-            r = am.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        if (am == null) return false;
+        abandonFocus();
+        int ticket = mediaOwnership.newFocusRequest();
+        focusListener = change -> {
+            if (Looper.myLooper() == h.getLooper()) onMusicFocusChange(ticket, change);
+            else h.post(() -> onMusicFocusChange(ticket, change));
+        };
+        try {
+            int result;
+            if (Build.VERSION.SDK_INT >= 26) {
+                Mm.Track track = Mm.track(current());
+                boolean longSpeech = Math.max(duration(), track == null ? 0L : track.duration) >= 600_000L;
+                AudioAttributes attr = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(longSpeech ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attr)
+                        .setAcceptsDelayedFocusGain(false)
+                        .setWillPauseWhenDucked(longSpeech)
+                        .setOnAudioFocusChangeListener(focusListener, h)
+                        .build();
+                result = am.requestAudioFocus(focusReq);
+            } else {
+                result = am.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+            haveFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            if (haveFocus) return true;
+        } catch (RuntimeException unavailable) {
         }
-        haveFocus = r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-        return haveFocus;
+        abandonFocus();
+        return false;
     }
 
     private void abandonFocus() {
+        cancelDeferredControls();
+        mediaOwnership.abandonFocus();
+        AudioFocusRequest oldRequest = focusReq;
+        AudioManager.OnAudioFocusChangeListener oldListener = focusListener;
+        focusReq = null;
+        focusListener = null;
+        haveFocus = ducked = false;
+        if (am == null) return;
         try {
-            if (Build.VERSION.SDK_INT >= 26 && focusReq != null) am.abandonAudioFocusRequest(focusReq);
-            else am.abandonAudioFocus(this);
-        } catch (Exception ignored) {
+            if (Build.VERSION.SDK_INT >= 26 && oldRequest != null) am.abandonAudioFocusRequest(oldRequest);
+            else if (oldListener != null) am.abandonAudioFocus(oldListener);
+        } catch (RuntimeException ignored) {
         }
-        haveFocus = false;
     }
 
-    @Override
-    public void onAudioFocusChange(int change) {
-        if (roomSpeakerWait.active()) return;
+    private void onMusicFocusChange(int ticket, int change) {
+        if (!mediaOwnership.matches(ticket) || host == null || inst != this || roomSpeakerWait.active()) return;
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            haveFocus = false;
-            pausedByFocus = playing && Mm.prefs(this).getBoolean("resume_after_call", true);
-            pause();
+            releaseControls();
+            abandonFocus();
+            pausePlayback(false);
+            relinquishMedia();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            // Cuộc gọi, báo thức: tạm dừng, xong thì phát tiếp
-            pausedByFocus = playing;
-            pause();
+            boolean resume = playbackControlsActive() && Mm.prefs(this).getBoolean("resume_after_call", true);
+            releaseControls();
+            haveFocus = ducked = false;
+            mediaOwnership.transientLoss(resume);
+            pausePlayback(false);
+            clearMusicNotification();
+            if (!resume) abandonFocus();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            // Thông báo, trình đọc màn hình nói: nhỏ tiếng nhạc trong chốc lát
             ducked = true;
             setVol(vol);
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
@@ -2162,15 +2402,20 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 ducked = false;
                 setVol(vol);
             }
-            if (pausedByFocus && Mm.prefs(this).getBoolean("resume_after_call", true)) {
-                pausedByFocus = false;
-                final int resumeGeneration = playGen;
-                h.postDelayed(new Runnable() {
-                    public void run() {
-                        if (resumeGeneration == playGen && !playing && !roomSpeakerWait.active()) start(true);
-                    }
-                }, 800);
-            }
+            if (!mediaOwnership.takeResume(ticket)) return;
+            final int generation = playGen;
+            focusResume = () -> {
+                focusResume = null;
+                if (!mediaOwnership.matches(ticket) || generation != playGen || host == null
+                        || !ReaderAccess.enabled(host) || playbackRequested()
+                        || roomSpeakerWait.active()) return;
+                if (hasCompetingAudio() || !Mm.prefs(this).getBoolean("resume_after_call", true)) {
+                    abandonFocus();
+                    return;
+                }
+                start(true);
+            };
+            h.postDelayed(focusResume, 800L);
         }
     }
 
@@ -2183,19 +2428,16 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                     say("Đã rút tai nghe, tạm dừng");
                 }
             } else if (Intent.ACTION_HEADSET_PLUG.equals(act)) {
-                if (i.getIntExtra("state", 0) == 1 && !playing && !roomSpeakerWait.active() && current() != null
-                        && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
-                    start(true);
-                }
-            } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)) {
-                if (!playing && !roomSpeakerWait.active() && current() != null && Mm.prefs(c).getBoolean("auto_play_headset", false)) {
-                    final int resumeGeneration = playGen;
-                    h.postDelayed(new Runnable() {
-                        public void run() {
-                            if (resumeGeneration == playGen && !playing && !roomSpeakerWait.active() && current() != null) start(true);
-                        }
-                    }, 1200L);
-                }
+                if (!isInitialStickyBroadcast() && i.getIntExtra("state", 0) == 1
+                        && canResumeOnHeadset(c)) start(true);
+            } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act) && canResumeOnHeadset(c)) {
+                if (headsetResume != null) h.removeCallbacks(headsetResume);
+                final int resumeGeneration = playGen;
+                headsetResume = () -> {
+                    headsetResume = null;
+                    if (resumeGeneration == playGen && canResumeOnHeadset(c)) start(true);
+                };
+                h.postDelayed(headsetResume, 1200L);
             }
         }
     };
@@ -2203,6 +2445,11 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     // =====================================================================
     //  HIỆU ỨNG: TĂNG ÂM LƯỢNG (GỘP VÀO PRE-GAIN TRƯỚC SOFT-KNEE LIMITER KHI BẬT DSP)
     // =====================================================================
+
+    private boolean canResumeOnHeadset(Context context) {
+        return !playbackRequested() && !roomSpeakerWait.active()
+                && Mm.prefs(context).getBoolean("auto_play_headset", false) && allowSystemControls();
+    }
 
     public static final int[] BOOST_MB = {0, 300, 600, 900, 1200};
     public static final float[] BOOST_DB = {0f, 3f, 6f, 9f, 12f};
@@ -2273,6 +2520,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
         public void run() {
             int n = headsetClicks;
             headsetClicks = 0;
+            if (!allowSystemControls()) return;
             int hm = Mm.prefs(MusicService.this).getInt("headset_mode", 0);
             if (n == 1) {
                 toggle();
@@ -2355,35 +2603,44 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private void setupSession() {
         if (Build.VERSION.SDK_INT < 21) return;
         session = new MediaSession(this, "MeridianMusic");
+        session.setMediaButtonReceiver(null);
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         session.setCallback(new MediaSession.Callback() {
             @Override
-            public void onPlay() { if (MmPlaybackGuard.ownsMediaSession(current())) start(true); }
+            public void onPlay() {
+                if (allowSystemControls() && !playbackRequested()) start(true);
+            }
 
             @Override
-            public void onPause() { pause(); }
+            public void onPause() { if (allowSystemControls()) pause(); }
 
             @Override
-            public void onStop() { pause(); }
+            public void onStop() {
+                if (!allowSystemControls()) return;
+                releaseControls();
+                abandonFocus();
+                pausePlayback(false);
+                relinquishMedia();
+            }
 
             @Override
-            public void onSkipToNext() { next(false); }
+            public void onSkipToNext() { if (allowSystemControls()) next(false); }
 
             @Override
-            public void onSkipToPrevious() { prev(); }
+            public void onSkipToPrevious() { if (allowSystemControls()) prev(); }
 
             @Override
-            public void onFastForward() { seekBy(seekStep()); }
+            public void onFastForward() { if (allowSystemControls()) seekBy(seekStep()); }
 
             @Override
-            public void onRewind() { seekBy(-seekStep()); }
+            public void onRewind() { if (allowSystemControls()) seekBy(-seekStep()); }
 
             @Override
-            public void onSeekTo(long pos) { seekTo(pos); }
+            public void onSeekTo(long pos) { if (allowSystemControls()) seekTo(pos); }
 
             @Override
             public boolean onMediaButtonEvent(Intent i) {
-                if (i == null || !MmPlaybackGuard.ownsMediaSession(current())) return false;
+                if (i == null || !allowSystemControls()) return false;
                 KeyEvent k = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                 if (k != null && (k.getKeyCode() == KeyEvent.KEYCODE_HEADSETHOOK
                         || k.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
@@ -2411,7 +2668,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     private void updateSession(boolean postNotification) {
         if (session == null) return;
         try {
-            if (!MmPlaybackGuard.ownsMediaSession(current())) {
+            if (!advertisesSystemControls()) {
                 session.setPlaybackState(new PlaybackState.Builder()
                         .setState(PlaybackState.STATE_NONE, 0L, 0f)
                         .setActions(0L)
@@ -2449,12 +2706,23 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private PendingIntent cmd(String action, int code) {
+        int index = code - 10;
+        if (mediaNotificationButtons[index] != null) return mediaNotificationButtons[index];
         Intent i = MusicHost.serviceIntent(this).setAction(action);
+        long epoch = mediaOwnership.notificationEpoch();
+        if (taggedNotifications && epoch > 0L) {
+            i.setData(Uri.parse("meridian-music-control://session/" + epoch));
+            i.putExtra(EXTRA_NOTIFICATION_EPOCH, epoch);
+        }
         if (Build.VERSION.SDK_INT >= 26 && !ACT_STOP.equals(action)) {
             i.putExtra(EXTRA_FOREGROUND, true);
-            return PendingIntent.getForegroundService(this, 17000 + code, i, PendingIntent.FLAG_UPDATE_CURRENT | immutable());
+            mediaNotificationButtons[index] = PendingIntent.getForegroundService(this, 17000 + code, i,
+                    PendingIntent.FLAG_UPDATE_CURRENT | immutable());
+        } else {
+            mediaNotificationButtons[index] = PendingIntent.getService(this, 17000 + code, i,
+                    PendingIntent.FLAG_UPDATE_CURRENT | immutable());
         }
-        return PendingIntent.getService(this, 17000 + code, i, PendingIntent.FLAG_UPDATE_CURRENT | immutable());
+        return mediaNotificationButtons[index];
     }
 
     private Notification buildNotification() {
@@ -2477,18 +2745,23 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
                 .setContentTitle(title.length() > 0 ? title : "Meridian Music")
                 .setContentText(artist.length() > 0 ? artist : queueName)
                 .setContentIntent(PendingIntent.getActivity(this, 17001, open, PendingIntent.FLAG_UPDATE_CURRENT | immutable()))
-                .setDeleteIntent(cmd(ACT_STOP, 13))
                 .setOngoing(playbackRequested())
-                .setShowWhen(false)
-                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Bài trước", cmd(ACT_PREV, 10)).build())
-                .addAction(new Notification.Action.Builder(playbackRequested() ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                        playbackAction(), cmd(ACT_TOGGLE, 11)).build())
-                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Bài tiếp", cmd(ACT_NEXT, 12)).build());
+                .setShowWhen(false);
+        boolean interactive = mediaOwnership.notificationEpoch() > 0L;
+        if (interactive) {
+            b.setDeleteIntent(cmd(ACT_STOP, 13))
+                    .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Bài trước", cmd(ACT_PREV, 10)).build())
+                    .addAction(new Notification.Action.Builder(playbackRequested() ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                            playbackAction(), cmd(ACT_TOGGLE, 11)).build())
+                    .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Bài tiếp", cmd(ACT_NEXT, 12)).build());
+        }
         if (Build.VERSION.SDK_INT >= 21) {
             b.setVisibility(Notification.VISIBILITY_PUBLIC);
-            Notification.MediaStyle st = new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2);
-            if (session != null) st.setMediaSession(session.getSessionToken());
-            b.setStyle(st);
+            if (interactive) {
+                Notification.MediaStyle st = new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2);
+                if (session != null && advertisesSystemControls()) st.setMediaSession(session.getSessionToken());
+                b.setStyle(st);
+            }
         }
         return b.build();
     }
@@ -2509,7 +2782,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost, A
     }
 
     private void notifyBar() {
-        if (current() == null) return;
+        if (!advertisesSystemControls()) return;
         try {
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(MusicHost.NOTE_MUSIC, buildNotification());
         } catch (Exception ignored) {

@@ -58,7 +58,11 @@ final class RadioEngine implements RadioSession.Owner {
     // AudioFocus (auto-pause during calls / Meridian Dictation / Assistant)
     private final AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
-    private boolean hasAudioFocus = false;
+    private final RadioPlaybackPolicy.Ownership transport = new RadioPlaybackPolicy.Ownership();
+    private final RadioPlaybackPolicy.ForegroundRequest pendingPlayback =
+            new RadioPlaybackPolicy.ForegroundRequest();
+    private AudioManager.OnAudioFocusChangeListener focusListener;
+    private int focusRequestId;
     private boolean pausedByFocusLoss = false;
     private boolean duckedByFocus = false;
 
@@ -72,44 +76,43 @@ final class RadioEngine implements RadioSession.Owner {
     // Current programme title metadata for MediaSession / lock screen
     volatile String currentProgrammeLabel = "";
 
-    private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> main.post(() -> {
-        if (listening == null || listening.stopped) return;
+    private void onFocusChanged(int request, int focusChange) {
+        if (request != focusRequestId || focusListener == null || !hasListening()) return;
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                transport.interrupt();
                 if (!listening.isPaused()) {
                     pausedByFocusLoss = true;
                     listening.pause();
-                    RadioDiagnostics.log("AudioFocus", "Paused transiently (call/voice input)");
                 }
+                changed(listening);
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                 duckedByFocus = true;
                 listening.setVolume(Math.max(0.15f, getTargetVolume() * 0.25f));
                 break;
             case AudioManager.AUDIOFOCUS_LOSS:
-                hasAudioFocus = false;
-                pausedByFocusLoss = false;
-                if (!listening.isPaused()) {
-                    listening.pause();
-                    RadioDiagnostics.log("AudioFocus", "Paused on permanent focus loss");
+                abandonAudioFocus();
+                if (listening.recording()) detachListeningRecordingToBackground();
+                else {
+                    if (!listening.isPaused()) listening.pause();
+                    changed(listening);
                 }
                 break;
             case AudioManager.AUDIOFOCUS_GAIN:
-                hasAudioFocus = true;
+                transport.grant();
                 if (duckedByFocus) {
                     duckedByFocus = false;
                     listening.setVolume(getTargetVolume());
                 }
-                if (pausedByFocusLoss && listening.isPaused()) {
-                    pausedByFocusLoss = false;
-                    listening.resume();
-                    RadioDiagnostics.log("AudioFocus", "Resumed after focus gain");
-                }
+                if (pausedByFocusLoss && listening.isPaused()) listening.resume();
+                pausedByFocusLoss = false;
+                changed(listening);
                 break;
             default:
                 break;
         }
-    });
+    }
 
     private RadioEngine(Context app) {
         this.app = app;
@@ -151,9 +154,15 @@ final class RadioEngine implements RadioSession.Owner {
 
     // ---------- AudioFocus & NetworkCallback ----------
 
-    private void requestAudioFocus() {
-        if (audioManager == null || hasAudioFocus) return;
-        int res;
+    private boolean requestAudioFocus() {
+        if (transport.ready()) return true;
+        if (audioManager == null) return false;
+        abandonAudioFocus();
+        int request = ++focusRequestId;
+        AudioManager.OnAudioFocusChangeListener listener =
+                change -> runOnMain(() -> onFocusChanged(request, change));
+        focusListener = listener;
+        int result;
         if (Build.VERSION.SDK_INT >= 26) {
             AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -161,26 +170,45 @@ final class RadioEngine implements RadioSession.Owner {
                     .build();
             audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(attrs)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setOnAudioFocusChangeListener(focusListener)
+                    .setOnAudioFocusChangeListener(listener, main)
                     .build();
-            res = audioManager.requestAudioFocus(audioFocusRequest);
+            result = audioManager.requestAudioFocus(audioFocusRequest);
         } else {
-            res = audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            result = audioManager.requestAudioFocus(listener, AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN);
         }
-        hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) transport.grant();
+        else abandonAudioFocus();
+        return transport.ready();
     }
 
     private void abandonAudioFocus() {
-        if (audioManager == null || !hasAudioFocus) return;
-        if (Build.VERSION.SDK_INT >= 26 && audioFocusRequest != null) {
-            audioManager.abandonAudioFocusRequest(audioFocusRequest);
-        } else {
-            audioManager.abandonAudioFocus(focusListener);
-        }
-        hasAudioFocus = false;
+        transport.revoke();
+        focusRequestId++;
         pausedByFocusLoss = false;
         duckedByFocus = false;
+        AudioManager.OnAudioFocusChangeListener previous = focusListener;
+        AudioFocusRequest request = audioFocusRequest;
+        focusListener = null;
+        audioFocusRequest = null;
+        if (audioManager == null || previous == null) return;
+        if (Build.VERSION.SDK_INT >= 26 && request != null) {
+            audioManager.abandonAudioFocusRequest(request);
+        } else {
+            audioManager.abandonAudioFocus(previous);
+        }
+    }
+
+    long transportGeneration() {
+        return transport.generation();
+    }
+
+    boolean isCurrentTransport(long generation) {
+        return acceptsTransport() && transport.matches(generation);
+    }
+
+    boolean acceptsTransport() {
+        return hasListening() && !listening.ended && !listening.failedAll && transport.ready();
     }
 
     private void ensureNetworkCallback() {
@@ -196,7 +224,7 @@ final class RadioEngine implements RadioSession.Owner {
                     if (reconnectRunnable != null) main.removeCallbacks(reconnectRunnable);
                     reconnectRunnable = () -> {
                         if (listening != null && !listening.stopped && !listening.isPaused()
-                                && (!listening.ready || listening.buffering || listening.failedAll)) {
+                                && transport.ready() && (!listening.ready || listening.buffering || listening.failedAll)) {
                             listening.reconnectCurrent();
                         }
                         for (RadioSession bg : new ArrayList<>(bgRecordings)) {
@@ -240,29 +268,54 @@ final class RadioEngine implements RadioSession.Owner {
         }
     }
 
+    private void whenPlaybackForeground(Runnable play) {
+        if (RadioService.running != null) {
+            pendingPlayback.clear();
+            play.run();
+            return;
+        }
+        long request = pendingPlayback.request(play);
+        android.os.Bundle extras = new android.os.Bundle();
+        extras.putLong(RadioService.EXTRA_PLAYBACK_REQUEST, request);
+        RadioHost.startService(app, RadioService.ACTION_SHOW, extras);
+        main.postDelayed(() -> pendingPlayback.take(request), 5000);
+    }
+
+    void serviceForeground(long request) {
+        Runnable pending = pendingPlayback.take(request);
+        if (pending != null && ReaderAccess.enabled(app)) pending.run();
+    }
+
     /** Starts a channel; the source that worked last time goes first, the others follow as backups. */
     void play(ChannelCatalog.Channel channel, int sourceIndex) {
         if (channel == null || channel.sources.isEmpty() || ExcludedRadioChannels.contains(channel)) return;
         runOnMain(() -> {
             if (!ReaderAccess.enabled(app)) return;
-            cancelFadeIn();
-            ensureService();
-            ensureNetworkCallback();
-            requestAudioFocus();
-            pausedByFocusLoss = false;
-            duckedByFocus = false;
-            RadioSession s = listening();
-            s.setVolume(getTargetVolume());
-            s.play(channel, sourceIndex);
-            updateActiveFlag();
+            whenPlaybackForeground(() -> {
+                if (!requestAudioFocus()) return;
+                cancelFadeIn();
+                ensureNetworkCallback();
+                transport.selectionChanged();
+                pausedByFocusLoss = false;
+                duckedByFocus = false;
+                RadioSession s = listening();
+                s.setVolume(getTargetVolume());
+                s.play(channel, sourceIndex);
+                updateActiveFlag();
+            });
         });
     }
 
     void switchListeningSource(int sourceIndex) {
         runOnMain(() -> {
             if (!ReaderAccess.enabled(app)) return;
-            if (listening != null && !listening.stopped && listening.channel != null) {
-                listening.switchTo(sourceIndex);
+            RadioSession selected = listening;
+            if (hasListening() && selected.channel != null) {
+                whenPlaybackForeground(() -> {
+                    if (selected != listening || selected.stopped || !requestAudioFocus()) return;
+                    transport.selectionChanged();
+                    selected.switchTo(sourceIndex);
+                });
             }
         });
     }
@@ -284,6 +337,7 @@ final class RadioEngine implements RadioSession.Owner {
             if (listening == null || !listening.recording()) return;
             RadioSession old = listening;
             listening = null;
+            abandonAudioFocus();
             // Conversion notifies the service synchronously. Keep ownership visible
             // before that callback so Stop/Save is never lost during the handoff.
             bgRecordings.add(old);
@@ -312,7 +366,8 @@ final class RadioEngine implements RadioSession.Owner {
             if (!ReaderAccess.enabled(app)) return;
             ensureService();
             ensureNetworkCallback();
-            requestAudioFocus();
+            if (!requestAudioFocus()) return;
+            transport.selectionChanged();
             float target = getTargetVolume();
             RadioSession s = listening();
             if (fadeInSeconds > 0) {
@@ -377,8 +432,9 @@ final class RadioEngine implements RadioSession.Owner {
 
     void pauseListening() {
         runOnMain(() -> {
-            if (listening != null && !listening.stopped && !listening.isPaused()) {
-                pausedByFocusLoss = false;
+            pendingPlayback.clear();
+            pausedByFocusLoss = false;
+            if (hasListening() && !listening.isPaused()) {
                 listening.pause();
                 updateActiveFlag();
             }
@@ -388,13 +444,15 @@ final class RadioEngine implements RadioSession.Owner {
     void resumeListening() {
         runOnMain(() -> {
             if (!ReaderAccess.enabled(app)) return;
-            if (listening != null && !listening.stopped) {
-                ensureService();
-                ensureNetworkCallback();
-                requestAudioFocus();
-                pausedByFocusLoss = false;
-                listening.resume();
-                updateActiveFlag();
+            RadioSession selected = listening;
+            if (hasListening()) {
+                whenPlaybackForeground(() -> {
+                    if (selected != listening || selected.stopped || !requestAudioFocus()) return;
+                    ensureNetworkCallback();
+                    pausedByFocusLoss = false;
+                    selected.resume();
+                    updateActiveFlag();
+                });
             }
         });
     }
@@ -410,6 +468,7 @@ final class RadioEngine implements RadioSession.Owner {
 
     void stopListening() {
         runOnMain(() -> {
+            pendingPlayback.clear();
             cancelFadeIn();
             cancelSleepTimer();
             abandonAudioFocus();
@@ -527,6 +586,9 @@ final class RadioEngine implements RadioSession.Owner {
     // ---------- session callbacks ----------
 
     @Override public void changed(RadioSession session) {
+        if (session != null && session == listening && (session.ended || session.failedAll)) {
+            abandonAudioFocus();
+        }
         updateActiveFlag();
         for (Runnable r : listeners) r.run();
         if (!active()) {

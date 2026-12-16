@@ -1750,12 +1750,12 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
         btnPrevious.setOnClickListener(v -> {
             RadioSession s = engine.listening();
-            if (s.isReplay()) s.seekBy(-30_000);
+            if (s.isReplay()) engine.seekListeningBy(-30_000);
             else { int index = nextPlayableIndex(-1, false); if (index >= 0) playStation(index); }
         });
         btnNextOne.setOnClickListener(v -> {
             RadioSession s = engine.listening();
-            if (s.isReplay()) s.seekBy(30_000);
+            if (s.isReplay()) engine.seekListeningBy(30_000);
             else { int index = nextPlayableIndex(1, false); if (index >= 0) playStation(index); }
         });
         btnPlayPause.setOnClickListener(v -> togglePlayPause());
@@ -1877,7 +1877,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         if (s.channel == null) return;
         if (s.ended) { engine.resumeListening(); refreshPlayerUi(); return; }
         if (s.stopped || s.failedAll) {
-            if (s.isReplay()) { s.switchTo(0); return; }
+            if (s.isReplay()) { engine.play(s.channel, 0); return; }
             playStation(currentStationIndex);
             return;
         }
