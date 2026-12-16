@@ -112,6 +112,7 @@ public final class ArrangementProject {
     public static final class Layer {
         public String name;
         public int builtInInstrument;
+        public String soundPackId = "", legatoPath = "", pizzPath = "";
         public String sfPath = "";
         public int sfBank = 0;
         public int sfPreset = 0;
@@ -139,7 +140,7 @@ public final class ArrangementProject {
         public int transpose = 0;
         public int[] fx=new int[EFFECT.length];
         public final java.util.TreeMap<Integer,int[]> automation=new java.util.TreeMap<>();
-        public boolean drum(){return builtInInstrument==NativeAudioEngine.INST_DRUM_KIT||builtInInstrument==12||(builtInInstrument>=17&&builtInInstrument<=19)||builtInInstrument==23||(!sfPath.isEmpty()&&sfBank==128);}
+        public boolean drum(){return !sfPath.isEmpty()?sfBank==128:builtInInstrument==NativeAudioEngine.INST_DRUM_KIT||builtInInstrument==12||(builtInInstrument>=17&&builtInInstrument<=19)||builtInInstrument==23;}
         public boolean missing(){return (!sfPath.isEmpty()&&!hasSoundFont())||(!sfPath2.isEmpty()&&!hasSecondSoundFont());}
         public final List<NoteEvent> notes = new ArrayList<>();
 
@@ -197,6 +198,7 @@ public final class ArrangementProject {
 
         public Layer settingsCopy(String newName) {
             Layer copy = new Layer(newName, this.builtInInstrument);
+            copy.soundPackId=soundPackId; copy.legatoPath=legatoPath;copy.pizzPath=pizzPath;
             copy.sfPath = this.sfPath;
             copy.sfBank = this.sfBank;
             copy.sfPreset = this.sfPreset;
@@ -235,14 +237,14 @@ public final class ArrangementProject {
         public int bendShape = 0; // 0=Linear, 1=End-bend, 2=Start-bend, 3=V-bend
         public boolean slideFromPrev = false;
         public int sfTechBank = -1, sfTechPreset = -1;
-        public String sfTechName = "";
+        public String sfTechName = "", techPath = "";
         public String audio="";
         public double trim=0;
         public NoteEvent at(double pos){
             NoteEvent n=new NoteEvent(pos,durationBeats,midi,velocity,bendSemis);
             n.art=art;n.vibrato=vibrato;n.tremolo=tremolo;n.rate=rate;n.audio=audio;n.trim=trim;
             n.bendShape=bendShape;n.slideFromPrev=slideFromPrev;
-            n.sfTechBank=sfTechBank;n.sfTechPreset=sfTechPreset;n.sfTechName=sfTechName;
+            n.techPath=techPath;n.sfTechBank=sfTechBank;n.sfTechPreset=sfTechPreset;n.sfTechName=sfTechName;
             return n;
         }
         public double length(){return durationBeats*(art==2?1.75:art==3?.45:art==4?1.12:art==6?.98:art==7?.65:art==13?.55:art==17?.25:1);}
@@ -765,6 +767,9 @@ public final class ArrangementProject {
             lo.put("name", l.name);
             lo.put("builtInInstrument", l.builtInInstrument);
             lo.put("sfPath", l.sfPath);
+            lo.put("soundPack", l.soundPackId);
+            lo.put("legatoPath",l.legatoPath);
+            lo.put("pizzPath",l.pizzPath);
             lo.put("sfBank", l.sfBank);
             lo.put("sfPreset", l.sfPreset);
             lo.put("sfDisplayName", l.sfDisplayName);
@@ -810,7 +815,7 @@ public final class ArrangementProject {
                 if(n.rate!=6)no.put("rate",n.rate);
                 if(n.bendShape!=0)no.put("bs",n.bendShape);
                 if(n.slideFromPrev)no.put("sl",true);
-                if(n.sfTechPreset>=0){no.put("sfb",n.sfTechBank);no.put("sfp",n.sfTechPreset);no.put("sfn",n.sfTechName);}
+                if(n.sfTechPreset>=0){no.put("techPath",n.techPath);no.put("sfb",n.sfTechBank);no.put("sfp",n.sfTechPreset);no.put("sfn",n.sfTechName);}
                 if(!n.audio.isEmpty()){no.put("audio",n.audio);no.put("trim",n.trim);}
                 if (Math.abs(n.bendSemis) > 0.001) no.put("b", n.bendSemis);
                 na.put(no);
@@ -856,6 +861,9 @@ public final class ArrangementProject {
                 Layer l = new Layer(lo.optString("name", "Lớp " + (i + 1)),
                         lo.optInt("builtInInstrument", NativeAudioEngine.INST_GRAND_PIANO));
                 l.sfPath = lo.optString("sfPath", "");
+                l.soundPackId=lo.optString("soundPack","");
+                l.legatoPath=lo.optString("legatoPath","");
+                l.pizzPath=lo.optString("pizzPath","");
                 l.sfBank = lo.optInt("sfBank", 0);
                 l.sfPreset = lo.optInt("sfPreset", 0);
                 l.sfDisplayName = lo.optString("sfDisplayName", "");
@@ -898,7 +906,7 @@ public final class ArrangementProject {
                         n.rate=clamp(no.optInt("rate",6),1,18);
                         n.bendShape=clamp(no.optInt("bs",0),0,3);
                         n.slideFromPrev=no.optBoolean("sl",false);
-                        n.sfTechBank=no.optInt("sfb",-1);
+                        n.techPath=no.optString("techPath","");n.sfTechBank=no.optInt("sfb",-1);
                         n.sfTechPreset=no.optInt("sfp",-1);
                         n.sfTechName=no.optString("sfn","");
                         n.audio=no.optString("audio","");n.trim=Math.max(0,no.optDouble("trim",0));

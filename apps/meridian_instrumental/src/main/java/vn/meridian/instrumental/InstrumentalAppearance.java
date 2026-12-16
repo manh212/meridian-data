@@ -124,7 +124,7 @@ final class InstrumentalAppearance {
     }
 
     void controlButton(Button b, boolean primary) {
-        b.setTextSize(13);
+        b.setTextSize(14);
         b.setTextColor(primary ? onGreen : ink);
         b.setTypeface(null, primary ? Typeface.BOLD : Typeface.NORMAL);
         b.setAllCaps(false);
@@ -132,7 +132,7 @@ final class InstrumentalAppearance {
         b.setMinimumHeight(dp(48));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        b.setPadding(dp(4), dp(8), dp(4), dp(8));
         b.setBackgroundTintList(null);
         if (Build.VERSION.SDK_INT >= 21) b.setStateListAnimator(null);
         int ripple = (green & 0x00FFFFFF) | 0x26000000;
@@ -143,7 +143,7 @@ final class InstrumentalAppearance {
     }
 
     void tabButton(Button b, boolean selected) {
-        b.setTextSize(13);
+        b.setTextSize(14);
         b.setTextColor(selected ? onGreen : secondary);
         b.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
         b.setAllCaps(false);
@@ -182,7 +182,7 @@ final class InstrumentalAppearance {
     }
 
     void styleSectionTitle(TextView tv) {
-        tv.setTextSize(14);
+        tv.setTextSize(16);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setTextColor(green);
         tv.setPadding(dp(4), dp(10), dp(4), dp(6));
@@ -193,7 +193,7 @@ final class InstrumentalAppearance {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(shape(surface, line, 16));
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setPadding(dp(10), dp(8), dp(10), dp(8));
         return card;
     }
 
@@ -246,6 +246,8 @@ final class InstrumentalAppearance {
             card.setTag(new TextView[]{titleTv, badgeTv});
         }
         card.setContentDescription(fullLabel);
+        titleTv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badgeTv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int colon = fullLabel.indexOf(": ");
         if (colon > 0 && colon + 2 < fullLabel.length()) {
             String left = fullLabel.substring(0, colon);

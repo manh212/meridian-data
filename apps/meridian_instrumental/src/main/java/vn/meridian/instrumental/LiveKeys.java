@@ -15,13 +15,14 @@ final class LiveKeys extends MidiReceiver {
     static native long openSynth(int instrument);
     static native int getSampleRate(long h);
     static native int uploadSample(long h,short[] pcm,int sampleRate);
-    static native void bindNote(long h,int midi,int slot,double step,int loopMode,int loopStart,int loopEnd,float gain,float attackSec,float releaseSec);
+    static native void bindNote(long h,int midi,int low,int high,int slot,double step,int loopMode,int loopStart,int loopEnd,float gain,float attackSec,float releaseSec);
     static native void key(long h,int midi,int velocity);
     static native void shutdown(long h);
     private final Listener listener;
-    private long handle;
+    private volatile long handle;
     private final Handler main=new Handler(Looper.getMainLooper());
-    private boolean closed,pedal;
+    private volatile boolean closed;
+    private boolean pedal;
     private final boolean[] held=new boolean[128],down=new boolean[128];
     private MidiDevice device;
     private MidiOutputPort port;
@@ -33,18 +34,22 @@ final class LiveKeys extends MidiReceiver {
         long h = handle;
         if (closed || h == 0 || synth == null || sfFile == null || !sfFile.isFile()) return;
         try {
-            int outSr = Math.max(8000, getSampleRate(h));
-            SoundFontBank bank = synth.getBank(sfFile);
+            int outSr;
+            synchronized(this) {
+                if (closed || handle != h) return;
+                outSr = Math.max(8000, getSampleRate(h));
+            }
+            try (SoundFontBank bank = new SoundFontBank(sfFile)) {
             SoundFontBank.Preset preset = bank.findPreset(bankNum, presetNum);
             if (preset == null) return;
             Map<String, Integer> slotCache = new HashMap<>();
             int lo = (bankNum == 128) ? 35 : 21;
             int hi = (bankNum == 128) ? 81 : 108;
             for (int m = lo; m <= hi; m++) {
-                if (closed || handle == 0 || m == 115) return;
-                List<SoundFontBank.ResolvedZone> zones = bank.resolveZones(preset, m, 100);
+                if (closed || handle == 0) return;
+                List<SoundFontBank.ResolvedZone> zones = bank.resolveZones(preset, m, -1);
                 if (zones.isEmpty()) continue;
-                SoundFontBank.ResolvedZone z = zones.get(0);
+                for(SoundFontBank.ResolvedZone z:zones){
                 String sKey = z.sampleIndex + ":" + z.startOffset + ":" + z.endOffset;
                 Integer slotObj = slotCache.get(sKey);
                 int slot;
@@ -59,8 +64,11 @@ final class LiveKeys extends MidiReceiver {
                         System.arraycopy(pcm, sStart, slice, 0, slice.length);
                     }
                     if (closed || handle == 0) return;
-                    slot = uploadSample(h, slice, z.sample.sampleRate);
-                    if (slot < 0) break;
+                    synchronized(this) {
+                        if (closed || handle != h) return;
+                        slot = uploadSample(h, slice, z.sample.sampleRate);
+                    }
+                    if (slot < 0) throw new java.io.IOException("Vượt giới hạn bộ nhớ chơi trực tiếp");
                     slotCache.put(sKey, slot);
                 } else {
                     slot = slotObj;
@@ -76,12 +84,17 @@ final class LiveKeys extends MidiReceiver {
                 double pitchRatio = Math.pow(2.0, semitones / 12.0);
                 double step = ((double) z.sample.sampleRate / (double) outSr) * pitchRatio;
                 if (step <= 0.0001 || step > 64.0) step = 1.0;
-                bindNote(h, m, slot, step, z.sampleModes,
+                synchronized(this) {
+                if (closed || handle != h) return;
+                bindNote(h, m, z.minVelocity, z.maxVelocity, slot, step, z.sampleModes,
                         (int) Math.max(0, rawLoopStart), (int) Math.max(0, rawLoopEnd),
                         Math.max(0.1f, Math.min(1.5f, z.attenuationGain)),
                         Math.min(1.0f, z.attackSec), Math.min(1.5f, z.releaseSec));
+                }
+                }
             }
-        } catch (Exception ignored) {}
+            }
+        } catch (Exception error) { main.post(()->{if(!closed)listener.problem("Chưa nạp đủ tiếng đàn. "+error.getMessage());}); }
     }
     void click(){key(handle,115,60);main.postDelayed(()->{if(!closed)key(handle,115,0);},35);}
     void connect(MidiManager manager,MidiDeviceInfo info,int index){
@@ -134,6 +147,6 @@ final class LiveKeys extends MidiReceiver {
         control(123,0,System.nanoTime());closed=true;
         if(port!=null)try{port.close();}catch(Exception ignored){}
         if(device!=null)try{device.close();}catch(Exception ignored){}
-        if(handle!=0)shutdown(handle);handle=0;
+        synchronized(this) { if(handle!=0)shutdown(handle);handle=0; }
     }
 }

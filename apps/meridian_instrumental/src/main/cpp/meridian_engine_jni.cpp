@@ -1258,6 +1258,7 @@ struct LiveSample {
     std::vector<float> pcm;
 };
 struct LiveNoteConfig {
+    int low=0,high=127;
     int slot = -1;
     double step = 1.0;
     int loopMode = 0;
@@ -1275,12 +1276,16 @@ struct LiveStream {
     std::atomic<int> values[128]{};
     double phases[128]={},steps[128]={};
     float gains[128]={};
-    double samplePos[128]={};
+    static constexpr int MAX_ZONES = 32;
+    double samplePos[128][MAX_ZONES]={};
+    float envelopes[128][MAX_ZONES]={};
+    int strike[128]={};
+    size_t framesLoaded=0;
     int prevTarget[128]={};
     std::unique_ptr<LiveSample> samples[MAX_LIVE_SAMPLES];
     std::atomic<int> sampleCount{0};
-    LiveNoteConfig noteCfg[128];
-    std::atomic<bool> noteReady[128]{};
+    LiveNoteConfig noteCfg[128][MAX_ZONES];
+    std::atomic<int> zoneCount[128]{};
     int streamSampleRate=44100;
     int instrument=0;
     ~LiveStream(){
@@ -1296,35 +1301,48 @@ struct LiveStream {
             float target=v/127.f;
             float& gain=synth.gains[m];
             if(v>0&&synth.prevTarget[m]==0){
-                synth.samplePos[m]=0.0;
+                synth.strike[m]=v;
+                std::fill_n(synth.samplePos[m],MAX_ZONES,0.);
+                std::fill_n(synth.envelopes[m],MAX_ZONES,0.f);
                 synth.phases[m]=0.0;
             }
             synth.prevTarget[m]=v;
-            if(target==0&&gain<.0001f)continue;
-
-            if(synth.noteReady[m].load(std::memory_order_acquire)&&synth.noteCfg[m].slot>=0){
-                const LiveNoteConfig& cfg=synth.noteCfg[m];
-                const LiveSample* smp=synth.samples[cfg.slot].get();
-                if(smp&&!smp->pcm.empty()){
-                    const float* pcm=smp->pcm.data();
-                    size_t pcmLen=smp->pcm.size();
-                    double& pos=synth.samplePos[m];
-                    bool hasLoop=(cfg.loopMode==1||cfg.loopMode==3)&&cfg.loopEnd>cfg.loopStart&&cfg.loopEnd<static_cast<int>(pcmLen);
-                    for(int i=0;i<frames;i++){
-                        gain+=(target-gain)*(target>gain?cfg.attackCoeff:cfg.releaseCoeff);
-                        if(pos>=static_cast<double>(pcmLen-1))break;
-                        size_t idx=static_cast<size_t>(pos);
-                        double frac=pos-static_cast<double>(idx);
-                        float s=pcm[idx]+static_cast<float>(frac)*(pcm[idx+1]-pcm[idx]);
-                        out[i]+=s*gain*cfg.gain*0.45f;
-                        pos+=cfg.step;
-                        if(hasLoop&&(cfg.loopMode==1||(cfg.loopMode==3&&v>0))&&pos>=cfg.loopEnd){
-                            pos=cfg.loopStart+std::fmod(pos-cfg.loopStart,static_cast<double>(cfg.loopEnd-cfg.loopStart));
-                        }
-                    }
-                    continue;
+            // Single writer publishes completed entries. The audio callback never waits or allocates.
+            const int count=synth.zoneCount[m].load(std::memory_order_acquire);
+            if(count>0){
+                const int velocity=synth.strike[m];
+                if(!velocity)continue;
+                int layers=0;
+                for(int z=0;z<count;z++){
+                    const auto& cfg=synth.noteCfg[m][z];
+                    if(velocity>=cfg.low && velocity<=cfg.high)layers++;
                 }
+                const float mix=layers>1?0.45f/std::sqrt(float(layers)):0.45f;
+                bool sounding=false;
+                for(int z=0;z<count;z++){
+                    const auto& cfg=synth.noteCfg[m][z];
+                    if(velocity<cfg.low || velocity>cfg.high)continue;
+                    const auto& pcm=synth.samples[cfg.slot]->pcm;
+                    double& pos=synth.samplePos[m][z];
+                    float& envelope=synth.envelopes[m][z];
+                    bool loop=(cfg.loopMode==1||(cfg.loopMode==3&&v>0))
+                            && cfg.loopEnd>cfg.loopStart && cfg.loopEnd<int(pcm.size());
+                    for(int i=0;i<frames;i++){
+                        envelope+=(target-envelope)*(target>envelope?cfg.attackCoeff:cfg.releaseCoeff);
+                        if((!v&&envelope<.0001f) || pos>=double(pcm.size()-1))break;
+                        size_t idx=static_cast<size_t>(pos);
+                        float sample=pcm[idx]+float(pos-idx)*(pcm[idx+1]-pcm[idx]);
+                        out[i]+=sample*envelope*cfg.gain*mix;
+                        pos+=cfg.step;
+                        if(loop&&pos>=cfg.loopEnd)
+                            pos=cfg.loopStart+std::fmod(pos-cfg.loopStart,double(cfg.loopEnd-cfg.loopStart));
+                        sounding=true;
+                    }
+                }
+                if(!sounding&&!v)synth.strike[m]=0;
+                continue;
             }
+            if(target==0&&gain<.0001f)continue;
 
             double& phase=synth.phases[m];
             for(int i=0;i<frames;i++){
@@ -1368,7 +1386,7 @@ struct LiveStream {
         auto sr=fnAAudioStream_getSampleRate(stream);
         if(sr<8000)return false;
         streamSampleRate=sr;
-        for(int m=0;m<128;m++){values[m].store(0);steps[m]=kTwoPi*midiToHz(m)/sr;}
+        for(int m=0;m<128;m++){zoneCount[m].store(0);values[m].store(0);steps[m]=kTwoPi*midiToHz(m)/sr;}
         return fnAAudioStream_requestStart(stream)==AAUDIO_OK;
     }
 };
@@ -1389,11 +1407,13 @@ extern "C" JNIEXPORT jint JNICALL Java_vn_meridian_instrumental_LiveKeys_uploadS
     int idx=s->sampleCount.load(std::memory_order_relaxed);
     if(idx>=LiveStream::MAX_LIVE_SAMPLES)return -1;
     jsize n=env->GetArrayLength(pcmArr);
-    if(n<=1)return -1;
+    if(n<=1 || s->framesLoaded+size_t(n)>32u*1024u*1024u)return -1;
     std::unique_ptr<LiveSample> smp(new LiveSample());
     smp->sampleRate=std::max(8000,sampleRate);
     smp->pcm.resize(static_cast<size_t>(n));
     jshort* p=env->GetShortArrayElements(pcmArr,nullptr);
+    if(!p)return -1;
+    s->framesLoaded+=size_t(n);
     for(jsize i=0;i<n;i++)smp->pcm[static_cast<size_t>(i)]=p[i]/32768.0f;
     env->ReleaseShortArrayElements(pcmArr,p,JNI_ABORT);
     s->samples[idx]=std::move(smp);
@@ -1401,11 +1421,14 @@ extern "C" JNIEXPORT jint JNICALL Java_vn_meridian_instrumental_LiveKeys_uploadS
     return idx;
 }
 extern "C" JNIEXPORT void JNICALL Java_vn_meridian_instrumental_LiveKeys_bindNote(
-        JNIEnv*,jclass,jlong h,jint m,jint slot,jdouble step,jint loopMode,jint loopStart,jint loopEnd,
+        JNIEnv*,jclass,jlong h,jint m,jint low,jint high,jint slot,jdouble step,jint loopMode,jint loopStart,jint loopEnd,
         jfloat gain,jfloat attackSec,jfloat releaseSec){
     if(!h||m<0||m>127||slot<0||slot>=LiveStream::MAX_LIVE_SAMPLES)return;
     auto* s=reinterpret_cast<LiveStream*>(h);
+    int z=s->zoneCount[m].load(std::memory_order_relaxed);
+    if(z>=LiveStream::MAX_ZONES || slot>=s->sampleCount.load(std::memory_order_acquire))return;
     LiveNoteConfig cfg;
+    cfg.low=low;cfg.high=high;
     cfg.slot=slot;
     cfg.step=std::max(0.01,std::min(64.0,step));
     cfg.loopMode=loopMode;
@@ -1415,8 +1438,8 @@ extern "C" JNIEXPORT void JNICALL Java_vn_meridian_instrumental_LiveKeys_bindNot
     float sr=static_cast<float>(std::max(8000,s->streamSampleRate));
     cfg.attackCoeff=1.0f-std::exp(-1.0f/(std::max(0.001f,attackSec)*sr));
     cfg.releaseCoeff=1.0f-std::exp(-1.0f/(std::max(0.005f,releaseSec)*sr));
-    s->noteCfg[m]=cfg;
-    s->noteReady[m].store(true,std::memory_order_release);
+    s->noteCfg[m][z]=cfg;
+    s->zoneCount[m].store(z+1,std::memory_order_release);
 }
 extern "C" JNIEXPORT void JNICALL Java_vn_meridian_instrumental_LiveKeys_key(JNIEnv*,jclass,jlong h,jint m,jint velocity){
     if(h&&m>=0&&m<=127)reinterpret_cast<LiveStream*>(h)->values[m].store(velocity);

@@ -44,6 +44,12 @@ final class SoundFontStoreUi {
     private final SoundFontSynth synth;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newCachedThreadPool();
+    private final java.util.concurrent.atomic.AtomicInteger previewToken=new java.util.concurrent.atomic.AtomicInteger();
+    private AudioTrack playing;
+    private void endPreview(){
+        AudioTrack t=playing;playing=null;
+        if(t!=null){try{t.stop();}catch(Exception ignored){}t.release();}
+    }
 
     SoundFontStoreUi(MainActivity main, SoundFontLibrary library, SoundFontSynth synth) {
         this.main = main;
@@ -58,69 +64,70 @@ final class SoundFontStoreUi {
     }
 
     void shutdown() {
-        io.shutdownNow();
+        previewToken.incrementAndGet();endPreview();io.shutdownNow();
     }
 
-    void openStoreHome() {
-        Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+    void openStoreHome() { openFamily(null); }
 
-        List<File> local = library.listLocalSoundFonts();
-        long totalBytes = library.totalLibraryBytes();
-        final List<SoundFontCatalog.RepoInfo> categories = SoundFontCatalog.listInstrumentCategories(host);
-        final int totalCatalog = SoundFontCatalog.totalStaticCount(host);
-
-        List<String> labels = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-
-        labels.add("Âm thanh đã tải (" + local.size() + " tệp · " + SoundFontLibrary.formatBytes(totalBytes) + ")");
-        actions.add(new Runnable() {
-            @Override public void run() { openLocalManager(); }
-        });
-
-        labels.add("Nhập tệp .sf2 / .sf3 có sẵn từ bộ nhớ máy");
-        actions.add(new Runnable() {
-            @Override public void run() { importLocalSoundFont(); }
-        });
-
-        labels.add("Thư mục lưu SoundFont · " + library.getStorageDir().getAbsolutePath());
-        actions.add(new Runnable() {
-            @Override public void run() { openStorageSettings(); }
-        });
-
-        if (totalCatalog > 0) {
-            labels.add("Tìm kiếm nhanh trong toàn bộ " + totalCatalog + " nhạc cụ...");
-            actions.add(() -> promptSearch(false, "", q -> {
-                if (q.isEmpty()) return;
-                SoundFontCatalog.RepoInfo searchRepo = new SoundFontCatalog.RepoInfo(
-                        "all_search", "Kết quả tìm: " + q, "", false, false, false);
-                showRepositoryItems(searchRepo, null, "Tìm: " + q, "", false, 1,
-                        SoundFontCatalog.getAllStaticItems(host), q);
-            }));
-        }
-
-        for (final SoundFontCatalog.RepoInfo cat : categories) {
-            labels.add(cat.title + "\n" + cat.subtitle);
-            actions.add(() -> {
-                try {
-                    List<SoundFontCatalog.Item> items = SoundFontCatalog.fetch(cat.id, null, "", 1).items;
-                    showRepositoryItems(cat, null, cat.title, "", false, 1, items, "");
-                } catch (IOException ignored) {
-                    openRepository(cat, null, cat.title, "", 1, new ArrayList<SoundFontCatalog.Item>());
+    void openFamily(String preferred) {
+        Activity host=main.hostActivity();
+        if (io.isShutdown() || host==null || host.isFinishing())return;
+        io.execute(()->{
+            List<SoundFontCatalog.RepoInfo> groups=SoundFontCatalog.listInstrumentCategories(host);
+            int total=SoundFontCatalog.totalStaticCount(host);
+            ui.post(()->{
+                if(io.isShutdown() || host.isFinishing())return;
+                List<String> labels=new ArrayList<>();
+                List<Runnable> jobs=new ArrayList<>();
+                if(total==0){
+                    labels.add("Lỗi danh mục · Thử lại");jobs.add(()->{main.reloadShelf();openStoreHome();});
+                } else {
+                    labels.add("Tìm nhạc cụ hoặc gói");
+                    jobs.add(()->promptSearch(false,"",q->{
+                        if(q.isEmpty()){openStoreHome();return;}
+                        List<SoundFontCatalog.RepoInfo> hits=new ArrayList<>();
+                        for(SoundFontCatalog.RepoInfo g:groups)
+                            if(normalize(g.title).contains(normalize(q)))hits.add(g);
+                        if(hits.isEmpty()){searchAll(q);return;}
+                        List<String> names=new ArrayList<>();
+                        for(SoundFontCatalog.RepoInfo g:hits)names.add(g.title);
+                        names.add("Tìm trong tên gói");
+                        builder(host).setTitle("Nhạc cụ").setItems(names.toArray(new String[0]),(d,i)->{
+                            if(i==hits.size())searchAll(q);
+                            else openGroup(hits.get(i));
+                        }).setNegativeButton("Quay lại",(d,i)->openStoreHome()).show();
+                    }));
                 }
+                labels.add("Đã cài");jobs.add(()->openPresetPicker(null));
+                labels.add("Nguồn trực tuyến");jobs.add(this::online);
+                if(total>0)for(SoundFontCatalog.RepoInfo group:groups){
+                    if(group.title.equals(preferred)){openGroup(group);return;}
+                    labels.add(group.title+" · "+group.subtitle);jobs.add(()->openGroup(group));
+                }
+                builder(host).setTitle(total>0?"Tải nhạc cụ":"Kho trực tuyến")
+                    .setItems(labels.toArray(new String[0]),(d,i)->jobs.get(i).run())
+                    .setNegativeButton("Đóng",null).show();
             });
-        }
-
-        builder(host)
-                .setTitle("Kho âm thanh SoundFont (.sf2 / .sf3)")
-                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
-                .setNegativeButton("Đóng", null)
-                .show();
+        });
+    }
+    private void searchAll(String q){
+        SoundFontCatalog.RepoInfo r=new SoundFontCatalog.RepoInfo("all_search","Tìm gói","",false,false,false);
+        showRepositoryItems(r,null,r.title,"",false,1,SoundFontCatalog.getAllStaticItems(main.hostActivity()),q);
+    }
+    private void online(){
+        List<SoundFontCatalog.RepoInfo> sources=SoundFontCatalog.listRepositories();
+        List<String> labels=new ArrayList<>();
+        for(SoundFontCatalog.RepoInfo src:sources)labels.add(src.title);
+        builder(main.hostActivity()).setTitle("Nguồn trực tuyến").setItems(labels.toArray(new String[0]),
+            (d,i)->openGroup(sources.get(i))).setNegativeButton("Quay lại",(d,i)->openStoreHome()).show();
+    }
+    private void openGroup(SoundFontCatalog.RepoInfo group){
+        openRepository(group,null,group.title,"",1,new ArrayList<>());
     }
 
-    private void openStorageSettings() {
+    void openStorageSettings() {
         Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
         String[] choices = library.hasCustomStorageDir()
                 ? new String[]{"Chọn thư mục khác (bộ nhớ trong / thẻ nhớ)", "Quay lại thư mục mặc định của ứng dụng"}
                 : new String[]{"Chọn thư mục lưu riêng (bộ nhớ trong / thẻ nhớ)"};
@@ -130,13 +137,13 @@ final class SoundFontStoreUi {
                     if (which == 0) {
                         main.pickFolderJava(uri -> {
                             if (uri != null && "file".equals(uri.getScheme()) && uri.getPath() != null) {
-                                library.setCustomStorageDir(new File(uri.getPath()));
+                                library.setCustomStorageDir(new File(uri.getPath())); main.reloadShelf();
                                 main.showMessage("Đã đổi thư mục lưu SoundFont.");
                                 openStoreHome();
                             }
                         });
                     } else {
-                        library.setCustomStorageDir(null);
+                        library.setCustomStorageDir(null);main.reloadShelf();
                         main.showMessage("Đã quay lại thư mục lưu mặc định.");
                         openStoreHome();
                     }
@@ -145,7 +152,7 @@ final class SoundFontStoreUi {
                 .show();
     }
 
-    private void importLocalSoundFont() {
+    void importLocalSoundFont() {
         main.pickInputJava("Chọn tệp SoundFont (.sf2 hoặc .sf3) trong bộ nhớ máy.", uri -> {
             if (uri == null) return;
             io.execute(() -> {
@@ -183,7 +190,7 @@ final class SoundFontStoreUi {
                         throw new IOException("Không thể lưu SoundFont");
                     }
                     ui.post(() -> {
-                        main.showMessage("Đã nhập " + dest.getName() + " (" + presetCount + " tiếng đàn).");
+                        main.reloadShelf();main.showMessage("Đã nhập " + dest.getName() + " (" + presetCount + " tiếng đàn).");
                         openLocalManager();
                     });
                     } finally {temp.delete();}
@@ -194,9 +201,9 @@ final class SoundFontStoreUi {
         });
     }
 
-    private void openLocalManager() {
+    void openLocalManager() {
         Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
         final List<File> files = library.listLocalSoundFonts();
         if (files.isEmpty()) {
             builder(host)
@@ -221,7 +228,7 @@ final class SoundFontStoreUi {
 
     private void showLocalFileActions(final File file) {
         Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
         String[] actions = {"Xem và nghe thử các tiếng đàn trong tệp này", "Xóa tệp này khỏi máy"};
         builder(host)
                 .setTitle(file.getName())
@@ -234,7 +241,7 @@ final class SoundFontStoreUi {
                                 .setMessage("Xóa " + file.getName() + " (" + SoundFontLibrary.formatBytes(file.length())
                                         + ")? Sau khi xóa, gói này sẽ hiện lại trong kho để tải lại nếu cần.")
                                 .setPositiveButton("Xóa", (d2, w2) -> {
-                                    library.deleteSoundFont(file, synth);
+                                    if(!library.deleteSoundFont(file,synth)){main.showMessage("Không xóa được tệp");return;}main.reloadShelf();
                                     main.showMessage("Đã xóa " + file.getName());
                                     openLocalManager();
                                 })
@@ -253,7 +260,7 @@ final class SoundFontStoreUi {
                                 final int page,
                                 final List<SoundFontCatalog.Item> accumulated) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
 
         final AlertDialog loading = builder(host)
                 .setTitle(title)
@@ -268,12 +275,14 @@ final class SoundFontStoreUi {
                 final List<SoundFontCatalog.Item> combined = new ArrayList<>(accumulated);
                 combined.addAll(res.items);
                 ui.post(() -> {
-                    if (loading.isShowing()) loading.dismiss();
+                    if (!loading.isShowing()||io.isShutdown()||host.isFinishing())return;
+                    loading.dismiss();
                     showRepositoryItems(repo, folderKey, title, query, res.hasMore, res.nextPage, combined, "");
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
-                    if (loading.isShowing()) loading.dismiss();
+                    if (!loading.isShowing()||io.isShutdown()||host.isFinishing())return;
+                    loading.dismiss();
                     builder(host)
                             .setTitle("Không tải được kho")
                             .setMessage(title + "\nLỗi: " + e.getMessage())
@@ -294,20 +303,32 @@ final class SoundFontStoreUi {
                                      final List<SoundFontCatalog.Item> allFetched,
                                      final String localFilter) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
 
-        // Filter out already-downloaded items (never show already-downloaded items in repo view!)
-        String normFilter = normalize(localFilter);
+        io.execute(()->{
+            java.util.Set<String> installed=library.packages().keySet();
+            String filter=normalize(localFilter);
+            List<SoundFontCatalog.Item> filtered=new ArrayList<>();
+            for(SoundFontCatalog.Item item:allFetched){
+                if(filter.isEmpty()||normalize(item.family+" "+item.name+" "+item.author+" "+item.license).contains(filter))
+                    filtered.add(item);
+            }
+            ui.post(()->{
+                if(io.isShutdown()||host.isFinishing())return;
+                displayPackages(host,repo,folderKey,title,remoteQuery,hasMore,nextPage,allFetched,localFilter,installed,filtered);
+            });
+        });
+    }
+
+    private void displayPackages(Activity host,SoundFontCatalog.RepoInfo repo,String folderKey,String title,
+            String remoteQuery,boolean hasMore,int nextPage,List<SoundFontCatalog.Item> allFetched,String localFilter,
+            java.util.Set<String> installed,List<SoundFontCatalog.Item> filtered) {
         final List<SoundFontCatalog.Item> visible = new ArrayList<>();
         int hiddenDownloaded = 0;
-        for (SoundFontCatalog.Item item : allFetched) {
-            if (!item.isFolder && library.isItemDownloaded(item.repoId, item.id)) {
+        for (SoundFontCatalog.Item item : filtered) {
+            if (!item.isFolder && installed.contains(item.key())) {
                 hiddenDownloaded++;
                 continue;
-            }
-            if (!normFilter.isEmpty()) {
-                String hay = normalize(item.name + " " + item.author + " " + item.license);
-                if (!hay.contains(normFilter)) continue;
             }
             visible.add(item);
         }
@@ -325,13 +346,26 @@ final class SoundFontStoreUi {
                 else unknownSizeCount++;
             }
         }
-        if (!downloadable.isEmpty()) {
+        if (downloadable.size()>1) {
+            labels.add("Chọn nhiều gói");
+            actions.add(()->{
+                boolean[] marked=new boolean[downloadable.size()];
+                String[] rows=new String[marked.length];
+                for(int i=0;i<rows.length;i++)rows[i]=downloadable.get(i).name;
+                builder(host).setTitle(title).setMultiChoiceItems(rows,marked,(d,i,checked)->marked[i]=checked)
+                    .setPositiveButton("Tải đã chọn",(d,i)->{
+                        List<SoundFontCatalog.Item> selected=new ArrayList<>();
+                        for(int k=0;k<marked.length;k++)if(marked[k])selected.add(downloadable.get(k));
+                        Runnable done=()->showRepositoryItems(repo,folderKey,title,remoteQuery,hasMore,nextPage,allFetched,localFilter);
+                        if(selected.isEmpty())done.run();else startBatchDownload(title,selected,done);
+                    }).setNegativeButton("Quay lại",(d,i)->showRepositoryItems(repo,folderKey,title,remoteQuery,hasMore,nextPage,allFetched,localFilter)).show();
+            });
             final long estBytes = totalKnownBytes;
             final int unkCount = unknownSizeCount;
             String sizeNote = estBytes > 0
                     ? (" · ~" + SoundFontLibrary.formatBytes(estBytes) + (unkCount > 0 ? "+" : ""))
                     : "";
-            labels.add("Tải tất cả danh mục này (" + downloadable.size() + " mục" + sizeNote + ")");
+            labels.add("Tải tất cả (" + downloadable.size() + " mục" + sizeNote + ")");
             actions.add(() -> {
                 String msg = "Sẽ tải tuần tự " + downloadable.size() + " mục chưa có trên máy";
                 if (estBytes > 0) {
@@ -354,25 +388,28 @@ final class SoundFontStoreUi {
         if (repo.supportsRemoteSearch) {
             labels.add(remoteQuery.isEmpty()
                     ? "Tìm kiếm trên toàn kho..."
-                    : ("Đang tìm: \"" + remoteQuery + "\" · Bấm để đổi hoặc xóa từ khóa"));
+                    : ("Đang tìm: \"" + remoteQuery + "\""));
             actions.add(() -> promptSearch(repo.supportsRemoteSearch, remoteQuery, q ->
                     openRepository(repo, folderKey, title, q, 1, new ArrayList<SoundFontCatalog.Item>())));
         } else {
             labels.add(localFilter.isEmpty()
                     ? ("Lọc nhanh trong " + visible.size() + " mục...")
-                    : ("Đang lọc: \"" + localFilter + "\" · Bấm để đổi hoặc xóa"));
+                    : ("Đang lọc: \"" + localFilter + "\""));
             actions.add(() -> promptSearch(false, localFilter, q ->
                     showRepositoryItems(repo, folderKey, title, remoteQuery, hasMore, nextPage, allFetched, q)));
         }
 
         for (final SoundFontCatalog.Item item : visible) {
-            labels.add((item.isFolder ? "Thư mục · " : "") + item.displayLabel());
+            labels.add(item.name+(item.sizeBytes>0?" · "+SoundFontLibrary.formatBytes(item.sizeBytes):""));
             actions.add(() -> {
                 if (item.isFolder) {
                     openRepository(repo, item.folderKey, item.name, "", 1, new ArrayList<SoundFontCatalog.Item>());
                 } else {
-                    startDownload(item, () -> showRepositoryItems(
-                            repo, folderKey, title, remoteQuery, hasMore, nextPage, allFetched, localFilter));
+                    Runnable done=()->showRepositoryItems(repo,folderKey,title,remoteQuery,hasMore,nextPage,allFetched,localFilter);
+                    builder(host).setTitle(item.name).setMessage(item.format.toUpperCase(Locale.ROOT)
+                        +" · "+SoundFontLibrary.formatBytes(item.sizeBytes)+"\n"+item.author+"\n"+item.license)
+                        .setPositiveButton("Tải",(z,k)->startDownload(item,done))
+                        .setNegativeButton("Quay lại",(z,k)->done.run()).show();
                 }
             });
         }
@@ -382,12 +419,12 @@ final class SoundFontStoreUi {
             actions.add(() -> openRepository(repo, folderKey, title, remoteQuery, nextPage, allFetched));
         }
 
-        String header = title + " (" + visible.size() + " chưa tải"
-                + (hiddenDownloaded > 0 ? (", đã ẩn " + hiddenDownloaded + " mục đã tải") : "") + ")";
+        String header=title+" · "+visible.size()+" chưa tải";
 
         if (visible.isEmpty() && !hasMore) {
             builder(host)
                     .setTitle(header)
+                    .setNegativeButton(hiddenDownloaded>0?"Dùng gói đã cài":"Đóng",(d,i)->{if(!filtered.isEmpty())main.chooseDownloaded(repo.title);})
                     .setMessage(hiddenDownloaded > 0
                             ? "Tất cả mục trong danh sách này đã được tải xuống máy."
                             : "Không tìm thấy mục nào phù hợp.")
@@ -410,6 +447,9 @@ final class SoundFontStoreUi {
             return;
         }
 
+        if(hiddenDownloaded>0){
+            labels.add(0,"Đã cài · "+hiddenDownloaded);actions.add(0,()->main.chooseDownloaded(repo.title));
+        }
         builder(host)
                 .setTitle(header)
                 .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
@@ -425,7 +465,7 @@ final class SoundFontStoreUi {
 
     private void promptSearch(boolean remote, String current, final java.util.function.Consumer<String> onQuery) {
         Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
         final EditText input = new EditText(host);
         input.setHint(remote ? "Ví dụ: piano, guitar, drum, violin..." : "Nhập tên đàn để lọc...");
         input.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -453,7 +493,7 @@ final class SoundFontStoreUi {
         statusView.setText("Chuẩn bị tải " + items.size() + " mục trong: " + categoryTitle);
 
         final AlertDialog progressDialog = builder(host)
-                .setTitle("Tải cả danh mục (" + items.size() + " mục)")
+                .setTitle("Tải nhiều gói (" + items.size() + " mục)")
                 .setView(statusView)
                 .setCancelable(false)
                 .setNegativeButton("Hủy tải", (d, w) -> cancelled.set(true))
@@ -466,7 +506,7 @@ final class SoundFontStoreUi {
             int failed = 0;
             List<File> previous = library.listLocalSoundFonts();
             for (int i = 0; i < items.size(); i++) {
-                if (cancelled.get()) break;
+                if (cancelled.get()||Thread.currentThread().isInterrupted()) break;
                 final SoundFontCatalog.Item item = items.get(i);
                 if (library.isItemDownloaded(item.repoId, item.id)) {
                     skipped++;
@@ -507,7 +547,7 @@ final class SoundFontStoreUi {
                     library.markItemDownloaded(item.repoId, item.id, saved);
                     ok++;
                 } catch (Exception e) {
-                    if (cancelled.get()) break;
+                    if (cancelled.get()||Thread.currentThread().isInterrupted()) break;
                     failed++;
                 }
             }
@@ -527,14 +567,14 @@ final class SoundFontStoreUi {
                     msg.append(".");
                     main.showMessage(msg.toString());
                 }
-                if (onFinished != null) onFinished.run();
+                if(!io.isShutdown()){main.reloadShelf();if (onFinished != null) onFinished.run();}
             });
         });
     }
 
     private void startDownload(final SoundFontCatalog.Item item, final Runnable onFinished) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final TextView statusView = new TextView(host);
@@ -579,14 +619,14 @@ final class SoundFontStoreUi {
                 ui.post(() -> {
                     if (progressDialog.isShowing()) progressDialog.dismiss();
                     main.showMessage("Đã tải xong " + item.name + " (" + saved.size() + " tệp).");
-                    if (onFinished != null) onFinished.run();
+                    if(!io.isShutdown()){main.reloadShelf();if (onFinished != null) onFinished.run();}
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (progressDialog.isShowing()) progressDialog.dismiss();
                     String msg = cancelled.get() ? "Đã hủy tải xuống." : ("Tải chưa thành công: " + e.getMessage());
                     main.showMessage(msg);
-                    if (onFinished != null) onFinished.run();
+                    if(!io.isShutdown()){main.reloadShelf();if (onFinished != null) onFinished.run();}
                 });
             }
         });
@@ -608,62 +648,56 @@ final class SoundFontStoreUi {
 
     void openPresetPicker(final PresetPickedCallback callback) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
 
-        final List<File> files = library.listLocalSoundFonts();
-        final List<SoundFontLibrary.FavoritePreset> favorites = library.listFavoritePresets();
-        List<String> labels = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-
-        if (!favorites.isEmpty()) {
-            for (final SoundFontLibrary.FavoritePreset fav : favorites) {
-                final File sfFile = new File(fav.filePath);
-                if (!sfFile.exists()) continue;
-                labels.add("★ " + fav.displayName + " (" + sfFile.getName() + ")");
-                actions.add(() -> {
-                    if (callback != null) {
-                        callback.onPicked(fav.filePath, fav.bank, fav.preset, fav.displayName);
-                    } else {
-                        previewPresetNotes(sfFile, fav.bank, fav.preset,
-                                fav.bank == 128 ? new int[]{36, 38, 42} : new int[]{60, 64, 67},
-                                fav.displayName);
-                    }
-                });
+        main.withShelf(shelf->{
+            List<String> labels=new ArrayList<>();
+            List<Runnable> jobs=new ArrayList<>();
+            labels.add("Tìm gói");jobs.add(()->promptSearch(false,"",q->chooseInstalled(shelf,null,q,callback)));
+            labels.add("Yêu thích");jobs.add(()->openFavoritesManager(callback));
+            if(callback!=null){labels.add("Dùng tiếng có sẵn");jobs.add(callback::onCleared);}
+            for(String family:new java.util.TreeSet<>(shelf.groups.keySet())){
+                labels.add(family+" · "+shelf.groups.get(family).size()+" gói");
+                jobs.add(()->chooseInstalled(shelf,family,"",callback));
             }
-            labels.add("Quản lý / Nghe thử tiếng yêu thích (" + favorites.size() + ")...");
-            actions.add(() -> openFavoritesManager(callback));
+            labels.add("Tải thêm");jobs.add(this::openStoreHome);
+            labels.add("Quản lý tệp");jobs.add(this::openLocalManager);
+            builder(host).setTitle("Nhạc cụ đã cài").setItems(labels.toArray(new String[0]),
+                (d,i)->jobs.get(i).run()).setNegativeButton("Đóng",null).show();
+        });
+    }
+
+    private void chooseInstalled(SoundShelf shelf,String family,String q,PresetPickedCallback callback){
+        List<String> labels=new ArrayList<>();
+        List<SoundShelf.Pack> hits=new ArrayList<>();
+        for(SoundShelf.Pack pack:family==null?shelf.packs:shelf.groups.get(family)){
+            if(!normalize(pack.label+" "+pack.family).contains(normalize(q)))continue;
+            labels.add((family==null?pack.family+" · ":"")+pack.label);hits.add(pack);
         }
-
-        for (final File f : files) {
-            labels.add(f.getName() + " · " + SoundFontLibrary.formatBytes(f.length()));
-            actions.add(() -> openPresetsInBank(f, callback));
-        }
-
-        labels.add("Mở Kho âm thanh SoundFont để tải thêm...");
-        actions.add(this::openStoreHome);
-
-        if (files.isEmpty()) {
-            labels.add(0, "Dùng tiếng tổng hợp C++ dự phòng (chưa tải SoundFont)");
-            actions.add(0, () -> {
-                if (callback != null) callback.onCleared();
-            });
-        } else {
-            labels.add("Chuyển về tiếng tổng hợp C++ dự phòng (tắt SoundFont)");
-            actions.add(() -> {
-                if (callback != null) callback.onCleared();
-            });
-        }
-
-        builder(host)
-                .setTitle("Chọn tiếng đàn SoundFont (" + files.size() + " bộ)")
-                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
-                .setNegativeButton("Đóng", null)
-                .show();
+        builder(main.hostActivity()).setTitle(family==null?"Gói đã cài":family)
+            .setItems(labels.toArray(new String[0]),(d,i)->{
+                SoundShelf.Pack p=hits.get(i);
+                java.util.Map<String,List<SoundFontBank.Preset>> banks=new java.util.LinkedHashMap<>();
+                for(SoundShelf.Tone t:p.tones){
+                    List<SoundFontBank.Preset> tones=banks.get(t.path);
+                    if(tones==null){tones=new ArrayList<>();banks.put(t.path,tones);}
+                    tones.add(new SoundFontBank.Preset(t.name,t.program,t.bank,0,0));
+                }
+                List<String> paths=new ArrayList<>(banks.keySet());
+                java.util.function.Consumer<String> show=path->showPresetList(new File(path),p.label,banks.get(path),"",0,callback);
+                if(paths.size()==1)show.accept(paths.get(0));
+                else {
+                    String[] files=new String[paths.size()];
+                    for(int k=0;k<files.length;k++)files[k]=new File(paths.get(k)).getName();
+                    builder(main.hostActivity()).setTitle(p.label).setItems(files,(z,k)->show.accept(paths.get(k))).show();
+                }
+            }).setNeutralButton("Tìm",(d,i)->promptSearch(false,q,v->chooseInstalled(shelf,family,v,callback)))
+            .setNegativeButton("Nhạc cụ",(d,i)->openPresetPicker(callback)).show();
     }
 
     void openFavoritesManager(final PresetPickedCallback callback) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
         final List<SoundFontLibrary.FavoritePreset> favorites = library.listFavoritePresets();
         if (favorites.isEmpty()) {
             main.showMessage("Chưa có tiếng đàn yêu thích nào.");
@@ -708,7 +742,7 @@ final class SoundFontStoreUi {
 
     private void openPresetsInBank(final File file, final PresetPickedCallback callback) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
 
         final AlertDialog loading = builder(host)
                 .setTitle(file.getName())
@@ -722,12 +756,14 @@ final class SoundFontStoreUi {
                 final List<SoundFontBank.Preset> presets = new ArrayList<>(bank.getPresets());
                 final String bankTitle = bank.getBankName();
                 ui.post(() -> {
-                    if (loading.isShowing()) loading.dismiss();
+                    if (!loading.isShowing()||io.isShutdown()||host.isFinishing())return;
+                    loading.dismiss();
                     showPresetList(file, bankTitle, presets, "", 0, callback);
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
-                    if (loading.isShowing()) loading.dismiss();
+                    if (!loading.isShowing()||io.isShutdown()||host.isFinishing())return;
+                    loading.dismiss();
                     main.showMessage("Không đọc được tệp SoundFont: " + e.getMessage());
                 });
             }
@@ -741,7 +777,7 @@ final class SoundFontStoreUi {
                                 final int categoryIndex,
                                 final PresetPickedCallback callback) {
         final Activity host = main.hostActivity();
-        if (host == null || host.isFinishing()) return;
+        if (io.isShutdown() || host == null || host.isFinishing()) return;
 
         String norm = normalize(filter);
         final List<SoundFontBank.Preset> matched = new ArrayList<>();
@@ -763,12 +799,15 @@ final class SoundFontStoreUi {
 
         labels.add(filter.isEmpty()
                 ? ("Tìm theo tên trong " + allPresets.size() + " tiếng...")
-                : ("Tìm: \"" + filter + "\" · Bấm để đổi hoặc xóa"));
+                : ("Tìm: \"" + filter + "\""));
         actions.add(() -> promptSearch(false, filter, q ->
                 showPresetList(file, bankTitle, allPresets, q, categoryIndex, callback)));
 
+        java.util.Set<String> starred=new java.util.HashSet<>();
+        for(SoundFontLibrary.FavoritePreset fav:library.listFavoritePresets())
+            if(fav.filePath.equals(file.getAbsolutePath()))starred.add(fav.bank+":"+fav.preset);
         for (final SoundFontBank.Preset p : matched) {
-            boolean isFav = library.isFavoritePreset(file.getAbsolutePath(), p.bank, p.preset);
+            boolean isFav = starred.contains(p.bank+":"+p.preset);
             labels.add((isFav ? "Yêu thích, " : "") + p.displayLabel());
             actions.add(() -> {
                 boolean favNow = library.isFavoritePreset(file.getAbsolutePath(), p.bank, p.preset);
@@ -831,8 +870,9 @@ final class SoundFontStoreUi {
                     picker[0].dismiss();
                     callback.onPicked(file.getAbsolutePath(),p.bank,p.preset,p.name);
                 });
-                a.add(library.isFavoritePreset(file.getAbsolutePath(),p.bank,p.preset)?"Bỏ yêu thích":"Yêu thích",()->{
+                a.add(starred.contains(p.bank+":"+p.preset)?"Bỏ yêu thích":"Yêu thích",()->{
                     boolean fav=library.toggleFavoritePreset(file.getAbsolutePath(),p.bank,p.preset,p.name);
+                    if(fav)starred.add(p.bank+":"+p.preset);else starred.remove(p.bank+":"+p.preset);
                     labels.set(pos,(fav?"Yêu thích, ":"")+p.displayLabel());
                     notifyDataSetChanged();
                     main.showMessage(fav?"Đã thêm vào yêu thích":"Đã bỏ yêu thích");
@@ -892,10 +932,15 @@ final class SoundFontStoreUi {
 
     void previewPresetNotes(final File file, final int bank, final int preset,
                                     final int[] midiNotes, final String label) {
+        final int token=previewToken.incrementAndGet();
+        endPreview();
+        if(io.isShutdown())return;
         io.execute(() -> {
             try {
+                if(token!=previewToken.get())return;
                 int sr = 44100;
                 short[] pcm = synth.renderChord(file, bank, preset, midiNotes, 100, 1100, sr);
+                if(token!=previewToken.get())return;
                 if (pcm == null || pcm.length == 0) {
                     ui.post(() -> main.showMessage("Tiếng đàn " + label + " không có mẫu ở cao độ nghe thử."));
                     return;
@@ -914,13 +959,14 @@ final class SoundFontStoreUi {
                         .setTransferMode(AudioTrack.MODE_STATIC)
                         .build();
                 track.write(pcm, 0, pcm.length);
-                track.play();
-                ui.postDelayed(() -> {
-                    try { track.stop(); } catch (Throwable ignored) {}
-                    try { track.release(); } catch (Throwable ignored) {}
-                }, (pcm.length * 500L / sr) + 150L);
+                ui.post(()->{
+                    if(io.isShutdown()||token!=previewToken.get()){track.release();return;}
+                    playing=track;
+                    try{track.play();}catch(RuntimeException e){endPreview();return;}
+                    ui.postDelayed(()->{if(playing==track)endPreview();},(pcm.length*500L/sr)+150L);
+                });
             } catch (Exception e) {
-                ui.post(() -> main.showMessage("Không nghe thử được: " + e.getMessage()));
+                ui.post(() -> {if(token==previewToken.get())main.showMessage("Không nghe thử được: " + e.getMessage());});
             }
         });
     }
@@ -935,7 +981,6 @@ final class SoundFontStoreUi {
 
     private static String normalize(String s) {
         if (s == null) return "";
-        String n = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
-        return n.replace('đ', 'd').replace('Đ', 'D').toLowerCase(Locale.ROOT).trim();
+        return SoundShelf.fold(s);
     }
 }

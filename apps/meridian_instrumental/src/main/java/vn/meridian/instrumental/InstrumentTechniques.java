@@ -12,7 +12,7 @@ import java.util.Set;
  * 1) Real SoundFont (.sf2/.sf3) articulation presets inside the selected bank
  *    (e.g. VCSL Dan Tranh plain/vibrato/tremolo, VSCO Strings sustain/legato/pizz/tremolo,
  *    GM family pairs, or any bank preset matching articulation keywords).
- * 2) Dedicated C++17 DSP techniques tailored to each of the 17 built-in instruments.
+ * 2) Dedicated C++17 DSP techniques tailored to each of the 26 built-in instruments.
  * Returns an empty list if an instrument (e.g. Rain / Transition Noise) has no techniques,
  * allowing the UI to hide the technique row automatically.
  */
@@ -124,7 +124,7 @@ final class InstrumentTechniques {
                 String key = p.bank + ":" + p.preset;
                 if (seenKeys.contains(key)) continue;
                 String pLow = p.name.toLowerCase(Locale.ROOT);
-                boolean sameStem = baseStem.length() >= 3 && pLow.contains(baseStem);
+                boolean sameStem = (curName.startsWith("Dan Tranh ") && p.name.startsWith("Dan Tranh ")) || (baseStem.length() >= 3 && pLow.contains(baseStem));
                 boolean gmPair = isGmFamilyArticulation(layer.sfBank, layer.sfPreset, p.bank, p.preset, pLow);
                 if (sameStem || (gmPair && hasTechniqueKeyword(pLow))) {
                     seenKeys.add(key);
@@ -180,7 +180,7 @@ final class InstrumentTechniques {
         }
 
         // If using SoundFont, infer family from GM preset or name
-        String nameLow = (layer.sfDisplayName + " " + layer.name).toLowerCase(Locale.ROOT);
+        String nameLow = (layer.hasSoundFont()?layer.sfDisplayName:NativeAudioEngine.BUILTIN_NAMES[Math.max(0,Math.min(inst,NativeAudioEngine.BUILTIN_NAMES.length-1))]).toLowerCase(Locale.ROOT);
         boolean isDanBau = (!layer.hasSoundFont() && inst == 7) || nameLow.contains("dan bau") || nameLow.contains("đàn bầu");
         boolean isDanTranh = (!layer.hasSoundFont() && (inst == 8 || inst == 10)) || nameLow.contains("dan tranh") || nameLow.contains("guzheng") || nameLow.contains("koto") || nameLow.contains("tranh") || nameLow.contains("nguyệt") || nameLow.contains("nguyet");
         boolean isDanNhi = (!layer.hasSoundFont() && inst == 9) || nameLow.contains("erhu") || nameLow.contains("dan nhi") || nameLow.contains("đàn nhị");

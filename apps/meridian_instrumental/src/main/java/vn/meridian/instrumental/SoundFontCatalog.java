@@ -32,10 +32,10 @@ import java.util.regex.Pattern;
 /**
  * Live, unlimited, HIGH-QUALITY-ONLY SoundFont catalog client (14 verified repositories).
  * Supports direct .sf2/.sf3 files plus automatic pure-Java extraction of .zip, .7z, .tar.xz, .tar.gz, and .tar.bz2 archives.
- * Low-quality / retro few-MB banks are automatically filtered out.
+ * Source identifiers are stable even when display categories change.
  */
 public final class SoundFontCatalog {
-    private static final String USER_AGENT = "MeridianStudio/3.0 (Android)";
+    private static final String USER_AGENT = "MeridianStudio/3.3 (Android)";
 
     public static final String REPO_CURATED_HQ = "curated_hq";
     public static final String REPO_FREEPATS_HQ = "freepats_hq";
@@ -53,10 +53,6 @@ public final class SoundFontCatalog {
     public static final String REPO_MUSE_SOUNDS_SOLO = "muse_sounds_solo";
     public static final String REPO_ELECTRONIC_DRUMS = "electronic_drums";
 
-    private static final long MIN_GM_SF2_BYTES = 50L * 1024L * 1024L;     // >= 50 MB for full GM SF2
-    private static final long MIN_MECHAI_SF2_BYTES = 25L * 1024L * 1024L; // >= 25 MB for orchestra/metal/drum SF2
-    private static final long MIN_HF_SF2_BYTES = 1L * 1024L * 1024L;     // >= 15 MB for solo/studio SF2
-    private static final long MIN_PERC_SF2_BYTES = 25L * 1024L * 1024L;   // >= 25 MB for studio percussion SF2
 
     private static final Set<String> MARMOOO_HQ_BANKS = new HashSet<>(Arrays.asList(
             "ColomboGMGS2_V16.0",
@@ -101,6 +97,9 @@ public final class SoundFontCatalog {
         public final String detailUrl;
         public final boolean isFolder;
         public final String folderKey;
+        String family = "Gói tổng hợp", blob = "";
+        JSONArray regions;
+        String key() { return SoundFontLibrary.itemKey(repoId, id); }
 
         public Item(String repoId, String id, String name, String author, String license,
                     String format, long sizeBytes, String downloadUrl, String detailUrl,
@@ -171,9 +170,20 @@ public final class SoundFontCatalog {
 
     private SoundFontCatalog() {}
 
+    private static InputStream openCatalog(Context ctx) throws IOException {
+        final String asset = "soundfont_catalog.json";
+        try {
+            Class<?> api = Class.forName("com.google.android.accessibility.talkback.appstore.PluginHostBridge");
+            java.io.File file = (java.io.File) api.getMethod("getPluginAssetFile", Context.class,
+                    String.class, String.class).invoke(null, ctx, InstrumentalPlugin.PLUGIN_ID, asset);
+            if (file != null && file.isFile()) return new java.io.FileInputStream(file);
+        } catch (ReflectiveOperationException ignored) { }
+        return ctx.getAssets().open(asset);
+    }
+
     public static synchronized void init(Context ctx) {
         if (staticLoaded || ctx == null) return;
-        try (InputStream in = ctx.getAssets().open("soundfont_catalog.json");
+        try (InputStream in = openCatalog(ctx);
              BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
             char[] buf = new char[16384];
@@ -198,6 +208,10 @@ public final class SoundFontCatalog {
                     String dl = o.isNull("dl") ? null : o.optString("dl", null);
                     String detail = o.isNull("detail") ? null : o.optString("detail", null);
                     Item item = new Item(cat, id, name, author, lic, fmt, size, dl, detail, false, null);
+                    item.family = o.optString("group", cat);
+                    item.blob = o.optString("blob", "");
+                    item.regions = o.optJSONArray("regions");
+                    cat = item.family;
                     allStaticItems.add(item);
                     List<Item> bucket = staticByCategory.get(cat);
                     if (bucket == null) {
@@ -216,13 +230,17 @@ public final class SoundFontCatalog {
                     int count = bucket == null ? 0 : bucket.size();
                     if (count > 0) {
                         staticCategories.add(new RepoInfo(id, title,
-                                count + " mẫu âm thanh · Bấm để xem và tải từng tiếng",
+                                count + " gói",
                                 false, false, false));
                     }
                 }
             }
+            if (staticCategories.isEmpty() || allStaticItems.isEmpty()) throw new IOException("Danh mục trống");
             staticLoaded = true;
         } catch (Exception ignored) {
+            staticCategories.clear();
+            staticByCategory.clear();
+            allStaticItems.clear();
         }
     }
 
@@ -258,70 +276,70 @@ public final class SoundFontCatalog {
     public static List<RepoInfo> listRepositories() {
         List<RepoInfo> repos = new ArrayList<>();
         repos.add(new RepoInfo(REPO_CURATED_HQ,
-                "Bộ SoundFont Chất Lượng Cao Tuyển Chọn (28 bộ)",
+                "Tuyển chọn SoundFont",
                 "Crisis GM 1.6GB, Muse Sounds Harp 1.17GB, Orpheus, Live HQ 836MB, Sonatina Orchestra, Tyros 4, Arachno, Z-Doc...",
                 false, false, false));
         repos.add(new RepoInfo(REPO_FREEPATS_HQ,
-                "FreePats Studio (Giấy phép theo từng bộ — Tự giải nén 7z & tar.xz)",
+                "FreePats",
                 "Salamander Grand Piano 1.27GB, 5 bộ Electric Guitar FSBS, MuldjordKit trống mộc, FreePatsGM, Piano/Guitar/Harp...",
                 false, false, true));
         repos.add(new RepoInfo(REPO_IA_541_GM_HQ,
-                "Internet Archive — Kho 541 GM Cao Cấp (~93 GB, 195 bộ >= 50 MB)",
+                "Internet Archive · 541 GM",
                 "Từ 50 MB đến 1,98 GB (Musica 1.7, Crisis GM, DSoundFont Gaming, Orpheus, YFMX6, Montage...) — tải lẻ trực tiếp",
                 false, false, false));
         repos.add(new RepoInfo(REPO_IA_SC88PRO_HQ,
-                "Internet Archive — Roland SC-88 Pro Complete (8,48 GB · 18 bộ)",
+                "Roland SC-88 Pro",
                 "18 bộ SF2 lớn chia sẵn theo từng nhóm đàn (Bass 1.34GB, Syn Lead, Ensemble, Pad...) — tải lẻ từng bộ",
                 false, false, false));
         repos.add(new RepoInfo(REPO_HF_MECHAI_HQ,
-                "Hugging Face — Mechai1230 Studio & Orchestra Pack (6,16 GB)",
+                "Mechai1230",
                 "Advanced Orchestra Strings 586MB, Shreddage II Metal 344MB, Addictive Drums 2 281MB, Guitars for Metal...",
                 false, false, false));
         repos.add(new RepoInfo(REPO_IA_HARDWARE_SYNTHS,
-                "Internet Archive — Kho Synth & Workstation Phần Cứng (5,4 GB)",
+                "Synth phần cứng",
                 "Roland JV-1010, Korg X3R, Korg X5DR, E-MU Soundfonts (1.75GB), Korg 01X (1.51GB), SampleCell (919MB)",
                 false, false, false));
         repos.add(new RepoInfo(REPO_HF_SOUNDFONTS4U,
-                "Hugging Face — SoundFonts4U (nhạc cụ đơn và tổng hợp)",
+                "SoundFonts4U",
                 "Từ 16 MB đến 1,23 GB (Piano, Guitar, Dàn nhạc, GM) — có bộ tiếng gọn nhẹ",
                 false, false, false));
         repos.add(new RepoInfo(REPO_IA_2019_HQ,
-                "Internet Archive — Tuyển Tập SF2 Cao Cấp 2019 (34 bộ >= 50 MB)",
+                "Internet Archive · SF2 2019",
                 "Từ 50 MB đến 553 MB (Tyros 4, Timbres of Heaven, FatBoy, SGM, FluidR3...) — tải lẻ từng bộ",
                 false, false, false));
         repos.add(new RepoInfo(REPO_IA_STUDIO_PERCUSSION,
-                "Internet Archive — Bộ Gõ & Trống Phòng Thu (>= 25 MB)",
+                "Trống và bộ gõ",
                 "ProjectSAM World Percussion, Westgate Studios Percussion — tải lẻ từng bộ",
                 false, false, false));
         repos.add(new RepoInfo(REPO_SCOREDIT_MUSESCORE,
-                "MuseScore General — 113 Gói Nhạc Cụ Lẻ (MIT, SF3)",
+                "MuseScore General",
                 "Tải riêng từng cây đàn chất lượng cao (Grand Piano, Guitar, Violin...) qua CDN nhanh",
                 false, false, false));
         repos.add(new RepoInfo(REPO_MARMOOO_HQ,
-                "marmooo/free-soundfonts — 9 Bộ GM2 Cao Cấp (Tải từng đàn)",
+                "Marmooo · GM và GS",
                 "ColomboGMGS2 (886 đàn), SGM NicePianos, FluidR3, FatBoy, GeneralUser GS 2.0.3...",
                 false, false, true));
         repos.add(new RepoInfo(REPO_ASIAN_TRADITIONAL,
-                "Nhạc cụ Dân tộc & Á Đông Thu Mẫu Thật (SF2)",
-                "Đàn tranh (Guzheng), Đàn nhị (Erhu), Đàn tỳ bà (Pipa), Tam thập lục (Yangqin), Sáo trúc (Dizi), Koto, Shamisen, Sitar...",
+                "Nhạc cụ châu Á",
+                "Cổ tranh (Guzheng), Đàn nhị (Erhu), Đàn tỳ bà (Pipa), Tam thập lục (Yangqin), Sáo trúc (Dizi), Koto, Shamisen, Sitar...",
                 false, false, false));
         repos.add(new RepoInfo(REPO_MUSIC_SKILL_CC0,
-                "VCSL / VSCO 2 CE / Karoryfer — Bộ Thu Mẫu CC0 Chuẩn Studio",
+                "VCSL, VSCO và Karoryfer",
                 "Đàn tranh VCSL 3 kỹ thuật (295MB), Đàn nhị Erhu (48MB), Guitar Nylon Iowa 24-bit (149MB), Osiris Piano, Big Rusty Drums...",
                 false, false, false));
         repos.add(new RepoInfo(REPO_MUSE_SOUNDS_SOLO,
-                "Muse-Sounds, FreePats & Guitar/Piano Studio Đơn Lẻ HQ",
+                "Muse-Sounds và nhạc cụ đơn",
                 "Muse-Sounds Piano Pop / Rhodes / Upright / Celesta, FreePats FSBS Electric Guitar & Bass YR, Acoustic Guitars JNv2.4...",
                 false, false, false));
         repos.add(new RepoInfo(REPO_ELECTRONIC_DRUMS,
-                "Bộ Trống, Máy Trống & Synth Điện Tử (808, 909, DMX, EDM)",
+                "Trống điện tử và synth",
                 "TR-808, TR-909, Hip-Hop Groove Agent (50MB), Nexus Trap Piano (87MB), EDM Leads, Dubstep/Serum, Supersaw 60x...",
                 false, false, false));
         return repos;
     }
 
     public static PageResult fetch(String repoId, String folderKey, String query, int page) throws IOException {
-        List<Item> staticList = staticByCategory.get(repoId);
+        List<Item> staticList = staticLoaded ? staticByCategory.get(repoId) : null;
         if (staticList != null) {
             return new PageResult(new ArrayList<>(staticList), false, 1);
         }
@@ -593,7 +611,6 @@ public final class SoundFontCatalog {
                     String name = o.optString("name", "");
                     if (!SoundFontLibrary.isSoundFontFileName(name)) continue;
                     long size = parseLongSafe(o.optString("size", "-1"), -1L);
-                    if (size < MIN_GM_SF2_BYTES) continue; // Filter out tiny retro <50 MB banks
                     String baseName = name.contains("/") ? name.substring(name.lastIndexOf('/') + 1) : name;
                     String fmt = baseName.toLowerCase(Locale.ROOT).endsWith(".sf3") ? "sf3" : "sf2";
                     String dl = "https://archive.org/download/541-soundfonts-full-gm-sets/"
@@ -621,7 +638,6 @@ public final class SoundFontCatalog {
                     String name = o.optString("name", "");
                     if (!SoundFontLibrary.isSoundFontFileName(name)) continue;
                     long size = parseLongSafe(o.optString("size", "-1"), -1L);
-                    if (size < MIN_GM_SF2_BYTES) continue;
                     String fmt = name.toLowerCase(Locale.ROOT).endsWith(".sf3") ? "sf3" : "sf2";
                     String dl = "https://archive.org/download/sc-88-pro-complete-sf2-v1/"
                             + encodePathKeepingSlashes(name);
@@ -647,7 +663,6 @@ public final class SoundFontCatalog {
                 String path = o.optString("path", "");
                 if (!SoundFontLibrary.isSoundFontFileName(path)) continue;
                 long size = o.optLong("size", -1L);
-                if (size >= 0 && size < MIN_MECHAI_SF2_BYTES) continue;
                 String baseName = path.contains("/") ? path.substring(path.lastIndexOf('/') + 1) : path;
                 String fmt = baseName.toLowerCase(Locale.ROOT).endsWith(".sf3") ? "sf3" : "sf2";
                 String dl = "https://huggingface.co/datasets/Mechai1230/Soundfont-Pack/resolve/main/"
@@ -677,7 +692,6 @@ public final class SoundFontCatalog {
                     boolean isZip = low.endsWith(".zip");
                     if (!isSf && !isZip) continue;
                     long size = parseLongSafe(o.optString("size", "-1"), -1L);
-                    if (size < MIN_GM_SF2_BYTES) continue;
                     String fmt = isZip ? "zip" : (low.endsWith(".sf3") ? "sf3" : "sf2");
                     String dl = "https://archive.org/download/gabedudleyssf2collection/"
                             + encodePathKeepingSlashes(name);
@@ -702,7 +716,6 @@ public final class SoundFontCatalog {
                 String path = o.optString("path", "");
                 if (!SoundFontLibrary.isSoundFontFileName(path)) continue;
                 long size = o.optLong("size", -1L);
-                if (size >= 0 && size < MIN_HF_SF2_BYTES) continue;
                 String fmt = path.toLowerCase(Locale.ROOT).endsWith(".sf3") ? "sf3" : "sf2";
                 String dl = "https://huggingface.co/datasets/projectlosangeles/soundfonts4u/resolve/main/"
                         + encodePathSegment(path);
@@ -728,7 +741,6 @@ public final class SoundFontCatalog {
                     String name = o.optString("name", "");
                     if (!SoundFontLibrary.isSoundFontFileName(name)) continue;
                     long size = parseLongSafe(o.optString("size", "-1"), -1L);
-                    if (size < MIN_GM_SF2_BYTES) continue;
                     String fmt = name.toLowerCase(Locale.ROOT).endsWith(".sf3") ? "sf3" : "sf2";
                     String dl = "https://archive.org/download/free-soundfonts-sf2-2019-04/" + encodePathSegment(name);
                     items.add(new Item(REPO_IA_2019_HQ, name, stripExt(name), "Internet Archive",
@@ -754,7 +766,6 @@ public final class SoundFontCatalog {
                     String name = o.optString("name", "");
                     if (!SoundFontLibrary.isSoundFontFileName(name)) continue;
                     long size = parseLongSafe(o.optString("size", "-1"), -1L);
-                    if (size < MIN_PERC_SF2_BYTES) continue;
                     String fmt = name.toLowerCase(Locale.ROOT).endsWith(".sf3") ? "sf3" : "sf2";
                     String dl = "https://archive.org/download/sf2soundfonts/" + encodePathSegment(name);
                     items.add(new Item(REPO_IA_STUDIO_PERCUSSION, name, stripExt(name), "Studio Percussion",
@@ -884,11 +895,11 @@ public final class SoundFontCatalog {
                 "Musical Artifacts", "Free", "sf2", -1L, null,
                 "https://musical-artifacts.com/artifacts/3058", false, null));
         list.add(new Item(REPO_ASIAN_TRADITIONAL, "ma_1316_dizi",
-                "Dizi Flute (Sáo trúc cổ truyền)",
+                "Dizi Flute (Sáo ngang Trung Quốc)",
                 "Musical Artifacts", "Free", "sf2", -1L, null,
                 "https://musical-artifacts.com/artifacts/1316", false, null));
         list.add(new Item(REPO_ASIAN_TRADITIONAL, "ma_3077_olpc_guzheng",
-                "OLPC Guzheng (Đàn Cổ tranh / Đàn tranh)",
+                "OLPC Guzheng (Cổ tranh Trung Quốc)",
                 "Musical Artifacts", "CC BY", "sf2", -1L, null,
                 "https://musical-artifacts.com/artifacts/3077", false, null));
         list.add(new Item(REPO_ASIAN_TRADITIONAL, "ma_8920_guzheng_cc0",

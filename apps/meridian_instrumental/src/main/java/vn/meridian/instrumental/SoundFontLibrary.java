@@ -63,7 +63,7 @@ public final class SoundFontLibrary {
         return internal;
     }
 
-    public void setCustomStorageDir(File dir) {
+    public synchronized void setCustomStorageDir(File dir) {
         if (dir == null) {
             prefs.edit().remove(KEY_CUSTOM_DIR).apply();
         } else {
@@ -201,6 +201,7 @@ public final class SoundFontLibrary {
         });
         for (File child : children) {
             if (child.isDirectory()) {
+                if(child.getName().startsWith(".studio-unpack-"))continue;
                 collectSoundFonts(child, out, depth + 1);
             } else if (child.isFile() && isSoundFontFileName(child.getName()) && child.length() > 0) {
                 out.add(child);
@@ -278,8 +279,7 @@ public final class SoundFontLibrary {
                 out.write(root.toString().getBytes(StandardCharsets.UTF_8));
             }
             File target = indexFile();
-            if (target.exists()) target.delete();
-            tmp.renameTo(target);
+            if (!tmp.renameTo(target)) throw new IOException("Không thể cập nhật chỉ mục");
         } catch (IOException | JSONException ignored) {}
     }
 
@@ -392,7 +392,7 @@ public final class SoundFontLibrary {
         if (name.length() > 160) name = name.substring(0, 160);
         String lower = name.toLowerCase(Locale.ROOT);
         if (!lower.endsWith(".sf2") && !lower.endsWith(".sf3") && !lower.endsWith(".zip")
-                && !lower.endsWith(".rar") && !lower.endsWith(".7z") && !lower.endsWith(".gz")) {
+                && !lower.endsWith(".xz") && !lower.endsWith(".bz2") && !lower.endsWith(".rar") && !lower.endsWith(".7z") && !lower.endsWith(".gz")) {
             if (fallbackExt != null && !fallbackExt.isEmpty()) {
                 name = name + fallbackExt;
             }
@@ -400,67 +400,26 @@ public final class SoundFontLibrary {
         return name;
     }
 
-    public synchronized Map<String, List<File>> listLocalSoundFontsByCategory() {
-        Map<String, List<File>> result = new java.util.LinkedHashMap<>();
-        Set<String> seenInIndex = new HashSet<>();
+    // One entry per installed download. A zip may contain more than one bank.
+    synchronized Map<String,List<File>> packages() {
+        Map<String,List<File>> result = new java.util.TreeMap<>();
+        Set<String> indexed = new HashSet<>();
         File dir = getStorageDir();
-        for (Map.Entry<String, List<String>> e : downloadedIndex.entrySet()) {
-            String key = e.getKey();
-            int sep = key.indexOf('|');
-            String catId = sep > 0 ? key.substring(0, sep) : "gm_full";
-            List<File> bucket = result.get(catId);
-            for (String rel : e.getValue()) {
-                File f = new File(rel);
-                if (!f.isAbsolute()) f = new File(dir, rel);
-                if (f.isFile() && f.length() > 0) {
-                    String abs = f.getAbsolutePath();
-                    seenInIndex.add(abs);
-                    if (bucket == null) {
-                        bucket = new ArrayList<>();
-                        result.put(catId, bucket);
-                    }
-                    boolean dup = false;
-                    for (File existing : bucket) {
-                        if (existing.getAbsolutePath().equals(abs)) { dup = true; break; }
-                    }
-                    if (!dup) bucket.add(f);
+        for (Map.Entry<String,List<String>> e : downloadedIndex.entrySet()) {
+            List<File> files = new ArrayList<>();
+            for (String path : e.getValue()) {
+                File f = new File(path);
+                if (!f.isAbsolute()) f = new File(dir,path);
+                if (f.isFile() && f.length()>0 && !files.contains(f)) {
+                    files.add(f);
+                    indexed.add(f.getAbsolutePath());
                 }
             }
+            if (!files.isEmpty()) result.put(e.getKey(),files);
         }
-        for (File local : listLocalSoundFonts()) {
-            if (!seenInIndex.contains(local.getAbsolutePath())) {
-                List<File> imp = result.get("local_imported");
-                if (imp == null) {
-                    imp = new ArrayList<>();
-                    result.put("local_imported", imp);
-                }
-                imp.add(local);
-            }
-        }
+        for (File f : listLocalSoundFonts()) if (!indexed.contains(f.getAbsolutePath()))
+            result.put("local|" + f.getAbsolutePath(), Collections.singletonList(f));
         return result;
-    }
-
-    public synchronized String findCategoryForFile(String filePath) {
-        if (filePath == null || filePath.trim().isEmpty()) return "builtin";
-        File target = new File(filePath);
-        String targetAbs = target.getAbsolutePath();
-        File dir = getStorageDir();
-        String fallbackCat = null;
-        for (Map.Entry<String, List<String>> e : downloadedIndex.entrySet()) {
-            String key = e.getKey();
-            int sep = key.indexOf('|');
-            String catId = sep > 0 ? key.substring(0, sep) : "gm_full";
-            for (String rel : e.getValue()) {
-                File f = new File(rel);
-                if (!f.isAbsolute()) f = new File(dir, rel);
-                if (f.getAbsolutePath().equals(targetAbs) || f.getName().equalsIgnoreCase(target.getName())) {
-                    if (!"gm_full".equals(catId)) return catId;
-                    fallbackCat = catId;
-                }
-            }
-        }
-        if (fallbackCat != null) return fallbackCat;
-        return "local_imported";
     }
 
     public static Set<String> collectDownloadedKeys(SoundFontLibrary library, String repoId, List<SoundFontCatalog.Item> items) {

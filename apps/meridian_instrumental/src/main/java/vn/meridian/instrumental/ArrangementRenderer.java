@@ -185,20 +185,23 @@ public final class ArrangementRenderer {
                 if(addTail && endBeatLimit>startBeat && end>totalBeats)totalFrames=Math.max(totalFrames,sf+nf+sr);
                 boolean scheduledSf = false;
                 if (useSf && sfSynth != null) {
+                    File voiceFile=sfFile;
                     int useBank = layer.sfBank;
                     int usePreset = layer.sfPreset;
-                    if (n.sfTechPreset >= 0) {
+                    if (n.sfTechPreset >= 0 && (n.techPath.isEmpty()||layer.sfPath.equals(n.techPath))) {
                         useBank = n.sfTechBank >= 0 ? n.sfTechBank : layer.sfBank;
                         usePreset = n.sfTechPreset;
                     } else if ((n.art == 2 || n.art == 4) && layer.sfArtLegatoPreset >= 0) {
                         useBank = layer.sfArtLegatoBank >= 0 ? layer.sfArtLegatoBank : layer.sfBank;
                         usePreset = layer.sfArtLegatoPreset;
+                        if(!layer.legatoPath.isEmpty())voiceFile=new File(layer.legatoPath);
                     } else if ((n.art == 1 || n.art == 3) && layer.sfArtPizzPreset >= 0) {
                         useBank = layer.sfArtPizzBank >= 0 ? layer.sfArtPizzBank : layer.sfBank;
                         usePreset = layer.sfArtPizzPreset;
+                        if(!layer.pizzPath.isEmpty())voiceFile=new File(layer.pizzPath);
                     }
                     try {
-                        scheduledSf = sfSynth.scheduleNoteToEngine(eng, sfFile, useBank, usePreset,
+                        scheduledSf = sfSynth.scheduleNoteToEngine(eng, voiceFile, useBank, usePreset,
                                 midi, n.force(), sf, nf, sr, gain1, pan, n.bendSemis);
                     } catch (IOException ignored) {
                         scheduledSf = false;

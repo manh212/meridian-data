@@ -131,6 +131,7 @@ public final class SoundFontBank implements Closeable {
         final float releaseSec;
         final float attenuationGain;
         final float pan;
+        int minVelocity=0,maxVelocity=127;
 
         ResolvedZone(SampleHeader sample, int sampleIndex, int rootKey, int coarseTune, int fineTune,
                      int sampleModes, int startOffset, int endOffset, int startLoopOffset, int endLoopOffset,
@@ -181,7 +182,7 @@ public final class SoundFontBank implements Closeable {
         this.raf = new RandomAccessFile(file, "r");
         try {
             parseRiff();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             close();
             throw e;
         }
@@ -225,7 +226,7 @@ public final class SoundFontBank implements Closeable {
                 continue;
             }
             if (!matchesRange(pGens, globalPresetGens, GEN_KEY_RANGE, note)) continue;
-            if (!matchesRange(pGens, globalPresetGens, GEN_VEL_RANGE, vel)) continue;
+            if (velocity>=0 && !matchesRange(pGens, globalPresetGens, GEN_VEL_RANGE, vel)) continue;
 
             int instIdx = pGens.get(GEN_INSTRUMENT) & 0xFFFF;
             if (instIdx < 0 || instIdx >= instruments.size()) continue;
@@ -241,7 +242,7 @@ public final class SoundFontBank implements Closeable {
                     continue;
                 }
                 if (!matchesRange(iGens, globalInstGens, GEN_KEY_RANGE, note)) continue;
-                if (!matchesRange(iGens, globalInstGens, GEN_VEL_RANGE, vel)) continue;
+                if (velocity>=0 && !matchesRange(iGens, globalInstGens, GEN_VEL_RANGE, vel)) continue;
 
                 int sampleIdx = iGens.get(GEN_SAMPLE_ID) & 0xFFFF;
                 if (sampleIdx < 0 || sampleIdx >= samples.size()) continue;
@@ -288,9 +289,14 @@ public final class SoundFontBank implements Closeable {
                         getSigned(iGens, globalInstGens, GEN_PAN, 0)
                                 + getSigned(pGens, globalPresetGens, GEN_PAN, 0))) / 500.0f;
 
-                out.add(new ResolvedZone(sh, sampleIdx, rootKey, coarseTune, fineTune, sampleModes,
+                ResolvedZone zone=new ResolvedZone(sh, sampleIdx, rootKey, coarseTune, fineTune, sampleModes,
                         startOff, endOff, startLoopOff, endLoopOff,
-                        attackSec, holdSec, decaySec, sustainGain, releaseSec, attenGain, pan));
+                        attackSec, holdSec, decaySec, sustainGain, releaseSec, attenGain, pan);
+                int pr=getInstGen(pGens,globalPresetGens,GEN_VEL_RANGE,0x7f00);
+                int ir=getInstGen(iGens,globalInstGens,GEN_VEL_RANGE,0x7f00);
+                zone.minVelocity=Math.max(pr&255,ir&255);
+                zone.maxVelocity=Math.min((pr>>8)&255,(ir>>8)&255);
+                if(zone.minVelocity<=zone.maxVelocity)out.add(zone);
             }
         }
         return out;

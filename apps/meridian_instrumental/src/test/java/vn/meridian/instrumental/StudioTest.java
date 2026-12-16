@@ -74,7 +74,57 @@ public final class StudioTest {
         check(!q.layers.isEmpty(),"snapshot");
     }
 
+    static void shelfTest() throws Exception {
+        check(SoundShelf.fold("Ghi-ta thùng").equals("guitar thung"),"Vietnamese search");
+        check(SoundShelf.identify("Rhodes EP").equals("Piano điện"),"electric piano");
+        check(SoundShelf.identify("Steel String Guitar").equals("Guitar thùng"),"steel guitar");
+        check(SoundShelf.identify("Mystery").equals(SoundShelf.MIXED),"unknown bank");
+        int[] notes={0,4,25,29,41,42};
+        String[] expected={"Piano cơ","Piano điện","Guitar thùng","Guitar điện","Viola","Cello"};
+        for(int i=0;i<notes.length;i++){
+            SoundFontBank.Preset p=new SoundFontBank.Preset("Bank",notes[i],0,0,1);
+            check(SoundShelf.family(SoundShelf.MIXED,p,true).equals(expected[i]),"GM program "+notes[i]);
+        }
+        SoundShelf shelf=new SoundShelf();
+        for(int i=1;i<=5;i++){
+            SoundShelf.Pack pack=new SoundShelf.Pack("Piano điện","id"+i,"EP "+i);
+            File file=new File("pack"+i,"004.sf3");
+            for(int n=0;n<3;n++)pack.tones.add(new SoundShelf.Tone(file,
+                    new SoundFontBank.Preset("Tone "+n,n,0,0,1)));
+            shelf.add(pack);
+        }
+        ArrangementProject project=ArrangementProject.createDefault();
+        Layer layer=project.layers.get(0);
+        SoundShelf.Pack fifth=shelf.groups.get("Piano điện").get(4);
+        layer.sfPath=fifth.tones.get(2).path;layer.sfPreset=2;layer.soundPackId=fifth.key;
+        check(shelf.current(layer)==fifth,"pack five");
+        check(fifth.step(layer,1).program==0 && fifth.step(layer,1).path.equals(layer.sfPath),"within pack");
+        check(shelf.adjacent(fifth,1).key.equals("id1") && shelf.adjacent(fifth,-1).key.equals("id4"),"between packs");
+        check(shelf.current(project.snapshot().layers.get(0))==fifth,"preserve selection");
+        layer.soundPackId="";
+        check(shelf.current(layer)==fifth,"legacy project restore by path");
+        SoundShelf.Pack alias=new SoundShelf.Pack("Piano điện","alias","Other");
+        alias.tones.add(fifth.tones.get(2));shelf.add(alias);layer.soundPackId="alias";
+        check(shelf.current(layer)==alias,"distinct IDs with shared audio");
+        File asset=new File("apps/meridian_instrumental/src/main/assets/soundfont_catalog.json");
+        if(!asset.isFile())asset=new File("src/main/assets/soundfont_catalog.json");
+        if(asset.isFile()){
+            org.json.JSONObject root=new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(asset.toPath()),"UTF-8"));
+            org.json.JSONArray items=root.getJSONArray("items"),families=root.getJSONArray("categories");
+            java.util.Set<String> keys=new java.util.HashSet<>(),groups=new java.util.HashSet<>();
+            for(int i=0;i<families.length();i++)groups.add(families.getJSONObject(i).getString("id"));
+            for(int i=0;i<items.length();i++){
+                org.json.JSONObject row=items.getJSONObject(i);
+                check(groups.contains(row.getString("group")),"orphan catalog item");
+                check(keys.add(row.getString("cat")+"|"+row.getString("id")),"duplicate key");
+                if(row.has("regions"))check(row.getJSONArray("regions").length()==115,"VCSL regions");
+            }
+            check(keys.size()>=4065 && groups.size()>=126,"missing groups");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        shelfTest();
         File f=File.createTempFile("studio-test-",".mid");
         try {
             midi(f);

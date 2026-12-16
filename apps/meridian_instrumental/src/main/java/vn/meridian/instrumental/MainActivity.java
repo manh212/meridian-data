@@ -12,7 +12,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -57,9 +56,6 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     private SoundFontLibrary soundFontLibrary;
     private SoundFontSynth soundFontSynth;
     private SoundFontStoreUi soundFontStoreUi;
-    private final java.util.IdentityHashMap<ArrangementProject.Layer, String> selectedCategoryByLayer = new java.util.IdentityHashMap<>();
-    private final Map<String, List<SoundOption>> categorySoundCache = new HashMap<>();
-
     private static final class SoundOption {
         final boolean isBuiltIn;
         final int builtInId;
@@ -101,6 +97,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     private final ArrangementProject.UndoHistory undoHistory = new ArrangementProject.UndoHistory();
 
     private ArrangementProject project;
+    private ArrangementProject.Layer techOwner;
     private int currentTab = TAB_BAR;
     private int barFilterMode = 0; // 0=All, 1=Notes, 2=Audio Clips
     private int activeLayerIndex = 0;
@@ -167,6 +164,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         this.soundFontSynth = new SoundFontSynth();
         this.soundFontStoreUi = new SoundFontStoreUi(this, soundFontLibrary, soundFontSynth);
         this.renderer = new ArrangementRenderer(soundFontSynth);
+        reloadShelf();
 
         autoPreview=getSharedPreferences("studio",0).getBoolean("preview",true);
         namesABC=getSharedPreferences("studio",0).getBoolean("abc",false);
@@ -235,7 +233,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     }
 
     private void buildShellUi() {
-        int pad = ap.dp(12);
+        int pad = ap.dp(10);
         int gap = ap.dp(8);
 
         LinearLayout root = new LinearLayout(host);
@@ -259,34 +257,33 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         ap.styleInfo(topMetaView);
         topMetaView.setPadding(0, ap.dp(2), 0, 0);
         titleBox.addView(topMetaView);
-        topRow.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        headerCard.addView(titleBox);
 
         undoBtn = new Button(host);
         undoBtn.setText("Hoàn tác");
         ap.controlButton(undoBtn, false);
         undoBtn.setOnClickListener(v -> performUndo());
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        uLp.leftMargin = ap.dp(6);
-        topRow.addView(undoBtn, uLp);
+        topRow.addView(undoBtn,weightLp(0,4));
 
         redoBtn = new Button(host);
         redoBtn.setText("Làm lại");
         ap.controlButton(redoBtn, false);
         redoBtn.setOnClickListener(v -> performRedo());
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rLp.leftMargin = ap.dp(6);
-        topRow.addView(redoBtn, rLp);
+        topRow.addView(redoBtn,weightLp(4,0));
 
         headerCard.addView(topRow);
         LinearLayout.LayoutParams hcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hcLp.bottomMargin = gap;
-        root.addView(headerCard, hcLp);
+
 
         // 2. Scrollable Tab Content Area (weight = 1f)
         bodyScroll = new ScrollView(host);
         bodyContainer = new LinearLayout(host);
         bodyContainer.setOrientation(LinearLayout.VERTICAL);
-        bodyScroll.addView(bodyContainer);
+        LinearLayout scrollContent = new LinearLayout(host);
+        scrollContent.setOrientation(LinearLayout.VERTICAL);
+        scrollContent.addView(headerCard,hcLp);
+        bodyScroll.addView(scrollContent);
         root.addView(bodyScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // 3. Fixed Transport Dock (Divider + Mini Status + 4 Transport Controls)
@@ -297,12 +294,11 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
 
         miniStatusBtn = new Button(host);
         ap.controlButton(miniStatusBtn, false);
-        miniStatusBtn.setSingleLine(true);
-        miniStatusBtn.setEllipsize(TextUtils.TruncateAt.END);
-        miniStatusBtn.setOnClickListener(v -> showJumpBarDialog());
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mLp.bottomMargin = ap.dp(6);
-        root.addView(miniStatusBtn, mLp);
+        scrollContent.addView(miniStatusBtn, mLp);
+        scrollContent.addView(bodyContainer);
+        barActions(miniStatusBtn);
 
         LinearLayout transportRow = new LinearLayout(host);
         transportRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -313,7 +309,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         transportRow.addView(prevBarBtn, weightLp(0, 4));
 
         playBtn = new Button(host);
-        playBtn.setText("Phát từ đầu");
+        playBtn.setText("Phát");
         ap.controlButton(playBtn, true);
         playBtn.setOnClickListener(v -> togglePlayback());
         new Actions(playBtn,12)
@@ -335,7 +331,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         transportRow.addView(nextBarBtn, weightLp(2, 2));
 
         Button morePlayBtn = new Button(host);
-        morePlayBtn.setText("Tùy chọn phát");
+        morePlayBtn.setText("Tùy chọn");
         ap.controlButton(morePlayBtn, false);
         morePlayBtn.setOnClickListener(v -> showPlaybackMenu());
         transportRow.addView(morePlayBtn, weightLp(4, 0));
@@ -353,7 +349,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             tb.setText(TAB_NAMES[i]);
             tb.setOnClickListener(v -> {
                 if (currentTab != tabIdx) {
-                    currentTab = tabIdx;
+                    currentTab = tabIdx;focusAfter=null;lastFocus=null;afterIndex=null;
                     bodyScroll.scrollTo(0, 0);
                     refreshUi();
                 }
@@ -393,31 +389,30 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         String metroInfo = metronomeEnabled ? " · Nhịp: Bật" : "";
 
         topTitleView.setText(project.name);
-        topMetaView.setText(String.format(Locale.ROOT, "%d BPM (%s) · %s · %d ô · %d lớp%s%s",
-                project.bpm, project.meter(), project.scaleLabel(),
-                totalBars, project.layers.size(), loopInfo, metroInfo));
+        topMetaView.setText(String.format(Locale.ROOT, "%d BPM · %s · %s · %d lớp%s%s",
+                project.bpm,project.meter(),project.scaleLabel(),project.layers.size(),loopInfo,metroInfo));
 
         undoBtn.setEnabled(undoHistory.canUndo());
         undoBtn.setAlpha(undoHistory.canUndo() ? 1.0f : 0.45f);
         redoBtn.setEnabled(undoHistory.canRedo());
         redoBtn.setAlpha(undoHistory.canRedo() ? 1.0f : 0.45f);
 
-        miniStatusBtn.setText(String.format(Locale.ROOT, "Ô %d/%d%s · %s",
-                currentBar + 1, totalBars,
-                sec.isEmpty() ? "" : (" [" + sec + "]"),
-                layer.name + " (" + layer.instrumentLabel() + ")"));
-
-        playBtn.setText(renderer.isPlaying() ? "Dừng" : "Phát từ đầu");
+        miniStatusBtn.setText("Ô "+(currentBar+1)+"/"+totalBars+(sec.isEmpty()?"":" · "+sec)
+                +(currentTab==TAB_BAR?" · "+layer.name:""));
+        playBtn.setText(renderer.isPlaying() ? "Dừng" : "Phát");
 
         for (int i = 0; i < tabBtns.length; i++) {
             ap.tabButton(tabBtns[i], currentTab == i);
             tabBtns[i].setSelected(currentTab == i);
-            tabBtns[i].setContentDescription(TAB_NAMES[i]);
+
         }
 
         if(focusAfter==null)focusAfter=lastFocus;
         lastFocus=null;
         anchors.clear();
+        anchor("bar",miniStatusBtn);
+        activeSummary=null;soundControls=null;
+        if (techOwner!=layer){resetNextTechniques();techOwner=layer;}
         bodyContainer.removeAllViews();
         if (currentTab == TAB_BAR) renderBarTab(layer, totalBars, sec);
         else if (currentTab == TAB_LAYERS) renderLayersTab(layer);
@@ -434,18 +429,23 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         final boolean isDrum = layer.drum();
         final List<ArrangementProject.NoteEvent> barNotes = project.notesInBar(layer, currentBar);
 
+        soundStrip(bodyContainer,layer);
         LinearLayout barCard = ap.surfaceCard();
-        TextView barInfo = new TextView(host);
-        barInfo.setTextSize(15);
-        barInfo.setTextColor(ap.ink);
-        barInfo.setText(String.format(Locale.ROOT, "Ô nhịp %d / %d%s · %s (%d nốt)",
-                currentBar + 1, totalBars,
-                sec.isEmpty() ? "" : (" · Đoạn: " + sec),
-                layer.name, barNotes.size()));
-        barInfo.setMinHeight(ap.dp(48));
-        barActions(barInfo);
-        barCard.addView(barInfo);
-
+        Button rhythm=key(barCard,"Trường độ · "+project.rhythm(stepDuration),()->lengthMenu(x->{stepDuration=x;focusAfter="rhythm";refreshUi();}));
+        anchor("rhythm",rhythm);
+        new Actions(rhythm,6,this)
+            .add("Ngắn hơn",()->{duration(-1);rhythm.setText("Trường độ · "+project.rhythm(stepDuration));})
+            .add("Dài hơn",()->{duration(1);rhythm.setText("Trường độ · "+project.rhythm(stepDuration));})
+            .add("Chấm dôi",()->{stepDuration=Math.min(64,stepDuration*1.5);rhythm.setText("Trường độ · "+project.rhythm(stepDuration));});
+        Button art=key(barCard,"Diễn tấu · "+activeTechLabel(),()->expression(null,null));
+        anchor("art",art);
+        new Actions(art,7,this).add("Kỹ thuật nhanh",()->quickTech(layer,null))
+            .add("Lực đánh",()->promptNumber("Lực đánh",nextVelocity,1,127,x->nextVelocity=x))
+            .add("Gảy dây",()->{resetNextTechniques();nextArt=1;updateKeys();})
+            .add("Ngân dài",()->{resetNextTechniques();nextArt=2;updateKeys();})
+            .add("Bật hoặc tắt rung",()->{nextVib=nextVib==0?35:0;updateKeys();})
+            .add("Bật hoặc tắt tremolo",()->{nextTrem=nextTrem==0?45:0;updateKeys();})
+            .add("Đặt lại",()->{resetNextTechniques();art.setText("Diễn tấu · "+activeTechLabel());});
         LinearLayout actRow = new LinearLayout(host);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
         actRow.setPadding(0, ap.dp(8), 0, 0);
@@ -454,15 +454,12 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         kbBtn.setText("Bàn phím");
         ap.button(kbBtn, true);
         kbBtn.setOnClickListener(v -> showKeyboardEntryDialog());
-        Actions kbActions = new Actions(kbBtn,10).add("Nhập chuỗi nốt",this::showQuickNoteInputDialog).add("Đổi trường độ",()->lengthMenu(x->stepDuration=x)).add("Khóa âm giai",this::showScaleLockDialog);
-        final List<InstrumentTechniques.Technique> barEngineTechs = InstrumentTechniques.discoverEngineTechniques(layer);
-        if (!barEngineTechs.isEmpty()) {
-            kbActions.add("Kỹ thuật diễn tấu: " + activeTechLabel(), () -> showEngineTechniquePicker(layer, null, barEngineTechs));
-        }
+        new Actions(kbBtn,10).add("Nhập chuỗi nốt",this::showQuickNoteInputDialog)
+            .add("Khóa âm giai",this::showScaleLockDialog).add("Cách nhập",this::showNoteEntryChooser);
         actRow.addView(kbBtn, weightLp(0, 4));
 
         Button rangeBtn = new Button(host);
-        rangeBtn.setText("Đoạn & Diễn tấu");
+        rangeBtn.setText("Sửa đoạn");
         ap.button(rangeBtn, false);
         rangeBtn.setOnClickListener(v -> showSectionAndRangeMenu());
         actRow.addView(rangeBtn, weightLp(4, 0));
@@ -471,7 +468,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         LinearLayout utilRow = new LinearLayout(host);
         utilRow.setOrientation(LinearLayout.HORIZONTAL);
         utilRow.setPadding(0, ap.dp(6), 0, 0);
-        String[] filterLabels = {"Lọc: Tất cả", "Lọc: Chỉ nốt", "Lọc: Audio Clip"};
+        String[] filterLabels = {"Lọc: Tất cả", "Lọc: Chỉ nốt", "Đoạn âm thanh"};
         Button filterBtn = new Button(host);
         filterBtn.setText(filterLabels[barFilterMode]);
         ap.button(filterBtn, false);
@@ -503,7 +500,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         }
         barCard.addView(utilRow);
         if (!project.sections.isEmpty()) {
-            key(barCard,"Chỉnh nhịp và sao chép nhiều lớp",this::options);
+            key(barCard,"Nhịp và sao chép",this::options);
         }
         addCardWithMargin(bodyContainer, barCard, 10);
 
@@ -514,18 +511,11 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             shownNotes.add(ev);
         }
 
-        TextView listHead = new TextView(host);
-        listHead.setText(barFilterMode == 0
-                ? ("Nốt trong Ô " + (currentBar + 1) + " (" + shownNotes.size() + ")")
-                : ("Đang lọc Ô " + (currentBar + 1) + " (" + shownNotes.size() + "/" + barNotes.size() + ")"));
-        ap.styleSectionTitle(listHead);
-        bodyContainer.addView(listHead);
+        if(!shownNotes.isEmpty())heading("Nội dung · "+shownNotes.size());
 
         if (shownNotes.isEmpty()) {
             TextView empty = new TextView(host);
-            empty.setText(barNotes.isEmpty()
-                    ? "Ô nhịp này chưa có nốt. Bấm \"Bàn phím\" hoặc tạo đệm ở tab Phối nhạc."
-                    : "Không có mục nào khớp bộ lọc hiện tại. Bấm nút Lọc để xem tất cả.");
+            empty.setText(barNotes.isEmpty()?"Thêm nốt":"Bỏ bộ lọc");
             ap.cardRow(empty, false, false);
             empty.setOnClickListener(v -> {
                 if (barNotes.isEmpty()) showNoteEntryChooser();
@@ -546,10 +536,12 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     // ---- Tab 1: Layers & Mixer ----
 
     private void renderLayersTab(final ArrangementProject.Layer active) {
+        soundStrip(bodyContainer,active);
+        pair("Bộ trộn",()->showLayerSettingsDialog(active),"Tiếng kép",()->showSoundPickerForLayer(active));
         LinearLayout topAct = new LinearLayout(host);
         topAct.setOrientation(LinearLayout.HORIZONTAL);
         Button addBtn = new Button(host);
-        addBtn.setText("+ Thêm lớp nhạc cụ");
+        addBtn.setText("Thêm lớp");
         ap.button(addBtn, true);
         addBtn.setOnClickListener(v -> addNewLayerDialog());
         topAct.addView(addBtn, weightLp(0, 4));
@@ -559,60 +551,35 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         ap.button(dupBtn, false);
         dupBtn.setOnClickListener(v -> {
             pushUndo();
-            ArrangementProject.Layer copy = active.duplicate(active.name + " (Bản sao)");
+            ArrangementProject.Layer copy = active.duplicate(active.name + " (bản sao)");
             project.layers.add(copy);
             activeLayerIndex = project.layers.size() - 1;
-            refreshUi();
+            focusAfter="family";refreshUi();
         });
         topAct.addView(dupBtn, weightLp(4, 0));
         addCardWithMargin(bodyContainer, topAct, 10);
 
-        TextView activeLayerCard = null;
+
         for (int i = 0; i < project.layers.size(); i++) {
             final int idx = i;
             final ArrangementProject.Layer l = project.layers.get(i);
             final boolean isSelected = (i == activeLayerIndex);
 
             TextView card = new TextView(host);
-            card.setText((isSelected ? "▶ " : "") + (i + 1) + ". " + l.summaryLabel());
+            card.setText(layerText(l,i,isSelected));
             ap.cardRow(card, isSelected, isSelected);
             card.setOnClickListener(v -> {
                 if (activeLayerIndex != idx) {
-                    activeLayerIndex = idx;
+                    activeLayerIndex = idx;focusAfter=l;
                     refreshUi();
                 } else {
                     showSoundPickerForLayer(l);
                 }
             });
             layerActions(card,l,idx);
-            if (isSelected) activeLayerCard = card;
+            if (isSelected) activeSummary=card;
             addCardWithMargin(bodyContainer, card, 8);
         }
-
-        final List<InstrumentTechniques.Technique> activePresetTechs = InstrumentTechniques.discoverPresetTechniques(active, soundFontSynth);
-        LinearLayout botAct = new LinearLayout(host);
-        botAct.setOrientation(LinearLayout.HORIZONTAL);
-        final TextView activeCardRef = activeLayerCard;
-        final Button sfBtn = new Button(host);
-        ap.button(sfBtn, false);
-        anchor("sfBtn", sfBtn);
-        bindQuickSoundControl(sfBtn, active, activeCardRef);
-        botAct.addView(sfBtn, weightLp(0, 4));
-
-        if (!activePresetTechs.isEmpty()) {
-            Button techLayerBtn = new Button(host);
-            techLayerBtn.setText("Kỹ thuật tiếng");
-            ap.button(techLayerBtn, false);
-            techLayerBtn.setOnClickListener(v -> showPresetTechniquePicker(active, activePresetTechs));
-            botAct.addView(techLayerBtn, weightLp(4, 4));
-        }
-
-        Button setBtn = new Button(host);
-        setBtn.setText("Cài đặt & Sinh bè");
-        ap.button(setBtn, false);
-        setBtn.setOnClickListener(v -> showLayerSettingsDialog(active));
-        botAct.addView(setBtn, weightLp(4, 0));
-        addCardWithMargin(bodyContainer, botAct, 8);
 
         if (project.layers.size() > 1) {
             Button delBtn = new Button(host);
@@ -631,39 +598,91 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
 
     // ---- Tab 2: Smart Arranger ----
 
-    private void renderArrangeTab() {
-        addSettingsCard("Mẫu nhạc và vòng lặp",v->loops());
-        addSettingsCard("Nhập nhanh bằng chữ",v->showQuickNoteInputDialog());
-        addSettingsCard("Biểu diễn và MIDI",v->performance());
-        addSettingsCard("Khóa âm giai (Scale Lock): " + project.scaleLabel(), v -> showScaleLockDialog());
-        addSettingsCard("Gợi ý vòng hợp âm theo tông: Mở bảng mẫu", v -> showChordProgressionHelper());
-        addSettingsCard("Đệm Hợp âm & Synth Bass: 24 điệu nhạc", v -> showAccompanimentDialog("C Am F G"));
-        addSettingsCard("Trống tự động & Báo trống: 10 điệu + Humanize", v -> showDrumGeneratorDialog());
-        addSettingsCard("Sinh lớp bè hòa âm tự động: Quãng 3 / 6 / Strings", v -> showAutoHarmonyDialog());
-        addSettingsCard("Nhịp độ & Nhịp phách: " + project.bpm + " BPM (" + project.meter() + ")", v -> showTempoAndTimeSigDialog());
+    private String layerText(ArrangementProject.Layer l,int i,boolean selected){
+        String name=l.name;
+        String tone=l.instrumentLabel();
+        if(!selected && !name.endsWith(tone))name+=" · "+tone;
+        return name+" · "+l.notes.size()+" nốt · "+Math.round(l.volume*100)+"%"
+                +(Math.abs(l.pan)>.05?" · "+formatPan(l.pan):"")
+                +(l.solo?" · Nghe riêng":"")+(l.muted?" · Tắt tiếng":"");
+    }
+    private void heading(String name){
+        TextView view=new TextView(host);ap.styleSectionTitle(view);view.setText(name);bodyContainer.addView(view);
+    }
+    private void pair(String one,Runnable first,String two,Runnable second){
+        LinearLayout group=new LinearLayout(host);group.setOrientation(LinearLayout.HORIZONTAL);
+        Button a=new Button(host),b=new Button(host);ap.button(a,false);ap.button(b,false);
+        a.setText(one);a.setOnClickListener(v->first.run());b.setText(two);b.setOnClickListener(v->second.run());
+        group.addView(a,weightLp(0,4));group.addView(b,weightLp(4,0));addCardWithMargin(bodyContainer,group,8);
+        if(one.equals("Bộ trộn")){
+            ArrangementProject.Layer l=activeLayer();
+            anchor("mix",a);
+            new Actions(a,17,this).add("Tăng âm lượng",()->mix(l,.05f,0))
+                .add("Giảm âm lượng",()->mix(l,-.05f,0))
+                .add("Lệch trái",()->mix(l,0,-.1f)).add("Lệch phải",()->mix(l,0,.1f))
+                .add("Đưa về giữa",()->mix(l,0,-l.pan));
+        }
     }
 
-    // ---- Tab 3: SoundFont Store, MIDI & Multi-Format Export ----
+    private void renderArrangeTab() {
+        heading("Cấu trúc bài");
+        List<ArrangementProject.SongSection> sections=new ArrayList<>(project.sections);
+        if(sections.isEmpty()||sections.get(0).startBar>0)
+            sections.add(0,new ArrangementProject.SongSection(0,sections.isEmpty()?"Cả bài":"Mở đầu"));
+        for(int idx=0;idx<sections.size();idx++){
+            ArrangementProject.SongSection s=sections.get(idx);
+            int first=s.startBar;
+            int end=idx+1<sections.size()?sections.get(idx+1).startBar:Math.max(first+1,project.totalBars());
+            boolean active=first<=currentBar&&currentBar<end;
+            Button row=new Button(host);ap.button(row,active);
+            row.setText(s.label+" · Ô "+(first+1)+(end>first+1?"–"+end:""));
+            row.setSelected(active);anchor(s,row);
+            Runnable jump=()->{currentTab=TAB_BAR;currentBar=first;focusAfter="bar";refreshUi();};
+            Runnable listen=()->startPlayback((double)first*project.beatsPerBar,(double)end*project.beatsPerBar,false);
+            Runnable repeat=()->startPlayback((double)first*project.beatsPerBar,(double)end*project.beatsPerBar,true);
+            Runnable copy=()->{
+                copiedLayers.clear();
+                for(ArrangementProject.Layer l:project.layers)
+                    copiedLayers.add(ArrangementProject.copyBarRange(l,first,end-1,project.beatsPerBar));
+                showMessage("Đã chép "+(end-first)+" ô trên "+copiedLayers.size()+" lớp");
+            };
+            Runnable mark=()->{currentBar=first;showSetSectionDialog();};
+            Runnable[] tasks={jump,listen,repeat,copy,mark};
+            String[] names={"Đến đoạn","Nghe đoạn","Lặp đoạn","Chép mọi lớp","Tên đoạn"};
+            row.setOnClickListener(v->choose(s.label,names,i->tasks[i].run()));
+            Actions actions=new Actions(row,16,this);
+            for(int k=0;k<tasks.length;k++)actions.add(names[k],tasks[k]);
+            addCardWithMargin(bodyContainer,row,6);
+        }
+        pair("Đánh dấu đoạn",this::showSetSectionDialog,"Dán tại ô này",this::pasteLayers);
+        heading("Hòa âm");
+        pair("Vòng hợp âm",this::showChordProgressionHelper,"Đệm và bass",()->showAccompanimentDialog("C Am F G"));
+        pair("Trống và báo",this::showDrumGeneratorDialog,"Tạo bè",this::showAutoHarmonyDialog);
+        pair("Mẫu và vòng lặp",this::loops,"Khóa âm giai",this::showScaleLockDialog);
+        heading("Biểu diễn");
+        pair("Nhập bằng chữ",this::showQuickNoteInputDialog,"Chơi và MIDI",this::performance);
+        key(bodyContainer,"Nhịp độ và số chỉ nhịp",this::showTempoAndTimeSigDialog);
+    }
+
+    private void pasteLayers(){
+        if(copiedLayers.size()!=project.layers.size()){showMessage("Hãy chép lại các lớp");return;}
+        pushUndo();
+        for(int k=0;k<copiedLayers.size();k++)
+            ArrangementProject.pasteBarRange(project.layers.get(k),copiedLayers.get(k),currentBar,project.beatsPerBar,false);
+        refreshUi();
+    }
 
     private void renderStoreTab() {
-        int sfCount = soundFontLibrary.listLocalSoundFonts().size();
-        int favCount = soundFontLibrary.listFavoritePresets().size();
-        addSettingsCard("Nhập lớp âm thanh",v->importAudio());
-        addSettingsCard("Xuất từng lớp ra thư mục",v->stems());
-        addSettingsCard("Kho âm thanh SoundFont (11 kho HQ): " + sfCount + " bộ", v -> soundFontStoreUi.openStoreHome());
-        addSettingsCard("Tiếng đàn yêu thích: " + favCount + " tiếng", v -> soundFontStoreUi.openFavoritesManager(null));
-        addSettingsCard("Hiệu ứng toàn bài, vang phòng " + Math.round(renderer.getReverbWet() * 100)
-                + "% · Delay " + Math.round(renderer.getDelayWet() * 100) + "%", v -> showMasterFxDialog());
-        addSettingsCard("Xuất âm thanh: WAV 16/24-bit, FLAC, M4A, OGG", v -> showExportAudioDialog());
-        addSettingsCard("Nhập tệp MIDI chuẩn (.mid): Tự tách nhiều lớp", v -> importMidiFlow());
-        addSettingsCard("Xuất tệp MIDI chuẩn (.mid): Lưu bản phối", v -> exportMidiFlow());
-        addSettingsCard("Dự án bản phối: Mở / Lưu / Tạo mới", v -> showProjectDialog());
-    }
-
-    private void addSettingsCard(String label, View.OnClickListener onClick) {
-        LinearLayout card = ap.settingsCard(null, label);
-        card.setOnClickListener(onClick);
-        addCardWithMargin(bodyContainer, card, 8);
+        heading("Nhạc cụ");
+        pair("Đã cài",()->soundFontStoreUi.openPresetPicker(callback(activeLayer())),"Tải thêm",soundFontStoreUi::openStoreHome);
+        pair("Yêu thích",()->soundFontStoreUi.openFavoritesManager(callback(activeLayer())),"Nhập SoundFont",soundFontStoreUi::importLocalSoundFont);
+        pair("Quản lý tệp",soundFontStoreUi::openLocalManager,"Nơi lưu",soundFontStoreUi::openStorageSettings);
+        heading("Dự án");
+        pair("Mở, lưu, tạo mới",this::showProjectDialog,"Hiệu ứng tổng",this::showMasterFxDialog);
+        pair("Nhập âm thanh",this::importAudio,"Nhập MIDI",this::importMidiFlow);
+        heading("Xuất");
+        pair("Bản phối",this::showExportAudioDialog,"Từng lớp",this::stems);
+        key(bodyContainer,"Tệp MIDI",this::exportMidiFlow);
     }
 
     private void addCardWithMargin(LinearLayout parent, View v, int bottomDp) {
@@ -742,7 +761,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     private void togglePlayback() {
         if (renderer.isPlaying()) {
             renderer.stop();
-            refreshUi();
+            playBtn.setText("Phát");
             return;
         }
         startPlayback(0.0, -1.0, false);
@@ -753,9 +772,9 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         if(!ready())return;
         renderer.playArrangementAsync(project, startBeat, endBeat, loop, metronomeEnabled,
                 () -> ui.post(() -> {
-                    if (!destroyed){refreshUi();if(!renderer.failure.isEmpty())showMessage(renderer.failure);}
+                    if (!destroyed){playBtn.setText(renderer.isPlaying()?"Dừng":"Phát");if(!renderer.failure.isEmpty())showMessage(renderer.failure);}
                 }));
-        refreshUi();
+        playBtn.setText("Dừng");
     }
 
     private void showPlaybackMenu() {
@@ -768,7 +787,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                 loopLabel,
                 "Cài đặt lại khoảng lặp A–B...",
                 "Tắt lặp A–B",
-                "Đếm nhịp (Metronome): " + (metronomeEnabled ? "Đang BẬT (bấm để tắt)" : "Đang TẮT (bấm để bật)")
+                "Đếm nhịp: " + (metronomeEnabled ? "Đang BẬT (bấm để tắt)" : "Đang TẮT (bấm để bật)")
         };
         ap.showCardListDialog(host, "Điều khiển phát nhạc", opts, (d, which) -> {
             if (which == 0) startPlayback(0.0, -1.0, false);
@@ -840,9 +859,9 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                 : ("Dán đoạn đã chép (" + barClipboardCount + " ô, " + barClipboard.size() + " nốt) vào Ô " + (currentBar + 1));
         String[] opts = {
                 "Đặt / Xóa tên Đoạn nhạc tại Ô " + (currentBar + 1),
-                "Sao chép khoảng ô nhịp (Copy Bar Range)...",
+                "Sao chép khoảng ô nhịp...",
                 clipInfo,
-                "Xóa khoảng ô nhịp (Delete Bar Range)...",
+                "Xóa khoảng ô nhịp...",
                 "Chỉnh đường cong lực đánh (Fade In / Out / Nhấn phách)...",
                 "Diễn tấu: Legato / Staccato / Rải dây (Strum)...",
                 "Làm tự nhiên (Humanize) khoảng ô nhịp...",
@@ -915,7 +934,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     }
 
     private void showSetSectionDialog() {
-        final String[] presets = {"Intro", "Phiên khúc (Verse)", "Tiền điệp khúc (Pre-Chorus)", "Điệp khúc (Chorus)", "Giang tấu (Bridge)", "Độc tấu (Solo)", "Kết (Outro)", "Nhập tên khác...", "Xóa tên đoạn tại ô này"};
+        final String[] presets = {"Intro", "Phiên khúc (Verse)", "Tiền điệp khúc (Pre-Chorus)", "Điệp khúc (Chorus)", "Giang tấu (Bridge)", "Độc tấu", "Kết (Outro)", "Nhập tên khác...", "Xóa tên đoạn tại ô này"};
         ap.showCardListDialog(host, "Đánh dấu Đoạn tại Ô " + (currentBar + 1), presets, (d, which) -> {
             if (which == presets.length - 1) {
                 pushUndo();
@@ -938,9 +957,12 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     // ---- Layers & SoundFont / Layered Instruments ----
 
     private void addNewLayerDialog() {
-        final boolean hasSf = !soundFontLibrary.listLocalSoundFonts().isEmpty();
+        indexed(this::newLayerIndexed);
+    }
+    private void newLayerIndexed(){
+        final boolean hasSf = !shelf.packs.isEmpty();
         if (hasSf) {
-            String[] opts = {"Chọn tiếng từ SoundFont đã tải (Khuyên dùng)", "Dùng tiếng có sẵn"};
+            String[] opts = {"Chọn tiếng từ SoundFont đã tải", "Dùng tiếng có sẵn"};
             ap.showCardListDialog(host, "Tạo lớp nhạc cụ mới", opts, (d, w) -> {
                 if (w == 0) {
                     soundFontStoreUi.openPresetPicker(new SoundFontStoreUi.PresetPickedCallback() {
@@ -949,7 +971,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                             pushUndo();
                             int inst = bank == 128 ? NativeAudioEngine.INST_DRUM_KIT : NativeAudioEngine.INST_GRAND_PIANO;
                             ArrangementProject.Layer layer = new ArrangementProject.Layer(
-                                    "Lớp " + (project.layers.size() + 1) + ": " + displayName, inst);
+                                    "Lớp " + (project.layers.size() + 1), inst);
                             layer.sfPath = sfPath;
                             layer.sfBank = bank;
                             layer.sfPreset = preset;
@@ -977,168 +999,251 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         ap.showCardListDialog(host, "Chọn tiếng có sẵn", NativeAudioEngine.BUILTIN_NAMES, (d, inst) -> {
             pushUndo();
             project.layers.add(new ArrangementProject.Layer(
-                    "Lớp " + (project.layers.size() + 1) + ": " + NativeAudioEngine.BUILTIN_NAMES[inst], inst));
+                    "Lớp " + (project.layers.size() + 1), inst));
             activeLayerIndex = project.layers.size() - 1;
-            refreshUi();
+            focusAfter="family";refreshUi();
         });
     }
 
-    private String resolveLayerCategory(ArrangementProject.Layer layer) {
-        String cat = selectedCategoryByLayer.get(layer);
-        if (cat != null && !cat.isEmpty()) return cat;
-        if (layer.hasSoundFont()) {
-            cat = soundFontLibrary.findCategoryForFile(layer.sfPath);
-        } else {
-            cat = "builtin";
-        }
-        selectedCategoryByLayer.put(layer, cat);
-        return cat;
+    private SoundShelf shelf = new SoundShelf();
+    private volatile int shelfGeneration;
+    private boolean indexing;
+    private Runnable afterIndex;
+    private final ExecutorService scanner = Executors.newSingleThreadExecutor();
+
+    void reloadShelf() {
+        if(destroyed)return;
+        final int token=++shelfGeneration;
+        indexing=true;
+        scanner.execute(()->{
+            if(token!=shelfGeneration)return;
+            try {
+                SoundShelf result=SoundShelf.load(soundFontLibrary.packages(),SoundFontCatalog.getAllStaticItems(host));
+                ui.post(()->{
+                    if(destroyed||token!=shelfGeneration)return;
+                    shelf=result;indexing=false;
+                    if(soundControls!=null && soundControls.isShown())updateStrip(activeLayer());
+                    Runnable pending=afterIndex;afterIndex=null;
+                    if(pending!=null)pending.run();
+                });
+            } catch(Exception ex){
+                ui.post(()->{
+                    if(destroyed||token!=shelfGeneration)return;
+                    indexing=false;afterIndex=null;
+                    showMessage("Không lập được danh sách gói");
+                });
+            }
+        });
     }
-
-    private List<SoundOption> loadCategorySoundsSync(String catId) {
-        synchronized (categorySoundCache) {
-            List<SoundOption> cached = categorySoundCache.get(catId);
-            if (cached != null) return cached;
-        }
-        List<SoundOption> out = new ArrayList<>();
-        if ("builtin".equals(catId)) {
-            for (int i = 0; i < NativeAudioEngine.BUILTIN_NAMES.length; i++) {
-                out.add(new SoundOption(i, NativeAudioEngine.BUILTIN_NAMES[i]));
-            }
-        } else if ("favorites".equals(catId)) {
-            for (SoundFontLibrary.FavoritePreset fav : soundFontLibrary.listFavoritePresets()) {
-                out.add(new SoundOption(fav.filePath, fav.bank, fav.preset, fav.displayName,
-                        new File(fav.filePath).getName()));
-            }
-        } else if (catId != null && catId.startsWith("bank:")) {
-            File bankFile = new File(catId.substring(5));
-            if (bankFile.isFile()) {
-                try {
-                    SoundFontBank bank = soundFontSynth.getBank(bankFile);
-                    for (SoundFontBank.Preset p : bank.getPresets()) {
-                        out.add(new SoundOption(bankFile.getAbsolutePath(), p.bank, p.preset, p.name, bankFile.getName()));
-                    }
-                } catch (Exception ignored) {}
-            }
-        } else {
-            Map<String, List<File>> byCat = soundFontLibrary.listLocalSoundFontsByCategory();
-            List<File> files = byCat.get(catId);
-            if (files != null) {
-                for (File f : files) {
-                    try {
-                        SoundFontBank bank = soundFontSynth.getBank(f);
-                        for (SoundFontBank.Preset p : bank.getPresets()) {
-                            out.add(new SoundOption(f.getAbsolutePath(), p.bank, p.preset, p.name, f.getName()));
-                        }
-                    } catch (Exception ignored) {}
-                }
-            }
-        }
-        synchronized (categorySoundCache) {
-            categorySoundCache.put(catId, out);
-        }
-        return out;
+    private void indexed(Runnable next) {
+        if(!indexing){next.run();return;}
+        afterIndex=next;
+        showMessage("Đang đọc thư viện");
     }
-
-    private int findCurrentSoundIndex(ArrangementProject.Layer layer, List<SoundOption> opts) {
-        for (int i = 0; i < opts.size(); i++) {
-            if (opts.get(i).matches(layer)) return i;
+    private Button familyButton,packButton,toneButton;
+    private LinearLayout soundControls;
+    private TextView activeSummary;
+    private void soundStrip(LinearLayout parent,ArrangementProject.Layer l){
+        soundControls=new LinearLayout(host);soundControls.setOrientation(LinearLayout.VERTICAL);
+        familyButton=key(soundControls,"Nhạc cụ",()->indexed(()->families(l,"")));
+        anchor("family",familyButton);
+        packButton=key(soundControls,"Gói",()->indexed(()->{
+            SoundShelf.Pack p=shelf.current(l);
+            if(p==null && shelf.packs.isEmpty())soundFontStoreUi.openStoreHome();else packs(l,p==null?null:p.family,"");
+        }));
+        anchor("pack",packButton);
+        toneButton=key(soundControls,"Tiếng",()->indexed(()->{
+            SoundShelf.Pack p=shelf.current(l);
+            if(p!=null)tones(l,p,"");
+            else if(l.sfPath.isEmpty())builtIn(l);
+            else families(l,"");
+        }));
+        anchor("sfBtn",toneButton);
+        addCardWithMargin(parent,soundControls,8);
+        updateStrip(l);
+    }
+    private void updateStrip(ArrangementProject.Layer l){
+        SoundShelf.Pack p=shelf.current(l);
+        familyButton.setText("Nhạc cụ · "+(p!=null?p.family:l.sfPath.isEmpty()?"Có sẵn":"SoundFont"));
+        Actions families=new Actions(familyButton,13,this);
+        if(p!=null&&shelf.groups.size()>1){
+            families.add("Nhạc cụ sau",()->browseFamily(p,l,1)).add("Nhạc cụ trước",()->browseFamily(p,l,-1));
         }
-        return 0;
-    }
-
-    private void updateQuickSoundButtonLabel(Button sfBtn, ArrangementProject.Layer layer, String catId) {
-        String catTitle = SoundFontCatalog.categoryTitle(host, catId);
-        sfBtn.setText("Tiếng: " + layer.instrumentLabel() + " · Danh mục: " + catTitle);
-        sfBtn.setContentDescription("Tiếng: " + layer.instrumentLabel() + ", Danh mục: " + catTitle
-                + ". Vuốt lên xuống để đổi tiếng trong danh mục, nhấp hai lần để chọn danh mục khác.");
-    }
-
-    private void bindQuickSoundControl(final Button sfBtn, final ArrangementProject.Layer layer, final TextView cardRef) {
-        final String catId = resolveLayerCategory(layer);
-        updateQuickSoundButtonLabel(sfBtn, layer, catId);
-        sfBtn.setOnClickListener(v -> showQuickCategoryPicker(layer));
-
-        final Actions a = new Actions(sfBtn, 13) {
-            @Override
-            public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo node) {
-                super.onInitializeAccessibilityNodeInfo(view, node);
-                node.setClassName(android.widget.SeekBar.class.getName());
-                node.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
-                node.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
-                List<SoundOption> cached;
-                synchronized (categorySoundCache) {
-                    cached = categorySoundCache.get(resolveLayerCategory(layer));
-                }
-                int count = cached != null && !cached.isEmpty() ? cached.size() : 1;
-                int cur = cached != null && !cached.isEmpty() ? findCurrentSoundIndex(layer, cached) : 0;
-                node.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
-                        AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, Math.max(1, count - 1), cur));
-            }
-
-            @Override
-            public boolean performAccessibilityAction(View view, int id, android.os.Bundle data) {
-                if (id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) {
-                    cycleLayerSound(layer, 1, sfBtn, cardRef);
-                    return true;
-                }
-                if (id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
-                    cycleLayerSound(layer, -1, sfBtn, cardRef);
-                    return true;
-                }
-                return super.performAccessibilityAction(view, id, data);
-            }
-        };
-        a.add("Tiếng sau trong danh mục", () -> cycleLayerSound(layer, 1, sfBtn, cardRef))
-         .add("Tiếng trước trong danh mục", () -> cycleLayerSound(layer, -1, sfBtn, cardRef))
-         .add("Chọn danh mục khác...", () -> showQuickCategoryPicker(layer))
-         .add("Tùy chỉnh tiếng kép / Kỹ thuật...", () -> showSoundPickerForLayer(layer));
-
-        if (!"builtin".equals(catId)) {
-            io.execute(() -> loadCategorySoundsSync(catId));
+        families.add("Tìm nhạc cụ",()->promptText("Tên nhạc cụ","",q->indexed(()->families(l,q))))
+            .add("Tải theo nhạc cụ",()->soundFontStoreUi.openFamily(p==null?"":p.family))
+            .add("Yêu thích",()->soundFontStoreUi.openFavoritesManager(callback(l)));
+        List<SoundShelf.Pack> siblings=p==null?null:shelf.groups.get(p.family);
+        packButton.setText(p==null?(shelf.packs.isEmpty()?"Tải nhạc cụ":"Chọn gói"):"Gói "+(siblings.indexOf(p)+1)+"/"+siblings.size()+" · "+p.label);
+        Actions packs=new Actions(packButton,14,this);
+        if(p!=null && siblings.size()>1){
+            packs.steps("Gói sau",()->usePack(l,shelf.adjacent(p,1)), "Gói trước",()->usePack(l,shelf.adjacent(p,-1)))
+                .add("Đến gói số",()->promptNumber("Số gói",siblings.indexOf(p)+1,1,siblings.size(),n->usePack(l,siblings.get(n-1))));
         }
+        packs.add("Tìm gói",()->promptText("Tên gói","",q->indexed(()->packs(l,p==null?null:p.family,q))));
+        if(p!=null)packs.add("Nghe thử",()->preview(p.tones.get(Math.max(0,p.position(l)))));
+        boolean one=p!=null&&p.tones.size()==1&&!l.hasSecondSoundFont();
+        toneButton.setVisibility(one?View.GONE:View.VISIBLE);
+        if(one){
+            anchors.put("sfBtn",packButton);
+            packs.add("Ghim hoặc bỏ ghim",()->toggleFavorite(l))
+                 .add("Tiếng kép và liên kết",()->showSoundPickerForLayer(l));
+        }else anchors.put("sfBtn",toneButton);
+        toneButton.setText("Tiếng · "+l.instrumentLabel());
+        Actions tones=new Actions(toneButton,15,this);
+        if((p==null && l.sfPath.isEmpty())||(p!=null && p.tones.size()>1)){
+            tones.steps("Tiếng sau",()->stepTone(l,1),"Tiếng trước",()->stepTone(l,-1));
+        }
+        if(p!=null && p.tones.size()>1) tones.add("Kỹ thuật trong gói",()->presetTechniques(l))
+            .add("Ghim hoặc bỏ ghim",()->toggleFavorite(l));
+        tones.add("Tiếng kép và liên kết",()->showSoundPickerForLayer(l));
     }
-
-    private void cycleLayerSound(final ArrangementProject.Layer layer,
-                                 final int delta,
-                                 final Button sfBtn,
-                                 final TextView cardRef) {
-        final String catId = resolveLayerCategory(layer);
-        io.execute(() -> {
-            final List<SoundOption> opts = loadCategorySoundsSync(catId);
-            ui.post(() -> {
-                if (destroyed) return;
-                if (opts.isEmpty()) {
-                    showMessage("Danh mục \"" + SoundFontCatalog.categoryTitle(host, catId) + "\" chưa có tiếng nào.");
-                    return;
-                }
-                int cur = findCurrentSoundIndex(layer, opts);
-                int next = (cur + delta) % opts.size();
-                if (next < 0) next += opts.size();
-                SoundOption chosen = opts.get(next);
-                boolean hadTechs = !InstrumentTechniques.discoverPresetTechniques(layer, soundFontSynth).isEmpty();
-                applySoundOption(layer, chosen);
-                boolean hasTechs = !InstrumentTechniques.discoverPresetTechniques(layer, soundFontSynth).isEmpty();
-                previewSoundOption(chosen);
-
-                if (sfBtn != null && hadTechs == hasTechs) {
-                    updateQuickSoundButtonLabel(sfBtn, layer, catId);
-                    if (cardRef != null) {
-                        int idx = project.layers.indexOf(layer);
-                        if (idx >= 0) cardRef.setText("▶ " + (idx + 1) + ". " + layer.summaryLabel());
-                    }
-                    sfBtn.announceForAccessibility(chosen.displayName + " (" + (next + 1) + "/" + opts.size() + ")");
-                } else {
-                    focusAfter = sfBtn != null ? "sfBtn" : layer;
-                    refreshUi();
-                    showMessage(chosen.displayName + " (" + (next + 1) + "/" + opts.size() + ")");
+    private void toggleFavorite(ArrangementProject.Layer l){
+        showMessage(soundFontLibrary.toggleFavoritePreset(l.sfPath,l.sfBank,l.sfPreset,l.sfDisplayName)?"Đã ghim":"Đã bỏ ghim");
+    }
+    private void presetTechniques(ArrangementProject.Layer l){ presetTechniques(l,null); }
+    private void presetTechniques(ArrangementProject.Layer l,ArrangementProject.NoteEvent target){
+        String path=l.sfPath;int b=l.sfBank,n=l.sfPreset;
+        ArrangementProject.Layer snapshot=l.settingsCopy(l.name);
+        io.execute(()->{
+            List<InstrumentTechniques.Technique> list=InstrumentTechniques.discoverPresetTechniques(snapshot,soundFontSynth);
+            ui.post(()->{
+                if(destroyed || activeLayer()!=l || !path.equals(l.sfPath)||b!=l.sfBank||n!=l.sfPreset)return;
+                if(list.isEmpty())showMessage("Gói này không có kỹ thuật riêng");
+                else if(target==null)showPresetTechniquePicker(l,list);
+                else {
+                    String[] names=new String[list.size()+1];names[0]="Tiếng gốc";
+                    for(int i=0;i<list.size();i++)names[i+1]=list.get(i).label;
+                    choose("Kỹ thuật trong gói",names,i->edit(l,target,()->applyTechniqueToNote(target,i==0?null:list.get(i-1))));
                 }
             });
         });
     }
+    private void browseFamily(SoundShelf.Pack p,ArrangementProject.Layer l,int direction){
+        List<String> keys=new ArrayList<>(shelf.groups.keySet());
+        java.util.Collections.sort(keys,(x,y)->SoundShelf.fold(x).compareTo(SoundShelf.fold(y)));
+        String next=keys.get((keys.indexOf(p.family)+keys.size()+direction)%keys.size());
+        packs(l,next,"");
+    }
+    private void families(ArrangementProject.Layer l,String q){
+        if(activeLayer()!=l)return;
+        List<String> labels=new ArrayList<>();List<Runnable> jobs=new ArrayList<>();
+        labels.add("Tìm nhạc cụ");jobs.add(()->promptText("Tên nhạc cụ",q,v->families(l,v)));
+        labels.add("Tìm gói");jobs.add(()->promptText("Tên gói","",v->packs(l,null,v)));
+        labels.add("Có sẵn");jobs.add(()->builtIn(l));
+        labels.add("Yêu thích");jobs.add(()->soundFontStoreUi.openFavoritesManager(callback(l)));
+        List<String> keys=new ArrayList<>(shelf.groups.keySet());
+        java.util.Collections.sort(keys,(x,y)->SoundShelf.fold(x).compareTo(SoundShelf.fold(y)));
+        for(String name:keys)if(SoundShelf.fold(name).contains(SoundShelf.fold(q))){
+            labels.add(name+" · "+shelf.groups.get(name).size()+" gói");
+            jobs.add(()->packs(l,name,""));
+        }
+        labels.add("Tải thêm");jobs.add(soundFontStoreUi::openStoreHome);
+        if(shelf.unreadable>0){labels.add("Tệp lỗi · "+shelf.unreadable);jobs.add(soundFontStoreUi::openLocalManager);}
+        choose("Nhạc cụ",labels.toArray(new String[0]),i->jobs.get(i).run());
+    }
+    private void builtIn(ArrangementProject.Layer l){
+        choose("Tiếng có sẵn",NativeAudioEngine.BUILTIN_NAMES,i->useBuiltIn(l,i));
+    }
+    private void packs(ArrangementProject.Layer l,String family,String q){
+        List<SoundShelf.Pack> all=family==null?shelf.packs:shelf.groups.get(family);
+        if(all==null){families(l,"");return;}
+        List<String> labels=new ArrayList<>();
+        List<Runnable> jobs=new ArrayList<>();
+        labels.add("Tìm gói");jobs.add(()->promptText("Tên gói",q,v->packs(l,family,v)));
+        if(!all.isEmpty()){
+            labels.add("Đến gói số");jobs.add(()->promptNumber("Số gói",1,1,all.size(),n->usePack(l,all.get(n-1))));
+        }
+        for(int i=0;i<all.size();i++){
+            SoundShelf.Pack p=all.get(i);
+            if(!SoundShelf.fold(p.label+" "+p.family).contains(SoundShelf.fold(q)))continue;
+            labels.add((i+1)+". "+(family==null?p.family+" · ":"")+p.label);
+            jobs.add(()->usePack(l,p));
+        }
+        labels.add("Tải thêm");jobs.add(()->soundFontStoreUi.openFamily(family));
+        ap.showStyled(ap.dialogBuilder(host,family==null?"Gói đã cài":family)
+            .setItems(labels.toArray(new String[0]),(d,i)->jobs.get(i).run())
+            .setNegativeButton("Nhạc cụ",(d,i)->families(l,"")));
+    }
+    private void tones(ArrangementProject.Layer l,SoundShelf.Pack p,String q){
+        List<String> labels=new ArrayList<>();
+        List<SoundShelf.Tone> matched=new ArrayList<>();
+        for(SoundShelf.Tone t:p.tones)if(SoundShelf.fold(t.name).contains(SoundShelf.fold(q))){
+            labels.add(t.name+" · "+t.bank+":"+t.program);matched.add(t);
+        }
+        ap.showStyled(ap.dialogBuilder(host,p.label)
+            .setItems(labels.toArray(new String[0]),(d,i)->useTone(l,p,matched.get(i),"sfBtn"))
+            .setNeutralButton("Tìm",(d,i)->promptText("Tên tiếng",q,v->tones(l,p,v)))
+            .setNegativeButton("Gói",(d,i)->packs(l,p.family,"")));
+    }
+    private SoundFontStoreUi.PresetPickedCallback callback(ArrangementProject.Layer l){
+        return new SoundFontStoreUi.PresetPickedCallback(){
+            public void onPicked(String path,int b,int n,String name){
+                useOption(l,new SoundOption(path,b,n,name,""),"","sfBtn");
+            }
+            public void onCleared(){builtIn(l);}
+        };
+    }
+    private void stepTone(ArrangementProject.Layer l,int dir){
+        SoundShelf.Pack p=shelf.current(l);
+        if(p!=null)useTone(l,p,p.step(l,dir),"sfBtn");
+        else if(l.sfPath.isEmpty()){
+            int count=NativeAudioEngine.BUILTIN_NAMES.length;
+            useBuiltIn(l,(l.builtInInstrument+dir+count)%count);
+        }
+    }
+    private void useBuiltIn(ArrangementProject.Layer l,int i){
+        useOption(l,new SoundOption(i,NativeAudioEngine.BUILTIN_NAMES[i]),"","sfBtn");
+    }
+    private void usePack(ArrangementProject.Layer l,SoundShelf.Pack p){
+        useTone(l,p,p.tones.get(Math.max(0,p.position(l))),"pack");
+    }
+    private void preview(SoundShelf.Tone t){
+        previewSoundOption(new SoundOption(t.path,t.bank,t.program,t.name,""));
+    }
+    private void useTone(ArrangementProject.Layer l,SoundShelf.Pack p,SoundShelf.Tone t,String target){
+        useOption(l,new SoundOption(t.path,t.bank,t.program,t.name,p.label),p.key,target);
+    }
+    private void useOption(ArrangementProject.Layer l,SoundOption o,String id,String target){
+        if(destroyed||activeLayer()!=l)return;
+        if(!o.isBuiltIn&&!new File(o.sfPath).isFile()){reloadShelf();showMessage("Gói không còn trên máy");return;}
+        boolean drum=l.drum();
+        if(!o.matches(l)||!l.soundPackId.equals(id)){
+            applySoundOption(l,o);l.soundPackId=id;
+            resetNextTechniques();updateKeys();
+            if(drum!=l.drum() || soundControls==null || !soundControls.isShown()){
+                focusAfter=target;refreshUi();
+            }else{
+                updateStrip(l);
+                if(activeSummary!=null)activeSummary.setText(layerText(l,activeLayerIndex,true));
+                undoBtn.setEnabled(true);undoBtn.setAlpha(1);redoBtn.setEnabled(false);redoBtn.setAlpha(.45f);
+                saveSoon();
+                if(!target.equals(lastFocus))restore(anchors.get(target));
+            }
+        }
+        previewSoundOption(o);
+    }
+
+
+    void chooseDownloaded(String family){
+        indexed(()->{
+            currentTab=TAB_LAYERS;
+            refreshUi();
+            packs(activeLayer(),shelf.groups.containsKey(family)?family:null,"");
+        });
+    }
+    void withShelf(java.util.function.Consumer<SoundShelf> job){indexed(()->job.accept(shelf));}
 
     private void applySoundOption(ArrangementProject.Layer layer, SoundOption opt) {
         pushUndo();
+        if (!opt.sfPath.equals(layer.sfPath)){
+            // Preserve per-note articulations when changing banks. Old projects did not store the source.
+            if(!layer.sfPath.isEmpty()){
+                for(ArrangementProject.NoteEvent note:layer.notes)
+                    if(note.sfTechPreset>=0 && note.techPath.isEmpty())note.techPath=layer.sfPath;
+                if(layer.sfArtPizzPreset>=0 && layer.pizzPath.isEmpty())layer.pizzPath=layer.sfPath;
+                if(layer.sfArtLegatoPreset>=0 && layer.legatoPath.isEmpty())layer.legatoPath=layer.sfPath;
+            }
+        }
         if (opt.isBuiltIn) {
             layer.sfPath = "";
             layer.sfDisplayName = "";
@@ -1149,7 +1254,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             layer.sfPreset = opt.preset;
             layer.sfDisplayName = opt.displayName;
             if (opt.bank == 128) layer.builtInInstrument = NativeAudioEngine.INST_DRUM_KIT;
-            else if (layer.drum()) layer.builtInInstrument = 0;
+            else layer.builtInInstrument = NativeAudioEngine.INST_GRAND_PIANO;
         }
     }
 
@@ -1206,85 +1311,16 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         });
     }
 
-    private void showQuickCategoryPicker(final ArrangementProject.Layer layer) {
-        synchronized (categorySoundCache) {
-            categorySoundCache.clear();
-        }
-        final List<String> labels = new ArrayList<>();
-        final List<String> catIds = new ArrayList<>();
-
-        labels.add("Tiếng có sẵn (26 nhạc cụ tích hợp)");
-        catIds.add("builtin");
-
-        List<SoundFontLibrary.FavoritePreset> favs = soundFontLibrary.listFavoritePresets();
-        if (!favs.isEmpty()) {
-            labels.add("Tiếng đàn yêu thích (" + favs.size() + " tiếng)");
-            catIds.add("favorites");
-        }
-
-        Map<String, List<File>> byCat = soundFontLibrary.listLocalSoundFontsByCategory();
-        for (Map.Entry<String, List<File>> e : byCat.entrySet()) {
-            String cid = e.getKey();
-            List<File> files = e.getValue();
-            if (files == null || files.isEmpty()) continue;
-            String title = SoundFontCatalog.categoryTitle(host, cid);
-            labels.add(title + " (" + files.size() + " tệp)");
-            catIds.add(cid);
-        }
-
-        final int advIndex = labels.size();
-        labels.add("Tùy chỉnh nâng cao (Tiếng kép / Legato / Staccato)...");
-        final int storeIndex = labels.size();
-        labels.add("Mở Kho âm thanh để tải thêm...");
-
-        ap.showCardListDialog(host, "Chọn danh mục âm thanh cho " + layer.name,
-                labels.toArray(new String[0]), (d, which) -> {
-                    if (which == advIndex) {
-                        showSoundPickerForLayer(layer);
-                        return;
-                    }
-                    if (which == storeIndex) {
-                        soundFontStoreUi.openStoreHome();
-                        return;
-                    }
-                    final String chosenCat = catIds.get(which);
-                    selectedCategoryByLayer.put(layer, chosenCat);
-                    io.execute(() -> {
-                        final List<SoundOption> opts = loadCategorySoundsSync(chosenCat);
-                        ui.post(() -> {
-                            if (destroyed) return;
-                            if (opts.isEmpty()) {
-                                showMessage("Danh mục này chưa có tiếng đàn nào.");
-                                return;
-                            }
-                            boolean alreadyInCat = false;
-                            for (SoundOption o : opts) {
-                                if (o.matches(layer)) { alreadyInCat = true; break; }
-                            }
-                            if (!alreadyInCat) {
-                                SoundOption first = opts.get(0);
-                                applySoundOption(layer, first);
-                                previewSoundOption(first);
-                            }
-                            focusAfter = "sfBtn";
-                            refreshUi();
-                            showMessage("Đã chọn danh mục: " + SoundFontCatalog.categoryTitle(host, chosenCat)
-                                    + " (" + opts.size() + " tiếng · vuốt lên/xuống để đổi tiếng)");
-                        });
-                    });
-                });
-    }
-
     private void showSoundPickerForLayer(final ArrangementProject.Layer layer) {
         String preset2Info = layer.hasSecondSoundFont()
                 ? ("Tiếng kép 2: " + layer.sfDisplayName2 + " (Trộn " + Math.round(layer.sfLayer2Mix * 100) + "%)")
-                : "Thêm tiếng thứ 2 phát chồng (Layered Instrument)...";
-        String legInfo = "Tiếng Legato (Articulation): " + (layer.sfArtLegatoPreset >= 0 ? layer.sfArtLegatoName : "Mặc định");
+                : "Thêm tiếng thứ 2 phát chồng...";
+        String legInfo = "Tiếng Legato: " + (layer.sfArtLegatoPreset >= 0 ? layer.sfArtLegatoName : "Mặc định");
         String pizzInfo = "Tiếng Staccato / Pizzicato: " + (layer.sfArtPizzPreset >= 0 ? layer.sfArtPizzName : "Mặc định");
         String[] opts = {
                 "Chọn tiếng chính (SoundFont / Yêu thích)...",
                 preset2Info,
-                "Độ trộn tiếng thứ 2 (hiện: " + Math.round(layer.sfLayer2Mix * 100) + "%)",
+                "Độ trộn tiếng thứ 2 (" + Math.round(layer.sfLayer2Mix * 100) + "%)",
                 "Tắt tiếng thứ 2 (chỉ phát 1 tiếng chính)",
                 "Chuyển sang tiếng có sẵn",
                 legInfo,
@@ -1292,27 +1328,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         };
         ap.showCardListDialog(host, "Âm sắc của " + layer.name, opts, (d, which) -> {
             if (which == 0) {
-                soundFontStoreUi.openPresetPicker(new SoundFontStoreUi.PresetPickedCallback() {
-                    @Override
-                    public void onPicked(String sfPath, int bank, int preset, String displayName) {
-                        pushUndo();
-                        layer.sfPath = sfPath;
-                        layer.sfBank = bank;
-                        layer.sfPreset = preset;
-                        layer.sfDisplayName = displayName;
-                        if (bank == 128) layer.builtInInstrument = NativeAudioEngine.INST_DRUM_KIT;
-                        else if(layer.drum())layer.builtInInstrument=0;
-                        refreshUi();
-                    }
-
-                    @Override
-                    public void onCleared() {
-                        pushUndo();
-                        layer.sfPath = "";
-                        layer.sfDisplayName = "";
-                        refreshUi();
-                    }
-                });
+                soundFontStoreUi.openPresetPicker(callback(layer));
             } else if (which == 1) {
                 soundFontStoreUi.openPresetPicker(new SoundFontStoreUi.PresetPickedCallback() {
                     @Override
@@ -1349,30 +1365,26 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                 refreshUi();
             } else if (which == 4) {
                 ap.showCardListDialog(host, "Chọn tiếng có sẵn", NativeAudioEngine.BUILTIN_NAMES, (d2, inst) -> {
-                    pushUndo();
-                    layer.sfPath = "";
-                    layer.sfDisplayName = "";
-                    layer.builtInInstrument = inst;
-                    refreshUi();
+                    useBuiltIn(layer,inst);
                 });
             } else if (which == 5) {
                 soundFontStoreUi.openPresetPicker(new SoundFontStoreUi.PresetPickedCallback() {
                     @Override public void onPicked(String sfPath, int bank, int preset, String displayName) {
-                        pushUndo(); layer.sfArtLegatoBank = bank; layer.sfArtLegatoPreset = preset; layer.sfArtLegatoName = displayName; refreshUi();
+                        pushUndo(); layer.legatoPath=sfPath; layer.sfArtLegatoBank = bank; layer.sfArtLegatoPreset = preset; layer.sfArtLegatoName = displayName; refreshUi();
                         showMessage("Đã gắn tiếng Legato: " + displayName);
                     }
                     @Override public void onCleared() {
-                        pushUndo(); layer.sfArtLegatoBank = -1; layer.sfArtLegatoPreset = -1; layer.sfArtLegatoName = ""; refreshUi();
+                        pushUndo(); layer.legatoPath=""; layer.sfArtLegatoBank = -1; layer.sfArtLegatoPreset = -1; layer.sfArtLegatoName = ""; refreshUi();
                     }
                 });
             } else {
                 soundFontStoreUi.openPresetPicker(new SoundFontStoreUi.PresetPickedCallback() {
                     @Override public void onPicked(String sfPath, int bank, int preset, String displayName) {
-                        pushUndo(); layer.sfArtPizzBank = bank; layer.sfArtPizzPreset = preset; layer.sfArtPizzName = displayName; refreshUi();
+                        pushUndo(); layer.pizzPath=sfPath; layer.sfArtPizzBank = bank; layer.sfArtPizzPreset = preset; layer.sfArtPizzName = displayName; refreshUi();
                         showMessage("Đã gắn tiếng Staccato/Pizzicato: " + displayName);
                     }
                     @Override public void onCleared() {
-                        pushUndo(); layer.sfArtPizzBank = -1; layer.sfArtPizzPreset = -1; layer.sfArtPizzName = ""; refreshUi();
+                        pushUndo(); layer.pizzPath=""; layer.sfArtPizzBank = -1; layer.sfArtPizzPreset = -1; layer.sfArtPizzName = ""; refreshUi();
                     }
                 });
             }
@@ -1383,10 +1395,10 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         String[] opts = {
                 "Đổi tên lớp (" + layer.name + ")",
                 "Âm lượng: " + Math.round(layer.volume * 100) + "%",
-                "Vị trí trái/phải Pan: " + formatPan(layer.pan),
-                layer.muted ? "Bỏ tắt tiếng (Unmute)" : "Tắt tiếng lớp này (Mute)",
-                layer.solo ? "Tắt Solo" : "Nghe riêng lớp này (Solo)",
-                "Dịch giọng Transpose: " + layer.transpose + " nửa cung",
+                "Vị trí stereo: " + formatPan(layer.pan),
+                layer.muted ? "Bỏ tắt tiếng" : "Tắt tiếng lớp này",
+                layer.solo ? "Tắt Solo" : "Nghe riêng lớp này",
+                "Dịch giọng: " + layer.transpose + " nửa cung",
                 "Sinh lớp bè hòa âm tự động từ lớp này...", "Hiệu ứng và tự động hóa"
         };
         ap.showCardListDialog(host, "Cài đặt lớp: " + layer.name, opts, (d, which) -> {
@@ -1501,8 +1513,8 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     private void barActions(View v){
         anchor("bar",v);
         v.setClickable(true);
-        v.setOnClickListener(x->playBar());
-        new Actions(v,1,this).add("Ô trước",()->moveBar(-1)).add("Ô sau",()->moveBar(1))
+        v.setOnClickListener(x->showJumpBarDialog());
+        new Actions(v,1,this).add("Nghe ô",this::playBar).add("Ô trước",()->moveBar(-1)).add("Ô sau",()->moveBar(1))
             .add("Phát từ đây",()->startPlayback(currentBar*(double)project.beatsPerBar,-1,false))
             .add("Chọn điểm A",()->markLoop(true)).add("Chọn điểm B",()->markLoop(false))
             .add("Sao chép ô này",()->{barClipboard=ArrangementProject.copyBarRange(activeLayer(),currentBar,currentBar,project.beatsPerBar);barClipboardCount=1;showMessage("Đã chép một ô");})
@@ -1552,7 +1564,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         String value=clip?"Đoạn âm thanh":pitch(n.midi,l.drum());
         row.setText(value+", "+project.rhythm(n.durationBeats)+", phách "+number(n.startBeat%project.beatsPerBar+1)
             +", lực "+n.velocity
-            +(n.sfTechPreset>=0&&!n.sfTechName.isEmpty()?", kỹ thuật "+n.sfTechName:"")
+            +(n.sfTechPreset>=0&&!n.sfTechName.isEmpty()&&(n.techPath.isEmpty()||n.techPath.equals(l.sfPath))?", kỹ thuật "+n.sfTechName:"")
             +(n.art==0?"":", "+ArrangementProject.ART[n.art])
             +(n.slideFromPrev?", vuốt nối":"")
             +(n.bendShape>0?", "+BEND_SHAPE_NAMES[n.bendShape]:"")
@@ -1563,18 +1575,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         if(!clip)a.add("Cao hơn nửa cung",()->nudge(l,n,0,1)).add("Thấp hơn nửa cung",()->nudge(l,n,0,-1));
         a.add("Sang trái",()->nudge(l,n,1,-1)).add("Sang phải",()->nudge(l,n,1,1))
             .add("Ngắn hơn",()->nudge(l,n,2,-1)).add("Dài hơn",()->nudge(l,n,2,1));
-        if(!clip){
-            a.add("Chọn trường độ",()->lengthMenu(v->edit(l,n,()->n.durationBeats=v)))
-                .add("Diễn tấu và rung",()->expression(l,n));
-            final List<InstrumentTechniques.Technique> nTechs = InstrumentTechniques.discoverEngineTechniques(l);
-            if (!nTechs.isEmpty()) {
-                a.add("Kỹ thuật nhanh", () -> showEngineTechniquePicker(l, n, nTechs));
-            }
-            a.add("Nghe nốt",()->renderer.audition(project,l,n));
-        }
-        else a.add("Tách đoạn",()->split(l,n));
-        a.add("Mạnh hơn",()->nudge(l,n,3,1)).add("Nhẹ hơn",()->nudge(l,n,3,-1))
-            .add("Nhân đôi",()->duplicate(l,n)).add(clip?"Xóa đoạn":"Xóa nốt",()->erase(l,n));
+        if(clip)a.add("Tách đoạn",()->split(l,n));
     }
     private String number(double v){return new java.text.DecimalFormat("0.###").format(v);}
     private void duplicate(ArrangementProject.Layer l,ArrangementProject.NoteEvent n){
@@ -1603,8 +1604,9 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         ap.showCardListDialog(host,title,options,(d,i)->pick.onValue(i));
     }
     private String activeTechLabel() {
-        if (nextSfTechPreset >= 0 && !nextSfTechName.isEmpty()) return "Preset: " + nextSfTechName;
+        if (nextSfTechPreset >= 0 && !nextSfTechName.isEmpty()) return nextSfTechName;
         if (nextTechLabel != null && !nextTechLabel.isEmpty() && !"Bình thường".equals(nextTechLabel)) return nextTechLabel;
+        if (nextVib>0 || nextTrem>0) return (nextVib>0?"Rung "+nextVib:"")+(nextTrem>0?" Tremolo "+nextTrem+"%":"");
         if (nextSlideFromPrev) return "Vuốt nối nốt (Portamento)";
         if (nextArt != 0) return ArrangementProject.ART[nextArt];
         return "Bình thường";
@@ -1618,6 +1620,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     }
 
     private void applyTechniqueToNote(ArrangementProject.NoteEvent n, InstrumentTechniques.Technique t) {
+        n.techPath="";
         if (t == null) {
             n.art = 0; n.vibrato = 0; n.tremolo = 0; n.rate = 6;
             n.bendSemis = 0.0; n.bendShape = 0; n.slideFromPrev = false;
@@ -1656,7 +1659,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             };
             ap.showCardListDialog(host, chosen.label, scopes, (d2, scope) -> {
                 if (scope == 0) {
-                    pushUndo();
+                    pushUndo();resetNextTechniques();
                     layer.sfBank = chosen.sfBank;
                     layer.sfPreset = chosen.sfPreset;
                     layer.sfDisplayName = chosen.sfName;
@@ -1683,7 +1686,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                                            final ArrangementProject.NoteEvent targetNote,
                                            final List<InstrumentTechniques.Technique> engineTechs) {
         String[] labels = new String[engineTechs.size() + 1];
-        labels[0] = "Mặc định (Bình thường)";
+        labels[0] = "Bình thường";
         for (int i = 0; i < engineTechs.size(); i++) labels[i + 1] = engineTechs.get(i).label;
         ap.showCardListDialog(host, "Kỹ thuật diễn tấu · " + layer.instrumentLabel(), labels, (d, which) -> {
             final InstrumentTechniques.Technique chosen = (which == 0) ? null : engineTechs.get(which - 1);
@@ -1753,9 +1756,21 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             else promptNumber(k==1?"Biên độ rung, 100 xu bằng một nửa cung":k==2?"Độ sâu tremolo, phần trăm":"Số lần mỗi giây",k==1?vib:k==2?trem:rate,k==3?1:0,k==3?18:100,cb);
         });
     }
+    private void quickTech(ArrangementProject.Layer l, ArrangementProject.NoteEvent n){
+        SoundShelf.Pack selected=shelf.current(l);
+        if(selected!=null && selected.tones.size()>1){
+            choose("Kỹ thuật",new String[]{"Trong gói","Diễn tấu"},i->{
+                if(i==0)presetTechniques(l,n);else engineTech(l,n);
+            });
+        }else engineTech(l,n);
+    }
+    private void engineTech(ArrangementProject.Layer l, ArrangementProject.NoteEvent n){
+        List<InstrumentTechniques.Technique> options=InstrumentTechniques.discoverEngineTechniques(l);
+        if(options.isEmpty())expression(l,n);else showEngineTechniquePicker(l,n,options);
+    }
     private void noteMenu(ArrangementProject.Layer l,ArrangementProject.NoteEvent n){
         boolean clip=!n.audio.isEmpty();
-        choose(clip?"Đoạn âm thanh":pitch(n.midi,l.drum()),new String[]{clip?"Tách đoạn":"Diễn tấu và rung","Trường độ","Sang trái","Sang phải","Căn vào lưới","Nhân đôi",clip?"Cắt đầu đoạn":"Cao độ, lực và luyến","Xóa"},i->{
+        choose(clip?"Đoạn âm thanh":pitch(n.midi,l.drum()),new String[]{clip?"Tách đoạn":"Diễn tấu và rung","Trường độ","Sang trái","Sang phải","Căn vào lưới","Nhân đôi",clip?"Cắt đầu đoạn":"Cao độ, lực và luyến","Mạnh hơn","Nhẹ hơn",clip?"Nghe đoạn":"Nghe nốt",clip?"Chỉnh lực":"Kỹ thuật nhanh","Xóa"},i->{
             if(i==0){if(clip)split(l,n);else expression(l,n);}
             if(i==1)lengthMenu(x->edit(l,n,()->n.durationBeats=x));
             if(i==2||i==3)nudge(l,n,1,i==2?-1:1);
@@ -1765,30 +1780,34 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                 if(clip)promptNumber("Bỏ qua phần đầu, mili giây",(int)(n.trim*1000),0,7200000,x->edit(l,n,()->n.trim=x*.001));
                 else showEditNoteDialog(l,n,l.drum());
             }
-            if(i==7)erase(l,n);
+            if(i==7||i==8)nudge(l,n,3,i==7?1:-1);
+            if(i==9){if(clip)startPlayback(n.startBeat,n.startBeat+n.length(),false);else renderer.audition(project,l,n);}
+            if(i==10){if(clip)promptNumber("Lực",n.velocity,1,127,x->edit(l,n,()->n.velocity=x));else quickTech(l,n);}
+            if(i==11)erase(l,n);
         });
     }
     private double snap(double b){double g=grid*project.quarter();return Math.round(b/g)*g;}
     private void layerActions(TextView card,ArrangementProject.Layer l,int index){
         anchor(l,card);card.setSelected(index==activeLayerIndex);
-        Actions a = new Actions(card,4,this).add(l.muted?"Bỏ tắt tiếng":"Tắt tiếng",()->{pushUndo();l.muted=!l.muted;focusAfter=l;refreshUi();})
+        new Actions(card,4,this).add(l.muted?"Bỏ tắt tiếng":"Tắt tiếng",()->{pushUndo();l.muted=!l.muted;focusAfter=l;refreshUi();})
             .add(l.solo?"Tắt nghe riêng":"Nghe riêng",()->{pushUndo();l.solo=!l.solo;focusAfter=l;refreshUi();})
-            .add("Tăng âm lượng",()->mix(l,.05f,0)).add("Giảm âm lượng",()->mix(l,-.05f,0))
-            .add("Lệch trái",()->mix(l,0,-.1f)).add("Lệch phải",()->mix(l,0,.1f))
-            .add("Tiếng sau trong danh mục",()->{activeLayerIndex=index;cycleLayerSound(l,1,null,card);}).add("Tiếng trước trong danh mục",()->{activeLayerIndex=index;cycleLayerSound(l,-1,null,card);}).add("Chọn danh mục âm thanh...",()->{activeLayerIndex=index;showQuickCategoryPicker(l);}).add("Chọn tiếng / Tiếng kép...",()->{activeLayerIndex=index;showSoundPickerForLayer(l);});
-        final List<InstrumentTechniques.Technique> lPresetTechs = InstrumentTechniques.discoverPresetTechniques(l, soundFontSynth);
-        if (!lPresetTechs.isEmpty()) {
-            a.add("Kỹ thuật của " + l.instrumentLabel(), () -> { activeLayerIndex = index; showPresetTechniquePicker(l, lPresetTechs); });
-        }
-        a.add("Hiệu ứng lớp",()->effects(l)).add("Sửa nốt trong lớp",()->{activeLayerIndex=index;currentTab=TAB_BAR;focusAfter="bar";refreshUi();});
+            .add("Chọn nhạc cụ",()->{activeLayerIndex=index;focusAfter="family";refreshUi();indexed(()->families(l,""));})
+            .add("Bộ trộn",()->showLayerSettingsDialog(l))
+            .add("Hiệu ứng",()->effects(l))
+            .add("Sửa nốt",()->{activeLayerIndex=index;currentTab=TAB_BAR;focusAfter="bar";refreshUi();});
     }
     private void mix(ArrangementProject.Layer l,float volume,float pan){
-        pushUndo();l.volume=Math.max(0,Math.min(1.5f,l.volume+volume));l.pan=Math.max(-1,Math.min(1,l.pan+pan));focusAfter=l;refreshUi();
+        pushUndo();l.volume=Math.max(0,Math.min(1.5f,l.volume+volume));l.pan=Math.max(-1,Math.min(1,l.pan+pan));View mixer=anchors.get("mix");
+        if(activeSummary!=null && mixer instanceof Button){
+            activeSummary.setText(layerText(l,activeLayerIndex,true));
+            ((Button)mixer).setText("Bộ trộn · "+Math.round(l.volume*100)+"% · "+formatPan(l.pan));
+            undoBtn.setEnabled(true);undoBtn.setAlpha(1);redoBtn.setEnabled(false);redoBtn.setAlpha(.45f);saveSoon();
+        }else{focusAfter=l;refreshUi();}
     }
     private void effects(ArrangementProject.Layer l){
         int n=l.fx.length;
         String[] labels=new String[n+4];
-        labels[0]="Chọn mẫu hiệu ứng nhanh (FX Presets)...";
+        labels[0]="Mẫu hiệu ứng";
         for(int i=0;i<n;i++)labels[i+1]=ArrangementProject.EFFECT[i]+" "+l.fx[i]+(i<3?" dB":"%");
         labels[n+1]="Đặt mức từ ô "+(currentBar+1);
         labels[n+2]="Xóa mốc tại ô này";labels[n+3]="Đặt lại hiệu ứng";
@@ -1850,7 +1869,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         key(box,"Xóa nốt vừa nhập",this::eraseEntry);
         key(box,"Nghe ô",this::playBar);
         key(box,"Dừng",()->renderer.stop());
-        key(box,"Đổi tên Đô Rê Mi hoặc C D E",()->{namesABC=!namesABC;getSharedPreferences("studio",0).edit().putBoolean("abc",namesABC).apply();fillKeys();});
+        key(box,"Cách đọc tên nốt",()->{namesABC=!namesABC;getSharedPreferences("studio",0).edit().putBoolean("abc",namesABC).apply();fillKeys();});
         fillKeys();
         keysDialog=ap.showStyled(ap.dialogBuilder(host,activeLayer().name).setView(scroll).setNegativeButton("Xong",null));
         keysDialog.setOnDismissListener(d->{keysDialog=null;keys=null;entries.clear();entryPositions.clear();refreshUi();});
@@ -1866,6 +1885,8 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         cursorBeat=Math.max(0,cursorBeat+by);currentBar=(int)((cursorBeat+.000001)/project.beatsPerBar);updateKeys();
     }
     private void updateKeys(){
+        View art=anchors.get("art");
+        if(art instanceof Button)((Button)art).setText("Diễn tấu · "+activeTechLabel());
         if(keys==null)return;
         modeButton.setText(recordKeyboardToLayer?"Chế độ nhập nốt":"Chỉ nghe thử");
         positionButton.setText("Ô "+(currentBar+1)+", phách "+number(cursorBeat%project.beatsPerBar+1));
@@ -1919,10 +1940,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
                 activeLayer().sortNotes();refreshUi();
             }));
             if(i==2)promptBarRange("Chép từ ô","Đến ô",(a,b)->{copiedLayers.clear();for(ArrangementProject.Layer l:project.layers)copiedLayers.add(ArrangementProject.copyBarRange(l,a-1,b-1,project.beatsPerBar));showMessage("Đã chép "+copiedLayers.size()+" lớp");});
-            if(i==3){
-                if(copiedLayers.size()!=project.layers.size()){showMessage("Cần chép lại các lớp");return;}
-                pushUndo();for(int k=0;k<copiedLayers.size();k++)ArrangementProject.pasteBarRange(project.layers.get(k),copiedLayers.get(k),currentBar,project.beatsPerBar,false);refreshUi();
-            }
+            if(i==3)pasteLayers();
             if(i==4)promptNumber("Tốc độ từ ô "+(currentBar+1),project.bpm,30,240,x->{pushUndo();project.tempos.put(currentBar,x);refreshUi();});
             if(i==5){pushUndo();project.tempos.remove(currentBar);refreshUi();}
             if(i==6){autoPreview=!autoPreview;getSharedPreferences("studio",0).edit().putBoolean("preview",autoPreview).apply();showMessage(autoPreview?"Đã bật":"Đã tắt");}
@@ -2094,7 +2112,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             }
         }
         ScrollView scroll=new ScrollView(host);scroll.addView(layout);
-        liveDialog=ap.showStyled(ap.dialogBuilder(host,"Biểu diễn · tiếng kiểm âm tổng hợp").setView(scroll).setNegativeButton("Xong",null));
+        liveDialog=ap.showStyled(ap.dialogBuilder(host,"Biểu diễn · "+layer.instrumentLabel()).setView(scroll).setNegativeButton("Xong",null));
         liveDialog.setOnDismissListener(d->{device.close();live=null;liveDialog=null;layer.sortNotes();if(!destroyed)refreshUi();});
     }
     boolean acceptsCommands(){return !destroyed&&renderer!=null&&host!=null&&host.hasWindowFocus();}
@@ -2430,7 +2448,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         box.addView(label);
         input.setMinHeight(ap.dp(48));ap.input(input);
         box.addView(input);
-        ap.showStyled(ap.dialogBuilder(host, title)
+        ap.showStyled(ap.dialogBuilder(host, null)
                 .setView(box)
                 .setPositiveButton("Xong", (d, w) -> cb.onText(input.getText().toString().trim()))
                 .setNegativeButton("Hủy", null));
@@ -2440,14 +2458,14 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         LinearLayout box = ap.dialogContainer();
         final EditText input = new EditText(host);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        input.setText(String.valueOf(def));
+        input.setText(String.valueOf(def));input.selectAll();
         input.setId(View.generateViewId());
         TextView label=new TextView(host);
         label.setText(title);label.setLabelFor(input.getId());ap.styleInfo(label);
         box.addView(label);
         input.setMinHeight(ap.dp(48));ap.input(input);
         box.addView(input);
-        ap.showStyled(ap.dialogBuilder(host, title)
+        ap.showStyled(ap.dialogBuilder(host, null)
                 .setView(box)
                 .setPositiveButton("Xong", (d, w) -> {
                     int v = parseIntSafe(input.getText().toString(), def);
@@ -2605,6 +2623,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
     @Override
     public void onResume() {
         if (access != null) access.resume();
+        if (soundFontLibrary!=null && !indexing && !destroyed)reloadShelf();
     }
 
     public void onPause() {
@@ -2642,7 +2661,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
         if (soundFontStoreUi != null) soundFontStoreUi.shutdown();
         Commands.unbind(this);
         if (access != null) access.removeOverlay();
-        io.shutdownNow();
+        scanner.shutdownNow();afterIndex=null;io.shutdownNow();
         if (soundFontSynth!=null) new Thread(soundFontSynth::closeAll,"Studio-close").start();
     }
 }

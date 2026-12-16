@@ -48,13 +48,14 @@ public final class SoundFontDownloader {
 
     private SoundFontDownloader() {}
 
-    public static List<File> downloadItem(SoundFontCatalog.Item item,
+    public static synchronized List<File> downloadItem(SoundFontCatalog.Item item,
                                           File targetDir,
                                           AtomicBoolean cancelled,
                                           Listener listener) throws IOException {
         if (!targetDir.exists() && !targetDir.mkdirs()) {
             throw new IOException("Không tạo được thư mục lưu SoundFont.");
         }
+        if (item.regions != null) return VcslBank.install(item, targetDir, cancelled, listener);
         String url = item.downloadUrl;
         if (url == null || url.trim().isEmpty()) {
             url = SoundFontCatalog.resolveDownloadUrl(item);
@@ -65,7 +66,7 @@ public final class SoundFontDownloader {
 
         String ext = guessExtension(url, item.format);
         String safeName = SoundFontLibrary.sanitizeFilename(item.suggestedFileName(), ext);
-        File partFile = new File(targetDir, safeName + ".part");
+        File partFile = new File(targetDir, java.util.UUID.nameUUIDFromBytes((url + "|" + item.key()).getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".part");
         long existingBytes = partFile.isFile() ? partFile.length() : 0L;
 
         HttpURLConnection conn = openWithRedirects(url, existingBytes);
@@ -85,6 +86,12 @@ public final class SoundFontDownloader {
                 }
             }
 
+            if (resumed) {
+                String range=conn.getHeaderField("Content-Range");
+                if(range==null || !range.startsWith("bytes "+existingBytes+"-")){
+                    partFile.delete();throw new IOException("Kho trả sai vị trí tải tiếp");
+                }
+            }
             long contentLength = readContentLengthLong(conn);
             long totalBytes = resumed
                     ? (contentLength > 0 ? existingBytes + contentLength : item.sizeBytes)
@@ -112,7 +119,7 @@ public final class SoundFontDownloader {
                 long lastNotify = 0L;
                 int n;
                 while ((n = in.read(buf)) >= 0) {
-                    if (cancelled != null && cancelled.get()) {
+                    if (Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.get())) {
                         throw new IOException("Đã hủy tải xuống.");
                     }
                     if (n > 0) {
@@ -128,6 +135,11 @@ public final class SoundFontDownloader {
                 out.flush();
             }
 
+            if (contentLength > 0 && written != totalBytes) throw new IOException("Tệp chưa tải đủ");
+            if (!item.blob.isEmpty() && !VcslBank.verify(partFile, item.blob)) {
+                partFile.delete();
+                throw new IOException("Mã kiểm tra tệp không khớp");
+            }
             long finalTotal = totalBytes > 0 ? totalBytes : written;
             if (listener != null) {
                 listener.onProgress(written, finalTotal, "Đang hoàn tất tệp...");
@@ -139,28 +151,52 @@ public final class SoundFontDownloader {
                 if (listener != null) {
                     listener.onProgress(written, finalTotal, "Đang giải nén SoundFont (" + archiveType.label + ")...");
                 }
-                List<File> extracted;
-                if (archiveType == ArchiveType.ZIP) {
-                    extracted = extractSoundFontsFromZip(partFile, targetDir, cancelled);
-                } else if (archiveType == ArchiveType.SEVEN_Z) {
-                    extracted = extractSoundFontsFrom7z(partFile, targetDir, cancelled);
-                } else if (archiveType == ArchiveType.XZ) {
-                    extracted = extractSoundFontsFromXz(partFile, targetDir, safeName, cancelled);
-                } else if (archiveType == ArchiveType.BZIP2) {
-                    extracted = extractSoundFontsFromBzip2(partFile, targetDir, safeName, cancelled);
-                } else {
-                    extracted = extractSoundFontsFromGzip(partFile, targetDir, safeName, cancelled);
+                File stage = new File(targetDir,".studio-unpack-"+java.util.UUID.randomUUID());
+                if(!stage.mkdir())throw new IOException("Không tạo được thư mục giải nén");
+                List<File> installed=new ArrayList<>();
+                boolean complete=false;
+                try {
+                    List<File> extracted;
+                    if (archiveType == ArchiveType.ZIP) {
+                        extracted = extractSoundFontsFromZip(partFile, stage, cancelled);
+                    } else if (archiveType == ArchiveType.SEVEN_Z) {
+                        extracted = extractSoundFontsFrom7z(partFile, stage, cancelled);
+                    } else if (archiveType == ArchiveType.XZ) {
+                        extracted = extractSoundFontsFromXz(partFile, stage, safeName, cancelled);
+                    } else if (archiveType == ArchiveType.BZIP2) {
+                        extracted = extractSoundFontsFromBzip2(partFile, stage, safeName, cancelled);
+                    } else {
+                        extracted = extractSoundFontsFromGzip(partFile, stage, safeName, cancelled);
+                    }
+                    if(extracted.isEmpty())throw new IOException("Gói không có tệp SoundFont");
+                    for(File f:extracted){checkCancelled(cancelled);validate(f);}
+                    for(File f:extracted){
+                        checkCancelled(cancelled);
+                        File dest=SharedFiles.reserve(targetDir,f.getName());
+                        installed.add(dest);
+                        if(!f.renameTo(dest))throw new IOException("Không lưu được tệp trong gói");
+                    }
+                    complete=true;
+                    return installed;
+                } finally {
+                    if(!complete)for(File f:installed)f.delete();
+                    File[] rest=stage.listFiles();
+                    if(rest!=null)for(File f:rest)f.delete();
+                    stage.delete();
+                    partFile.delete();
                 }
-                partFile.delete();
-                if (extracted.isEmpty()) {
-                    throw new IOException("Tệp nén (" + archiveType.label + ") không chứa tệp .sf2 hoặc .sf3 nào.");
-                }
-                return extracted;
             }
 
-            File finalFile = uniqueFile(targetDir, safeName);
+            try { validate(partFile); }
+            catch (IOException ex) { partFile.delete(); throw ex; }
+            if (!item.blob.isEmpty() || item.id.startsWith("sc_"))
+                safeName = SoundFontLibrary.sanitizeFilename(item.name + "." + item.format, ext);
+            if (!SoundFontLibrary.isSoundFontFileName(safeName))
+                safeName+="sf3".equalsIgnoreCase(item.format)?".sf3":".sf2";
+            checkCancelled(cancelled);
+            File finalFile = SharedFiles.reserve(targetDir,safeName);
             if (!partFile.renameTo(finalFile)) {
-                copyFile(partFile, finalFile);
+                try {copyFile(partFile, finalFile);} catch(IOException e){finalFile.delete();throw e;}
                 partFile.delete();
             }
             List<File> result = new ArrayList<>(1);
@@ -169,6 +205,12 @@ public final class SoundFontDownloader {
         } finally {
             conn.disconnect();
         }
+    }
+
+    static void validate(File file) throws IOException {
+        try (SoundFontBank bank = new SoundFontBank(file)) {
+            if (bank.getPresets().isEmpty()) throw new IOException("Gói không chứa tiếng");
+        } catch (RuntimeException e) { throw new IOException("SoundFont không hợp lệ",e); }
     }
 
     enum ArchiveType {
@@ -232,7 +274,7 @@ public final class SoundFontDownloader {
                 try (OutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), BUFFER_SIZE)) {
                     int n;
                     while ((n = zis.read(buf)) >= 0) {
-                        if (cancelled != null && cancelled.get()) {
+                        if (Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.get())) {
                             outFile.delete();
                             throw new IOException("Đã hủy giải nén.");
                         }
@@ -262,7 +304,7 @@ public final class SoundFontDownloader {
                 try (OutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), BUFFER_SIZE)) {
                     int n;
                     while ((n = sz.read(buf)) >= 0) {
-                        if (cancelled != null && cancelled.get()) {
+                        if (Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.get())) {
                             outFile.delete();
                             throw new IOException("Đã hủy giải nén.");
                         }
@@ -320,7 +362,7 @@ public final class SoundFontDownloader {
             try (OutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), BUFFER_SIZE)) {
                 int n;
                 while ((n = bis.read(buf)) >= 0) {
-                    if (cancelled != null && cancelled.get()) {
+                    if (Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.get())) {
                         outFile.delete();
                         throw new IOException("Đã hủy giải nén.");
                     }
@@ -346,7 +388,7 @@ public final class SoundFontDownloader {
                 try (OutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), BUFFER_SIZE)) {
                     int n;
                     while ((n = tis.read(buf)) >= 0) {
-                        if (cancelled != null && cancelled.get()) {
+                        if (Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.get())) {
                             outFile.delete();
                             throw new IOException("Đã hủy giải nén.");
                         }
@@ -379,7 +421,7 @@ public final class SoundFontDownloader {
     }
 
     private static void checkCancelled(AtomicBoolean cancelled) throws IOException {
-        if (cancelled != null && cancelled.get()) {
+        if (Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.get())) {
             throw new IOException("Đã hủy giải nén.");
         }
     }
@@ -450,13 +492,13 @@ public final class SoundFontDownloader {
         }
     }
 
-    private static HttpURLConnection openWithRedirects(String urlStr, long rangeStart) throws IOException {
+    static HttpURLConnection openWithRedirects(String urlStr, long rangeStart) throws IOException {
         String current = urlStr;
         for (int i = 0; i < MAX_REDIRECTS; i++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(30000);
-            conn.setReadTimeout(0); // Unlimited wait for large/slow SoundFont servers
+            conn.setReadTimeout(45000);
             conn.setRequestProperty("User-Agent", USER_AGENT);
             if (rangeStart > 0L) {
                 conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
