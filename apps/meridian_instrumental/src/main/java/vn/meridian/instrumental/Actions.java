@@ -5,7 +5,7 @@ import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 
-final class Actions extends View.AccessibilityDelegate {
+class Actions extends View.AccessibilityDelegate {
     private final int base;
     private final ArrayList<String> names=new ArrayList<>();
     private final ArrayList<Runnable> tasks=new ArrayList<>();

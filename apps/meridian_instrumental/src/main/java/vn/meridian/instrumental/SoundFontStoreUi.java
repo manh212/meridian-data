@@ -103,7 +103,7 @@ final class SoundFontStoreUi {
             labels.add(cat.title + "\n" + cat.subtitle);
             actions.add(() -> {
                 try {
-                    List<SoundFontCatalog.Item> items = SoundFontCatalog.fetch(cat.id, null, "", 1);
+                    List<SoundFontCatalog.Item> items = SoundFontCatalog.fetch(cat.id, null, "", 1).items;
                     showRepositoryItems(cat, null, cat.title, "", false, 1, items, "");
                 } catch (IOException ignored) {
                     openRepository(cat, null, cat.title, "", 1, new ArrayList<SoundFontCatalog.Item>());
