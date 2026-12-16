@@ -1107,7 +1107,7 @@ public final class MainActivity extends ContextWrapper implements PluginActivity
             ui.post(() -> {
                 if (destroyed) return;
                 if (opts.isEmpty()) {
-                    showMessage("Danh mục "" + SoundFontCatalog.categoryTitle(host, catId) + "" chưa có tiếng nào.");
+                    showMessage("Danh mục \"" + SoundFontCatalog.categoryTitle(host, catId) + "\" chưa có tiếng nào.");
                     return;
                 }
                 int cur = findCurrentSoundIndex(layer, opts);

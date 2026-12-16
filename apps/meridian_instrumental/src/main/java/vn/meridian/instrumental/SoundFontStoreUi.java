@@ -521,7 +521,7 @@ final class SoundFontStoreUi {
                     main.showMessage("Đã hủy tải danh mục (" + finalOk + "/" + items.size() + " mục đã xong).");
                 } else {
                     StringBuilder msg = new StringBuilder();
-                    msg.append("Hoàn tất "").append(categoryTitle).append("": ").append(finalOk).append(" thành công");
+                    msg.append("Hoàn tất \"").append(categoryTitle).append("\": ").append(finalOk).append(" thành công");
                     if (finalSkipped > 0) msg.append(", ").append(finalSkipped).append(" bỏ qua");
                     if (finalFailed > 0) msg.append(", ").append(finalFailed).append(" lỗi");
                     msg.append(".");
