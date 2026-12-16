@@ -100,7 +100,7 @@ public class PhoneSearchTest {
     private void expect(String query,int history,int saved) {
         tabs[1].performClick();
         search.setText(query);
-        assertEquals("History: "+query,history,calls.getAdapter().getCount());
+        assertEquals("Recents results: "+query,history,calls.getAdapter().getCount());
         tabs[2].performClick();
         assertEquals("Contacts: "+query,saved,contacts.getAdapter().getCount());
     }
@@ -120,16 +120,22 @@ public class PhoneSearchTest {
         for (String s : new String[]{"+84 (912) 345678","0084912345678","84912345678","0912-345-678","345678"})
             expect(s,2,1);
         expect("0932111222",1,1);
-        expect("0888000111",0,1);
+        expect("0888000111",1,1);
         expect("0987000111",1,0);
     }
 
-    @Test public void cachedOnlyAndNeverCalledStayInTheirOwnTabs() throws Exception {
+    @Test public void recentsCombinesCallAndContactMatchesWithoutChangingContacts() throws Exception {
         RuntimeEnvironment.getApplication().getSharedPreferences("caller_notes",0).edit()
                 .putString(PhoneNumbers.key("0327555012"),"Thợ điện").commit();
         start(Manifest.permission.READ_CONTACTS,Manifest.permission.READ_CALL_LOG);
         expect("chi nhat ky",1,0);
-        expect("chi danh ba",0,1);
+        expect("chi danh ba",1,1);
+        assertFalse(calls.getAdapter().getItem(0) instanceof MainActivity.CallEntry);
+        tabs[1].performClick();
+        search.setText("000111");
+        assertEquals(2,calls.getAdapter().getCount());
+        assertTrue(calls.getAdapter().getItem(0) instanceof MainActivity.CallEntry);
+        assertFalse(calls.getAdapter().getItem(1) instanceof MainActivity.CallEntry);
         expect("thợ điện",1,0);
         expect("not a name",0,0);
         expect("Chỉ Danh Bạ 1",0,0);
@@ -143,7 +149,8 @@ public class PhoneSearchTest {
         assertEquals(java.util.Arrays.asList(10L,9L),first.groupIds);
         assertEquals(liveName,first.name);
         setField(activity,"callFilter",3);
-        expect("dang",1,1);
+        expect("dang",2,1);
+        assertFalse(calls.getAdapter().getItem(1) instanceof MainActivity.CallEntry);
         assertEquals(10L,((MainActivity.CallEntry)calls.getAdapter().getItem(0)).id);
     }
 
@@ -170,15 +177,30 @@ public class PhoneSearchTest {
         start(Manifest.permission.READ_CONTACTS,Manifest.permission.READ_CALL_LOG);
         expect("nha chung",2,1);
         expect("Đặng",3,1);
-        expect("ngoai nuoc",0,1);
+        expect("ngoai nuoc",1,1);
         expect("Đặng   Ánh",3,1);
         expect("tên cũ",0,0);
     }
 
     @Test public void noHistoryPermissionDoesNotInventCallsFromContacts() throws Exception {
         start(Manifest.permission.READ_CONTACTS);
-        expect("Đặng",0,1);
-        expect("0912345678",0,1);
+        expect("Đặng",1,1);
+        expect("0912345678",1,1);
+        assertFalse(calls.getAdapter().getItem(0) instanceof MainActivity.CallEntry);
         assertEquals(0,callQueries);
+    }
+
+    @Test public void explicitHistoryAndBulkSelectionNeverIncludeAddressBookRows() throws Exception {
+        start(Manifest.permission.READ_CONTACTS,Manifest.permission.READ_CALL_LOG);
+        callInstanceMethod(activity,"showHistoryForNumber",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class,"0888000111"));
+        assertEquals(0,calls.getAdapter().getCount());
+        search.setText("088800011");
+        assertEquals(1,calls.getAdapter().getCount());
+        callInstanceMethod(activity,"startCallSelectMode",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(MainActivity.CallEntry.class,null));
+        assertEquals(0,calls.getAdapter().getCount());
+        activity.onBackPressed();
+        assertEquals(1,calls.getAdapter().getCount());
     }
 }

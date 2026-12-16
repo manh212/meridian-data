@@ -102,6 +102,20 @@ public class MainActivity extends Activity {
     private CallPage allCalls = new CallPage();
     private boolean callRemovalBusy;
     private List<Contact> allContacts = new ArrayList<>();
+    private List<PhoneSearch.Contact<Contact>> searchContacts = Collections.emptyList();
+    private final List<ContactResult> shownCallContacts = new ArrayList<>();
+    private String historySearch;
+    private String appliedQuery = "";
+
+    private static final class ContactResult {
+        final Contact contact;
+        final List<String> numbers;
+
+        ContactResult(Contact contact, List<String> numbers) {
+            this.contact = contact;
+            this.numbers = numbers;
+        }
+    }
     private final Map<String, String> nameByNumber = new HashMap<>();
     private final List<CallEntry> shownCalls = new ArrayList<>();
     private final List<Contact> shownContacts = new ArrayList<>();
@@ -119,6 +133,8 @@ public class MainActivity extends Activity {
     private final Runnable reloadContacts = this::refreshAll;
 
     static final class CallEntry {
+        String searchName = "", searchNote = "";
+        PhoneSearch.Number searchNumber;
         long id; String number = ""; String name = ""; String note = ""; int type; long date; long duration;
         int groupCount = 1; boolean groupSameType = true; final List<Long> groupIds = new ArrayList<>();
     }
@@ -320,7 +336,10 @@ public class MainActivity extends Activity {
         search.setContentDescription("Tìm kiếm tên hoặc số điện thoại");
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         ui.styleEditText(search);
-        search.addTextChangedListener(new SimpleWatcher(() -> applyFilters()));
+        search.addTextChangedListener(new SimpleWatcher(() -> {
+            if (!search.getText().toString().trim().equals(historySearch)) historySearch = null;
+            applyFilters();
+        }));
 
         moreButton = button("⋮", "Tùy chọn khác", v -> showMoreOptions());
         ui.styleSoftButton(moreButton);
@@ -385,7 +404,7 @@ public class MainActivity extends Activity {
         if (tab == TAB_CALLS && prefs != null) MissedCalls.clear(getApplicationContext());
         if (announce) {
             String text = names[tab];
-            if (tab == TAB_CALLS) text += ", " + shownCalls.size() + " cuộc gọi, " + FILTER_NAMES[callFilter].toLowerCase(Locale.ROOT);
+            if (tab == TAB_CALLS) text += ", " + callsCountText() + ", " + FILTER_NAMES[callFilter].toLowerCase(Locale.ROOT);
             if (tab == TAB_CONTACTS) text += ", " + shownContacts.size() + " liên hệ";
             announce(text);
         }
@@ -683,7 +702,7 @@ public class MainActivity extends Activity {
                     updateCallFilterLabel();
                     applyFilters();
                     d.dismiss();
-                    announce(FILTER_NAMES[which] + ", " + shownCalls.size() + " cuộc gọi");
+                    announce(FILTER_NAMES[which] + ", " + callsCountText());
                 })
                 .setNegativeButton("Đóng", null)
                 .show();
@@ -769,9 +788,19 @@ public class MainActivity extends Activity {
     private final class RowAdapter extends BaseAdapter {
         final boolean calls;
         RowAdapter(boolean calls) { this.calls = calls; }
-        @Override public int getCount() { return calls ? shownCalls.size() : shownContacts.size(); }
-        @Override public Object getItem(int i) { return calls ? shownCalls.get(i) : shownContacts.get(i); }
-        @Override public long getItemId(int i) { return i; }
+        @Override public int getCount() {
+            return calls ? shownCalls.size() + displayedContactResultCount() : shownContacts.size();
+        }
+        @Override public Object getItem(int i) {
+            if (!calls) return shownContacts.get(i);
+            return i < shownCalls.size() ? shownCalls.get(i) : shownCallContacts.get(i - shownCalls.size());
+        }
+        @Override public long getItemId(int i) {
+            Object item = getItem(i);
+            if (item instanceof CallEntry) return ((CallEntry) item).id;
+            return item instanceof ContactResult ? ~((ContactResult) item).contact.id : ((Contact) item).id;
+        }
+        @Override public boolean hasStableIds() { return true; }
         @Override public boolean areAllItemsEnabled() { return false; }
         @Override public boolean isEnabled(int i) { return false; }   // the parts of the row are buttons of their own
         @Override public View getView(int i, View convert, ViewGroup parent) {
@@ -814,8 +843,10 @@ public class MainActivity extends Activity {
             }
             String top, bottom, spoken, who;
             final String number;
-            if (calls) {
-                CallEntry c = shownCalls.get(i);
+            Object item = getItem(i);
+            boolean historyRow = item instanceof CallEntry;
+            if (historyRow) {
+                CallEntry c = (CallEntry) item;
                 String labelName = !c.name.isEmpty() ? c.name : c.note;
                 who = labelName.isEmpty() ? display(c.number) : labelName;
                 String origin = PhoneNumbers.origin(c.number);
@@ -862,15 +893,20 @@ public class MainActivity extends Activity {
                 }
                 textPart.setAccessibilityDelegate(rowActions(c, null));
             } else {
-                Contact c = shownContacts.get(i);
+                ContactResult result = item instanceof ContactResult ? (ContactResult) item : null;
+                Contact c = result == null ? (Contact) item : result.contact;
+                List<String> numbers = result == null ? c.numbers : result.numbers;
                 List<String> pretty = new ArrayList<>();
-                for (String n : c.numbers) pretty.add(PhoneNumbers.pretty(n));
+                for (String n : numbers) pretty.add(PhoneNumbers.pretty(n));
                 who = c.name;
                 top = c.name;
-                bottom = String.join(", ", pretty);
-                spoken = !prefs.getBoolean("contacts_read_number", true) ? c.name : c.name + (c.numbers.size() > 1 ? ". " + c.numbers.size() + " số" : c.numbers.isEmpty() ? "" : ". Số " + PhoneNumbers.spoken(c.numbers.get(0)));
-                number = c.numbers.isEmpty() ? "" : c.numbers.get(0);
-                if (contactSelectMode) {
+                bottom = (result == null ? "" : "Liên hệ · ") + String.join(", ", pretty);
+                spoken = (result == null ? "" : "Liên hệ. ") + c.name;
+                if (prefs.getBoolean("contacts_read_number", true) && !numbers.isEmpty()) {
+                    spoken += numbers.size() > 1 ? ". " + numbers.size() + " số" : ". Số " + PhoneNumbers.spoken(numbers.get(0));
+                }
+                number = numbers.isEmpty() ? "" : numbers.get(0);
+                if (!calls && contactSelectMode) {
                     boolean sel = selectedContactIds.contains(c.id);
                     top = (sel ? "☑ " : "☐ ") + top;
                     spoken = (sel ? "Đã chọn. " : "Chưa chọn. ") + spoken;
@@ -886,13 +922,11 @@ public class MainActivity extends Activity {
             detail.setText(bottom);
             textPart.setContentDescription(spoken);
             callNow.setContentDescription("Gọi " + who);
-            callNow.setVisibility((!calls || callSelectMode) ? View.GONE : number.isEmpty() ? View.INVISIBLE : View.VISIBLE);
-            callNow.setOnClickListener(v -> {
-                Contact targetContact = (!calls && shownContacts.size() > i) ? shownContacts.get(i) : null;
+            callNow.setVisibility((!historyRow || callSelectMode) ? View.GONE : number.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+            callNow.setOnClickListener(historyRow ? v -> {
                 clearSearchIfActive();
-                if (targetContact != null && targetContact.numbers.size() > 1) pickNumber(targetContact, MainActivity.this::callChoosingSim);
-                else callChoosingSim(number);
-            });
+                callChoosingSim(number);
+            } : null);
             return row;
         }
     }
@@ -1057,8 +1091,8 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 if (action == PhoneIds.ACTION_HISTORY) {
-                    if (contact != null) pickNumber(contact, n -> { search.setText(PhoneNumbers.national(n)); selectTab(TAB_CALLS, true); });
-                    else { search.setText(PhoneNumbers.national(number)); selectTab(TAB_CALLS, true); }
+                    if (contact != null) pickNumber(contact, MainActivity.this::showHistoryForNumber);
+                    else showHistoryForNumber(number);
                     return true;
                 }
                 if (action == PhoneIds.ACTION_MULTI_SELECT) {
@@ -1166,17 +1200,30 @@ public class MainActivity extends Activity {
             try { contacts = contactsOk ? readContacts() : new ArrayList<>(); } catch (Throwable ignored) { contacts = new ArrayList<>(); }
             final CallPage finalCalls = callsOk ? readCalls() : new CallPage();
             resolveCallNames(contacts, finalCalls);
+            List<PhoneSearch.Contact<Contact>> indexedContacts = new ArrayList<>();
+            for (Contact contact : contacts) {
+                indexedContacts.add(new PhoneSearch.Contact<>(contact, contact.name, contact.numbers));
+            }
+            for (CallEntry call : finalCalls) {
+                call.note = CallerNotes.get(this, call.number);
+                call.searchName = PhoneSearch.nameKey(call.name);
+                call.searchNote = PhoneSearch.nameKey(call.note);
+                call.searchNumber = new PhoneSearch.Number(call.number);
+            }
             final List<Contact> finalContacts = contacts;
             main.post(() -> {
                 if (isFinishing() || isDestroyed() || background.isShutdown()) return;
+                if (granted(Manifest.permission.READ_CONTACTS) != contactsOk
+                        || granted(Manifest.permission.READ_CALL_LOG) != callsOk) {
+                    refreshAll();
+                    return;
+                }
                 allContacts = finalContacts;
+                searchContacts = indexedContacts;
                 allCalls = finalCalls;
                 nameByNumber.clear();
                 contactByNumber.clear();
                 for (Contact c : finalContacts) for (String n : c.numbers) { nameByNumber.put(PhoneNumbers.key(n), c.name); contactByNumber.put(PhoneNumbers.key(n), c); }
-                for (CallEntry c : allCalls) {
-                    c.note = CallerNotes.get(this, c.number);
-                }
                 callsEmpty.setTag(callsOk ? null : "no-permission");
                 contactsEmpty.setTag(contactsOk ? null : "no-permission");
                 applyFilters();
@@ -1333,66 +1380,46 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Compare full numbers when attaching a name; matching only a suffix can label an unrelated call. */
-    private static String searchNumber(String raw) {
-        if (raw == null || raw.trim().startsWith("-")) return "";
-        String n = PhoneNumbers.clean(raw);
-        if (n.length() == 12 && n.startsWith("842")) return "0" + n.substring(2);
-        return PhoneNumbers.national(n);
-    }
-
-    /** The provider's cached name may be old, blank or just a number. Only enrich
-     * existing history rows; never add a contact without a call or vice versa. */
     private static void resolveCallNames(List<Contact> contacts, List<CallEntry> calls) {
         Map<String, Set<String>> names = new HashMap<>();
         for (Contact contact : contacts) {
             for (String number : contact.numbers) {
-                String key = searchNumber(number);
+                String key = PhoneSearch.numberKey(number);
                 if (key.isEmpty() || contact.name.isEmpty()
                         || contact.name.equals(PhoneNumbers.pretty(number))) continue;
                 names.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(contact.name);
             }
         }
         for (CallEntry call : calls) {
-            Set<String> current = names.get(searchNumber(call.number));
+            Set<String> current = names.get(PhoneSearch.numberKey(call.number));
             if (current != null) call.name = String.join(" / ", current);
         }
     }
 
-    /** Parse the edit once per change, not once per call or contact number. */
-    private static final class Search {
-        final String text;
-        final String digits;
-        final String local;
-
-        Search(String query) {
-            text = fold(query).trim().replaceAll("\\s+", " ");
-            // A name like "Anh 2" is not a request for every number containing 2.
-            digits = query.matches(".*\\p{L}.*") ? "" : PhoneNumbers.clean(query).replace("+", "");
-            local = digits.isEmpty() ? "" : searchNumber(query);
-        }
-
-        boolean name(String value) {
-            return text.isEmpty() || fold(value).trim().replaceAll("\\s+", " ").contains(text);
-        }
-
-        boolean number(String value) {
-            if (digits.isEmpty()) return false;
-            String n = searchNumber(value);
-            return PhoneNumbers.clean(value).contains(digits) || n.contains(digits)
-                    || (local.length() > 1 && !local.equals(digits) && n.startsWith(local));
-        }
+    static String fold(String s) {
+        return PhoneSearch.fold(s);
     }
 
-    /** Lower case without Vietnamese marks, so "nguyen" finds "Nguyễn". */
-    static String fold(String s) {
-        String n = java.text.Normalizer.normalize(s == null ? "" : s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
-        return n.replace('đ', 'd').replace('Đ', 'D').toLowerCase(Locale.ROOT);
+    private int displayedContactResultCount() {
+        return callSelectMode ? 0 : shownCallContacts.size();
+    }
+
+    private String callsCountText() {
+        int contacts = displayedContactResultCount();
+        return shownCalls.size() + " cuộc gọi" + (contacts == 0 ? "" : ", " + contacts + " liên hệ");
+    }
+
+    private void showHistoryForNumber(String number) {
+        historySearch = PhoneNumbers.national(number).trim();
+        search.setText(historySearch);
+        selectTab(TAB_CALLS, true);
     }
 
     private void applyFilters() {
         String query = search == null ? "" : search.getText().toString().trim();
-        Search match = new Search(query);
+        PhoneSearch match = new PhoneSearch(query);
+        boolean queryChanged = !query.equals(appliedQuery);
+        appliedQuery = query;
         List<CallEntry> filtered = new ArrayList<>();
         for (CallEntry c : allCalls) {
             boolean type;
@@ -1403,7 +1430,7 @@ public class MainActivity extends Activity {
                 case FILTER_REJECTED: type = c.type == CallLog.Calls.REJECTED_TYPE || c.type == CallLog.Calls.BLOCKED_TYPE; break;
                 default: type = true;
             }
-            if (type && (match.name(c.name) || match.number(c.number) || (!c.note.isEmpty() && match.name(c.note)))) {
+            if (type && (match.name(c.searchName) || match.number(c.searchNumber) || (!c.searchNote.isEmpty() && match.name(c.searchNote)))) {
                 filtered.add(c);
             }
         }
@@ -1436,24 +1463,52 @@ public class MainActivity extends Activity {
             shownCalls.addAll(filtered);
         }
         shownContacts.clear();
+        shownCallContacts.clear();
         int show = prefs.getInt("contacts_show", 0);
-        for (Contact c : allContacts) {
-            if (!shownFor(show, c.sources)) continue;
-            boolean hit = match.name(c.name);
-            for (String n : c.numbers) if (!hit && match.number(n)) hit = true;
-            if (hit) shownContacts.add(c);
+        boolean includeContacts = !match.isEmpty() && !query.equals(historySearch);
+        Set<String> visibleHistoryNumbers = new LinkedHashSet<>();
+        if (includeContacts) {
+            for (CallEntry call : shownCalls) {
+                if (!call.searchNumber.identity.isEmpty()) visibleHistoryNumbers.add(call.searchNumber.identity);
+            }
+        }
+        for (PhoneSearch.Contact<Contact> indexed : searchContacts) {
+            Contact c = indexed.value;
+            if (shownFor(show, c.sources) && match.contact(indexed)) shownContacts.add(c);
+            if (includeContacts) {
+                List<String> extra = match.extraNumbers(indexed, visibleHistoryNumbers);
+                if (!extra.isEmpty()) shownCallContacts.add(new ContactResult(c, extra));
+            }
         }
         callsAdapter.notifyDataSetChanged();
         contactsAdapter.notifyDataSetChanged();
+        if (queryChanged) {
+            callsList.setSelection(0);
+            contactsList.setSelection(0);
+        }
 
-        String filterText = FILTER_NAMES[callFilter] + ", " + (newestFirst ? "mới nhất trước" : "cũ nhất trước");
-        if ("no-permission".equals(callsEmpty.getTag())) showEmpty(callsEmpty, "Chưa cấp quyền đọc nhật ký cuộc gọi cho Meridian.");
-        else if (allCalls.unavailable) showEmpty(callsEmpty, "Không đọc được đầy đủ nhật ký cuộc gọi. Hãy làm mới.");
-        else if (shownCalls.isEmpty()) showEmpty(callsEmpty, query.isEmpty() ? "Không có cuộc gọi. " + filterText + "." : "Không tìm thấy cuộc gọi phù hợp.");
-        else showEmpty(callsEmpty, filterText + ". " + shownCalls.size() + " cuộc gọi.");
+        updateCallsSummary();
         if ("no-permission".equals(contactsEmpty.getTag())) showEmpty(contactsEmpty, "Chưa cấp quyền đọc danh bạ cho Meridian.");
         else if (shownContacts.isEmpty()) showEmpty(contactsEmpty, query.isEmpty() ? (show == 0 ? "Danh bạ trống." : SHOW_NAMES[show] + ": không có liên hệ nào.") : "Không tìm thấy liên hệ phù hợp.");
         else showEmpty(contactsEmpty, (show == 0 ? "" : SHOW_NAMES[show] + ". ") + shownContacts.size() + " liên hệ, xếp theo chữ cái A đến Z.");
+    }
+
+    private void updateCallsSummary() {
+        String filterText = FILTER_NAMES[callFilter] + ", " + (newestFirst ? "mới nhất trước" : "cũ nhất trước");
+        String warning = "no-permission".equals(callsEmpty.getTag())
+                ? "Chưa cấp quyền đọc nhật ký cuộc gọi cho Meridian."
+                : allCalls.unavailable ? "Không đọc được đầy đủ nhật ký cuộc gọi. Hãy làm mới." : "";
+        String result;
+        if (displayedContactResultCount() > 0) result = callsCountText() + ".";
+        else if (shownCalls.isEmpty()) {
+            result = appliedQuery.isEmpty() ? "Không có cuộc gọi. " + filterText + "."
+                    : callSelectMode || appliedQuery.equals(historySearch) ? "Không tìm thấy cuộc gọi phù hợp."
+                    : "Không tìm thấy cuộc gọi hoặc liên hệ phù hợp.";
+            if (!warning.isEmpty()) result = "";
+        } else {
+            result = filterText + ". " + callsCountText() + ".";
+        }
+        showEmpty(callsEmpty, warning.isEmpty() ? result : result.isEmpty() ? warning : result + " " + warning);
     }
 
     private void showEmpty(TextView view, String text) {
@@ -1491,7 +1546,7 @@ public class MainActivity extends Activity {
             actions.add(() -> showCustomAlertDialog(c.number, !c.name.isEmpty() ? c.name : (!c.note.isEmpty() ? c.note : PhoneNumbers.pretty(c.number))));
             labels.add("Sao chép số"); actions.add(() -> copy(c.number));
             labels.add("Chia sẻ số"); actions.add(() -> shareNumber(c.number, c.name));
-            labels.add("Xem lịch sử gọi với số này"); actions.add(() -> { search.setText(PhoneNumbers.national(c.number)); selectTab(TAB_CALLS, true); });
+            labels.add("Xem lịch sử gọi với số này"); actions.add(() -> showHistoryForNumber(c.number));
             addMessengerChoices(c.number, null, labels, actions);
             addBlockChoice(c.number, c.name, labels, actions);
         }
@@ -1520,7 +1575,7 @@ public class MainActivity extends Activity {
         }
         if (!c.numbers.isEmpty()) {
             labels.add("Nhắn tin"); actions.add(() -> pickNumber(c, this::sms));
-            labels.add("Xem lịch sử gọi với người này"); actions.add(() -> pickNumber(c, n -> { search.setText(PhoneNumbers.national(n)); selectTab(TAB_CALLS, true); }));
+            labels.add("Xem lịch sử gọi với người này"); actions.add(() -> pickNumber(c, this::showHistoryForNumber));
             labels.add("Nghe lại bản ghi cuộc gọi"); actions.add(() -> openCallRecordings(c.numbers.get(0), c.name, 0L));
             labels.add("Nhạc chuông và rung riêng"); actions.add(() -> pickNumber(c, n -> showCustomAlertDialog(n, c.name)));
             labels.add("Gán phím gọi nhanh"); actions.add(() -> assignSpeedDialForContact(c));
@@ -2064,7 +2119,10 @@ public class MainActivity extends Activity {
         updateSelectionBack();
         selectedCallIds.clear();
         selectedContactIds.clear();
-        if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+        if (callsAdapter != null) {
+            callsAdapter.notifyDataSetChanged();
+            updateCallsSummary();
+        }
         if (contactsAdapter != null) contactsAdapter.notifyDataSetChanged();
         if (speak && had) announce("Đã thoát chế độ chọn nhiều");
     }
@@ -2078,11 +2136,21 @@ public class MainActivity extends Activity {
         updateSelectionBack();
         selectedCallIds.clear();
         if (first != null) rememberPickedCall(first);
-        if (callsAdapter != null) callsAdapter.notifyDataSetChanged();
+        if (callsAdapter != null) {
+            callsAdapter.notifyDataSetChanged();
+            updateCallsSummary();
+        }
         announce(first != null ? "Chọn nhiều, đã chọn 1 mục. Chạm vào cuộc gọi để chọn thêm, hoặc mở Tùy chọn khác." : "Chọn nhiều, đã chọn 0 mục");
     }
 
     private void startContactSelectMode(Contact first) {
+        if (tab != TAB_CONTACTS) {
+            if (first != null && !shownFor(prefs.getInt("contacts_show", 0), first.sources)) {
+                announce("Liên hệ này đang bị ẩn bởi bộ lọc Danh bạ");
+                return;
+            }
+            selectTab(TAB_CONTACTS, false);
+        }
         contactSelectMode = true;
         updateSelectionBack();
         selectedContactIds.clear();

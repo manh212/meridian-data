@@ -186,6 +186,18 @@ jobs:
             apps/meridian_phone/src/test/java/com/khiemthi/dienthoai/PhoneBackNavigationTest.java
           java -cp "$out" com.khiemthi.dienthoai.PhoneBackNavigationTest
 
+      - name: Test Phone contact and call search
+        if: contains(format(' {0} ', steps.select.outputs.targets), ' meridian_phone ')
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phone-search-tests"
+          mkdir -p "$out"
+          javac --release 17 -d "$out" \
+            apps/meridian_phone/src/main/java/com/khiemthi/dienthoai/PhoneNumbers.java \
+            apps/meridian_phone/src/main/java/com/khiemthi/dienthoai/PhoneSearch.java \
+            apps/meridian_phone/src/test/java/com/khiemthi/dienthoai/PhoneSearchPolicyTest.java
+          java -cp "$out" com.khiemthi.dienthoai.PhoneSearchPolicyTest
+
       - name: Test every Casio computation mode
         if: contains(steps.select.outputs.targets, 'casio_calculator')
         run: |
