@@ -38,7 +38,7 @@ final class VoiceProfile {
             settings.getFloat("speed",1),settings.getFloat("pitch",1),settings.getFloat("volume",1),saved);
     }
 
-    boolean isAi(){return AI.equals(engine)&&!ai.isEmpty();}
+    boolean isAi(){return false;}  // The legacy remote speech profile is no longer selectable.
 
     int aiVoice(int paragraph){return ai.get(paragraph%ai.size()).id;}
 
@@ -55,13 +55,7 @@ final class VoiceProfile {
     String androidEngine(){return engine.isEmpty()||AI.equals(engine)||Online.AI_VOICE.equals(engine)||Online.ASSISTANT.equals(engine)?null:engine;}
 
     boolean apply(TextToSpeech tts,Locale articleLanguage){
-        Voice wanted=null;
-        if(!voice.isEmpty()&&tts.getVoices()!=null&&!AI.equals(engine)){
-            for(Voice candidate:tts.getVoices())if(candidate.getName().equals(voice)){wanted=candidate;break;}
-        }
-        if(wanted!=null){
-            if(tts.setVoice(wanted)!=TextToSpeech.SUCCESS)return false;
-        }else if(tts.setLanguage(articleLanguage)<TextToSpeech.LANG_AVAILABLE)return false;
+        if (!DocumentRequest.selectLocalVoice(tts, articleLanguage, voice)) return false;
         return tts.setSpeechRate(speed)==TextToSpeech.SUCCESS&&tts.setPitch(pitch)==TextToSpeech.SUCCESS;
     }
 

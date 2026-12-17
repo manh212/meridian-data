@@ -33,19 +33,17 @@ final class ArticleAudio {
         if (!ReaderAccess.enabled(context)) throw new java.io.IOException(ReaderAccess.MESSAGE);
         File directory=Files.createTempDirectory(context.getCacheDir().toPath(),"docbao-audio-").toFile();
         TextToSpeech tts=null;
-        AiDancingClient ai=null;
         Online.Call call = new Online.Call();
         try{
             Online.init(context);
             boolean assistant = online == null && Online.ASSISTANT.equals(profile.engine);
             boolean aiVoice = online == null && Online.AI_VOICE.equals(profile.engine);
             if (online != null || assistant || aiVoice) call.check();
-            else if(profile.isAi())ai=new AiDancingClient(context);
             else{
                 CompletableFuture<Integer> ready=new CompletableFuture<>();
                 tts=new TextToSpeech(context.getApplicationContext(),ready::complete,profile.androidEngine());
                 if(ready.get(20,TimeUnit.SECONDS)!=TextToSpeech.SUCCESS||!profile.apply(tts,language)
-                        || (DocumentRequest.custom(article.url) && !DocumentRequest.offline(tts)))
+                        || !DocumentRequest.offline(tts))
                     throw new IOException("Không mở được giọng đã chọn để xuất.");
             }
             File raw=new File(directory,"speech.pcm"),part=new File(directory,"section.wav");
@@ -65,7 +63,6 @@ final class ArticleAudio {
                         else if (aiVoice) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), Online.AI_VOICE,
                                 Online.encodeAiVoice(profile.voice, new Prefs(context).aiQuality()), text, call));
                         else if (assistant) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), Online.ASSISTANT, "default", text, call));
-                        else if(ai!=null)wav=DancingSpeechCache.getOrCreate(context,profile.aiVoice(i),text,ai);
                         else{
                             synthesize(tts,text,part);
                             wav=DancingSpeechCache.read(part);
@@ -93,7 +90,6 @@ final class ArticleAudio {
             return destination.write(out->ArticleFiles.copy(encoded,out));
         }finally{
             if(tts!=null){tts.stop();tts.shutdown();}
-            if(ai!=null)ai.cancel();
             call.cancel();
             File[] files=directory.listFiles();
             if(files!=null)for(File file:files)file.delete();

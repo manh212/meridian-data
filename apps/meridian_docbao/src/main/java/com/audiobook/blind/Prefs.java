@@ -26,6 +26,22 @@ final class Prefs {
             if (old.contains("pitch")) e.putFloat("pitch", old.getFloat("pitch", 1f));
             e.apply();
         }
+        migrateVoiceSettings(p);
+    }
+
+    static void migrateVoiceSettings(SharedPreferences p) {
+        if (p.getBoolean("local_speech_only_v1", false)) return;
+        SharedPreferences.Editor e = p.edit().putBoolean("local_speech_only_v1", true);
+        for (String key : new String[]{"online", "daily_online", "service", "rotate", "online_speed",
+                "voices", "daily_pool", "daily_prepare", "even_voices", "tr_tool", "tr_online",
+                "slot_voices_MORNING", "slot_voices_NOON", "slot_voices_EVENING", "slot_voices_NIGHT"}) e.remove(key);
+        if (Online.legacyRemote(p.getString("engine", ""))) {
+            e.remove("engine").remove("voice_vi").remove("voice_en");
+        }
+        if (Online.legacyRemote(p.getString("tr_engine", ""))) {
+            e.remove("tr_engine").remove("tr_voice");
+        }
+        e.apply();
     }
 
     // ---------- giọng hệ thống ----------
@@ -45,7 +61,7 @@ final class Prefs {
     void trAiQuality(int q) { p.edit().putInt("tr_ai_quality", Online.clampQuality(q)).apply(); }
 
     // ---------- giọng online ----------
-    boolean online() { return p.getBoolean("online", false); }
+    boolean online() { return false; }
     void online(boolean on) { p.edit().putBoolean("online", on).apply(); }
     String service() { return p.getString("service", Online.AIDANCING); }
     void service(String id) { p.edit().putString("service", id).apply(); }
@@ -159,10 +175,10 @@ final class Prefs {
     void dailyMine(boolean on) { p.edit().putBoolean("daily_mine", on).apply(); }
     /** Bản tin trong ngày đọc bằng giọng online, mỗi tin một giọng. */
     // A missing preference is not consent to submit new bulletins for background speech.
-    boolean dailyOnline() { return p.getBoolean("daily_online", false); }
+    boolean dailyOnline() { return false; }
     void dailyOnline(boolean on) { p.edit().putBoolean("daily_online", on).apply(); }
     /** 0: AI Dancing, 1: ZeroTTS, 2: cả hai trang, 3: danh sách giọng của tôi. */
-    int dailyPool() { return p.getInt("daily_pool", 0); }
+    int dailyPool() { return 0; }
     void dailyPool(int v) { p.edit().putInt("daily_pool", v).apply(); }
     boolean dailyPrepare() { return p.getBoolean("daily_prepare", true); }
     void dailyPrepare(boolean on) { p.edit().putBoolean("daily_prepare", on).apply(); }
@@ -237,7 +253,7 @@ final class Prefs {
     int volTranslated() { return p.getInt("vol_translated", 100); }
     void volTranslated(int v) { p.edit().putInt("vol_translated", v).apply(); }
     /** Công cụ đọc bản dịch: 0 giọng hệ thống, 1 giọng online. */
-    int trTool() { return p.getInt("tr_tool", 0); }
+    int trTool() { return 0; }
     String trEngine() { return p.getString("tr_engine", ""); }
     String trVoiceName() { return p.getString("tr_voice", ""); }
     float trRate() { return p.getFloat("tr_rate", 1.0f); }
@@ -246,9 +262,8 @@ final class Prefs {
         String[] x = p.getString("tr_online", "").split("\\|", 3);
         return x.length == 3 ? new Voice(x[0], x[1], x[2], true) : null;
     }
-    void trVoice(int tool, String engine, String voice, float rate, Voice online) {
-        p.edit().putInt("tr_tool", tool).putString("tr_engine", engine).putString("tr_voice", voice).putFloat("tr_rate", rate)
-                .putString("tr_online", online == null ? "" : online.service + "|" + online.id + "|" + online.name).apply();
+    void trVoice(String engine, String voice, float rate) {
+        p.edit().putString("tr_engine", engine).putString("tr_voice", voice).putFloat("tr_rate", rate).apply();
     }
     /** Khóa API Google (Gemini) và mô hình; trống thì dịch bằng Google Dịch. */
     String apiKey() { return p.getString("api_key", ""); }

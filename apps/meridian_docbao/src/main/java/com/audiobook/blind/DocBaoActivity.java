@@ -203,8 +203,6 @@ public class DocBaoActivity extends DocBaoScreen {
             intent.removeExtra(DocBaoHost.EXTRA_CUSTOM_TEXT);
             intent.removeExtra(DocBaoHost.EXTRA_CUSTOM_TITLE);
             String format = intent.getStringExtra(DocumentRequest.FORMAT);
-            String service = intent.getStringExtra(DocumentRequest.SERVICE);
-            String voiceId = intent.getStringExtra(DocumentRequest.VOICE);
             intent.removeExtra(DocumentRequest.FORMAT);
             intent.removeExtra(DocumentRequest.SERVICE);
             intent.removeExtra(DocumentRequest.VOICE);
@@ -215,7 +213,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 ArticleFiles.Format type = "wav".equals(format) ? ArticleFiles.Format.WAV : ArticleFiles.Format.MP3;
                 // Tool preview never starts playback or writes a file by itself.
                 openCustomText(customTitle, customText, false);
-                confirmExport(file, type, service == null ? "" : service, voiceId == null ? "" : voiceId);
+                confirmExport(file, type);
             } else openCustomText(customTitle, customText);
             return;
         }
@@ -780,11 +778,9 @@ public class DocBaoActivity extends DocBaoScreen {
     private void menuScreen() {
         settingsPage("Cài đặt");
         if (settingsOnly() && history.isEmpty()) setting("Quay lại", this::finish);
-        String voiceMode = prefs.online() ? "Trực tuyến" : "Ngoại tuyến";
-        actions(setting("Giọng đọc (" + voiceMode + ")", () -> show(this::voiceScreen)),
-                prefs.online() ? this::onlineActs : this::systemActs);
+        actions(setting("Giọng đọc", () -> show(this::voiceScreen)), this::systemActs);
         actions(setting("Bản tin tự động", () -> show(dailySettingsR)), this::dailyActs);
-        actions(setting("Báo quốc tế và dịch thuật", () -> { dTool = -1; show(intlR); }), this::intlActs);
+        actions(setting("Báo quốc tế và dịch thuật", () -> { dEngine = null; show(intlR); }), this::intlActs);
         actions(setting("Cài đặt chung", () -> show(generalR)), this::generalActs);
         if (!settingsOnly()) {
             int savedCnt = SavedArticles.count(this);
@@ -840,8 +836,8 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(new Act("Tủ bài đọc sau", this::openSavedScreen));
         out.add(new Act("Đọc từ liên kết", this::promptOpenUrl));
         out.add(new Act("Làm mới tin", () -> { tab(false); loadFeed(); }));
-        out.add(new Act("Giọng đọc (" + (prefs.online() ? "Trực tuyến" : "Ngoại tuyến") + ")", () -> { menu(); show(this::voiceScreen); }));
-        out.add(new Act("Báo quốc tế và dịch thuật", () -> { menu(); dTool = -1; show(intlR); }));
+        out.add(new Act("Giọng đọc", () -> { menu(); show(this::voiceScreen); }));
+        out.add(new Act("Báo quốc tế và dịch thuật", () -> { menu(); dEngine = null; show(intlR); }));
         out.add(new Act("Bản tin tự động", () -> { menu(); show(dailySettingsR); }));
         out.add(new Act("Cài đặt chung", () -> { menu(); show(generalR); }));
     }
@@ -862,21 +858,10 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(flip("đọc báo quốc tế bằng giọng tiếng Anh", prefs.englishVoice(), on -> saveSystem(r, pi, on)));
     }
 
-    private void onlineActs(List<Act> out) {
-        out.add(flip("giọng đọc online", prefs.online(), on -> prefs.online(on)));
-        out.add(flip("xoay vòng giọng, mỗi bài một giọng", prefs.rotate(), on -> prefs.rotate(on)));
-        float sp = prefs.onlineSpeed();
-        out.add(new Act("Tăng tốc độ giọng online, hiện " + fmt(sp), () -> { float v = Math.min(2f, Math.round(sp * 10 + 1) / 10f); prefs.onlineSpeed(v); tell("Tốc độ giọng online " + fmt(v)); }));
-        out.add(new Act("Giảm tốc độ giọng online, hiện " + fmt(sp), () -> { float v = Math.max(0.5f, Math.round(sp * 10 - 1) / 10f); prefs.onlineSpeed(v); tell("Tốc độ giọng online " + fmt(v)); }));
-        for (String sv : Online.SERVICES) if (!sv.equals(prefs.service()))
-            out.add(new Act("Đổi trang online sang " + Online.serviceName(sv), () -> { prefs.service(sv); onlineService = sv; tell("Trang online " + Online.serviceName(sv)); }));
-    }
-
     private void generalActs(List<Act> out) {
         out.add(flip("tự động đọc khi mở bài báo", prefs.autoRead(), on -> prefs.autoRead(on)));
         out.add(flip("đọc liên tục", prefs.continuous(), on -> prefs.continuous(on)));
         out.add(flip("hiệu ứng chuyển bài", prefs.chime(), on -> prefs.chime(on)));
-        out.add(flip("tự tăng tốc giọng online đọc chậm", prefs.evenVoices(), on -> prefs.evenVoices(on)));
         int size = prefs.textSize();
         out.add(new Act("Tăng cỡ chữ, hiện " + size, () -> { prefs.textSize(Math.min(34, size + 2)); tell("Cỡ chữ " + prefs.textSize()); }));
         out.add(new Act("Giảm cỡ chữ, hiện " + size, () -> { prefs.textSize(Math.max(14, size - 2)); tell("Cỡ chữ " + prefs.textSize()); }));
@@ -917,7 +902,6 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void dailyActs(List<Act> out) {
         out.add(flip("tự động tổng hợp bản tin khi tới giờ", prefs.dailyAuto(), this::setDailyAuto));
-        out.add(flip("gửi bản tin đến AI Dancing hoặc ZeroTTS theo bộ giọng đã chọn", prefs.dailyOnline(), on -> prefs.dailyOnline(on)));
         out.add(new Act("Tốc độ phát " + speedText() + ", bấm để đổi", this::cycleSpeed));
         out.add(flip("dự báo thời tiết trong bản tin", prefs.weather(), on -> prefs.weather(on)));
         out.add(flip("bản tin Tuần qua có gì", prefs.weekOn(), on -> { prefs.weekOn(on); Daily.schedule(this); Hot.schedule(this); }));
@@ -1453,31 +1437,19 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void playArticle() {
         Feed.Story s = articleList.get(articleIndex);
-        if (DocumentRequest.custom(s.url) && prefs.online() && DocumentRequest.selected(prefs, "", "") == null) {
-            say("Chưa bật giọng trực tuyến. Chọn giọng trong Cài đặt rồi thử lại.");
-            return;
-        }
         articleProgram = DocumentRequest.custom(s.url)
                 ? new NewsService.Program(s.source, Collections.singletonList(s), false, 0)
                 : new NewsService.Program(s.source, articleList, false, articleIndex);
         NewsService.start(this, articleProgram);
     }
 
-    private void confirmExport(ArticleFiles file, ArticleFiles.Format type, String service, String voiceId) {
-        boolean online = prefs.online();
-        Prefs.Voice selected = DocumentRequest.selected(prefs, service, voiceId);
-        if (selected == null && (online || !service.isEmpty() || !voiceId.isEmpty())) {
-            say("Giọng yêu cầu chưa bật trong Cài đặt.");
-            return;
-        }
-        String info = online ? "Văn bản sẽ được gửi tới " + Online.serviceName(selected.service)
-                + ", giọng " + selected.name + "." : "Dùng giọng ngoại tuyến đã đặt.";
+    private void confirmExport(ArticleFiles file, ArticleFiles.Format type) {
+        Prefs.Voice selected = DocumentRequest.selected(prefs, "", "");
         showDialog(new AlertDialog.Builder(this).setTitle("Tạo " + type.extension.toUpperCase(Locale.ROOT) + " trong Download")
-                .setMessage(info).setNegativeButton("Hủy", null)
+                .setNegativeButton("Hủy", null)
                 .setPositiveButton("Tạo tệp", (d, w) -> {
-                    Prefs.Voice current = DocumentRequest.selected(prefs, service, voiceId);
-                    if (online != prefs.online() || (selected == null ? current != null
-                            : current == null || !selected.key().equals(current.key()))) {
+                    Prefs.Voice current = DocumentRequest.selected(prefs, "", "");
+                    if (selected == null ? current != null : current == null || !selected.key().equals(current.key())) {
                         say("Giọng đọc đã thay đổi. Hãy tạo tệp lại.");
                         return;
                     }
@@ -1555,11 +1527,6 @@ public class DocBaoActivity extends DocBaoScreen {
         text(content, s.source + (s.time > 0 ? " · " + dayClock.format(new Date(s.time)) : "") + " · bài " + (articleIndex + 1) + " trên " + articleList.size()
                 + (mode == Prefs.READ_BOTH ? " · song ngữ" : mode == Prefs.READ_TRANSLATED ? " · bản dịch" : "")
                 + (savedPos > 0 ? " · đang nhớ đoạn " + (savedPos + 1) : ""), 14, MUTED);
-        if (DocumentRequest.custom(s.url)) {
-            Prefs.Voice voice = prefs.online() ? DocumentRequest.selected(prefs, "", "") : null;
-            text(content, voice == null ? "Phát văn bản theo cài đặt giọng đọc."
-                    : "Khi phát, nội dung văn bản được gửi tới " + Online.serviceName(voice.service) + ".", 14, MUTED);
-        }
         // Thân bài chia thành từng đoạn riêng: người dùng tự vuốt qua từng đoạn bằng TalkBack hoặc đọc bằng mắt.
         LinearLayout bodyBox = new LinearLayout(this);
         bodyBox.setOrientation(LinearLayout.VERTICAL);
@@ -1926,10 +1893,6 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void download(ArticleFiles f, ArticleFiles.Format format, boolean english) {
         Prefs.Voice voice = format.audio() ? DocumentRequest.selected(prefs, "", "") : null;
-        if (format.audio() && prefs.online() && voice == null) {
-            say("Chưa chọn giọng trực tuyến. Hãy chọn giọng rồi xuất lại.");
-            return;
-        }
         exportFile(f, format, english, voice);
     }
 
@@ -2001,85 +1964,12 @@ public class DocBaoActivity extends DocBaoScreen {
 
     // ------------------------------------------------------------------ bản tin sắp lên sóng: chọn giọng riêng
 
-    private final Map<String, List<Prefs.Voice>> slotDraft = new HashMap<>();
-
-    private static List<Prefs.Voice> allVoices() {
-        List<Prefs.Voice> out = new ArrayList<>();
-        for (String sv : Online.SERVICES) for (Online.VoiceInfo v : Online.voices(sv)) out.add(new Prefs.Voice(v.service, v.id, v.name, true));
-        return out;
-    }
-
-    private List<Prefs.Voice> draftFor(Daily.Slot slot) {
-        List<Prefs.Voice> d = slotDraft.get(slot.name());
-        if (d == null) { d = prefs.slotVoices(slot.name()); slotDraft.put(slot.name(), d); }
-        return d;
-    }
-
-    private static int indexOf(List<Prefs.Voice> list, Prefs.Voice v) {
-        for (int i = 0; i < list.size(); i++) if (list.get(i).key().equals(v.key())) return i;
-        return -1;
-    }
-
-    private String voicesLine(Daily.Slot slot) {
-        List<Prefs.Voice> saved = prefs.slotVoices(slot.name());
-        if (saved.isEmpty()) return "giọng theo Cài đặt bản tin";
-        if (saved.size() <= 3) {
-            List<String> n = new ArrayList<>();
-            for (Prefs.Voice v : saved) n.add(v.name);
-            return "giọng " + String.join(", ", n) + " (xoay vòng)";
-        }
-        return saved.size() + " giọng đã chọn, xoay vòng";
-    }
-
     private void upcomingCard(Daily.Upcoming u, long now) {
         boolean today = Daily.today(u.at).equals(Daily.today(now));
         boolean building = now >= u.at - Daily.LEAD_MINUTES * 60_000L;
         String when = (today ? "hôm nay" : "ngày mai") + " lúc " + u.slot.clock();
-        String sub = (building ? "Đang tổng hợp, lên sóng " + when : "Lên sóng " + when + ", tổng hợp trước 5 phút") + " · " + voicesLine(u.slot)
-                + ". Chạm để chọn giọng.";
-        LinearLayout c = card(u.slot.clock() + " · " + u.slot.title, sub, false, () -> pickSlotVoices(u.slot));
-        actions(c, out -> {
-            List<Prefs.Voice> d = draftFor(u.slot);
-            out.add(new Act("Lưu giọng đã chọn, " + (d.isEmpty() ? "dùng giọng theo cài đặt" : d.size() + " giọng"), () -> saveSlotVoices(u.slot)));
-            if (!prefs.slotVoices(u.slot.name()).isEmpty() || !d.isEmpty())
-                out.add(new Act("Bỏ hết giọng đã chọn, dùng giọng theo cài đặt", () -> { d.clear(); saveSlotVoices(u.slot); }));
-            for (Prefs.Voice v : allVoices()) {
-                int at = indexOf(d, v);
-                out.add(new Act((at >= 0 ? "Bỏ giọng " : "Chọn giọng ") + v.label(), () -> {
-                    int i = indexOf(d, v);
-                    if (i >= 0) d.remove(i); else d.add(v);
-                    tell((i >= 0 ? "Đã bỏ " : "Đã chọn ") + v.name + ". " + d.size() + " giọng, chưa lưu.");
-                }));
-            }
-        });
-    }
-
-    private void pickSlotVoices(Daily.Slot slot) {
-        List<Prefs.Voice> all = allVoices(), d = draftFor(slot);
-        String[] names = new String[all.size()];
-        boolean[] on = new boolean[all.size()];
-        for (int i = 0; i < names.length; i++) { names[i] = all.get(i).label(); on[i] = indexOf(d, all.get(i)) >= 0; }
-        showDialog(new AlertDialog.Builder(this).setTitle("Giọng cho " + slot.title + " (đọc xoay vòng theo thứ tự chọn)")
-                .setMultiChoiceItems(names, on, (dlg, w, x) -> {
-                    int i = indexOf(d, all.get(w));
-                    if (x && i < 0) d.add(all.get(w));
-                    if (!x && i >= 0) d.remove(i);
-                })
-                .setPositiveButton("Lưu", (dlg, w) -> saveSlotVoices(slot))
-                .setNeutralButton("Dùng giọng theo cài đặt", (dlg, w) -> { d.clear(); saveSlotVoices(slot); })
-                .setNegativeButton("Hủy", (dlg, w) -> slotDraft.remove(slot.name()))
-                );
-    }
-
-    private void saveSlotVoices(Daily.Slot slot) {
-        List<Prefs.Voice> d = new ArrayList<>(draftFor(slot));
-        prefs.slotVoices(slot.name(), d);
-        slotDraft.remove(slot.name());
-        String msg = d.isEmpty() ? "Đã lưu. " + slot.title + " dùng giọng theo Cài đặt bản tin."
-                : "Đã lưu " + d.size() + " giọng cho " + slot.title + ", đọc xoay vòng theo thứ tự đã chọn.";
-        if (!d.isEmpty() && !prefs.dailyOnline()) msg += " Để dùng, chọn Trực tuyến trong Bản tin tự động.";
-        say(msg);
-        if (current == briefR && history.isEmpty()) { int y = scroll.getScrollY(); briefScreen(); scroll.post(() -> scroll.scrollTo(0, y)); }
+        text(content, u.slot.title + " · " +
+                (building ? "Đang tổng hợp, lên sóng " + when : "Lên sóng " + when + ", tổng hợp trước 5 phút"), 15, MUTED);
     }
 
     /** Dòng phụ của thẻ bản tin: số tin, giờ tổng hợp, tình trạng giọng đọc. */
@@ -2087,10 +1977,6 @@ public class DocBaoActivity extends DocBaoScreen {
         StringBuilder s = new StringBuilder(b.count() + " tin · lúc " + Daily.clockOf(b.created));
         long now = System.currentTimeMillis();
         if (!b.date.equals(Daily.today(now))) s.append(" ").append(b.date.equals(Daily.today(now - 24 * 3600_000L)) ? "hôm qua" : "hôm kia");
-        if (prefs.dailyOnline()) {
-            int[] r = b.ready(Daily.audioDir(this, b.date));
-            if (r[1] > 0 && r[0] < r[1]) s.append(" · giọng đọc ").append(r[0] * 100 / r[1]).append("%");
-        }
         return s.toString();
     }
 
@@ -2339,13 +2225,12 @@ public class DocBaoActivity extends DocBaoScreen {
     private void playDaily(Daily.Bulletin b, int item) {
         android.content.Context app = getApplicationContext();
         work.submit(() -> Daily.heard(app, b));
-        NewsService.Program p = b.program(this, prefs.dailyOnline());
+        NewsService.Program p = b.program(this, false);
         p.start = Math.max(0, Math.min(item, b.count() + 1));
         dailyProgram = p;
         dailyProgramFile = b.file;
         NewsService.start(this, p);
         if (current == bulletinR && opened == b) { markItem(); refreshPlayer(); }
-        if (b.file != null && prefs.dailyOnline()) { Daily.priority = b.file.getName(); Daily.requestAudio(getApplicationContext()); }
     }
 
     private void buildNow(Daily.Slot slot, boolean again) {
@@ -2357,7 +2242,6 @@ public class DocBaoActivity extends DocBaoScreen {
                 say(n > 0 ? "Đã tổng hợp " + n + " bản tin." : n == 0 ? "Không còn bản tin nào thiếu." : "Chưa tải được tin. Hãy kiểm tra mạng rồi thử lại.");
                 if (current == briefR && history.isEmpty()) briefScreen();
             });
-            if (n > 0) Daily.requestAudio(getApplicationContext());
         });
     }
 
@@ -2380,7 +2264,6 @@ public class DocBaoActivity extends DocBaoScreen {
                 if (play) openBulletin(b);
                 else if (current == briefR && history.isEmpty()) briefScreen();
             });
-            if (b != null && !play) Daily.requestAudio(getApplicationContext());
         });
     }
 
@@ -2512,8 +2395,8 @@ public class DocBaoActivity extends DocBaoScreen {
         File out = new File(getCacheDir(), "he-thong-" + exportIds.incrementAndGet() + ".wav");
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         synchronized (this) {
-            exportTts.setLanguage(lang);
-            try { if (!want.isEmpty()) for (Voice v : exportTts.getVoices()) if (v.getName().equals(want)) exportTts.setVoice(v); } catch (RuntimeException ignored) { }
+            if (!DocumentRequest.selectLocalVoice(exportTts, lang, want))
+                throw new java.io.IOException("Bộ đọc này chưa có giọng phù hợp trên máy.");
             exportTts.setSpeechRate(prefs.rate());
             exportTts.setPitch(prefs.pitch());
             exportTts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
@@ -2768,22 +2651,6 @@ public class DocBaoActivity extends DocBaoScreen {
         });
         slider("Số tin mỗi bản tin", 12, 20, prefs.dailyCount(), String::valueOf, prefs::dailyCount);
         setting("Tốc độ phát: " + speedText(), () -> { cycleSpeed(); dailySettings(); });
-        String[] dailySources = {"Ngoại tuyến (theo cài đặt giọng đọc)", "Trực tuyến: gửi nội dung bản tin đến AI Dancing hoặc ZeroTTS theo bộ giọng đã chọn"};
-        setting("Nguồn giọng bản tin: " + (prefs.dailyOnline() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
-            showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng bản tin")
-                    .setSingleChoiceItems(dailySources, prefs.dailyOnline() ? 1 : 0, (d, w) -> {
-                        d.dismiss();
-                        prefs.dailyOnline(w == 1);
-                        dailySettings();
-                    }).setNegativeButton("Đóng", null));
-        });
-        if (prefs.dailyOnline()) {
-            String[] pools = {"AI Dancing, 51 giọng", "ZeroTTS, 8 giọng", "Cả hai trang", "Danh sách giọng trực tuyến của tôi"};
-            setting("Bộ giọng trực tuyến: " + pools[Math.max(0, Math.min(3, prefs.dailyPool()))], () -> showDialog(new AlertDialog.Builder(this).setTitle("Bộ giọng cho bản tin")
-                    .setItems(pools, (d, w) -> { prefs.dailyPool(w); say("Áp dụng cho các bản tin tổng hợp từ giờ."); dailySettings(); })));
-            settingSwitch("Tự tạo âm thanh bằng dịch vụ đã chọn", prefs.dailyPrepare(), v -> { prefs.dailyPrepare(v); if (v) Daily.requestAudio(this); });
-            settingSwitch("Tăng tốc giọng trực tuyến đọc chậm", prefs.evenVoices(), v -> prefs.evenVoices(v));
-        }
         settingSwitch("Thông báo bản tin mới", prefs.dailyNotify(), this::setDailyNotify);
         String weather = prefs.weather() ? Weather.sentenceFromLauncher(this) : "";
         String weatherLabel = "Đọc dự báo thời tiết";
@@ -2814,12 +2681,6 @@ public class DocBaoActivity extends DocBaoScreen {
                     .setItems(new String[]{"Nghe nhạc mở đầu", "Nghe tiếng chuyển tin", "Nghe nhạc kết thúc"}, (d2, k) -> sfx(themes[w], kindOf(k)))
                     .setNegativeButton("Đóng", null))).setNegativeButton("Đóng", null));
         });
-        if (prefs.dailyOnline()) setting("Tạo sẵn âm thanh ngay", () -> {
-            if (!prefs.dailyPrepare()) { say("Hãy bật tự tạo âm thanh trước."); return; }
-            Daily.requestAudio(this);
-            say("Đã yêu cầu tạo âm thanh.");
-        });
-        setting("Xóa giọng đọc đã tạo sẵn", () -> { Daily.deleteAudio(this); say("Đã xóa."); });
         setting("Nhật ký chạy nền", this::backgroundLog);
     }
 
@@ -2842,7 +2703,7 @@ public class DocBaoActivity extends DocBaoScreen {
         try {
             for (Voice v : engine.getVoices()) {
                 String lang = v.getLocale().getLanguage();
-                if (vietnamese ? lang.equals("vi") : lang.equals("en")) list.add(v);
+                if (!v.isNetworkConnectionRequired() && (vietnamese ? lang.equals("vi") : lang.equals("en"))) list.add(v);
             }
         } catch (RuntimeException ignored) { }
         Collections.sort(list, (a, b) -> a.getName().compareTo(b.getName()));
@@ -2851,22 +2712,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void voiceScreen() {
         settingsPage("Giọng đọc");
-        String[] sources = {"Ngoại tuyến (giọng hệ thống / Trợ lý Meridian)", "Trực tuyến: gửi bài báo và văn bản đến AI Dancing hoặc ZeroTTS theo giọng đã chọn khi phát, tự đọc hoặc xuất âm thanh"};
-        setting("Nguồn đang dùng: " + (prefs.online() ? "Trực tuyến" : "Ngoại tuyến"), () -> {
-            showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc")
-                    .setSingleChoiceItems(sources, prefs.online() ? 1 : 0, (d, w) -> {
-                        d.dismiss();
-                        prefs.online(w == 1);
-                        NewsService n = NewsService.get();
-                        if (n != null) n.reloadVoice();
-                        voiceScreen();
-                    }).setNegativeButton("Đóng", null));
-        });
-        if (prefs.online()) {
-            onlineVoiceSection();
-        } else {
-            systemVoiceSection();
-        }
+        systemVoiceSection();
     }
 
     private void systemVoiceSection() {
@@ -2877,7 +2723,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (tts == null || !targetEngine.equals(ttsFor)) {
             if (tts != null) tts.shutdown();
             ttsFor = targetEngine;
-            TextToSpeech.OnInitListener ready = s -> main.post(() -> { if (titleView.getText().toString().equals("Giọng đọc") && !prefs.online()) voiceScreen(); });
+            TextToSpeech.OnInitListener ready = s -> main.post(() -> { if (titleView.getText().toString().equals("Giọng đọc")) voiceScreen(); });
             tts = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
             return;
         }
@@ -2889,13 +2735,13 @@ public class DocBaoActivity extends DocBaoScreen {
         String engineName = isAiVoice ? aiLabel
                 : (isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy");
         if (!isAssistant && !isAiVoice) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(vEngine)) engineName = e.label;
-        setting("Công cụ: " + engineName, () -> {
+        setting("Bộ đọc: " + engineName, () -> {
             String[] names = new String[engines.size() + 3];
             names[0] = "Mặc định của máy";
             names[1] = aiLabel;
             names[2] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
             for (int i = 0; i < engines.size(); i++) names[i + 3] = engines.get(i).label;
-            showDialog(new AlertDialog.Builder(this).setTitle("Công cụ giọng nói").setItems(names, (d, w) -> {
+            showDialog(new AlertDialog.Builder(this).setTitle("Bộ đọc").setItems(names, (d, w) -> {
                 vEngine = w == 0 ? "" : (w == 1 ? Online.AI_VOICE : (w == 2 ? Online.ASSISTANT : engines.get(w - 3).name));
                 vVi = ""; vEn = "";
                 if (Online.AI_VOICE.equals(vEngine) && !Online.isAiVoiceReady(this)) {
@@ -2906,7 +2752,7 @@ public class DocBaoActivity extends DocBaoScreen {
             }));
         });
         if (isAiVoice) {
-            setting("Giọng tiếng Việt: " + Online.aiVoiceLabel(this, vVi), this::pickAiVoice);
+            setting("Giọng đọc: " + Online.aiVoiceLabel(this, vVi), this::pickAiVoice);
             setting("Chất lượng giọng nói: " + Online.aiQualityLabel(vAiQuality), () ->
                     showDialog(new AlertDialog.Builder(this).setTitle("Chất lượng giọng nói")
                             .setSingleChoiceItems(Online.aiQualityLabels(), vAiQuality, (d, w) -> {
@@ -2916,7 +2762,7 @@ public class DocBaoActivity extends DocBaoScreen {
                             }).setNegativeButton("Đóng", null)));
         } else if (!isAssistant) {
             if (!voicesForLang(tts, true).isEmpty()) {
-                setting("Giọng tiếng Việt: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
+                setting("Giọng đọc: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
             }
             if (!voicesForLang(tts, false).isEmpty()) {
                 setting("Giọng tiếng Anh (báo quốc tế): " + (vEn.isEmpty() ? "mặc định" : vEn), () -> pickVoice(false));
@@ -2941,20 +2787,13 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void pickVoice(boolean vietnamese) {
-        List<Voice> list = new ArrayList<>();
-        try {
-            for (Voice v : tts.getVoices()) {
-                String lang = v.getLocale().getLanguage();
-                if (vietnamese ? lang.equals("vi") : lang.equals("en")) list.add(v);
-            }
-        } catch (RuntimeException ignored) { }
-        Collections.sort(list, (a, b) -> a.getName().compareTo(b.getName()));
+        List<Voice> list = voicesForLang(tts, vietnamese);
         if (list.isEmpty()) { say("Công cụ này chưa có giọng " + (vietnamese ? "tiếng Việt" : "tiếng Anh") + "."); return; }
         String[] names = new String[list.size() + 1];
         names[0] = "Mặc định";
         for (int i = 0; i < list.size(); i++) {
             Voice v = list.get(i);
-            names[i + 1] = v.getName() + (v.isNetworkConnectionRequired() ? " (cần mạng)" : "") + " · " + v.getLocale().getDisplayCountry(new Locale("vi"));
+            names[i + 1] = v.getName() + " · " + v.getLocale().getDisplayCountry(new Locale("vi"));
         }
         showDialog(new AlertDialog.Builder(this).setTitle(vietnamese ? "Giọng tiếng Việt" : "Giọng tiếng Anh").setItems(names, (d, w) -> {
             String name = w == 0 ? "" : list.get(w - 1).getName();
@@ -2993,89 +2832,35 @@ public class DocBaoActivity extends DocBaoScreen {
                 say("Đang tải xuống dữ liệu giọng nói…");
                 return;
             }
-            previewOnline(Online.AI_VOICE, Online.encodeAiVoice(vVi, vAiQuality));
+            previewLocalVoice(Online.AI_VOICE, Online.encodeAiVoice(vVi, vAiQuality));
             return;
         }
         if (!english && Online.ASSISTANT.equals(vEngine)) {
-            previewOnline(Online.ASSISTANT, "default");
+            previewLocalVoice(Online.ASSISTANT, "default");
             return;
         }
         if (tts == null) return;
         tts.setSpeechRate(vRate);
         tts.setPitch(vPitch);
         String want = english ? vEn : vVi;
-        boolean set = false;
-        try { if (!want.isEmpty()) for (Voice v : tts.getVoices()) if (v.getName().equals(want)) { tts.setVoice(v); set = true; } } catch (RuntimeException ignored) { }
-        if (!set) tts.setLanguage(english ? Locale.US : new Locale("vi", "VN"));
+        if (!DocumentRequest.selectLocalVoice(tts, english ? Locale.US : VoiceProfile.VIETNAMESE, want)) {
+            say("Bộ đọc này chưa có giọng phù hợp trên máy.");
+            return;
+        }
         tts.speak(english ? "This is the voice for international news." : "Đây là giọng đọc báo của bạn. Chúc bạn một ngày tốt lành.", TextToSpeech.QUEUE_FLUSH, null, "thu");
     }
 
-    // ------------------------------------------------------------------ giọng nói online
+    // ------------------------------------------------------------------ nghe thử giọng đọc
 
     private MediaPlayer previewPlayer;
-    private String onlineService;
-
-    private void onlineVoiceSection() {
-        if (onlineService == null) onlineService = prefs.service();
-        setting("Trang giọng trực tuyến: " + Online.serviceName(onlineService), () -> {
-            String[] names = new String[Online.SERVICES.length];
-            for (int i = 0; i < names.length; i++) names[i] = Online.serviceName(Online.SERVICES[i]) + " · " + Online.voices(Online.SERVICES[i]).size() + " giọng";
-            showDialog(new AlertDialog.Builder(this).setTitle("Chọn trang giọng trực tuyến").setItems(names, (d, w) -> {
-                onlineService = Online.SERVICES[w];
-                prefs.service(onlineService);
-                voiceScreen();
-            }));
-        });
-        List<Prefs.Voice> mine = prefs.voices();
-        Button addVoice = setting("Thêm giọng " + Online.serviceName(onlineService) + " (" + mine.size() + " đã lưu)", this::pickOnlineVoice);
-        for (Prefs.Voice v : mine) {
-            settingSwitch(v.label(), v.on, on -> {
-                List<Prefs.Voice> all = prefs.voices();
-                for (Prefs.Voice x : all) if (x.key().equals(v.key())) x.on = on;
-                prefs.voices(all);
-            });
-            setting("Nghe thử hoặc xóa " + v.label(), () ->
-                showDialog(new AlertDialog.Builder(this).setTitle(v.label())
-                        .setItems(new String[]{"Nghe thử", "Xóa giọng"}, (d, w) -> {
-                            if (w == 0) { previewOnline(v.service, v.id); return; }
-                            List<Prefs.Voice> all = prefs.voices();
-                            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equals(v.key())) all.remove(i);
-                            prefs.voices(all);
-                            settingItem = content.indexOfChild(addVoice);
-                            voiceScreen();
-                        }).setNegativeButton("Hủy", null)));
-        }
-        settingSwitch("Đổi giọng sau mỗi bài", prefs.rotate(), on -> prefs.rotate(on));
-        settingSwitch("Tăng tốc giọng trực tuyến đọc chậm", prefs.evenVoices(), on -> prefs.evenVoices(on));
-        slider("Tốc độ giọng trực tuyến", 50, 200, Math.round(prefs.onlineSpeed() * 100), v -> times(v / 100f), v -> prefs.onlineSpeed(v / 100f));
-    }
-
-    private void pickOnlineVoice() {
-        List<Online.VoiceInfo> list = Online.voices(onlineService);
-        String[] names = new String[list.size()];
-        for (int i = 0; i < names.length; i++) names[i] = list.get(i).name;
-        showDialog(new AlertDialog.Builder(this).setTitle("Giọng của " + Online.serviceName(onlineService)).setItems(names, (d, w) -> {
-            Online.VoiceInfo v = list.get(w);
-            showDialog(new AlertDialog.Builder(this).setTitle(v.name).setItems(new String[]{"Nghe thử", "Thêm vào danh sách giọng đã chọn"}, (d2, w2) -> {
-                if (w2 == 0) { previewOnline(v.service, v.id); pickOnlineVoice(); return; }
-                List<Prefs.Voice> all = prefs.voices();
-                for (Prefs.Voice x : all) if (x.service.equals(v.service) && x.id.equals(v.id)) { say("Giọng này đã có trong danh sách."); return; }
-                all.add(new Prefs.Voice(v.service, v.id, v.name, true));
-                prefs.voices(all);
-                say("Đã thêm " + v.name);
-                voiceScreen();
-            }).setNegativeButton("Đóng", null));
-        }).setNegativeButton("Đóng", null));
-    }
-
-    private void previewOnline(String service, String id) {
+    private void previewLocalVoice(String service, String id) {
         stopPreview();
         say("Đang tạo giọng nghe thử, chờ vài giây…");
         work.submit(() -> {
             try {
                 String sample = Online.AI_VOICE.equals(service)
                         ? "Đây là giọng đọc báo của bạn. Chúc bạn một ngày tốt lành."
-                        : "Xin chào, đây là giọng đọc báo online của bạn.";
+                        : "Xin chào, đây là giọng đọc báo của bạn.";
                 File f = Online.speak(getCacheDir(), service, id, sample, new Online.Call());
                 main.post(() -> {
                     try {
@@ -3136,11 +2921,9 @@ public class DocBaoActivity extends DocBaoScreen {
 
     // ------------------------------------------------------------------ báo quốc tế: dịch và giọng đọc bản dịch
 
-    private int dTool = -1;
-    private String dEngine = "", dVoice = "";
+    private String dEngine, dVoice = "";
     private int dAiQuality = Online.QUALITY_MEDIUM;
     private float dRate = 1f;
-    private Prefs.Voice dOnline;
     private TextToSpeech trPreview;
     private String trPreviewFor;
     private static final String[] READ_MODES = {"Chỉ đọc nội dung gốc", "Đọc song ngữ (hai giọng đọc chồng lên nhau)", "Chỉ đọc nội dung dịch"};
@@ -3148,7 +2931,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void intlScreen() {
         settingsPage("Báo quốc tế");
-        if (dTool < 0) { dTool = prefs.trTool(); dEngine = prefs.trEngine(); dVoice = prefs.trVoiceName(); dRate = prefs.trRate(); dOnline = prefs.trOnline(); dAiQuality = prefs.trAiQuality(); }
+        if (dEngine == null) { dEngine = prefs.trEngine(); dVoice = prefs.trVoiceName(); dRate = prefs.trRate(); dAiQuality = prefs.trAiQuality(); }
         settingSwitch("Dịch tiêu đề bài báo", prefs.trTitle(), on -> { prefs.trTitle(on); if (adapter != null) adapter.notifyDataSetChanged(); });
         settingSwitch("Dịch nội dung bài báo", prefs.trContent(), on -> prefs.trContent(on));
         setting("Chế độ đọc: " + READ_MODES[prefs.readMode()], () -> showDialog(new AlertDialog.Builder(this).setTitle("Chế độ đọc báo quốc tế")
@@ -3167,64 +2950,56 @@ public class DocBaoActivity extends DocBaoScreen {
             slider("Âm lượng giọng dịch", 0, 100, prefs.volTranslated(), v -> v + "%", prefs::volTranslated);
         }
         if (prefs.readMode() == Prefs.READ_ORIGINAL) return;
-        String[] tools = {"Ngoại tuyến (giọng hệ thống / Trợ lý Meridian)", "Trực tuyến: gửi văn bản đến giọng đã chọn ở AI Dancing hoặc ZeroTTS"};
-        setting("Nguồn giọng đọc bản dịch: " + (dTool == 1 ? "Trực tuyến" : "Ngoại tuyến"), () -> showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc bản dịch")
-                .setSingleChoiceItems(tools, dTool == 1 ? 1 : 0, (d, w) -> { d.dismiss(); dTool = w; intlScreen(); }).setNegativeButton("Đóng", null)));
-        if (dTool != 1) {
-            boolean isAiVoice = Online.AI_VOICE.equals(dEngine);
-            boolean isAssistant = Online.ASSISTANT.equals(dEngine);
-            String targetEngine = (isAssistant || isAiVoice) ? "" : dEngine;
-            if (trPreview == null || !targetEngine.equals(trPreviewFor)) {
-                if (trPreview != null) trPreview.shutdown();
-                trPreviewFor = targetEngine;
-                TextToSpeech.OnInitListener ready = st -> main.post(() -> { if (current == intlR) intlScreen(); });
-                trPreview = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
-            } else {
-                List<TextToSpeech.EngineInfo> engines = trPreview.getEngines();
-                String aiStatus = Online.aiVoiceDownloadStatus(this);
-                String aiLabel = aiStatus != null && !aiStatus.isEmpty()
-                        ? "Giọng nói AI (" + aiStatus + ")"
-                        : "Giọng nói AI";
-                String engineName = isAiVoice ? aiLabel
-                        : (isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy");
-                if (!isAssistant && !isAiVoice) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
-                setting("Công cụ giọng nói: " + engineName, () -> {
-                    String[] names = new String[engines.size() + 3];
-                    names[0] = "Mặc định của máy";
-                    names[1] = aiLabel;
-                    names[2] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
-                    for (int i = 0; i < engines.size(); i++) names[i + 3] = engines.get(i).label;
-                    showDialog(new AlertDialog.Builder(this).setTitle("Công cụ giọng nói").setItems(names, (d, w) -> {
-                        dEngine = w == 0 ? "" : (w == 1 ? Online.AI_VOICE : (w == 2 ? Online.ASSISTANT : engines.get(w - 3).name));
-                        dVoice = "";
-                        if (Online.AI_VOICE.equals(dEngine) && !Online.isAiVoiceReady(this)) {
-                            Online.ensureAiVoiceDownloading(this);
-                            say("Đang tải xuống dữ liệu giọng nói…");
-                        }
-                        intlScreen();
-                    }));
-                });
-                if (isAiVoice) {
-                    setting("Giọng đọc bản dịch: " + Online.aiVoiceLabel(this, dVoice), this::pickTrAiVoice);
-                    setting("Chất lượng giọng nói: " + Online.aiQualityLabel(dAiQuality), () ->
-                            showDialog(new AlertDialog.Builder(this).setTitle("Chất lượng giọng nói")
-                                    .setSingleChoiceItems(Online.aiQualityLabels(), dAiQuality, (d, w) -> {
-                                        d.dismiss();
-                                        dAiQuality = Online.clampQuality(w);
-                                        intlScreen();
-                                    }).setNegativeButton("Đóng", null)));
-                } else if (!isAssistant && !voicesForLang(trPreview, true).isEmpty()) {
-                    setting("Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
-                }
-                slider("Tốc độ giọng dịch", 25, 300, Math.round(dRate * 100), v -> times(v / 100f), v -> dRate = v / 100f);
-            }
+        boolean isAiVoice = Online.AI_VOICE.equals(dEngine);
+        boolean isAssistant = Online.ASSISTANT.equals(dEngine);
+        String targetEngine = (isAssistant || isAiVoice) ? "" : dEngine;
+        if (trPreview == null || !targetEngine.equals(trPreviewFor)) {
+            if (trPreview != null) trPreview.shutdown();
+            trPreviewFor = targetEngine;
+            TextToSpeech.OnInitListener ready = st -> main.post(() -> { if (current == intlR) intlScreen(); });
+            trPreview = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
         } else {
-            setting("Giọng online đọc bản dịch: " + (dOnline == null ? "chưa chọn" : dOnline.label()), this::pickTrOnline);
+            List<TextToSpeech.EngineInfo> engines = trPreview.getEngines();
+            String aiStatus = Online.aiVoiceDownloadStatus(this);
+            String aiLabel = aiStatus != null && !aiStatus.isEmpty()
+                    ? "Giọng nói AI (" + aiStatus + ")"
+                    : "Giọng nói AI";
+            String engineName = isAiVoice ? aiLabel
+                    : (isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy");
+            if (!isAssistant && !isAiVoice) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
+            setting("Bộ đọc: " + engineName, () -> {
+                String[] names = new String[engines.size() + 3];
+                names[0] = "Mặc định của máy";
+                names[1] = aiLabel;
+                names[2] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
+                for (int i = 0; i < engines.size(); i++) names[i + 3] = engines.get(i).label;
+                showDialog(new AlertDialog.Builder(this).setTitle("Bộ đọc").setItems(names, (d, w) -> {
+                    dEngine = w == 0 ? "" : (w == 1 ? Online.AI_VOICE : (w == 2 ? Online.ASSISTANT : engines.get(w - 3).name));
+                    dVoice = "";
+                    if (Online.AI_VOICE.equals(dEngine) && !Online.isAiVoiceReady(this)) {
+                        Online.ensureAiVoiceDownloading(this);
+                        say("Đang tải xuống dữ liệu giọng nói…");
+                    }
+                    intlScreen();
+                }));
+            });
+            if (isAiVoice) {
+                setting("Giọng đọc bản dịch: " + Online.aiVoiceLabel(this, dVoice), this::pickTrAiVoice);
+                setting("Chất lượng giọng nói: " + Online.aiQualityLabel(dAiQuality), () ->
+                        showDialog(new AlertDialog.Builder(this).setTitle("Chất lượng giọng nói")
+                                .setSingleChoiceItems(Online.aiQualityLabels(), dAiQuality, (d, w) -> {
+                                    d.dismiss();
+                                    dAiQuality = Online.clampQuality(w);
+                                    intlScreen();
+                                }).setNegativeButton("Đóng", null)));
+            } else if (!isAssistant && !voicesForLang(trPreview, true).isEmpty()) {
+                setting("Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
+            }
+            slider("Tốc độ giọng dịch", 25, 300, Math.round(dRate * 100), v -> times(v / 100f), v -> dRate = v / 100f);
         }
         setting("Nghe thử bản dịch", this::previewTr);
         setting("Lưu giọng dịch", () -> {
-            if (dTool == 1 && dOnline == null) { say("Hãy chọn một giọng online trước."); return; }
-            prefs.trVoice(dTool == 1 ? 1 : 0, dEngine, dVoice, dRate, dOnline);
+            prefs.trVoice(dEngine, dVoice, dRate);
             prefs.trAiQuality(dAiQuality);
             NewsService n = NewsService.get();
             if (n != null) n.reloadVoice();
@@ -3233,13 +3008,11 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void pickTrVoice() {
-        List<Voice> list = new ArrayList<>();
-        try { for (Voice v : trPreview.getVoices()) if (v.getLocale().getLanguage().equals("vi")) list.add(v); } catch (RuntimeException ignored) { }
-        Collections.sort(list, (a, b) -> a.getName().compareTo(b.getName()));
+        List<Voice> list = voicesForLang(trPreview, true);
         if (list.isEmpty()) { say("Công cụ này chưa có giọng tiếng Việt."); return; }
         String[] names = new String[list.size() + 1];
         names[0] = "Mặc định";
-        for (int i = 0; i < list.size(); i++) names[i + 1] = list.get(i).getName() + (list.get(i).isNetworkConnectionRequired() ? " (cần mạng)" : "");
+        for (int i = 0; i < list.size(); i++) names[i + 1] = list.get(i).getName();
         showDialog(new AlertDialog.Builder(this).setTitle("Giọng đọc bản dịch").setItems(names, (d, w) -> {
             dVoice = w == 0 ? "" : list.get(w - 1).getName();
             intlScreen();
@@ -3247,46 +3020,26 @@ public class DocBaoActivity extends DocBaoScreen {
         }));
     }
 
-    private void pickTrOnline() {
-        String[] services = new String[Online.SERVICES.length];
-        for (int i = 0; i < services.length; i++) services[i] = Online.serviceName(Online.SERVICES[i]) + " · " + Online.voices(Online.SERVICES[i]).size() + " giọng";
-        showDialog(new AlertDialog.Builder(this).setTitle("Chọn trang online").setItems(services, (d, w) -> {
-            List<Online.VoiceInfo> list = Online.voices(Online.SERVICES[w]);
-            String[] names = new String[list.size()];
-            for (int i = 0; i < names.length; i++) names[i] = list.get(i).name;
-            showDialog(new AlertDialog.Builder(this).setTitle("Giọng đọc bản dịch").setItems(names, (d2, w2) -> {
-                Online.VoiceInfo v = list.get(w2);
-                dOnline = new Prefs.Voice(v.service, v.id, v.name, true);
-                intlScreen();
-                previewTr();
-            }).setNegativeButton("Đóng", null));
-        }).setNegativeButton("Đóng", null));
-    }
-
     private void previewTr() {
-        if (dTool == 1) {
-            if (dOnline == null) { say("Hãy chọn một giọng online trước."); return; }
-            previewOnline(dOnline.service, dOnline.id);
-            return;
-        }
         if (Online.AI_VOICE.equals(dEngine)) {
             if (!Online.isAiVoiceReady(this)) {
                 Online.ensureAiVoiceDownloading(this);
                 say("Đang tải xuống dữ liệu giọng nói…");
                 return;
             }
-            previewOnline(Online.AI_VOICE, Online.encodeAiVoice(dVoice, dAiQuality));
+            previewLocalVoice(Online.AI_VOICE, Online.encodeAiVoice(dVoice, dAiQuality));
             return;
         }
         if (Online.ASSISTANT.equals(dEngine)) {
-            previewOnline(Online.ASSISTANT, "default");
+            previewLocalVoice(Online.ASSISTANT, "default");
             return;
         }
         if (trPreview == null) return;
         trPreview.setSpeechRate(dRate);
-        boolean set = false;
-        try { if (!dVoice.isEmpty()) for (Voice v : trPreview.getVoices()) if (v.getName().equals(dVoice)) { trPreview.setVoice(v); set = true; } } catch (RuntimeException ignored) { }
-        if (!set) trPreview.setLanguage(new Locale("vi", "VN"));
+        if (!DocumentRequest.selectLocalVoice(trPreview, VoiceProfile.VIETNAMESE, dVoice)) {
+            say("Bộ đọc này chưa có giọng tiếng Việt trên máy.");
+            return;
+        }
         Bundle params = new Bundle();
         params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, prefs.volTranslated() / 100f);
         trPreview.speak("Đây là giọng đọc bản dịch của báo quốc tế.", TextToSpeech.QUEUE_FLUSH, params, "thu-dich");
@@ -3337,7 +3090,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "Tai nghe: bấm nút một lần để phát hoặc tạm dừng, hai lần để nghe tin sau, ba lần để nghe tin trước, giữ lâu để đọc lại từ đầu tin; rút tai nghe thì tự tạm dừng."},
             {"4. Điểm tin nhanh", "Tự tổng hợp bản tin mặc định tắt. Bật trong Cài đặt, Bản tin tự động để nhận bản tin lúc 6:30, 11:30, 18:00 và 22:30, mỗi bản 12 đến 20 tin; mỗi tin đọc tiêu đề rồi một đến hai đoạn đầu, "
                 + "các tin không lặp lại. Sau lời giới thiệu có dự báo thời tiết nơi bạn ở. Tối Chủ nhật lúc 20 giờ có bản tin Tuần qua có gì. "
-                + "Mỗi bản tin là một thẻ, chạm để mở và nghe ngay. Mục Sắp lên sóng hiện hai bản tin kế tiếp, chạm để chọn giọng online cho bản đó rồi Lưu. "
+                + "Mỗi bản tin là một thẻ, chạm để mở và nghe ngay. Mục Sắp lên sóng hiện hai bản tin kế tiếp. "
                 + "Mục Bản tin đã có xếp từ mới tới cũ; bản tin được giữ 2 ngày rồi tự xóa. "
                 + "Chọn Tùy chọn khác, Tạo bản tin mới: bản tin theo sở thích, hoặc bản tin tùy chọn (tên, báo, chủ đề, giờ tổng hợp, nhạc mở đầu và tiếng chuyển tin). "
                 + "Trong bản tin, chọn Tùy chọn khác để chia sẻ, tải MP3 hoặc quản lý bản tin."},
@@ -3350,7 +3103,7 @@ public class DocBaoActivity extends DocBaoScreen {
                 + "Trong Bản tin tự động, mở Nhật ký chạy nền để xem lịch và các lần chạy. "
                 + "Nếu bấm Buộc dừng trong cài đặt của máy, Android xóa báo thức cho tới khi bạn mở lại Đọc Báo một lần."},
             {"7. Cài đặt", "Chọn tab Cài đặt ở thanh điều hướng dưới cùng. Trong đó có: "
-                + "Giọng đọc (chọn nguồn Ngoại tuyến hoặc Trực tuyến, chỉ hiện bộ đọc và tùy chọn tương ứng); "
+                + "Giọng đọc (chọn Bộ đọc rồi chọn Giọng đọc); "
                 + "Bản tin tự động (khung giờ, số tin, nguồn giọng, thời tiết từ Meridian Launcher, bản tin tuần, âm thanh, nhật ký chạy nền); "
                 + "Báo quốc tế và dịch thuật; Cài đặt chung; cùng Tủ bài đọc sau, Đọc từ liên kết, Bảng nhớ tạm / Ảnh OCR và Hướng dẫn."},
             {"8. Cài đặt chung", "Tự động đọc khi mở bài; Đọc liên tục; Hiệu ứng chuyển bài; "

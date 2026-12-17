@@ -424,8 +424,7 @@ public final class NewsService extends ContextWrapper {
             Voice chosen = null;
             Set<Voice> all = t.getVoices();
             if (all != null && !want.isEmpty()) for (Voice v : all) if (v.getName().equals(want)) chosen = v;
-            if (chosen != null) t.setVoice(chosen);
-            else t.setLanguage(new Locale("vi", "VN"));
+            DocumentRequest.selectLocalVoice(t, VoiceProfile.VIETNAMESE, want);
         } catch (RuntimeException ignored) { }
     }
 
@@ -437,8 +436,7 @@ public final class NewsService extends ContextWrapper {
             Voice chosen = null;
             Set<Voice> all = tts.getVoices();
             if (all != null && !want.isEmpty()) for (Voice v : all) if (v.getName().equals(want)) chosen = v;
-            if (chosen != null) tts.setVoice(chosen);
-            else tts.setLanguage(english ? Locale.US : new Locale("vi", "VN"));
+            DocumentRequest.selectLocalVoice(tts, english ? Locale.US : VoiceProfile.VIETNAMESE, want);
         } catch (RuntimeException ignored) { }
     }
 
@@ -1177,12 +1175,12 @@ public final class NewsService extends ContextWrapper {
                     synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
                     if (!stale(g)) {
                         pause();
-                        status = "Giọng trực tuyến lỗi. Hãy thử lại hoặc chọn ngoại tuyến.";
+                        status = "Bộ đọc chưa tạo được âm thanh. Hãy thử lại hoặc đổi giọng.";
                         changed();
                     }
                     return false;
                 }
-                status = "Giọng online lỗi, đọc tạm bằng giọng hệ thống: " + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
+                status = "Bộ đọc chưa tạo được âm thanh.";
                 changed();
                 synchronized (synth) { synth.remove(v.key() + "|" + s.text); }
             }
@@ -1235,8 +1233,16 @@ public final class NewsService extends ContextWrapper {
         }
         if (current != null && current.document(playingItem) && !DocumentRequest.offline(tts)) {
             pause();
-            status = "Hãy chọn giọng ngoại tuyến đã cài trên máy rồi thử lại.";
+            status = "Hãy chọn giọng đã cài trên máy rồi thử lại.";
             changed();
+            return false;
+        }
+        if (!DocumentRequest.offline(tts)) {
+            if (current == null || current.utilitySegments == null) {
+                pause();
+                status = "Bộ đọc này chưa có giọng phù hợp trên máy.";
+                changed();
+            }
             return false;
         }
         return utter(tts, text, volume, g);
@@ -1261,6 +1267,7 @@ public final class NewsService extends ContextWrapper {
         Bundle params = new Bundle();
         params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
         if (volume < 0.999f) params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Math.max(0f, volume));
+        if (!DocumentRequest.offline(t)) return false;
         boolean utility;
         synchronized (lock) {
             if (g != gen || !alive || paused) return false;
@@ -1489,7 +1496,7 @@ public final class NewsService extends ContextWrapper {
             try {
                 if (tr) { applyTrVoice(t); t.setSpeechRate(prefs.trRate()); }
                 else { applyVoice(english && prefs.englishVoice()); t.setSpeechRate(prefs.rate()); }
-                if (t.synthesizeToFile(text, new Bundle(), tmp, id) != TextToSpeech.SUCCESS) return null;
+                if (!DocumentRequest.offline(t) || t.synthesizeToFile(text, new Bundle(), tmp, id) != TextToSpeech.SUCCESS) return null;
             } catch (RuntimeException e) { return null; }
         }
         long end = System.currentTimeMillis() + 90_000;

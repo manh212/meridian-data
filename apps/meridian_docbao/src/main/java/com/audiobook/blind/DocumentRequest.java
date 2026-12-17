@@ -40,26 +40,41 @@ final class DocumentRequest {
 
     /** Settings are authoritative, including choices saved before 3.2.0. A tool cannot switch sources. */
     static Prefs.Voice selected(Prefs prefs, String service, String id) {
-        if (!prefs.online()) {
-            if (Online.AI_VOICE.equals(prefs.engine()) &&
-                    (service.isEmpty() || Online.AI_VOICE.equals(service))) {
-                String vid = prefs.voiceVi().isEmpty() ? "default" : prefs.voiceVi();
-                if (id.isEmpty() || id.equals(vid) || id.equals("default"))
-                    return new Prefs.Voice(Online.AI_VOICE, Online.encodeAiVoice(vid, prefs.aiQuality()), "Giọng nói AI", true);
-            }
-            if (Online.ASSISTANT.equals(prefs.engine()) &&
-                    (service.isEmpty() || Online.ASSISTANT.equals(service)) && (id.isEmpty() || id.equals("default")))
-                return new Prefs.Voice(Online.ASSISTANT, "default", "Trợ lý Meridian", true);
-            return null;
+        if (Online.AI_VOICE.equals(prefs.engine()) &&
+                (service.isEmpty() || Online.AI_VOICE.equals(service))) {
+            String vid = prefs.voiceVi().isEmpty() ? "default" : prefs.voiceVi();
+            if (id.isEmpty() || id.equals(vid) || id.equals("default"))
+                return new Prefs.Voice(Online.AI_VOICE, Online.encodeAiVoice(vid, prefs.aiQuality()), "Giọng nói AI", true);
         }
-        for (Prefs.Voice v : prefs.activeVoices()) {
-            if (!service.isEmpty() && !v.service.equals(service)) continue;
-            if (!id.isEmpty() && !v.id.equals(id)) continue;
-            if (!Online.ZERO.equals(v.service) && !Online.AIDANCING.equals(v.service)) continue;
-            for (Online.VoiceInfo voice : Online.voices(v.service))
-                if (voice.id.equals(v.id)) return new Prefs.Voice(v.service, v.id, voice.name, true);
-        }
+        if (Online.ASSISTANT.equals(prefs.engine()) &&
+                (service.isEmpty() || Online.ASSISTANT.equals(service)) && (id.isEmpty() || id.equals("default")))
+            return new Prefs.Voice(Online.ASSISTANT, "default", "Trợ lý Meridian", true);
         return null;
+    }
+
+    /** Never choose Android voices marked as needing a network, including legacy saved voices. */
+    static boolean selectLocalVoice(TextToSpeech tts, Locale language, String saved) {
+        try {
+            java.util.Set<Voice> voices = tts.getVoices();
+            if (voices == null) return false;
+            Voice current = tts.getVoice();
+            Voice best = null;
+            for (Voice v : voices) {
+                if (v.isNetworkConnectionRequired() || !language.getLanguage().equals(v.getLocale().getLanguage())) continue;
+                if (v.getName().equals(saved) && tts.setVoice(v) == TextToSpeech.SUCCESS) return offline(tts);
+                if (v.equals(current)) best = v;
+                else if (!java.util.Objects.equals(best, current) || best == null) {
+                    if (best == null || rank(v, language) > rank(best, language)
+                            || rank(v, language) == rank(best, language)
+                            && v.getName().compareTo(best.getName()) < 0) best = v;
+                }
+            }
+            return best != null && tts.setVoice(best) == TextToSpeech.SUCCESS && offline(tts);
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
+    private static int rank(Voice voice, Locale requested) {
+        return requested.getCountry().equals(voice.getLocale().getCountry()) ? 1 : 0;
     }
 
     static boolean offline(TextToSpeech tts) {

@@ -29,18 +29,12 @@ public final class DocBaoToolProvider implements PluginToolProvider {
         JSONArray tools = new JSONArray();
         try {
             tools.put(PluginToolProvider.tool(
-                    "list_online_voices",
-                    "Đọc Báo: Liệt kê giọng đọc online đã cấu hình và có sẵn",
-                    "{}",
-                    false));
-            tools.put(PluginToolProvider.tool(
-                    "synthesize_online_voice",
+                    "synthesize_voice",
                     "Đọc Báo: Mở yêu cầu tạo WAV hoặc MP3 theo giọng đã đặt trong Cài đặt",
-                    "text:string; service?:string (aidancing|zerotts|meridian_assistant); voice_id?:string; format?:string (wav|mp3); title?:string",
-                    true));
+                    "text:string; format?:string (wav|mp3); title?:string", true));
             tools.put(PluginToolProvider.tool(
                     "read_text_in_player",
-                    "Đọc Báo: Mở và đọc văn bản dài bằng trình phát Đọc Báo (hỗ trợ giọng online và xuất MP3)",
+                    "Đọc Báo: Mở và đọc văn bản dài bằng trình phát Đọc Báo",
                     "text:string; title?:string",
                     true));
             tools.put(PluginToolProvider.tool(
@@ -74,10 +68,8 @@ public final class DocBaoToolProvider implements PluginToolProvider {
                         ? new JSONObject()
                         : new JSONObject(arguments);
                 switch (tool) {
-                    case "list_online_voices":
-                        completion.accept(handleListVoices(context));
-                        break;
-                    case "synthesize_online_voice":
+                    case "synthesize_voice":
+                    case "synthesize_online_voice":  // Accept legacy requests using the selected voice.
                         completion.accept(handleSynthesize(context, args));
                         break;
                     case "read_text_in_player":
@@ -97,25 +89,6 @@ public final class DocBaoToolProvider implements PluginToolProvider {
                         "Chưa thực hiện được tác vụ Đọc Báo. Hãy thử lại.", null));
             }
         });
-    }
-
-    private static String handleListVoices(Context context) throws Exception {
-        Prefs prefs = new Prefs(context);
-        JSONArray configured = new JSONArray();
-        for (Prefs.Voice v : prefs.voices()) {
-            configured.put(new JSONObject()
-                    .put("service", v.service)
-                    .put("id", v.id)
-                    .put("name", v.name)
-                    .put("on", v.on));
-        }
-        JSONObject data = new JSONObject()
-                .put("online_enabled", prefs.online())
-                .put("engine", prefs.engine())
-                .put("assistant_available", Online.isAssistantAvailable(context))
-                .put("configured_voices", configured);
-        return PluginToolProvider.result("success",
-                "Đọc Báo có " + configured.length() + " giọng online đã cấu hình.", data);
     }
 
     private static String handleSynthesize(Context context, JSONObject args) throws Exception {
@@ -139,13 +112,7 @@ public final class DocBaoToolProvider implements PluginToolProvider {
         extras.putString(DocBaoHost.EXTRA_CUSTOM_TITLE, DocumentRequest.title(args.optString("title", "")));
         extras.putString(DocBaoHost.EXTRA_CUSTOM_TEXT, text);
         if (!format.isEmpty()) {
-            String service = args.optString("service", "").trim();
-            String id = args.optString("voice_id", "").trim();
-            if ((!service.isEmpty() || !id.isEmpty()) && DocumentRequest.selected(new Prefs(context), service, id) == null)
-                return PluginToolProvider.result("error", "Giọng chưa được bật. Hãy chọn giọng trong Đọc Báo rồi thử lại.", null);
             extras.putString(DocumentRequest.FORMAT, format);
-            extras.putString(DocumentRequest.SERVICE, service);
-            extras.putString(DocumentRequest.VOICE, id);
         }
         if (!PluginHostBridge.launchProxyActivity(context, DocBaoHost.PLUGIN_ID,
                 DocBaoRouterActivity.class.getName(), extras, false))
