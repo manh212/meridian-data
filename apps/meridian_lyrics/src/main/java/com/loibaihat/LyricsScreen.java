@@ -59,6 +59,7 @@ final class LyricsScreen {
     private int position, wordOffset, generation, speechId;
     private int cueRevision;
     private Mode reviewMode;
+    private int projectedWordCount;
     private List<Cue> cues = Collections.emptyList();
     private Song sessionSong;
     private List<String> sessionSentences;
@@ -688,13 +689,21 @@ final class LyricsScreen {
     }
 
     private void projectCues() {
+        int oldCue = currentCue();
+        int cueTop = 0;
+        if (rows != null && oldCue >= 0) {
+            int oldChild = oldCue - rows.getFirstVisiblePosition();
+            if (oldChild >= 0 && oldChild < rows.getChildCount())
+                cueTop = rows.getChildAt(oldChild).getTop() - rows.getPaddingTop();
+        }
         int count = LyricsViewMode.parseCount(reviewPrefs.getString(REVIEW_WORDS, DEFAULT_REVIEW_WORDS));
-        cues = LyricsViewMode.build(song.lines, reviewMode,
-            count > 0 ? count : LyricsViewMode.parseCount(DEFAULT_REVIEW_WORDS));
+        projectedWordCount = count > 0 ? count : LyricsViewMode.parseCount(DEFAULT_REVIEW_WORDS);
+        cues = LyricsViewMode.build(song.lines, reviewMode, projectedWordCount);
         cueRevision++;
         if (rows != null && rows.getAdapter() instanceof BaseAdapter) {
             ((BaseAdapter) rows.getAdapter()).notifyDataSetChanged();
-            if (currentCue() >= 0) rows.setSelection(currentCue());
+            int newCue = currentCue();
+            if (newCue >= 0 && newCue != oldCue) rows.setSelectionFromTop(newCue, cueTop);
         }
     }
 
@@ -769,7 +778,21 @@ final class LyricsScreen {
     }
 
     private LinearLayout addReviewControls() {
-        Button picker = button("Chế độ xem lời: " + reviewMode.label, null);
+        Mode[] modes = Mode.values();
+        String[] modeLabels = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) modeLabels[i] = modes[i].label;
+        Spinner picker = new Spinner(context, Spinner.MODE_DROPDOWN);
+        picker.setId(View.generateViewId());
+        picker.setSaveEnabled(false);
+        picker.setMinimumHeight(dp(48));
+        ArrayAdapter<String> modeAdapter = new ArrayAdapter<>(
+            context, android.R.layout.simple_spinner_item, modeLabels);
+        modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        picker.setAdapter(modeAdapter);
+        picker.setSelection(reviewMode.ordinal(), false);
+        TextView modeLabel = label("Chế độ xem lời", 16);
+        modeLabel.setLabelFor(picker.getId());
+        root.addView(modeLabel, -1, -2);
         root.addView(picker, -1, -2);
         LinearLayout countBox = column();
         EditText count = field(countBox, "Số từ mỗi lượt",
@@ -778,21 +801,28 @@ final class LyricsScreen {
         count.setImeOptions(EditorInfo.IME_ACTION_DONE);
         countBox.setVisibility(reviewMode == Mode.WORD_COUNT ? View.VISIBLE : View.GONE);
         root.addView(countBox, -1, -2);
-        Runnable applyCount = () -> {
-            String value = count.getText().toString().trim();
-            if (LyricsViewMode.parseCount(value) <= 0) {
-                count.setError("Nhập số từ lớn hơn 0");
-                return;
+        count.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable editable) {
+                if (reviewMode != Mode.WORD_COUNT || !canStepLyrics()) return;
+                String value = editable.toString().trim();
+                int parsed = LyricsViewMode.parseCount(value);
+                if (parsed <= 0) {
+                    count.setError(value.isEmpty() ? null : "Nhập số từ lớn hơn 0");
+                    return;
+                }
+                count.setError(null);
+                if (!value.equals(reviewPrefs.getString(REVIEW_WORDS, DEFAULT_REVIEW_WORDS)))
+                    reviewPrefs.edit().putString(REVIEW_WORDS, value).apply();
+                if (projectedWordCount != parsed) projectCues();
             }
-            count.setError(null);
-            reviewPrefs.edit().putString(REVIEW_WORDS, value).apply();
-            projectCues();
-            hideKeyboard();
-        };
-        option(countBox, "Áp dụng số từ", applyCount);
+        });
         count.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;
-            applyCount.run();
+            if (LyricsViewMode.parseCount(count.getText().toString()) <= 0)
+                count.setError("Nhập số từ lớn hơn 0");
+            else hideKeyboard();
             return true;
         });
         Button previous = button("", () -> move(-1));
@@ -802,25 +832,22 @@ final class LyricsScreen {
         stretch(controls, previous);
         stretch(controls, button("Đọc lại", () -> move(0)));
         stretch(controls, next);
-        picker.setOnClickListener(view -> {
-            if (!canStepLyrics()) return;
-            PopupMenu menu = new PopupMenu(context, picker);
-            for (Mode mode : Mode.values())
-                menu.getMenu().add(1, mode.ordinal(), mode.ordinal(), mode.label);
-            menu.getMenu().setGroupCheckable(1, true, true);
-            menu.getMenu().findItem(reviewMode.ordinal()).setChecked(true);
-            menu.setOnMenuItemClickListener(item -> {
-                if (!canStepLyrics()) return false;
-                reviewMode = Mode.values()[item.getItemId()];
+        picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int index, long id) {
+                if (!canStepLyrics() || index < 0 || index >= modes.length || modes[index] == reviewMode)
+                    return;
+                reviewMode = modes[index];
                 reviewPrefs.edit().putString(REVIEW_MODE, reviewMode.name()).apply();
-                picker.setText("Chế độ xem lời: " + reviewMode.label);
                 countBox.setVisibility(reviewMode == Mode.WORD_COUNT ? View.VISIBLE : View.GONE);
-                if (reviewMode != Mode.WORD_COUNT) hideKeyboard();
+                if (reviewMode != Mode.WORD_COUNT) {
+                    count.setText(reviewPrefs.getString(REVIEW_WORDS, DEFAULT_REVIEW_WORDS));
+                    count.setError(null);
+                    hideKeyboard();
+                }
                 setReviewLabels(previous, next);
                 projectCues();
-                return true;
-            });
-            menu.show();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
         return controls;
     }

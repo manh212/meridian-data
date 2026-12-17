@@ -37,6 +37,7 @@ public final class LyricsTest {
         expect(Arrays.asList(KhoLoi.tachTen("Bài - Ca sĩ - Sáng tác Tác giả")),
             Arrays.asList("Bài", "Ca sĩ", "Tác giả"));
         reviewProjection();
+        inlineReviewTransitions();
         automaticCue();
     }
 
@@ -73,6 +74,28 @@ public final class LyricsTest {
         expect(LyricsViewMode.parseCount(""), 0);
         expect(LyricsViewMode.parseCount("999999999999999999999X"), 0);
         expect(LyricsViewMode.parseCount("2147483648"), Integer.MAX_VALUE);
+    }
+
+    private static void inlineReviewTransitions() {
+        expect(LyricsViewMode.Mode.fromPreference(null), LyricsViewMode.Mode.SENTENCE);
+        List<String> raw = Arrays.asList("một hai ba bốn năm sáu bảy tám chín mười",
+            "mười một mười hai mười ba mười bốn mười lăm mười sáu mười bảy mười tám",
+            "câu cuối của bài");
+        int line = 1, offset = raw.get(1).indexOf("sáu");
+        List<LyricsViewMode.Cue> words = LyricsViewMode.build(raw, LyricsViewMode.Mode.WORD, 1);
+        expect(words.get(LyricsViewMode.containing(words, line, offset)).text, "sáu");
+        List<LyricsViewMode.Cue> groups = LyricsViewMode.build(
+            raw, LyricsViewMode.Mode.WORD_COUNT, LyricsViewMode.parseCount("21"));
+        int at = LyricsViewMode.containing(groups, line, offset);
+        expect(at, 1);
+        expect(groups.get(at).text.contains("sáu"), true);
+        List<LyricsViewMode.Cue> larger = LyricsViewMode.build(
+            raw, LyricsViewMode.Mode.WORD_COUNT, LyricsViewMode.parseCount("210"));
+        expect(larger.size(), 1);
+        expect(LyricsViewMode.containing(larger, line, offset), 0);
+        List<LyricsViewMode.Cue> restored = LyricsViewMode.build(raw, LyricsViewMode.Mode.SENTENCE, 210);
+        expect(restored.get(LyricsViewMode.containing(restored, line, offset)).text, raw.get(1));
+        expect(words.get(LyricsViewMode.containing(words, line, offset)).text, "sáu");
     }
 
     private static void automaticCue() {
