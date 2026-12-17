@@ -750,9 +750,7 @@ final class LyricsScreen {
         page(song.title, song.id == 0 && linkedAudioPath != null ? close : this::home, "Tùy chọn", () -> songMenu(song));
         reading = true;
         projectCues();
-        LinearLayout controls = addReviewControls();
-        makeList(true);
-        root.addView(controls, -1, -2);
+        addReviewContent();
         if (isTimedLinked()) {
             LinearLayout syncBar = bar();
             stretch(syncBar, button("Lệch -0.5s", () -> {
@@ -777,7 +775,7 @@ final class LyricsScreen {
         notifySessionChanged();
     }
 
-    private LinearLayout addReviewControls() {
+    private void addReviewContent() {
         Mode[] modes = Mode.values();
         String[] modeLabels = new String[modes.length];
         for (int i = 0; i < modes.length; i++) modeLabels[i] = modes[i].label;
@@ -828,6 +826,7 @@ final class LyricsScreen {
         Button previous = button("", () -> move(-1));
         Button next = button("", () -> move(1));
         setReviewLabels(previous, next);
+        makeList(true);
         LinearLayout controls = bar();
         stretch(controls, previous);
         stretch(controls, button("Đọc lại", () -> move(0)));
@@ -849,7 +848,6 @@ final class LyricsScreen {
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
-        return controls;
     }
 
     private void setReviewLabels(Button previous, Button next) {
