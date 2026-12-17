@@ -1,0 +1,97 @@
+name: Publish VieNeu INT4 CB8 R5
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/publish-vieneu-int4-r5.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: vieneu-int4-cb8-r5
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: vieneu-int4-cb8-r5
+      ARCHIVE: vieneu-turbo-int4-cb8-r5.zip
+      DIGEST: 52b7921b92650c150ec25f144153b26e7b747f61e5afa0494324884accbcd96e
+    steps:
+      - name: Fetch and verify the pinned model
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, zipfile
+
+          def download(url, target, limit):
+              match = re.fullmatch(r"https://drive.google.com/file/d/([a-zA-Z0-9_-]+)/view(?:\?.*)?", url)
+              if match:
+                  url = "https://drive.usercontent.google.com/download?export=download&confirm=t&id=" + match[1]
+              if not re.fullmatch(r"https://drive(?:\.usercontent)?\.google\.com/[^\s]+", url):
+                  raise ValueError("Unexpected source host")
+              subprocess.run(["curl", "--proto", "=https", "--retry", "4", "--max-time", "420",
+                              "--max-filesize", str(limit), "-fsSL", url, "-o", target], check=True)
+
+          def digest(path):
+              with open(path, "rb") as src:
+                  return hashlib.file_digest(src, "sha256").hexdigest()
+
+          download("https://drive.google.com/file/d/1tEUTwIL-TJ2kytiXXbImw7g71KGf2z1C/view?usp=drivesdk", "source.json", 1048576)
+          manifest = json.loads(pathlib.Path("source.json").read_bytes())
+          model = next(m for m in manifest["models"] + manifest.get("additionalModels", []) if m["id"] == "vieneu-turbo-int4")
+          data = model["package"]
+          sha = os.environ["DIGEST"]
+          print("Source release", int(model["release"]), "sha256", data["sha256"])
+          if data["sha256"] != sha or sum(p["size"] for p in data["parts"]) != 224784216:
+              raise ValueError("Source differs from the approved R5 archive")
+          archive = os.environ["ARCHIVE"]
+          with open(archive, "wb") as out:
+              for part in data["parts"]:
+                  download(part["url"], "part", part["size"])
+                  if digest("part") != part["sha256"]:
+                      raise ValueError("Part checksum mismatch")
+                  with open("part", "rb") as src:
+                      import shutil
+                      shutil.copyfileobj(src, out)
+          if digest(archive) != sha:
+              raise ValueError("Archive checksum mismatch")
+          with zipfile.ZipFile(archive) as z:
+              if len(z.namelist()) != 12 or len(model["files"]) != 12:
+                  raise ValueError("Unexpected file count")
+              files = []
+              for name in z.namelist():
+                  with z.open(name) as src:
+                      files.append(dict(path=name, size=z.getinfo(name).file_size, sha256=hashlib.file_digest(src, "sha256").hexdigest()))
+              for f in files:
+                  if not any(all(item.get(k) == v for k, v in f.items()) for item in model["files"]):
+                      raise ValueError("File digest mismatch")
+          release = {k: model[k] for k in ("id", "runtimeApi", "minAppVersionCode", "upstreamRevision", "runtime")}
+          if "maxVoiceReferenceSeconds" in model:
+              release["maxVoiceReferenceSeconds"] = model["maxVoiceReferenceSeconds"]
+          release["release"] = int(model["release"]) + 1
+          release["files"] = files
+          url = "https://github.com/manh212/meridian-data/releases/download/vieneu-int4-cb8-r5/" + archive
+          release["package"] = dict(sha256=sha, parts=[dict(url=url, size=os.stat(archive).st_size, sha256=sha)])
+          encoded = json.dumps(dict(schemaVersion=1, models=[release]), indent=2)
+          if "drive.google" in encoded or release["runtimeApi"] != 1:
+              raise ValueError("Invalid release descriptor")
+          pathlib.Path("manifest.json").write_text(encoded + "\n")
+          PY
+      - name: Publish the model as a separate resource release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$ARCHIVE" manifest.json --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "VieNeu Turbo INT4 CB8 R5" --notes "Meridian AI TTS · Thấp · SHA-256 $DIGEST"
+      - name: Check public downloads
+        run: |
+          set -euo pipefail
+          base="https://github.com/manh212/meridian-data/releases/download/$TAG"
+          curl --retry 4 -fsSL "$base/manifest.json" -o public.json
+          cmp public.json manifest.json
+          curl --retry 4 -fsSL "$base/$ARCHIVE" -o public.zip
+          echo "$DIGEST  public.zip" | sha256sum -c -
