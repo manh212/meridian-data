@@ -154,6 +154,7 @@ public final class CasioPluginApp implements PluginAppHost {
 
     @Override public void onPause() {
         if (tts != null) tts.stop();
+        stopAiVoice();
     }
 
     @Override public void onDestroy() {
@@ -753,7 +754,10 @@ public final class CasioPluginApp implements PluginAppHost {
                 addChoiceGroup(page, new String[]{"Tắt giọng của ứng dụng", "Bật giọng của ứng dụng"},
                     () -> speechEnabled() ? 1 : 0, index -> {
                         settings.edit().putBoolean("speech", index == 1).apply();
-                        if (index == 0 && tts != null) tts.stop();
+                        if (index == 0) {
+                            if (tts != null) tts.stop();
+                            stopAiVoice();
+                        }
                     });
                 addVoiceControls(page);
                 break;
@@ -862,31 +866,189 @@ public final class CasioPluginApp implements PluginAppHost {
         else if (speechEnabled() && canSpeak()) speak(message, true, settingsConfirmation);
     }
 
+    private static final String AI_VOICE_PREFIX = "ai:";
+    private static final String HOST_BRIDGE_CLASS = "com.google.android.accessibility.talkback.appstore.PluginHostBridge";
+
+    private boolean isAiVoiceSelected() {
+        return settings.getString("voice", "").startsWith(AI_VOICE_PREFIX);
+    }
+
+    private String selectedAiVoiceId() {
+        String raw = settings.getString("voice", "");
+        if (!raw.startsWith(AI_VOICE_PREFIX)) return null;
+        String id = raw.substring(AI_VOICE_PREFIX.length());
+        return id.isEmpty() ? null : id;
+    }
+
+    private boolean isAiVoiceSupported() {
+        try {
+            Class.forName(HOST_BRIDGE_CLASS).getMethod("isAiVoiceReady", Context.class);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isAiVoiceReady() {
+        try {
+            Object r = Class.forName(HOST_BRIDGE_CLASS)
+                .getMethod("isAiVoiceReady", Context.class)
+                .invoke(null, host);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void ensureAiVoiceDownloading() {
+        try {
+            Class.forName(HOST_BRIDGE_CLASS)
+                .getMethod("ensureAiVoiceDownloading", Context.class)
+                .invoke(null, host);
+        } catch (Throwable ignored) {}
+    }
+
+    private String aiVoiceDownloadStatus() {
+        try {
+            Object r = Class.forName(HOST_BRIDGE_CLASS)
+                .getMethod("getAiVoiceDownloadStatus", Context.class)
+                .invoke(null, host);
+            return r instanceof String ? (String) r : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> aiVoiceIds() {
+        List<String> ids = new ArrayList<>();
+        try {
+            Object r = Class.forName(HOST_BRIDGE_CLASS)
+                .getMethod("getAiVoiceIds", Context.class)
+                .invoke(null, host);
+            if (r instanceof List) {
+                for (Object item : (List<?>) r) {
+                    if (item instanceof String && !((String) item).isEmpty()) ids.add((String) item);
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (ids.isEmpty() && isAiVoiceSupported()) ids.add("ai-nu");
+        return ids;
+    }
+
+    private String aiVoiceLabel(String voiceId) {
+        if (voiceId == null || voiceId.isEmpty()) return "Giọng nữ AI";
+        try {
+            Object r = Class.forName(HOST_BRIDGE_CLASS)
+                .getMethod("getAiVoiceLabel", Context.class, String.class)
+                .invoke(null, host, voiceId);
+            if (r instanceof String && !((String) r).isEmpty()) return (String) r;
+        } catch (Throwable ignored) {}
+        return "Giọng nữ AI";
+    }
+
+    private int aiQuality() {
+        int q = settings.getInt("ai_quality", 1);
+        return (q < 0 || q > 2) ? 1 : q;
+    }
+
+    private String aiQualityLabel(int q) {
+        switch (q) {
+            case 0: return "Thấp (nhanh nhất)";
+            case 2: return "Cao (mượt nhất)";
+            default: return "Trung bình (cân bằng)";
+        }
+    }
+
+    private boolean speakWithAiVoice(String message, boolean interrupt) {
+        try {
+            Class.forName(HOST_BRIDGE_CLASS)
+                .getMethod("speakWithAiVoice", Context.class, String.class, String.class,
+                    float.class, float.class, float.class, int.class, boolean.class, int.class)
+                .invoke(null, host, message, selectedAiVoiceId(), 1.0f, 1.0f, 1.0f,
+                    android.media.AudioManager.STREAM_MUSIC, interrupt, aiQuality());
+            return true;
+        } catch (NoSuchMethodException fallback) {
+            try {
+                Class.forName(HOST_BRIDGE_CLASS)
+                    .getMethod("speakWithAiVoice", Context.class, String.class, String.class,
+                        float.class, float.class, float.class, int.class, boolean.class)
+                    .invoke(null, host, message, selectedAiVoiceId(), 1.0f, 1.0f, 1.0f,
+                        android.media.AudioManager.STREAM_MUSIC, interrupt);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void stopAiVoice() {
+        try {
+            Class.forName(HOST_BRIDGE_CLASS).getMethod("stopAiVoice").invoke(null);
+        } catch (Throwable ignored) {}
+    }
+
     private void addVoiceControls(LinearLayout page) {
         addHeading(page, "Chọn giọng tiếng Việt");
         TextView summary = text("", 16, textColor);
+        Button qualityButton = button("", "Đổi chất lượng giọng nói AI", keyColor, null);
         Runnable refresh = () -> {
+            if (isAiVoiceSelected()) {
+                String label = aiVoiceLabel(selectedAiVoiceId());
+                String st = aiVoiceDownloadStatus();
+                summary.setText(st != null && !st.isEmpty()
+                    ? "Đã chọn Giọng nói AI · " + label + " (" + st + ")"
+                    : "Đã chọn Giọng nói AI · " + label + " · Ngoại tuyến");
+                qualityButton.setText("Chất lượng giọng nói: " + aiQualityLabel(aiQuality()));
+                qualityButton.setVisibility(View.VISIBLE);
+                return;
+            }
+            qualityButton.setVisibility(View.GONE);
             Voice voice = findVoice();
             summary.setText(voice == null ? "Đã chọn giọng mặc định tiếng Việt"
                 : "Đã chọn " + voice.getName() + (voice.isNetworkConnectionRequired() ? " · Cần mạng" : " · Ngoại tuyến"));
         };
+        qualityButton.setOnClickListener(v -> {
+            int nextQ = (aiQuality() + 1) % 3;
+            settings.edit().putInt("ai_quality", nextQ).apply();
+            refresh.run();
+            confirmSetting("Chất lượng giọng nói: " + aiQualityLabel(nextQ));
+        });
         refresh.run();
         page.addView(summary);
         page.addView(button("Đổi giọng", "Đổi sang giọng tiếng Việt kế tiếp", keyColor, () -> {
-            List<Voice> voices = vietnameseVoices();
-            if (voices.isEmpty()) {
+            List<String> keys = new ArrayList<>();
+            keys.add("");
+            for (String aiId : aiVoiceIds()) keys.add(AI_VOICE_PREFIX + aiId);
+            for (Voice v : vietnameseVoices()) keys.add(v.getName());
+            if (keys.size() <= 1) {
                 confirmSetting("Thiết bị chưa cung cấp giọng tiếng Việt để chọn.");
                 return;
             }
-            Voice current = findVoice();
-            int index = voices.indexOf(current) + 1;
-            String next = index == voices.size() ? "" : voices.get(index).getName();
+            String current = settings.getString("voice", "");
+            int idx = keys.indexOf(current);
+            String next = keys.get((idx + 1) % keys.size());
             settings.edit().putString("voice", next).apply();
+            if (next.startsWith(AI_VOICE_PREFIX) && !isAiVoiceReady()) {
+                ensureAiVoiceDownloading();
+                refresh.run();
+                confirmSetting("Đang tải xuống dữ liệu giọng nói…");
+                return;
+            }
             refresh.run();
             confirmSetting(summary.getText().toString());
         }));
-        page.addView(button("Nghe thử", "Nghe thử giọng đã chọn", keyColor,
-            () -> speak("Một nhân hai bằng hai", true, summary)));
+        page.addView(qualityButton);
+        page.addView(button("Nghe thử", "Nghe thử giọng đã chọn", keyColor, () -> {
+            if (isAiVoiceSelected() && !isAiVoiceReady()) {
+                ensureAiVoiceDownloading();
+                confirmSetting("Đang tải xuống dữ liệu giọng nói…");
+                return;
+            }
+            speak("Một nhân hai bằng hai", true, summary);
+        }));
     }
 
     private List<Voice> vietnameseVoices() {
@@ -903,11 +1065,13 @@ public final class CasioPluginApp implements PluginAppHost {
 
     private Voice findVoice() {
         String name = settings.getString("voice", "");
+        if (name.startsWith(AI_VOICE_PREFIX)) return null;
         for (Voice voice : vietnameseVoices()) if (voice.getName().equals(name)) return voice;
         return null;
     }
 
     private boolean canSpeak() {
+        if (isAiVoiceSelected() && isAiVoiceReady()) return true;
         return speechReady && (findVoice() != null || tts.isLanguageAvailable(VI) >= TextToSpeech.LANG_AVAILABLE);
     }
 
@@ -917,7 +1081,11 @@ public final class CasioPluginApp implements PluginAppHost {
     }
 
     private void speak(String message, boolean interrupt, View source) {
-        if (canSpeak()) {
+        if (isAiVoiceSelected()) {
+            if (isAiVoiceReady() && speakWithAiVoice(message, interrupt)) return;
+            if (!isAiVoiceReady()) ensureAiVoiceDownloading();
+        }
+        if (speechReady && (findVoice() != null || tts.isLanguageAvailable(VI) >= TextToSpeech.LANG_AVAILABLE)) {
             Voice voice = findVoice();
             int voiceStatus = voice == null ? tts.setLanguage(VI) : tts.setVoice(voice);
             if (voiceStatus >= TextToSpeech.SUCCESS) {
