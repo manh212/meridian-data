@@ -365,7 +365,7 @@ public final class NewsService extends ContextWrapper {
         if (tts != null) tts.shutdown();
         tts = null;
         ttsEngine = prefs.engine();
-        if (Online.ASSISTANT.equals(ttsEngine)) {
+        if (Online.ASSISTANT.equals(ttsEngine) || Online.AI_VOICE.equals(ttsEngine)) {
             synchronized (lock) { lock.notifyAll(); }
             return;
         }
@@ -401,7 +401,7 @@ public final class NewsService extends ContextWrapper {
     private TextToSpeech trTts() {
         if (trTts != null) return trTts;
         String engine = prefs.trEngine();
-        if (Online.ASSISTANT.equals(engine)) return null;
+        if (Online.ASSISTANT.equals(engine) || Online.AI_VOICE.equals(engine)) return null;
         TextToSpeech.OnInitListener ready = s -> {
             trReady = s == TextToSpeech.SUCCESS;
             synchronized (lock) { lock.notifyAll(); }
@@ -961,7 +961,12 @@ public final class NewsService extends ContextWrapper {
         return new Prefs.Voice(Online.ASSISTANT, "default", "Giọng Trợ lý Meridian", true);
     }
 
-    /** Giọng của một đoạn: giọng online/Trợ lý, hoặc null nếu đọc bằng giọng hệ thống. */
+    private Prefs.Voice aiVoice(String voiceId, int quality) {
+        String encoded = Online.encodeAiVoice(voiceId, quality);
+        return new Prefs.Voice(Online.AI_VOICE, encoded, Online.aiVoiceLabel(this, encoded), true);
+    }
+
+    /** Giọng của một đoạn: giọng online/Trợ lý/AI, hoặc null nếu đọc bằng giọng hệ thống. */
     private Prefs.Voice segVoice(Program p, int it, Seg s) {
         if (s.english || s.text == null) return null;
         Feed.Story entry = p.story(it);
@@ -971,10 +976,12 @@ public final class NewsService extends ContextWrapper {
         }
         if (s.tr && p.scripts == null) {
             if (prefs.trTool() == 1) return prefs.trOnline();
+            if (Online.AI_VOICE.equals(prefs.trEngine())) return aiVoice(prefs.trVoiceName(), prefs.trAiQuality());
             return Online.ASSISTANT.equals(prefs.trEngine()) ? assistantVoice() : null;
         }
         Prefs.Voice v = voiceFor(p, it);
         if (v != null) return v;
+        if (Online.AI_VOICE.equals(prefs.engine())) return aiVoice(prefs.voiceVi(), prefs.aiQuality());
         return Online.ASSISTANT.equals(prefs.engine()) ? assistantVoice() : null;
     }
 
@@ -1425,8 +1432,13 @@ public final class NewsService extends ContextWrapper {
         out.original = systemFile(false, true, s.text, g);
         if (out.original == null) return null;
         Prefs.Voice v = s.scripted ? voiceFor(p, it)
-                : (prefs.trTool() == 1 ? prefs.trOnline() : (Online.ASSISTANT.equals(prefs.trEngine()) ? assistantVoice() : null));
-        if (v == null && s.scripted && Online.ASSISTANT.equals(prefs.engine())) v = assistantVoice();
+                : (prefs.trTool() == 1 ? prefs.trOnline()
+                : (Online.AI_VOICE.equals(prefs.trEngine()) ? aiVoice(prefs.trVoiceName(), prefs.trAiQuality())
+                : (Online.ASSISTANT.equals(prefs.trEngine()) ? assistantVoice() : null)));
+        if (v == null && s.scripted) {
+            if (Online.AI_VOICE.equals(prefs.engine())) v = aiVoice(prefs.voiceVi(), prefs.aiQuality());
+            else if (Online.ASSISTANT.equals(prefs.engine())) v = assistantVoice();
+        }
         for (String piece : s.pairTr) {
             File f = null;
             if (v != null) {

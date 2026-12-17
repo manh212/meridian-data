@@ -37,8 +37,9 @@ final class ArticleAudio {
         Online.Call call = new Online.Call();
         try{
             Online.init(context);
-            boolean assistant = online == null && Online.ASSISTANT.equals(profile.androidEngine());
-            if (online != null || assistant) call.check();
+            boolean assistant = online == null && Online.ASSISTANT.equals(profile.engine);
+            boolean aiVoice = online == null && Online.AI_VOICE.equals(profile.engine);
+            if (online != null || assistant || aiVoice) call.check();
             else if(profile.isAi())ai=new AiDancingClient(context);
             else{
                 CompletableFuture<Integer> ready=new CompletableFuture<>();
@@ -55,11 +56,14 @@ final class ArticleAudio {
                     for(int start=0;start<paragraph.length();){
                         call.check();
                         int limit = online != null ? Online.chunk(online.service)
-                                : (assistant ? Online.chunk(Online.ASSISTANT) : Math.min(TextToSpeech.getMaxSpeechInputLength(), 1800));
+                                : (aiVoice ? Online.chunk(Online.AI_VOICE)
+                                : (assistant ? Online.chunk(Online.ASSISTANT) : Math.min(TextToSpeech.getMaxSpeechInputLength(), 1800)));
                         int end=VoiceProfile.chunkEnd(paragraph,start,limit);
                         String text=paragraph.substring(start,end);
                         byte[] wav;
                         if (online != null) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), online.service, online.id, text, call));
+                        else if (aiVoice) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), Online.AI_VOICE,
+                                Online.encodeAiVoice(profile.voice, new Prefs(context).aiQuality()), text, call));
                         else if (assistant) wav = DancingSpeechCache.read(Online.speak(context.getCacheDir(), Online.ASSISTANT, "default", text, call));
                         else if(ai!=null)wav=DancingSpeechCache.getOrCreate(context,profile.aiVoice(i),text,ai);
                         else{

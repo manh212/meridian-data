@@ -2832,6 +2832,7 @@ public class DocBaoActivity extends DocBaoScreen {
     private TextToSpeech tts;
     private String ttsFor;
     private String vEngine, vVi, vEn;
+    private int vAiQuality = Online.QUALITY_MEDIUM;
     private float vRate, vPitch;
     private boolean vEnglish;
 
@@ -2869,9 +2870,10 @@ public class DocBaoActivity extends DocBaoScreen {
     }
 
     private void systemVoiceSection() {
-        if (vEngine == null) { vEngine = prefs.engine(); vVi = prefs.voiceVi(); vEn = prefs.voiceEn(); vRate = prefs.rate(); vPitch = prefs.pitch(); vEnglish = prefs.englishVoice(); }
+        if (vEngine == null) { vEngine = prefs.engine(); vVi = prefs.voiceVi(); vEn = prefs.voiceEn(); vRate = prefs.rate(); vPitch = prefs.pitch(); vEnglish = prefs.englishVoice(); vAiQuality = prefs.aiQuality(); }
+        boolean isAiVoice = Online.AI_VOICE.equals(vEngine);
         boolean isAssistant = Online.ASSISTANT.equals(vEngine);
-        String targetEngine = isAssistant ? "" : vEngine;
+        String targetEngine = (isAssistant || isAiVoice) ? "" : vEngine;
         if (tts == null || !targetEngine.equals(ttsFor)) {
             if (tts != null) tts.shutdown();
             ttsFor = targetEngine;
@@ -2880,20 +2882,39 @@ public class DocBaoActivity extends DocBaoScreen {
             return;
         }
         List<TextToSpeech.EngineInfo> engines = tts.getEngines();
-        String engineName = isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy";
-        if (!isAssistant) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(vEngine)) engineName = e.label;
+        String aiStatus = Online.aiVoiceDownloadStatus(this);
+        String aiLabel = aiStatus != null && !aiStatus.isEmpty()
+                ? "Giọng nói AI (" + aiStatus + ")"
+                : "Giọng nói AI";
+        String engineName = isAiVoice ? aiLabel
+                : (isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy");
+        if (!isAssistant && !isAiVoice) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(vEngine)) engineName = e.label;
         setting("Công cụ: " + engineName, () -> {
-            String[] names = new String[engines.size() + 2];
+            String[] names = new String[engines.size() + 3];
             names[0] = "Mặc định của máy";
-            names[1] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
-            for (int i = 0; i < engines.size(); i++) names[i + 2] = engines.get(i).label;
+            names[1] = aiLabel;
+            names[2] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
+            for (int i = 0; i < engines.size(); i++) names[i + 3] = engines.get(i).label;
             showDialog(new AlertDialog.Builder(this).setTitle("Công cụ giọng nói").setItems(names, (d, w) -> {
-                vEngine = w == 0 ? "" : (w == 1 ? Online.ASSISTANT : engines.get(w - 2).name);
+                vEngine = w == 0 ? "" : (w == 1 ? Online.AI_VOICE : (w == 2 ? Online.ASSISTANT : engines.get(w - 3).name));
                 vVi = ""; vEn = "";
+                if (Online.AI_VOICE.equals(vEngine) && !Online.isAiVoiceReady(this)) {
+                    Online.ensureAiVoiceDownloading(this);
+                    say("Đang tải xuống dữ liệu giọng nói…");
+                }
                 voiceScreen();
             }));
         });
-        if (!isAssistant) {
+        if (isAiVoice) {
+            setting("Giọng tiếng Việt: " + Online.aiVoiceLabel(this, vVi), this::pickAiVoice);
+            setting("Chất lượng giọng nói: " + Online.aiQualityLabel(vAiQuality), () ->
+                    showDialog(new AlertDialog.Builder(this).setTitle("Chất lượng giọng nói")
+                            .setSingleChoiceItems(Online.aiQualityLabels(), vAiQuality, (d, w) -> {
+                                d.dismiss();
+                                vAiQuality = Online.clampQuality(w);
+                                voiceScreen();
+                            }).setNegativeButton("Đóng", null)));
+        } else if (!isAssistant) {
             if (!voicesForLang(tts, true).isEmpty()) {
                 setting("Giọng tiếng Việt: " + (vVi.isEmpty() ? "mặc định" : vVi), () -> pickVoice(true));
             }
@@ -2908,9 +2929,10 @@ public class DocBaoActivity extends DocBaoScreen {
         setting("Nghe thử tiếng Anh", () -> preview(true));
         Button save = setting("Lưu giọng đọc", () -> {
             prefs.system(vEngine, vVi, vEn, vRate, vPitch, vEnglish);
+            prefs.aiQuality(vAiQuality);
             NewsService n = NewsService.get();
             if (n != null) n.reloadVoice();
-            say("Đã lưu giọng nói hệ thống.");
+            say("Đã lưu giọng đọc.");
         });
         save.setTypeface(Typeface.DEFAULT_BOLD);
         setting("Cài thêm giọng đọc cho máy", () -> {
@@ -2942,7 +2964,38 @@ public class DocBaoActivity extends DocBaoScreen {
         }));
     }
 
+    private void pickAiVoice() {
+        List<Online.VoiceInfo> list = Online.aiVoices(this);
+        String[] names = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) names[i] = list.get(i).name;
+        showDialog(new AlertDialog.Builder(this).setTitle("Chọn giọng nói AI").setItems(names, (d, w) -> {
+            vVi = list.get(w).id;
+            voiceScreen();
+            preview(false);
+        }));
+    }
+
+    private void pickTrAiVoice() {
+        List<Online.VoiceInfo> list = Online.aiVoices(this);
+        String[] names = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) names[i] = list.get(i).name;
+        showDialog(new AlertDialog.Builder(this).setTitle("Giọng đọc bản dịch").setItems(names, (d, w) -> {
+            dVoice = list.get(w).id;
+            intlScreen();
+            previewTr();
+        }));
+    }
+
     private void preview(boolean english) {
+        if (!english && Online.AI_VOICE.equals(vEngine)) {
+            if (!Online.isAiVoiceReady(this)) {
+                Online.ensureAiVoiceDownloading(this);
+                say("Đang tải xuống dữ liệu giọng nói…");
+                return;
+            }
+            previewOnline(Online.AI_VOICE, Online.encodeAiVoice(vVi, vAiQuality));
+            return;
+        }
         if (!english && Online.ASSISTANT.equals(vEngine)) {
             previewOnline(Online.ASSISTANT, "default");
             return;
@@ -3020,7 +3073,10 @@ public class DocBaoActivity extends DocBaoScreen {
         say("Đang tạo giọng nghe thử, chờ vài giây…");
         work.submit(() -> {
             try {
-                File f = Online.speak(getCacheDir(), service, id, "Xin chào, đây là giọng đọc báo online của bạn.", new Online.Call());
+                String sample = Online.AI_VOICE.equals(service)
+                        ? "Đây là giọng đọc báo của bạn. Chúc bạn một ngày tốt lành."
+                        : "Xin chào, đây là giọng đọc báo online của bạn.";
+                File f = Online.speak(getCacheDir(), service, id, sample, new Online.Call());
                 main.post(() -> {
                     try {
                         previewPlayer = new MediaPlayer();
@@ -3082,6 +3138,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private int dTool = -1;
     private String dEngine = "", dVoice = "";
+    private int dAiQuality = Online.QUALITY_MEDIUM;
     private float dRate = 1f;
     private Prefs.Voice dOnline;
     private TextToSpeech trPreview;
@@ -3091,7 +3148,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void intlScreen() {
         settingsPage("Báo quốc tế");
-        if (dTool < 0) { dTool = prefs.trTool(); dEngine = prefs.trEngine(); dVoice = prefs.trVoiceName(); dRate = prefs.trRate(); dOnline = prefs.trOnline(); }
+        if (dTool < 0) { dTool = prefs.trTool(); dEngine = prefs.trEngine(); dVoice = prefs.trVoiceName(); dRate = prefs.trRate(); dOnline = prefs.trOnline(); dAiQuality = prefs.trAiQuality(); }
         settingSwitch("Dịch tiêu đề bài báo", prefs.trTitle(), on -> { prefs.trTitle(on); if (adapter != null) adapter.notifyDataSetChanged(); });
         settingSwitch("Dịch nội dung bài báo", prefs.trContent(), on -> prefs.trContent(on));
         setting("Chế độ đọc: " + READ_MODES[prefs.readMode()], () -> showDialog(new AlertDialog.Builder(this).setTitle("Chế độ đọc báo quốc tế")
@@ -3114,8 +3171,9 @@ public class DocBaoActivity extends DocBaoScreen {
         setting("Nguồn giọng đọc bản dịch: " + (dTool == 1 ? "Trực tuyến" : "Ngoại tuyến"), () -> showDialog(new AlertDialog.Builder(this).setTitle("Chọn nguồn giọng đọc bản dịch")
                 .setSingleChoiceItems(tools, dTool == 1 ? 1 : 0, (d, w) -> { d.dismiss(); dTool = w; intlScreen(); }).setNegativeButton("Đóng", null)));
         if (dTool != 1) {
+            boolean isAiVoice = Online.AI_VOICE.equals(dEngine);
             boolean isAssistant = Online.ASSISTANT.equals(dEngine);
-            String targetEngine = isAssistant ? "" : dEngine;
+            String targetEngine = (isAssistant || isAiVoice) ? "" : dEngine;
             if (trPreview == null || !targetEngine.equals(trPreviewFor)) {
                 if (trPreview != null) trPreview.shutdown();
                 trPreviewFor = targetEngine;
@@ -3123,20 +3181,39 @@ public class DocBaoActivity extends DocBaoScreen {
                 trPreview = targetEngine.isEmpty() ? new TextToSpeech(this, ready) : new TextToSpeech(this, ready, targetEngine);
             } else {
                 List<TextToSpeech.EngineInfo> engines = trPreview.getEngines();
-                String engineName = isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy";
-                if (!isAssistant) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
+                String aiStatus = Online.aiVoiceDownloadStatus(this);
+                String aiLabel = aiStatus != null && !aiStatus.isEmpty()
+                        ? "Giọng nói AI (" + aiStatus + ")"
+                        : "Giọng nói AI";
+                String engineName = isAiVoice ? aiLabel
+                        : (isAssistant ? "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)") : "mặc định của máy");
+                if (!isAssistant && !isAiVoice) for (TextToSpeech.EngineInfo e : engines) if (e.name.equals(dEngine)) engineName = e.label;
                 setting("Công cụ giọng nói: " + engineName, () -> {
-                    String[] names = new String[engines.size() + 2];
+                    String[] names = new String[engines.size() + 3];
                     names[0] = "Mặc định của máy";
-                    names[1] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
-                    for (int i = 0; i < engines.size(); i++) names[i + 2] = engines.get(i).label;
+                    names[1] = aiLabel;
+                    names[2] = "Giọng Trợ lý Meridian" + (Online.isAssistantAvailable(this) ? "" : " (chưa tải gói)");
+                    for (int i = 0; i < engines.size(); i++) names[i + 3] = engines.get(i).label;
                     showDialog(new AlertDialog.Builder(this).setTitle("Công cụ giọng nói").setItems(names, (d, w) -> {
-                        dEngine = w == 0 ? "" : (w == 1 ? Online.ASSISTANT : engines.get(w - 2).name);
+                        dEngine = w == 0 ? "" : (w == 1 ? Online.AI_VOICE : (w == 2 ? Online.ASSISTANT : engines.get(w - 3).name));
                         dVoice = "";
+                        if (Online.AI_VOICE.equals(dEngine) && !Online.isAiVoiceReady(this)) {
+                            Online.ensureAiVoiceDownloading(this);
+                            say("Đang tải xuống dữ liệu giọng nói…");
+                        }
                         intlScreen();
                     }));
                 });
-                if (!isAssistant && !voicesForLang(trPreview, true).isEmpty()) {
+                if (isAiVoice) {
+                    setting("Giọng đọc bản dịch: " + Online.aiVoiceLabel(this, dVoice), this::pickTrAiVoice);
+                    setting("Chất lượng giọng nói: " + Online.aiQualityLabel(dAiQuality), () ->
+                            showDialog(new AlertDialog.Builder(this).setTitle("Chất lượng giọng nói")
+                                    .setSingleChoiceItems(Online.aiQualityLabels(), dAiQuality, (d, w) -> {
+                                        d.dismiss();
+                                        dAiQuality = Online.clampQuality(w);
+                                        intlScreen();
+                                    }).setNegativeButton("Đóng", null)));
+                } else if (!isAssistant && !voicesForLang(trPreview, true).isEmpty()) {
                     setting("Giọng đọc bản dịch: " + (dVoice.isEmpty() ? "giọng tiếng Việt mặc định" : dVoice), this::pickTrVoice);
                 }
                 slider("Tốc độ giọng dịch", 25, 300, Math.round(dRate * 100), v -> times(v / 100f), v -> dRate = v / 100f);
@@ -3148,6 +3225,7 @@ public class DocBaoActivity extends DocBaoScreen {
         setting("Lưu giọng dịch", () -> {
             if (dTool == 1 && dOnline == null) { say("Hãy chọn một giọng online trước."); return; }
             prefs.trVoice(dTool == 1 ? 1 : 0, dEngine, dVoice, dRate, dOnline);
+            prefs.trAiQuality(dAiQuality);
             NewsService n = NewsService.get();
             if (n != null) n.reloadVoice();
             say("Đã lưu giọng đọc bản dịch.");
@@ -3189,6 +3267,15 @@ public class DocBaoActivity extends DocBaoScreen {
         if (dTool == 1) {
             if (dOnline == null) { say("Hãy chọn một giọng online trước."); return; }
             previewOnline(dOnline.service, dOnline.id);
+            return;
+        }
+        if (Online.AI_VOICE.equals(dEngine)) {
+            if (!Online.isAiVoiceReady(this)) {
+                Online.ensureAiVoiceDownloading(this);
+                say("Đang tải xuống dữ liệu giọng nói…");
+                return;
+            }
+            previewOnline(Online.AI_VOICE, Online.encodeAiVoice(dVoice, dAiQuality));
             return;
         }
         if (Online.ASSISTANT.equals(dEngine)) {

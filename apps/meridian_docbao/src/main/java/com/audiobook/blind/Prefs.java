@@ -39,6 +39,10 @@ final class Prefs {
         p.edit().putString("engine", engine).putString("voice_vi", vi).putString("voice_en", en)
                 .putFloat("rate", rate).putFloat("pitch", pitch).putBoolean("english_voice", english).apply();
     }
+    int aiQuality() { return Online.clampQuality(p.getInt("ai_quality", Online.QUALITY_MEDIUM)); }
+    void aiQuality(int q) { p.edit().putInt("ai_quality", Online.clampQuality(q)).apply(); }
+    int trAiQuality() { return Online.clampQuality(p.getInt("tr_ai_quality", Online.QUALITY_MEDIUM)); }
+    void trAiQuality(int q) { p.edit().putInt("tr_ai_quality", Online.clampQuality(q)).apply(); }
 
     // ---------- giọng online ----------
     boolean online() { return p.getBoolean("online", false); }

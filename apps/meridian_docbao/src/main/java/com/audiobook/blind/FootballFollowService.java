@@ -226,6 +226,14 @@ public final class FootballFollowService extends ContextWrapper {
     }
 
     private void sayDevice(String text) {
+        Prefs prefs = new Prefs(this);
+        if (Online.AI_VOICE.equals(prefs.engine()) && Online.isAiVoiceReady(this)) {
+            if (Online.speakWithAiVoice(this, text, prefs.voiceVi(), prefs.rate(), prefs.pitch(), 1.0f,
+                    android.media.AudioManager.STREAM_MUSIC, false, prefs.aiQuality())) {
+                pendingMessage = null;
+                return;
+            }
+        }
         if (!voiceReady) {
             pendingMessage = pendingMessage == null ? text : pendingMessage + " " + text;
             return;

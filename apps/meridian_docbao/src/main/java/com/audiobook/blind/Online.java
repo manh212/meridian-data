@@ -35,7 +35,41 @@ import java.util.Map;
 final class Online {
     private Online() {}
 
-    static final String AIDANCING = "aidancing", ZERO = "zerotts", ASSISTANT = "meridian_assistant";
+    static final String AIDANCING = "aidancing", ZERO = "zerotts", ASSISTANT = "meridian_assistant", AI_VOICE = "internal.ai.voice";
+    static final int QUALITY_LOW = 0, QUALITY_MEDIUM = 1, QUALITY_HIGH = 2;
+
+    static int clampQuality(int q) {
+        return (q < QUALITY_LOW || q > QUALITY_HIGH) ? QUALITY_MEDIUM : q;
+    }
+
+    static String[] aiQualityLabels() {
+        return new String[] {"Thấp (nhanh nhất)", "Trung bình (cân bằng)", "Cao (mượt nhất)"};
+    }
+
+    static String aiQualityLabel(int q) {
+        return aiQualityLabels()[clampQuality(q)];
+    }
+
+    static String encodeAiVoice(String voiceId, int quality) {
+        String base = (voiceId == null || voiceId.isEmpty()) ? "default" : stripAiQuality(voiceId);
+        return base + "|q=" + clampQuality(quality);
+    }
+
+    static String stripAiQuality(String voiceId) {
+        if (voiceId == null) return "";
+        int idx = voiceId.indexOf("|q=");
+        return idx >= 0 ? voiceId.substring(0, idx) : voiceId;
+    }
+
+    static int parseAiQuality(String voiceId, int fallback) {
+        if (voiceId != null) {
+            int idx = voiceId.indexOf("|q=");
+            if (idx >= 0) {
+                try { return clampQuality(Integer.parseInt(voiceId.substring(idx + 3))); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return clampQuality(fallback);
+    }
     static final String AID_BASE = "https://audio.aidancing.net";
     static final String ZERO_BASE = "https://hugging-apps-zerotts-vietnamese-demo.hf.space";
     private static volatile Context appContext;
@@ -54,7 +88,128 @@ final class Online {
         }
     }
 
+    static boolean isAiVoiceReady(Context c) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null) return false;
+        try {
+            Object r = PluginHostBridge.class.getMethod("isAiVoiceReady", Context.class).invoke(null, ctx);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static void ensureAiVoiceDownloading(Context c) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null) return;
+        try {
+            PluginHostBridge.class.getMethod("ensureAiVoiceDownloading", Context.class).invoke(null, ctx);
+        } catch (Throwable ignored) {}
+    }
+
+    static String aiVoiceDownloadStatus(Context c) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null) return null;
+        try {
+            Object r = PluginHostBridge.class.getMethod("getAiVoiceDownloadStatus", Context.class).invoke(null, ctx);
+            return r instanceof String ? (String) r : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<VoiceInfo> aiVoices(Context c) {
+        List<VoiceInfo> out = new ArrayList<>();
+        Context ctx = c != null ? c : appContext;
+        if (ctx != null) {
+            try {
+                Object raw = PluginHostBridge.class.getMethod("getAiVoiceIds", Context.class).invoke(null, ctx);
+                if (raw instanceof List) {
+                    for (Object item : (List<?>) raw) {
+                        if (!(item instanceof String)) continue;
+                        String id = (String) item;
+                        out.add(new VoiceInfo(AI_VOICE, id, aiVoiceLabel(ctx, id)));
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (out.isEmpty()) {
+            out.add(new VoiceInfo(AI_VOICE, "ai-nu", "Giọng nữ AI"));
+        }
+        return out;
+    }
+
+    static String aiVoiceLabel(Context c, String voiceId) {
+        String cleanId = stripAiQuality(voiceId);
+        if (cleanId.isEmpty() || "default".equals(cleanId)) return "Giọng nữ AI";
+        Context ctx = c != null ? c : appContext;
+        if (ctx != null) {
+            try {
+                Object r = PluginHostBridge.class.getMethod("getAiVoiceLabel", Context.class, String.class)
+                        .invoke(null, ctx, cleanId);
+                if (r instanceof String && !((String) r).isEmpty()) return (String) r;
+            } catch (Throwable ignored) {}
+        }
+        return "Giọng nữ AI";
+    }
+
+    static boolean speakWithAiVoice(Context c, String text, String voiceId, float rate, float pitch, float volume, int stream, boolean flush, int quality) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null || text == null || text.trim().isEmpty()) return false;
+        String cleanId = stripAiQuality(voiceId);
+        String vid = (cleanId.isEmpty() || "default".equals(cleanId)) ? null : cleanId;
+        int q = parseAiQuality(voiceId, quality);
+        try {
+            PluginHostBridge.class.getMethod(
+                    "speakWithAiVoice", Context.class, String.class, String.class,
+                    float.class, float.class, float.class, int.class, boolean.class, int.class)
+                    .invoke(null, ctx, text, vid, rate, pitch, volume, stream, flush, q);
+            return true;
+        } catch (NoSuchMethodException fallback) {
+            try {
+                PluginHostBridge.class.getMethod(
+                        "speakWithAiVoice", Context.class, String.class, String.class,
+                        float.class, float.class, float.class, int.class, boolean.class)
+                        .invoke(null, ctx, text, vid, rate, pitch, volume, stream, flush);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean synthesizeAiVoiceToWav(Context c, String text, String voiceId, File outFile, float speed, float pitch, int quality) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null || text == null || text.trim().isEmpty() || outFile == null) return false;
+        String cleanId = stripAiQuality(voiceId);
+        String vid = (cleanId.isEmpty() || "default".equals(cleanId)) ? null : cleanId;
+        int q = parseAiQuality(voiceId, quality);
+        try {
+            Object r = PluginHostBridge.class.getMethod(
+                    "synthesizeAiVoiceToWav", Context.class, String.class, String.class,
+                    File.class, float.class, float.class, int.class)
+                    .invoke(null, ctx, text, vid, outFile, speed, pitch, q);
+            return Boolean.TRUE.equals(r);
+        } catch (NoSuchMethodException fallback) {
+            try {
+                Object r = PluginHostBridge.class.getMethod(
+                        "synthesizeAiVoiceToWav", Context.class, String.class, String.class,
+                        File.class, float.class, float.class)
+                        .invoke(null, ctx, text, vid, outFile, speed, pitch);
+                return Boolean.TRUE.equals(r);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static String serviceName(String id) {
+        if (AI_VOICE.equals(id)) return "Giọng nói AI";
         if (ASSISTANT.equals(id)) return "Giọng Trợ lý Meridian";
         return ZERO.equals(id) ? "ZeroTTS" : "AI Dancing";
     }
@@ -95,6 +250,7 @@ final class Online {
 
     /** Độ dài tối đa một đoạn gửi đi. */
     static int chunk(String service) {
+        if (AI_VOICE.equals(service)) return 900;
         if (ASSISTANT.equals(service)) return 1200;
         return ZERO.equals(service) ? 700 : 1800;
     }
@@ -120,7 +276,23 @@ final class Online {
         File out = new File(dir, digest(service + "|" + voice + "|" + text) + ".wav");
         if (out.isFile() && out.length() > 100) { out.setLastModified(System.currentTimeMillis()); return out; }
         File part = new File(dir, out.getName() + ".part");
-        if (ASSISTANT.equals(service)) {
+        if (AI_VOICE.equals(service)) {
+            call.check();
+            Context c = appContext;
+            if (c == null) throw new IOException("Chưa khởi tạo Giọng nói AI.");
+            if (!isAiVoiceReady(c)) {
+                ensureAiVoiceDownloading(c);
+                String st = aiVoiceDownloadStatus(c);
+                throw new IOException(st != null && !st.isEmpty() ? st : "Đang tải xuống dữ liệu giọng nói. Vui lòng chờ hoàn tất.");
+            }
+            int q = parseAiQuality(voice, new Prefs(c).aiQuality());
+            if (!synthesizeAiVoiceToWav(c, text, voice, part, 1.0f, 1.0f, q)
+                    || !part.isFile() || part.length() < 100) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+                throw new IOException("Giọng nói AI chưa tạo được âm thanh.");
+            }
+        } else if (ASSISTANT.equals(service)) {
             call.check();
             Context c = appContext;
             if (c == null) throw new IOException("Chưa khởi tạo giọng Trợ lý Meridian.");

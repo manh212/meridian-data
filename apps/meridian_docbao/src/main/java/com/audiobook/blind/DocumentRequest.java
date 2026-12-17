@@ -41,6 +41,12 @@ final class DocumentRequest {
     /** Settings are authoritative, including choices saved before 3.2.0. A tool cannot switch sources. */
     static Prefs.Voice selected(Prefs prefs, String service, String id) {
         if (!prefs.online()) {
+            if (Online.AI_VOICE.equals(prefs.engine()) &&
+                    (service.isEmpty() || Online.AI_VOICE.equals(service))) {
+                String vid = prefs.voiceVi().isEmpty() ? "default" : prefs.voiceVi();
+                if (id.isEmpty() || id.equals(vid) || id.equals("default"))
+                    return new Prefs.Voice(Online.AI_VOICE, Online.encodeAiVoice(vid, prefs.aiQuality()), "Giọng nói AI", true);
+            }
             if (Online.ASSISTANT.equals(prefs.engine()) &&
                     (service.isEmpty() || Online.ASSISTANT.equals(service)) && (id.isEmpty() || id.equals("default")))
                 return new Prefs.Voice(Online.ASSISTANT, "default", "Trợ lý Meridian", true);

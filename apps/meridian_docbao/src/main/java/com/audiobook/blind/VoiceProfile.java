@@ -52,7 +52,7 @@ final class VoiceProfile {
         edit.apply();
     }
 
-    String androidEngine(){return engine.isEmpty()||AI.equals(engine)?null:engine;}
+    String androidEngine(){return engine.isEmpty()||AI.equals(engine)||Online.AI_VOICE.equals(engine)||Online.ASSISTANT.equals(engine)?null:engine;}
 
     boolean apply(TextToSpeech tts,Locale articleLanguage){
         Voice wanted=null;
