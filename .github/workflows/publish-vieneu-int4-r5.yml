@@ -19,65 +19,172 @@ jobs:
       ARCHIVE: vieneu-turbo-int4-cb8-r5.zip
       DIGEST: 52b7921b92650c150ec25f144153b26e7b747f61e5afa0494324884accbcd96e
     steps:
-      - name: Fetch and verify the pinned model
+      - name: Assemble the pinned archive and verify every model file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          cat > manifest.json <<'JSON'
+          {
+            "schemaVersion": 1,
+            "models": [
+              {
+                "id": "vieneu-turbo-int4",
+                "runtimeApi": 1,
+                "minAppVersionCode": 1,
+                "release": 5,
+                "upstreamRevision": "61b85e3d937fbbacb387714180e8182823512523",
+                "runtime": {
+                  "projectionPath": "runtime/turbo_projection_gemm.onnx",
+                  "projectionThreads": 1
+                },
+                "files": [
+                  {
+                    "path": "codec/codec_browser_onnx_meta.json",
+                    "size": 17036,
+                    "sha256": "3e291c883bb7d11ff2fe8e964e3e495519760358859f35c951254c7741592731"
+                  },
+                  {
+                    "path": "codec/moss_audio_tokenizer_decode_full.onnx",
+                    "size": 34771551,
+                    "sha256": "f2a7050ea817d4aaf45604b8ba0c7433f9b7bc603d156a348baff931e1791d39"
+                  },
+                  {
+                    "path": "config.json",
+                    "size": 2249,
+                    "sha256": "5e2840d4ee579d9dbf6cea19155d59819c6d55ba1562963d53b2fd15c3bd891e"
+                  },
+                  {
+                    "path": "runtime/turbo_projection_gemm.onnx",
+                    "size": 261,
+                    "sha256": "28afdfac836903ba5c6b9e7f9e3e847ea0d453c26f5f9c75626bcf3ef9486b41"
+                  },
+                  {
+                    "path": "sea_g2p.bin",
+                    "size": 62829820,
+                    "sha256": "4346e690d0711ebc5231e7a42c5c88aaf6e40377e894b4617c018fd81c6f4096"
+                  },
+                  {
+                    "path": "tokenizer.json",
+                    "size": 22320,
+                    "sha256": "6cc6bcbe380b8c37bd9f2514e37c5dfa3e00e122c6e3125dae5c4afe48e39158"
+                  },
+                  {
+                    "path": "vieneu_backbone_shared.data",
+                    "size": 103891968,
+                    "sha256": "bb683925f7c8d826fadca4f8a0252ae4d5fc5b7837c14f6857e18f4c6666588d"
+                  },
+                  {
+                    "path": "vieneu_decode_step.onnx",
+                    "size": 55532705,
+                    "sha256": "9a6cdbec1fc06253254e9f5228b2c8d1b443849bb29f77cdf9fd9e4bbac20c99"
+                  },
+                  {
+                    "path": "vieneu_frame.onnx",
+                    "size": 27793726,
+                    "sha256": "17f33418bfb48b6c831c13ae17e9dac1ff732e798ee030e73977ee0377a9f1b1"
+                  },
+                  {
+                    "path": "vieneu_prefill.onnx",
+                    "size": 1015834,
+                    "sha256": "bec28dd9fbb9a795c186b964ad1feb24bc20a5f42fd5ba0a8c33bf56dcaf644e"
+                  },
+                  {
+                    "path": "vieneu_v3_heads.npz",
+                    "size": 52219622,
+                    "sha256": "fb22484baa424bbb775133a6e5f0d00d6299b2b256fbe3312a864b85b9aed01e"
+                  },
+                  {
+                    "path": "voices.json",
+                    "size": 180332,
+                    "sha256": "e1f13cd2c2e0d29fdab5e15bfd7a30f3d7b768e6132bb43dd2b853f8efefdce9"
+                  }
+                ],
+                "package": {
+                  "sha256": "52b7921b92650c150ec25f144153b26e7b747f61e5afa0494324884accbcd96e",
+                  "parts": [
+                    {
+                      "url": "https://github.com/manh212/meridian-data/releases/download/vieneu-int4-cb8-r5/vieneu-turbo-int4-cb8-r5.zip",
+                      "size": 224784216,
+                      "sha256": "52b7921b92650c150ec25f144153b26e7b747f61e5afa0494324884accbcd96e"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+          JSON
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, re, subprocess, zipfile
+          import hashlib, json, os, pathlib, subprocess, time, zipfile
 
-          def download(url, target, limit):
-              match = re.fullmatch(r"https://drive.google.com/file/d/([a-zA-Z0-9_-]+)/view(?:\?.*)?", url)
-              if match:
-                  url = "https://drive.usercontent.google.com/download?export=download&confirm=t&id=" + match[1]
-              if not re.fullmatch(r"https://drive(?:\.usercontent)?\.google\.com/[^\s]+", url):
-                  raise ValueError("Unexpected source host")
-              subprocess.run(["curl", "--proto", "=https", "--retry", "4", "--max-time", "420",
-                              "--max-filesize", str(limit), "-fsSL", url, "-o", target], check=True)
-
-          def digest(path):
-              with open(path, "rb") as src:
-                  return hashlib.file_digest(src, "sha256").hexdigest()
-
-          download("https://drive.google.com/file/d/1tEUTwIL-TJ2kytiXXbImw7g71KGf2z1C/view?usp=drivesdk", "source.json", 1048576)
-          manifest = json.loads(pathlib.Path("source.json").read_bytes())
-          model = next(m for m in manifest["models"] + manifest.get("additionalModels", []) if m["id"] == "vieneu-turbo-int4")
-          data = model["package"]
-          sha = os.environ["DIGEST"]
-          print("Source release", int(model["release"]), "sha256", data["sha256"])
-          if data["sha256"] != sha or sum(p["size"] for p in data["parts"]) != 224784216:
-              raise ValueError("Source differs from the approved R5 archive")
+          blocks = """
+          af876fa6aed6cf729043b968e7c93a21d000214b daa15ae5ef41930954e794ed0118a64d40a71ac39eff1bb1cf93aefc39880dd1
+          dbe03c1f58832b694420db86f60c55672b60c2a1 4adbf695cf2c006cb623e677ad544969554506de4eaffafbd52910d501bb1c1e
+          d79f553c73c7159ace67d800aabc4246ccf50d2b 693676df50a7e9d13bf1d898133e4cc2739cc20ee68101dce4f6e070a92ab681
+          69b0f5ca8db12645b1268bccf12f90ad5dd09ee8 75188d3bedc332e5fcdc0a62341df14d08473e48faa5837a5b48f9984fbbb810
+          1db584d0f0118db9a31db1d786eff0b880d9a8e8 706df3c9ee563057a4fb0eca88efe5c0fb15dc200029f0703b0c0d2e78a53219
+          627f80052aa87ae5c73819aac6c5c5e5bf75bd63 df14a4bf776be2a52bf7ee5c7189837c9325cbb5fb3c4395d6e1cf8dc7f04f2e
+          0d5058b86b6018f89aa263d6b25e59d4fac79ae3 574d0310824f35197565fefea20376ee5d16131dec3e327c27c1bcf729c4a848
+          fd32e5ffd714b90c1a37eabb7928fae5e7f8c729 703379b6b99aeada981c62aceb27c4bc9ec163b90aa5b913628a2e08574c6fdf
+          4a74b3556973428e9659064d16a22f4cdd34034a a02a35eed0cffe454a9327a7f6cb1c64c8263c81b169744eb729aa8447461b7c
+          0a5b1808239abd616a5e41a346b63c959fcaa7bd a935322638a109a14a358bbb01dea341bb316c05d4377a4de02e2ddfc26d0c48
+          dfba7d0c64e61857b053987791cad150cad2b41f 2aa5a299108a92b883c8a830c8308580788e639c2fd9d9062b66bf2c343c2be8
+          8eda4adfb068fe168bb35d628951a9ab5f5353db a528e24f31f51396d9023fb3b22d29a4647d700f99a2e5418b0ad654c2b60ee2
+          fa66fb2b32f9d3369760d266a0ec34edc7fb4b2b 804863d84d64515589f97f63db500612a5b4b533a07de1e15b46565ccd9a04f3
+          c3e89f6bf575d8370efc3f345921660d6810803f d3b469602c79d46a2c5b8d93a5a1512803ba5ecd75b0e7f89a7e1754af73cccc
+          fd921531d0f2a2c4923fdefa15aac9cc06dc737b c53bf199b0347a426526522046595a9502d3762b16ebc72f0379123200a607f1
+          1f30b20c084a1e4a81374fa3001cfa0c1d773569 685b43159ab8f950e1d17f51644b322ccda46e615c9fad3ee0876f6ec9bc45ab
+          413570dcc159ec8f4c2828da434c3f06a1dff042 9361aa0cabbb550b280d2632b30608daaf891c20a88d18ca57ee3557e675174b
+          12e1c9a84b408757dea17ad3e8b5c9c1465fb2fc bf1b75f4c825f557d5686236cf54f97cfd0d19d3b98578ed5c6658fed8dcd526
+          48b045d349808de9ba82bf3dcd88bf329f27b23d 453e2f2a0390b170fbb8f33c2e50f286c8f9e60c25235dfe8d5b5eba6a31c9b0
+          bf1aa24296fe9e3d4161d275eac242820d4f1aa9 249daf5f1479301acc2a6d2a268851b5fa21ad64a75c6bbb6ce28f7b0908ee95
+          f1e5128383518eee2228728be767660e2eb8812f 3977402ecd3a225090392a7beeb75d7b89c8732968d51e57a906a92440c6d1dc
+          0b24db67a19e80abe44fe30aa877801f48d4ef99 704053dcd859bee9260d8fe0a09a69232d7e8c5e89a60ff3234c2b9eaaf54301
+          10bbdeeb50b75d97a172e1f966ddcdc837cc24bd d9d702a4d56056fd0af573d7bb6c87caf809e4bec80e4a87be48bdeeaaf0f544
+          5c3f932e7ae2a4d1a034eedb99d1eaf8fe40d8d7 0f2dbbc698698841efb83e53c94a7e27d5161c110b628b228f5bc6ee5dd1f9e9
+          f89535cafb87971554b590f9e7a7c06d3bda128a b7fd54aa65e897082b92caf1cfe8be84b2ebad923c0e7289e68a0d3a79b414d5
+          f3f286d8b9b8c5cb28727d461f4c764a95b44a12 0ee468b0825c538e54622c23805abdbd62235f0468ac75fcfb397f80b3c67f9b
+          d6c88974baaeefbaf4da1e7037b4346f6fd9ecac 2f53aba5a53e93a7fa6e92ccfe8f10731b741c672cfa27c66b43bcebda200620
+          ff5a45cf14b84c3be2ae47907287615c26075a8e 962a287cfd3cca219cbf0fb657fe9ce1b7cc6af5acf90a77c687fe844e48b255
+          99813cf9855dbed1e381eee082bcbe6c5adb0837 52971d8e9856674ba01799c1bcd98ec00f95cab51992e7f521fd2a5969ba812d
+          b16f9e23e2567da8885eab420d56c7bbc7f9366b 515dcd03e0bfa6ec7b66f267e1129f35661708d4b7424b3c3f362a03f55ffe5e
+          c29067262ce94bfe631e49caf9a6c475cf5b25db 5d9a8fe0dff0823360f89a15d1f39cb767c95780223b5d6177f5697cda91c2ee
+          a9e8799faec5ef69d8d979c78ed2e5bbfadc111f b9463a2c955bcec35049c32fd814624b803ea2ea94326f48a895666e7869b241
+          17a0a204c2712c29e4c61ca952bcd2ffbd178afd 38cba35ec1a37430a6323e527ed8e545e08248ce01bc67b969ef904aef8ed7b0
+          203303b20c1233a5e2066faa5135634331451890 c7f6815645cfda9007a41a265f875060ec0d12aa655ff71152f970e5e6733421
+          e6eaa46356d1e1aabd57aeecbaaedcf03378b206 1d5aa894c340bf08742e321b329678ffa4ccc60bf0359e587afcd8d7b4d32c16
+          dbc2a002aa0cd65d4fd84f1ff49bbafa9740416d f5c92f1b891d0d44383b221dfc126a8b17385613907b2ec0c890eeb2ee92d524
+          cdaae04d7e76520f54fc2b609ee79acadfbf1eea 141d0e19d3fdd6dc400c3b51289996485fe6a8dcd14e870778b506bf54b61954
+          6ce4bcc08e6770d79eaa706edccf514f8340aa04 62f9b9bfdbcd0b39453a67f86959f89a0c8fa2ad700c174d0d1b31c872742d7d
+          """.strip().splitlines()
           archive = os.environ["ARCHIVE"]
+          model = json.loads(pathlib.Path("manifest.json").read_text())["models"][0]
+          part = model["package"]["parts"][0]
           with open(archive, "wb") as out:
-              for part in data["parts"]:
-                  download(part["url"], "part", part["size"])
-                  if digest("part") != part["sha256"]:
-                      raise ValueError("Part checksum mismatch")
-                  with open("part", "rb") as src:
-                      import shutil
-                      shutil.copyfileobj(src, out)
-          if digest(archive) != sha:
-              raise ValueError("Archive checksum mismatch")
+              for index, line in enumerate(blocks):
+                  blob, expected = line.split()
+                  for attempt in range(4):
+                      result = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                          "repos/" + os.environ["GH_REPO"] + "/git/blobs/" + blob], stdout=subprocess.PIPE)
+                      if result.returncode == 0 and hashlib.sha256(result.stdout).hexdigest() == expected:
+                          out.write(result.stdout)
+                          break
+                      time.sleep(2 ** attempt)
+                  else:
+                      raise ValueError(f"Could not verify model segment {index}")
+          with open(archive, "rb") as src:
+              digest = hashlib.file_digest(src, "sha256").hexdigest()
+          if digest != os.environ["DIGEST"] or digest != part["sha256"] or digest != model["package"]["sha256"] or os.stat(archive).st_size != part["size"]:
+              raise ValueError("Invalid ZIP digest or size")
           with zipfile.ZipFile(archive) as z:
-              if len(z.namelist()) != 12 or len(model["files"]) != 12:
-                  raise ValueError("Unexpected file count")
-              files = []
-              for name in z.namelist():
-                  with z.open(name) as src:
-                      files.append(dict(path=name, size=z.getinfo(name).file_size, sha256=hashlib.file_digest(src, "sha256").hexdigest()))
-              for f in files:
-                  if not any(all(item.get(k) == v for k, v in f.items()) for item in model["files"]):
-                      raise ValueError("File digest mismatch")
-          release = {k: model[k] for k in ("id", "runtimeApi", "minAppVersionCode", "upstreamRevision", "runtime")}
-          if "maxVoiceReferenceSeconds" in model:
-              release["maxVoiceReferenceSeconds"] = model["maxVoiceReferenceSeconds"]
-          release["release"] = int(model["release"]) + 1
-          release["files"] = files
-          url = "https://github.com/manh212/meridian-data/releases/download/vieneu-int4-cb8-r5/" + archive
-          release["package"] = dict(sha256=sha, parts=[dict(url=url, size=os.stat(archive).st_size, sha256=sha)])
-          encoded = json.dumps(dict(schemaVersion=1, models=[release]), indent=2)
-          if "drive.google" in encoded or release["runtimeApi"] != 1:
-              raise ValueError("Invalid release descriptor")
-          pathlib.Path("manifest.json").write_text(encoded + "\n")
+              if sorted(z.namelist()) != sorted(f["path"] for f in model["files"]):
+                  raise ValueError("Unexpected model files")
+              for f in model["files"]:
+                  with z.open(f["path"]) as src:
+                      if hashlib.file_digest(src, "sha256").hexdigest() != f["sha256"] or z.getinfo(f["path"]).file_size != f["size"]:
+                          raise ValueError("Model file mismatch")
+          print("Verified 12 files and archive", digest)
           PY
       - name: Publish the model as a separate resource release
         env:
