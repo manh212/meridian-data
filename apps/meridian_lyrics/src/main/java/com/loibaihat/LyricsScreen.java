@@ -1,10 +1,9 @@
 package com.loibaihat;
 
 import android.app.Activity;
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.IntentFilter;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.sqlite.SQLiteConstraintException;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -12,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -23,6 +23,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import com.loibaihat.LyricsStore.Song;
+import com.loibaihat.LyricsViewMode.Cue;
+import com.loibaihat.LyricsViewMode.Mode;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,18 +35,34 @@ import java.util.function.Consumer;
 
 final class LyricsScreen {
     static final int IMPORT = 7116;
+    private static final String REVIEW_MODE = "review_mode";
+    private static final String REVIEW_WORDS = "review_words";
+    private static final String VOLUME_KEYS = "volume_lyrics";
+    private static final String AUTOMATIC = "automatic_lyrics";
+    private static final String AUTO_SECONDS = "automatic_seconds";
+    private static final String DEFAULT_AUTO_SECONDS = "5";
+    private static final java.util.regex.Pattern TIMESTAMP =
+        java.util.regex.Pattern.compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+    private static final String DEFAULT_REVIEW_WORDS = "2";
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     final LinearLayout root;
     private final Context context;
     private final Activity activity;
     private final LyricsStore db;
+    private final SharedPreferences reviewPrefs;
     private final Runnable close;
     private final int ink, accent, tint, paper;
     private final List<Song> matches = new ArrayList<>();
     private List<Song> library = Collections.emptyList();
     private Song song;
-    private int position, generation, speechId;
+    private int position, wordOffset, generation, speechId;
+    private int cueRevision;
+    private Mode reviewMode;
+    private List<Cue> cues = Collections.emptyList();
+    private Song sessionSong;
+    private List<String> sessionSentences;
+    private Runnable sessionStateListener;
     private boolean disposed, busy, reading, refreshed;
     private long lastId;
     private String query = "";
@@ -58,16 +76,16 @@ final class LyricsScreen {
     private String linkedAudioPath;
     private long linkedDurationMs;
     private long[] linkedTimesMs;
-    private boolean autoFollowLrc = true;
+    private boolean hasTimestamps;
     private long lyricOffsetMs = 0L;
-    private BroadcastReceiver playbackReceiver;
-    private boolean playbackReceiverReg;
 
     LyricsScreen(Context context, Activity activity, Runnable close) {
         this.context = context;
         this.activity = activity;
         this.close = close;
         db = new LyricsStore(context);
+        reviewPrefs = context.getSharedPreferences("meridian_lyrics_review", Context.MODE_PRIVATE);
+        reviewMode = Mode.fromPreference(reviewPrefs.getString(REVIEW_MODE, null));
         boolean dark = (context.getResources().getConfiguration().uiMode & 48) == 32;
         paper = dark ? 0xff11151c : 0xfffafbff;
         ink = dark ? 0xfff1f4fa : 0xff172237;
@@ -94,6 +112,7 @@ final class LyricsScreen {
             query = state.getString("lyrics_query", "");
             lastId = state.getLong("lyrics_id");
             position = state.getInt("lyrics_line");
+            wordOffset = state.getInt("lyrics_word_offset");
             draft = state.getStringArray("lyrics_draft");
         }
         if (launchIntent != null && openExternalIntent(launchIntent)) return;
@@ -108,19 +127,23 @@ final class LyricsScreen {
         String title = intent.getStringExtra("lyrics.ext_title");
         String artist = intent.getStringExtra("lyrics.ext_artist");
         String author = intent.getStringExtra("lyrics.ext_author");
-        linkedAudioPath = intent.getStringExtra("lyrics.ext_audio_path");
-        linkedDurationMs = Math.max(0L, intent.getLongExtra("lyrics.ext_duration_ms", 0L));
+        String audioPath = intent.getStringExtra("lyrics.ext_audio_path");
         List<String> parsedLines = new ArrayList<>();
         List<Long> parsedTimes = new ArrayList<>();
         boolean hasLrc = parseTimedLines(raw, parsedLines, parsedTimes);
+        long[] times = null;
         if (hasLrc && !parsedLines.isEmpty()) {
-            linkedTimesMs = new long[parsedTimes.size()];
-            for (int i = 0; i < parsedTimes.size(); i++) linkedTimesMs[i] = parsedTimes.get(i);
+            times = new long[parsedTimes.size()];
+            for (int i = 0; i < parsedTimes.size(); i++) times[i] = parsedTimes.get(i);
         } else {
-            linkedTimesMs = null;
             parsedLines = KhoLoi.tachCau(raw);
         }
         if (parsedLines.isEmpty()) return false;
+        linkedAudioPath = audioPath;
+        linkedDurationMs = Math.max(0L, intent.getLongExtra("lyrics.ext_duration_ms", 0L));
+        linkedTimesMs = times;
+        hasTimestamps = times != null;
+        lyricOffsetMs = 0L;
         song = new Song(0L, 0L,
                 title == null || title.trim().isEmpty() ? "Lời bài hát" : title,
                 artist == null ? "" : artist,
@@ -129,17 +152,17 @@ final class LyricsScreen {
                 raw,
                 parsedLines);
         position = 0;
+        wordOffset = 0;
         read();
         return true;
     }
 
     private static boolean parseTimedLines(String raw, List<String> outLines, List<Long> outTimes) {
-        java.util.regex.Pattern tagPat = java.util.regex.Pattern.compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
         List<long[]> entries = new ArrayList<>();
         List<String> texts = new ArrayList<>();
         String[] rows = raw.split("\\r?\\n");
         for (String r : rows) {
-            java.util.regex.Matcher m = tagPat.matcher(r);
+            java.util.regex.Matcher m = TIMESTAMP.matcher(r);
             List<Long> stamps = new ArrayList<>();
             int lastEnd = 0;
             while (m.find()) {
@@ -193,80 +216,90 @@ final class LyricsScreen {
         } catch (Throwable ignored) {}
     }
 
-    /** Tìm chỉ số dòng LRC khớp với vị trí phát hiện tại bằng tìm kiếm nhị phân O(log N). */
-    static int findLineIndexForPosition(long[] timesMs, long posMs, long offsetMs) {
-        if (timesMs == null || timesMs.length == 0) return -1;
-        long adj = posMs - offsetMs;
-        if (adj < timesMs[0]) return 0;
-        int lo = 0, hi = timesMs.length - 1, ans = 0;
-        while (lo <= hi) {
-            int mid = (lo + hi) >>> 1;
-            if (timesMs[mid] <= adj) {
-                ans = mid;
-                lo = mid + 1;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        return ans;
-    }
-
-    private void registerPlaybackSync() {
-        if (playbackReceiverReg) return;
-        if (playbackReceiver == null) {
-            playbackReceiver = new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context c, Intent intent) {
-                    if (disposed || !reading || !autoFollowLrc || linkedTimesMs == null || song == null) return;
-                    String p = intent.getStringExtra("path");
-                    if (linkedAudioPath != null && !linkedAudioPath.isEmpty()
-                            && p != null && !p.isEmpty() && !linkedAudioPath.equals(p)) {
-                        return;
-                    }
-                    long posMs = intent.getLongExtra("position_ms", -1L);
-                    if (posMs < 0L) return;
-                    int target = findLineIndexForPosition(linkedTimesMs, posMs, lyricOffsetMs);
-                    if (target >= 0 && target < song.lines.size() && target != position) {
-                        select(target);
-                        if (rows != null && (target < rows.getFirstVisiblePosition() || target > rows.getLastVisiblePosition())) {
-                            rows.smoothScrollToPosition(target);
-                        }
-                    }
-                }
-            };
-        }
-        try {
-            IntentFilter f = new IntentFilter("com.ngocnhi.meridianmusic.PLAYBACK_STATE");
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(playbackReceiver, f, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                context.registerReceiver(playbackReceiver, f);
-            }
-            playbackReceiverReg = true;
-        } catch (Throwable ignored) {}
-    }
-
-    private void unregisterPlaybackSync() {
-        if (!playbackReceiverReg || playbackReceiver == null) return;
-        try {
-            context.unregisterReceiver(playbackReceiver);
-        } catch (Throwable ignored) {}
-        playbackReceiverReg = false;
-    }
-
     void saveState(Bundle out) {
         out.putString("lyrics_query", query);
-        out.putLong("lyrics_id", lastId);
+        out.putLong("lyrics_id", isLinked() ? 0L : lastId);
         out.putInt("lyrics_line", position);
+        out.putInt("lyrics_word_offset", wordOffset);
         out.putBoolean("lyrics_read", song != null);
         if (draft != null && draft[3].length() <= 120000) out.putStringArray("lyrics_draft", draft);
     }
 
     void resume() {
         if (!ReaderAccess.enabled(context)) { readerDisabled(); return; }
-        registerPlaybackSync();
         if (refreshed && !busy && up == null && song == null) reload(0);
         refreshed = true;
+    }
+
+    void setSessionStateListener(Runnable listener) { sessionStateListener = listener; }
+
+    private void notifySessionChanged() {
+        if (sessionStateListener != null) sessionStateListener.run();
+    }
+
+    boolean canStepLyrics() {
+        return reading && !disposed && !busy && song != null && !song.lines.isEmpty()
+            && ReaderAccess.enabled(context);
+    }
+
+    boolean volumeKeysEnabled() { return reviewPrefs.getBoolean(VOLUME_KEYS, false); }
+
+    boolean automaticEnabled() { return reviewPrefs.getBoolean(AUTOMATIC, false); }
+
+    long automaticIntervalMs() {
+        if (!automaticEnabled() || hasTimestamps) return 0L;
+        int seconds = LyricsViewMode.parseCount(reviewPrefs.getString(AUTO_SECONDS, DEFAULT_AUTO_SECONDS));
+        return 1000L * (seconds > 0 ? seconds : LyricsViewMode.parseCount(DEFAULT_AUTO_SECONDS));
+    }
+
+    boolean sessionHasTimestamps() { return hasTimestamps; }
+
+    long[] sessionTimestamps() { return isTimedLinked() ? linkedTimesMs : null; }
+
+    String sessionTrackPath() { return isLinked() ? linkedAudioPath : null; }
+
+    long sessionLyricOffsetMs() { return lyricOffsetMs; }
+
+    boolean retainOnScreenOff() {
+        return canStepLyrics() && (volumeKeysEnabled() || automaticEnabled());
+    }
+
+    private boolean isTimedLinked() { return linkedTimesMs != null && isLinked(); }
+
+    private boolean isLinked() {
+        return song != null && song.id == 0 && linkedAudioPath != null && !linkedAudioPath.isEmpty();
+    }
+
+    Object sessionSongIdentity() { return canStepLyrics() ? song : null; }
+
+    List<String> sessionSentences() {
+        if (!canStepLyrics()) return null;
+        if (sessionSong != song) {
+            sessionSong = song;
+            sessionSentences = Collections.unmodifiableList(new ArrayList<>(song.lines));
+        }
+        return sessionSentences;
+    }
+
+    int sessionSentenceIndex() { return position; }
+
+    void restoreSessionSentenceIndex(int line) {
+        if (!canStepLyrics() || line < 0 || line >= song.lines.size()) return;
+        if (line != position) setCursor(line, 0, false);
+        scrollCurrentCue();
+    }
+
+    boolean stepSentenceAndSpeak(int step) {
+        if (!canStepLyrics()) return false;
+        int target = position + step;
+        if (target < 0 || target >= song.lines.size()) {
+            PluginHostBridge.speak(target < 0 ? "Đầu bài" : "Cuối bài", false);
+        } else {
+            setCursor(target, 0);
+            scrollCurrentCue();
+            PluginHostBridge.speak(song.lines.get(target), true);
+        }
+        return true;
     }
 
     void cancelSpeech() {
@@ -280,16 +313,18 @@ final class LyricsScreen {
         if (disposed) return;
         cancelSpeech();
         source.cancel();
+        notifySessionChanged();
         // Save/back are still available on a form that was already being edited.
         if (!editing) close.run();
         else notice(ReaderAccess.MESSAGE + " Hãy lưu hoặc quay lại.");
     }
 
     void dispose() {
-        unregisterPlaybackSync();
         if (unwatch != null) { unwatch.run(); unwatch = null; }
         if (disposed) return;
         disposed = true;
+        notifySessionChanged();
+        sessionStateListener = null;
         generation++;
         source.cancel();
         cancelSpeech();
@@ -368,6 +403,7 @@ final class LyricsScreen {
         up = parent;
         rows = null;
         reading = false;
+        notifySessionChanged();
         search = null;
         root.removeAllViews();
         LinearLayout top = bar();
@@ -452,7 +488,7 @@ final class LyricsScreen {
         page("Nhắc lời", null, null, null);
         work(db::list, data -> {
             library = data;
-            if (open != 0 && data.stream().anyMatch(s -> s.id == open)) load(open, position);
+            if (open != 0 && data.stream().anyMatch(s -> s.id == open)) load(open, position, wordOffset);
             else if (draft != null) form(null);
             else home();
         });
@@ -551,35 +587,41 @@ final class LyricsScreen {
     }
 
     private void makeList(boolean lines) {
-        final Song displayed = song;
         rows = new ListView(context);
         rows.setDivider(null);
         rows.setAdapter(new BaseAdapter() {
-            @Override public int getCount() { return lines ? displayed.lines.size() : matches.size(); }
-            @Override public Object getItem(int index) { return lines ? displayed.lines.get(index) : matches.get(index); }
-            @Override public long getItemId(int index) { return lines ? index : matches.get(index).id; }
+            @Override public int getCount() { return lines ? cues.size() : matches.size(); }
+            @Override public Object getItem(int index) { return lines ? cues.get(index) : matches.get(index); }
+            @Override public long getItemId(int index) { return lines ? cues.get(index).id() : matches.get(index).id; }
             @Override public boolean hasStableIds() { return true; }
 
             @Override public View getView(int index, View old, ViewGroup parent) {
                 TextView row = old == null ? label("", lines ? 22 : 18) : (TextView) old;
                 row.setMinHeight(dp(56));
-                row.setText(lines ? displayed.lines.get(index) : matches.get(index).label);
-                row.setBackgroundColor(lines && index == position ? tint : paper);
+                row.setText(lines ? cues.get(index).text : matches.get(index).label);
+                row.setBackgroundColor(lines && index == currentCue() ? tint : paper);
                 int token = generation;
+                int revision = cueRevision;
+                int sourceLine = lines ? cues.get(index).line : -1;
                 row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                    private boolean current() {
+                        return token == generation && !disposed && index < getCount()
+                            && (!lines || revision == cueRevision);
+                    }
+
                     @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo node) {
                         super.onInitializeAccessibilityNodeInfo(view, node);
-                        if (token != generation || disposed || index >= getCount()) return;
-                        String[] labels = lines ? lineActions(index) : SONG_ACTIONS;
+                        if (!current()) return;
+                        String[] labels = lines ? lineActions(sourceLine) : SONG_ACTIONS;
                         for (int i = 0; i < labels.length; i++)
                             node.addAction(new AccessibilityNodeInfo.AccessibilityAction(0x7f0e5000 + i, labels[i]));
                     }
 
                     @Override public boolean performAccessibilityAction(View view, int action, Bundle args) {
                         int id = action - 0x7f0e5000;
-                        if (token == generation && !busy && index < getCount()
-                                && id >= 0 && id < (lines ? lineActions(index).length : SONG_ACTIONS.length)) {
-                            if (lines) lineAction(index, id);
+                        if (current() && !busy
+                                && id >= 0 && id < (lines ? lineActions(sourceLine).length : SONG_ACTIONS.length)) {
+                            if (lines) lineAction(sourceLine, id);
                             else songAction(matches.get(index), id);
                             return true;
                         }
@@ -587,8 +629,8 @@ final class LyricsScreen {
                     }
 
                     @Override public void sendAccessibilityEvent(View view, int type) {
-                        if (lines && token == generation && type == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
-                            select(index);
+                        if (lines && current() && index != currentCue()
+                                && type == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) selectCue(index);
                         super.sendAccessibilityEvent(view, type);
                     }
                 });
@@ -597,12 +639,16 @@ final class LyricsScreen {
         });
         rows.setOnItemClickListener((p, v, i, id) -> {
             if (busy) return;
-            if (lines) { select(i); seekLinkedMusic(i); move(0); }
+            if (lines) {
+                if (i < cues.size() && cues.get(i).id() == id) { selectCue(i); move(0); }
+            }
             else load(matches.get(i).id, 0);
         });
         rows.setOnItemLongClickListener((p, v, i, id) -> {
             if (!busy) {
-                if (lines) { select(i); lineMenu(); }
+                if (lines) {
+                    if (i < cues.size() && cues.get(i).id() == id) { selectCue(i); lineMenu(); }
+                }
                 else songMenu(matches.get(i));
             }
             return true;
@@ -610,23 +656,60 @@ final class LyricsScreen {
         root.addView(rows, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
-    private void select(int target) {
-        if (!reading || target == position) return;
-        position = target;
-        for (int i = 0; i < rows.getChildCount(); i++)
-            rows.getChildAt(i).setBackgroundColor(i + rows.getFirstVisiblePosition() == target ? tint : paper);
+    private int currentCue() { return LyricsViewMode.containing(cues, position, wordOffset); }
+
+    private void selectCue(int index) {
+        if (!reading || index < 0 || index >= cues.size()) return;
+        Cue cue = cues.get(index);
+        setCursor(cue.line, cue.offset);
+    }
+
+    private void setCursor(int line, int offset) {
+        setCursor(line, offset, true);
+    }
+
+    private void setCursor(int line, int offset, boolean notify) {
+        if (line == position && offset == wordOffset) return;
+        position = line;
+        wordOffset = offset;
+        if (reading && rows != null) {
+            int selected = currentCue();
+            for (int i = 0; i < rows.getChildCount(); i++)
+                rows.getChildAt(i).setBackgroundColor(i + rows.getFirstVisiblePosition() == selected ? tint : paper);
+        }
+        if (notify) notifySessionChanged();
+    }
+
+    private void scrollCurrentCue() {
+        if (rows == null || !reading) return;
+        int index = currentCue();
+        if (index >= 0 && (index < rows.getFirstVisiblePosition() || index > rows.getLastVisiblePosition()))
+            rows.setSelection(index);
+    }
+
+    private void projectCues() {
+        int count = LyricsViewMode.parseCount(reviewPrefs.getString(REVIEW_WORDS, DEFAULT_REVIEW_WORDS));
+        cues = LyricsViewMode.build(song.lines, reviewMode,
+            count > 0 ? count : LyricsViewMode.parseCount(DEFAULT_REVIEW_WORDS));
+        cueRevision++;
+        if (rows != null && rows.getAdapter() instanceof BaseAdapter) {
+            ((BaseAdapter) rows.getAdapter()).notifyDataSetChanged();
+            if (currentCue() >= 0) rows.setSelection(currentCue());
+        }
     }
 
     private void focusRow(int index) {
         ListView list = rows;
         if (index < 0 || index >= list.getCount()) return;
         int token = generation;
+        int revision = cueRevision;
         if (index < list.getFirstVisiblePosition() || index > list.getLastVisiblePosition())
             list.setSelection(index);
         list.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 list.getViewTreeObserver().removeOnPreDrawListener(this);
-                if (disposed || generation != token || (reading && position != index)) return true;
+                if (disposed || generation != token || (reading && (cueRevision != revision || currentCue() != index)))
+                    return true;
                 View item = list.getChildAt(index - list.getFirstVisiblePosition());
                 if (item != null) item.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
                 return true;
@@ -635,11 +718,20 @@ final class LyricsScreen {
         list.invalidate();
     }
 
-    private void load(long id, int line) {
+    private void load(long id, int line) { load(id, line, 0); }
+
+    private void load(long id, int line, int offset) {
         work(() -> db.read(id), saved -> {
             lastId = saved.id;
             song = saved;
+            linkedAudioPath = null;
+            linkedDurationMs = 0L;
+            linkedTimesMs = null;
+            lyricOffsetMs = 0L;
+            hasTimestamps = saved.original != null && TIMESTAMP.matcher(saved.original).find();
             position = Math.max(0, Math.min(line, saved.lines.size() - 1));
+            wordOffset = saved.lines.isEmpty() ? 0
+                : Math.max(0, Math.min(offset, saved.lines.get(position).length()));
             read();
         });
     }
@@ -648,49 +740,106 @@ final class LyricsScreen {
         if (!ReaderAccess.enabled(context)) { close.run(); return; }
         page(song.title, song.id == 0 && linkedAudioPath != null ? close : this::home, "Tùy chọn", () -> songMenu(song));
         reading = true;
+        projectCues();
+        LinearLayout controls = addReviewControls();
         makeList(true);
-        LinearLayout controls = bar();
-        stretch(controls, button("Câu trước", () -> move(-1)));
-        stretch(controls, button("Đọc lại", () -> move(0)));
-        stretch(controls, button("Câu sau", () -> move(1)));
-        if (linkedTimesMs != null && linkedAudioPath != null && !linkedAudioPath.isEmpty()) {
-            registerPlaybackSync();
+        root.addView(controls, -1, -2);
+        if (isTimedLinked()) {
             LinearLayout syncBar = bar();
-            Button followBtn = button(autoFollowLrc ? "Theo nhạc: Bật" : "Theo nhạc: Tắt", null);
-            followBtn.setOnClickListener(v -> {
-                autoFollowLrc = !autoFollowLrc;
-                followBtn.setText(autoFollowLrc ? "Theo nhạc: Bật" : "Theo nhạc: Tắt");
-                PluginHostBridge.speak(context, autoFollowLrc ? "Đã bật chạy chữ theo nhạc" : "Đã tắt chạy chữ theo nhạc", true);
-            });
-            stretch(syncBar, followBtn);
             stretch(syncBar, button("Lệch -0.5s", () -> {
                 lyricOffsetMs -= 500L;
+                notifySessionChanged();
                 PluginHostBridge.speak(context, String.format(java.util.Locale.US, "Độ lệch lời %+.1f giây", lyricOffsetMs / 1000.0), true);
             }));
             stretch(syncBar, button("Lệch +0.5s", () -> {
                 lyricOffsetMs += 500L;
+                notifySessionChanged();
                 PluginHostBridge.speak(context, String.format(java.util.Locale.US, "Độ lệch lời %+.1f giây", lyricOffsetMs / 1000.0), true);
             }));
             stretch(syncBar, button("0s", () -> {
                 lyricOffsetMs = 0L;
+                notifySessionChanged();
                 PluginHostBridge.speak(context, "Đã đặt độ lệch lời về 0 giây", true);
             }));
         }
         if (activity == null) root.addView(button("Đóng cửa sổ", close), -1, -2);
         else root.addView(button("Thao tác với câu", this::lineMenu), -1, -2);
-        focusRow(position);
+        focusRow(currentCue());
+        notifySessionChanged();
+    }
+
+    private LinearLayout addReviewControls() {
+        Button picker = button("Chế độ xem lời: " + reviewMode.label, null);
+        root.addView(picker, -1, -2);
+        LinearLayout countBox = column();
+        EditText count = field(countBox, "Số từ mỗi lượt",
+            reviewPrefs.getString(REVIEW_WORDS, DEFAULT_REVIEW_WORDS), false);
+        count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        count.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        countBox.setVisibility(reviewMode == Mode.WORD_COUNT ? View.VISIBLE : View.GONE);
+        root.addView(countBox, -1, -2);
+        Runnable applyCount = () -> {
+            String value = count.getText().toString().trim();
+            if (LyricsViewMode.parseCount(value) <= 0) {
+                count.setError("Nhập số từ lớn hơn 0");
+                return;
+            }
+            count.setError(null);
+            reviewPrefs.edit().putString(REVIEW_WORDS, value).apply();
+            projectCues();
+            hideKeyboard();
+        };
+        option(countBox, "Áp dụng số từ", applyCount);
+        count.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            applyCount.run();
+            return true;
+        });
+        Button previous = button("", () -> move(-1));
+        Button next = button("", () -> move(1));
+        setReviewLabels(previous, next);
+        LinearLayout controls = bar();
+        stretch(controls, previous);
+        stretch(controls, button("Đọc lại", () -> move(0)));
+        stretch(controls, next);
+        picker.setOnClickListener(view -> {
+            if (!canStepLyrics()) return;
+            PopupMenu menu = new PopupMenu(context, picker);
+            for (Mode mode : Mode.values())
+                menu.getMenu().add(1, mode.ordinal(), mode.ordinal(), mode.label);
+            menu.getMenu().setGroupCheckable(1, true, true);
+            menu.getMenu().findItem(reviewMode.ordinal()).setChecked(true);
+            menu.setOnMenuItemClickListener(item -> {
+                if (!canStepLyrics()) return false;
+                reviewMode = Mode.values()[item.getItemId()];
+                reviewPrefs.edit().putString(REVIEW_MODE, reviewMode.name()).apply();
+                picker.setText("Chế độ xem lời: " + reviewMode.label);
+                countBox.setVisibility(reviewMode == Mode.WORD_COUNT ? View.VISIBLE : View.GONE);
+                if (reviewMode != Mode.WORD_COUNT) hideKeyboard();
+                setReviewLabels(previous, next);
+                projectCues();
+                return true;
+            });
+            menu.show();
+        });
+        return controls;
+    }
+
+    private void setReviewLabels(Button previous, Button next) {
+        String unit = reviewMode == Mode.SENTENCE ? "Câu" : reviewMode == Mode.WORD ? "Từ" : "Nhóm từ";
+        previous.setText(unit + " trước");
+        next.setText(unit + " sau");
     }
 
     boolean move(int step) {
-        if (!ReaderAccess.enabled(context)) return false;
-        if (!reading || disposed || busy) return false;
-        int target = position + step;
-        if (target < 0 || target >= song.lines.size()) {
+        if (!canStepLyrics() || cues.isEmpty()) return false;
+        int target = currentCue() + step;
+        if (target < 0 || target >= cues.size()) {
             PluginHostBridge.speak(context, target < 0 ? "Đầu bài" : "Cuối bài", false);
         } else if (step == 0) {
-            PluginHostBridge.speak(context, song.lines.get(position), true);
+            PluginHostBridge.speak(context, cues.get(target).text, true);
         } else {
-            select(target);
+            selectCue(target);
             focusRow(target);
         }
         return true;
@@ -711,6 +860,7 @@ final class LyricsScreen {
         work(() -> db.save(value), id -> {
             lastId = id;
             position = Math.max(0, Math.min(at, value.lines.size() - 1));
+            wordOffset = 0;
             draft = null;
             query = "";
             if (!ReaderAccess.enabled(context)) { close.run(); return; }
@@ -756,11 +906,68 @@ final class LyricsScreen {
         page(s.title, song == null ? this::home : this::read, null, null);
         LinearLayout group = body();
         if (song != null && song.id == 0) option(group, "Lưu vào thư viện Nhắc lời", () -> save(song, position));
-        if (song != null) option(group, "Thao tác với câu", this::lineMenu);
+        if (song != null) {
+            option(group, "Thao tác với câu", this::lineMenu);
+            addAutomaticControls(group);
+            Switch volume = new Switch(context);
+            volume.setText("Dùng nút âm lượng để chuyển câu");
+            volume.setTextColor(ink);
+            volume.setMinimumHeight(dp(48));
+            volume.setChecked(volumeKeysEnabled());
+            volume.setOnCheckedChangeListener((view, checked) -> {
+                reviewPrefs.edit().putBoolean(VOLUME_KEYS, checked).apply();
+                notifySessionChanged();
+            });
+            group.addView(volume, -1, -2);
+        }
         for (int i = 0; i < SONG_ACTIONS.length; i++) {
             int action = i;
             option(group, SONG_ACTIONS[i], () -> songAction(s, action));
         }
+    }
+
+    private void addAutomaticControls(LinearLayout group) {
+        Switch automatic = new Switch(context);
+        automatic.setText("Tự động nhắc lời");
+        automatic.setTextColor(ink);
+        automatic.setMinimumHeight(dp(48));
+        automatic.setChecked(automaticEnabled());
+        group.addView(automatic, -1, -2);
+        LinearLayout detail = column();
+        if (hasTimestamps) {
+            detail.addView(label(isTimedLinked() ? "Theo mốc của bài đang phát trong Nghe nhạc"
+                : "Mở đúng bài từ Nghe nhạc để nhắc theo mốc", 16), -1, -2);
+        } else {
+            EditText seconds = field(detail, "Số giây giữa các câu",
+                reviewPrefs.getString(AUTO_SECONDS, DEFAULT_AUTO_SECONDS), false);
+            seconds.setInputType(InputType.TYPE_CLASS_NUMBER);
+            seconds.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            Runnable applySeconds = () -> {
+                String value = seconds.getText().toString().trim();
+                if (LyricsViewMode.parseCount(value) <= 0) {
+                    seconds.setError("Nhập số giây lớn hơn 0");
+                    return;
+                }
+                seconds.setError(null);
+                reviewPrefs.edit().putString(AUTO_SECONDS, value).apply();
+                hideKeyboard();
+                notifySessionChanged();
+            };
+            option(detail, "Áp dụng số giây", applySeconds);
+            seconds.setOnEditorActionListener((view, action, event) -> {
+                if (action != EditorInfo.IME_ACTION_DONE) return false;
+                applySeconds.run();
+                return true;
+            });
+        }
+        detail.setVisibility(automaticEnabled() ? View.VISIBLE : View.GONE);
+        group.addView(detail, -1, -2);
+        automatic.setOnCheckedChangeListener((view, checked) -> {
+            reviewPrefs.edit().putBoolean(AUTOMATIC, checked).apply();
+            detail.setVisibility(checked ? View.VISIBLE : View.GONE);
+            if (!checked) hideKeyboard();
+            notifySessionChanged();
+        });
     }
 
     private void songAction(Song s, int action) {
@@ -791,8 +998,12 @@ final class LyricsScreen {
     }
 
     private String[] lineActions(int i) {
-        return i == song.lines.size() - 1 ? new String[]{"Sửa câu", "Xóa câu"}
-            : new String[]{"Sửa câu", "Xóa câu", "Gộp với câu dưới"};
+        List<String> actions = new ArrayList<>();
+        actions.add("Sửa câu");
+        actions.add("Xóa câu");
+        if (i < song.lines.size() - 1) actions.add("Gộp với câu dưới");
+        if (isLinked()) actions.add("Tua nhạc đến câu này");
+        return actions.toArray(new String[0]);
     }
 
     private void lineMenu() {
@@ -808,7 +1019,12 @@ final class LyricsScreen {
     }
 
     private void lineAction(int at, int action) {
+        if (isLinked() && action == lineActions(at).length - 1) {
+            seekLinkedMusic(at);
+            return;
+        }
         position = at;
+        wordOffset = 0;
         List<String> edited = new ArrayList<>(song.lines);
         if (action == 0) {
             page("Sửa câu " + (at + 1), this::read, null, null);
