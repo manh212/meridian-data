@@ -15,13 +15,13 @@ Use the same action again to stop its session. The screen assistant needs Androi
 
 Each assistant starts muted unless the user checks its microphone control for that session. The controls are next to the start and stop commands. The screen sharing dialog also includes this choice. No microphone state is saved to preferences. Choosing the microphone alone does not start capture. The host requests recording permission only after explicit opt-in. The microphone sends audio to Google while enabled. Stop it using the same control or, for screen narration, the notification action. Android notification settings can hide the notification.
 
-The camera assistant uses one continuous connection. It sends up to one image per second and keeps its audio timeline moving with synthetic silence while muted. Silent time may still incur charges. The microphone can be switched on or off while running. With the screen assistant, changing the microphone restarts the connection and clears the previous conversation. Microphone-enabled screen narration uses automatic video responses. Both assistants close audio capture when stopped. No model selector is displayed.
+Each assistant uses one continuous connection. Both send at most one image per second and use synthetic silence while muted. Silent time can still incur charges. Changing the screen microphone keeps the same conversation. Screen capture pauses during the permission prompt. Both assistants close audio capture when stopped. No model selector is displayed.
 
 ## Independent description voices
 
 Open **Nhận dạng màn hình → Cài đặt trợ lý mô tả màn hình** or **Nhận dạng trực tiếp → Cài đặt trợ lý mô tả camera**. Editing settings stops an active screen description session before the form opens. Editing camera settings also stops the camera assistant. Select **Lưu** to save and use the corresponding command to start again. Cancelling discards edits.
 
-Each assistant has independent settings. **Giọng Meridian** reads the transcript through the existing speech engine. **Giọng AI** lets the user preview a fixed Vietnamese sample, select a preset, set volume from 0 to 100 percent and choose accessibility or media output. Defaults are Kore, 100 percent and accessibility output. Zero mutes the description. The AI voice plays incoming speech directly during conversation. Reader mode uses finalized model captions. Neither profile changes subtitle translation or normal screen reader speech.
+Each assistant has independent settings. **Giọng Meridian** reads the transcript through the existing speech engine. **Giọng AI** lets the user preview a fixed Vietnamese sample, select a preset, set volume from 0 to 100 percent and choose accessibility or media output. Defaults are Kore, 100 percent and accessibility output. Zero mutes the description. The AI voice uses a dedicated 24 kHz mono playback thread. A short reserve of about 200 ms smooths uneven arrivals. The queue is limited by audio duration so small network packets do not cause earlier syllables to be discarded. Reader mode uses finalized model captions. Neither profile changes subtitle translation or normal screen reader speech.
 
 Optional audio ducking requests temporary focus while speaking and defaults to off. Brief descriptions use one short sentence, with a second only when essential. Detailed and custom descriptions request up to three sentences. Only custom mode includes the saved guidance in the Gemini session. Avoid entering private details in this field.
 
@@ -35,8 +35,8 @@ Screen narration follows the video through scene changes and ignores playback co
 
 | Task | Model |
 | --- | --- |
-| Camera assistant only | `gemini-live-duplex-1` |
-| Other Gemini camera modes, point-and-speak and screen descriptions | `gemini-live-1` |
+| Camera and screen assistants | `gemini-live-duplex-1` |
+| Other Gemini camera modes including point-and-speak | `gemini-live-1` |
 | Internal audio translation | `gemini-4-live-translate` |
 | Rambler streaming input | `gemini-transcribe-live-1` |
 | Rambler completed recording and fallback | `gemini-transcribe-1` |
@@ -57,5 +57,6 @@ Offline dictation and Android speech engines keep their existing routing. The ho
 10. Compare a moving subject in front of a sign with a close-up of the same sign. Check that the camera prioritizes the action first, then reads visible prices without mixing rows.
 11. Play a video with controls visible, then pause it. Check that progress changes alone do not trigger narration and that a subsequent scene change is described.
 12. Select the microphone before starting each assistant, deny permission and check that no audio is recorded. Allow access on the next attempt. Ask a question in Vietnamese during speech and then a follow-up without changing the scene.
-13. Toggle the microphone during a session. Verify that muting, switching assistants, locking, pausing the reader and ending a session release the recorder. Verify both controls reset after stopping, including after a permission dialog or connection failure.
+13. Toggle the microphone during a session. Check that muting preserves the screen conversation. Verify that muting, switching assistants, locking, pausing the reader and ending a session release the recorder. Verify both controls reset after stopping, including after a permission dialog or connection failure.
 14. Switch apps during screen narration and mute from the notification. Test with both reader and AI speech, on speaker and with headphones. Recheck that still-image and text recognition do not open the microphone.
+15. Listen to both assistants with AI speech over variable Wi-Fi and Bluetooth. Check the first syllable, long phrases, very short replies and the end of each phrase. Stop during speech and verify that no buffered speech plays after stopping.
