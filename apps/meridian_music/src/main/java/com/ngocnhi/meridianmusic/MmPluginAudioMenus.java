@@ -231,30 +231,37 @@ final class MmPluginAudioMenus {
             int modeIdx = indexOf(MODE_KEYS, mode, 0);
 
             s.toggle("Bật 3D", enabled, () -> p.edit().putBoolean("enabled", !enabled).apply());
-            s.choice("Chế độ", MODE_LABELS, modeIdx, idx -> {
-                String chosen = MODE_KEYS[Math.max(0, Math.min(MODE_KEYS.length - 1, idx))];
-                SharedPreferences.Editor ed = p.edit().putString("mode", chosen);
-                if ("FULL_MIX".equals(chosen)) {
-                    ed.putString("brir_preset", "NONE");
-                } else if (MmSpatialBridge.restoreCustomRoom(chosen, p.getString("selected_brir_room_id", null),
-                        p.getString("custom_brir_path", null))) {
-                    ed.putString("brir_preset", "CUSTOM");
+            s.child("Chế độ", MODE_LABELS[modeIdx], sub -> {
+                for (int i = 0; i < MODE_KEYS.length; i++) {
+                    String chosen = MODE_KEYS[i];
+                    sub.radio(MODE_LABELS[i], i == modeIdx, () -> {
+                        if (!chosen.equals(mode)) saveMode(p, chosen);
+                        sub.close();
+                        if ("ENVIRONMENT_3D".equals(chosen)) {
+                            s.close();
+                            MmSpatialMenus.openHostSpatial(a, null);
+                        }
+                    });
                 }
-                ed.apply();
             });
 
             if ("BRIR_ROOM".equals(mode)) {
                 buildBrirSection(a, s, p);
-            } else if ("ENVIRONMENT_3D".equals(mode)) {
-                s.note("Phòng ảo sử dụng Steam Audio tương tác 3D.");
-                s.action("open_room", "Mở Phòng ảo (Steam Audio)", () -> {
-                    s.close();
-                    MmSpatialMenus.openHostSpatial(a, null);
-                });
-            } else {
+            } else if ("FULL_MIX".equals(mode)) {
                 buildFullMixSection(a, s, p);
             }
         });
+    }
+
+    private static void saveMode(SharedPreferences p, String chosen) {
+        SharedPreferences.Editor ed = p.edit().putString("mode", chosen);
+        if ("FULL_MIX".equals(chosen)) {
+            ed.putString("brir_preset", "NONE");
+        } else if (MmSpatialBridge.restoreCustomRoom(chosen, p.getString("selected_brir_room_id", null),
+                p.getString("custom_brir_path", null))) {
+            ed.putString("brir_preset", "CUSTOM");
+        }
+        ed.apply();
     }
 
     private static void buildFullMixSection(MusicActivity a, MmOptionSheet s, SharedPreferences p) {
