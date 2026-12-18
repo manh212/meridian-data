@@ -145,6 +145,7 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
   private static final int TARGET_EXACT_DESC = 0;
   private static final int TARGET_PREFIX_BUTTON = 1;
   private static final int TARGET_PREFIX_LONG_CLICKABLE = 2;
+  private static final int TARGET_PREFIX_ANY = 3;
 
   /**
    * Adds one quick action that clicks (or long-clicks) a button inside the card, mirroring
@@ -188,6 +189,8 @@ public final class A11yFacebookPlugin implements AppAccessibilityPlugin {
         return findDescendantButtonByPrefix(card, targetSearch, 0);
       case TARGET_PREFIX_LONG_CLICKABLE:
         return findDescendantByDescPrefix(card, targetSearch, true, 0);
+      case TARGET_PREFIX_ANY:
+        return findDescendantByDescPrefix(card, targetSearch, false, 0);
       default:
         return findDescendantButtonByDesc(card, targetSearch, 0);
     }
