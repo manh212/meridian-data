@@ -96,7 +96,44 @@ public abstract class TnBase extends ContextWrapper implements MeridianSmsHost.D
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {}
     @Override public boolean onBackPressed() { return false; }
 
-    protected void setContentView(View v) { if (host != null) host.setContentView(v); }
+    @SuppressWarnings("deprecation")
+    protected void setContentView(View v) {
+        if (host == null) return;
+        if (v != null && Build.VERSION.SDK_INT >= 21) {
+            final int baseL = v.getPaddingLeft();
+            final int baseT = v.getPaddingTop();
+            final int baseR = v.getPaddingRight();
+            final int baseB = v.getPaddingBottom();
+            v.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public android.view.WindowInsets onApplyWindowInsets(View view, android.view.WindowInsets insets) {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.graphics.Insets sys = insets.getInsets(
+                                android.view.WindowInsets.Type.systemBars()
+                                        | android.view.WindowInsets.Type.ime()
+                                        | android.view.WindowInsets.Type.displayCutout());
+                        view.setPadding(baseL + sys.left, baseT + sys.top, baseR + sys.right, baseB + sys.bottom);
+                        return android.view.WindowInsets.CONSUMED;
+                    }
+                    view.setPadding(
+                            baseL + insets.getSystemWindowInsetLeft(),
+                            baseT + insets.getSystemWindowInsetTop(),
+                            baseR + insets.getSystemWindowInsetRight(),
+                            baseB + insets.getSystemWindowInsetBottom());
+                    return insets.consumeSystemWindowInsets();
+                }
+            });
+        }
+        host.setContentView(v);
+        if (v != null && Build.VERSION.SDK_INT >= 21) {
+            v.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (v.isAttachedToWindow()) v.requestApplyInsets();
+                }
+            });
+        }
+    }
     protected Window getWindow() { return host != null ? host.getWindow() : null; }
     protected Intent getIntent() { return host != null ? host.getIntent() : new Intent(); }
     protected void setIntent(Intent i) { if (host != null) host.setIntent(i); }

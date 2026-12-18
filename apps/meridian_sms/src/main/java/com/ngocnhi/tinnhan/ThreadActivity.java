@@ -901,16 +901,31 @@ public class ThreadActivity extends TnBase implements Tn.Listener {
 
     private void voiceInput() {
         if (!ReaderAccess.allow(this)) return;
-        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
-            voiceInputSystem();
-            return;
+        input.requestFocus();
+        input.setSelection(input.getText().length());
+        input.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed() || !ReaderAccess.allow(ThreadActivity.this)) return;
+                if (!startScreenReaderDictation()) {
+                    voiceInputSystem();
+                }
+            }
+        }, 80);
+    }
+
+    /** Gọi trực tiếp tính năng nhập giọng nói của trình đọc màn hình Meridian để điền vào ô nhập liệu. */
+    private boolean startScreenReaderDictation() {
+        if (host == null) return false;
+        try {
+            java.lang.reflect.Method m = PluginHostBridge.class.getMethod("startDictation", android.content.Context.class);
+            Object res = m.invoke(null, host);
+            return Boolean.TRUE.equals(res);
+        } catch (Throwable ignored) {
+            return false;
         }
-        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission("android.permission.RECORD_AUDIO")
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            askMic();
-            return;
-        }
-        startVoice();
     }
 
     /** Nếu Meridian chưa có quyền micrô thì xin một lần, hoặc chuyển sang nhập giọng nói qua trình đọc màn hình. */
