@@ -221,50 +221,50 @@ final class Online {
     /** Hủy được giữa chừng (khi người dùng bấm dừng hoặc qua bài). */
     static final class Call {
         volatile boolean cancelled;
+        boolean cacheHit;
         void cancel() { cancelled = true; }
         void check() throws IOException { if (cancelled || Thread.currentThread().isInterrupted()) throw new IOException("Đã hủy."); }
     }
 
     /** Đọc đoạn text bằng giọng đã chọn, lưu WAV vào thư mục tạm; dùng lại tệp nếu đã có. */
     static File speak(File cacheDir, String service, String voice, String text, Call call) throws IOException {
+        call.check();
         if (!ReaderAccess.enabled(appContext)) throw new IOException(ReaderAccess.MESSAGE);
         if (!local(service)) throw new IOException("Bộ đọc này không có sẵn.");
         File dir = new File(cacheDir, "voice-local");
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Không tạo được thư mục tạm.");
-        File out = new File(dir, digest(service + "|" + voice + "|" + text) + ".wav");
-        if (out.isFile() && out.length() > 100) { out.setLastModified(System.currentTimeMillis()); return out; }
-        File part = new File(dir, out.getName() + ".part");
-        if (AI_VOICE.equals(service)) {
-            call.check();
-            Context c = appContext;
-            if (c == null) throw new IOException("Chưa khởi tạo Giọng nói AI.");
-            if (!isAiVoiceReady(c)) {
-                ensureAiVoiceDownloading(c);
-                String st = aiVoiceDownloadStatus(c);
-                throw new IOException(st != null && !st.isEmpty() ? st : "Đang tải xuống dữ liệu giọng nói. Vui lòng chờ hoàn tất.");
-            }
-            int q = parseAiQuality(voice, new Prefs(c).aiQuality());
-            if (!synthesizeAiVoiceToWav(c, text, voice, part, 1.0f, 1.0f, q)
-                    || !part.isFile() || part.length() < 100) {
-                //noinspection ResultOfMethodCallIgnored
-                part.delete();
-                throw new IOException("Giọng nói AI chưa tạo được âm thanh.");
-            }
-        } else if (ASSISTANT.equals(service)) {
-            call.check();
-            Context c = appContext;
-            if (c == null) throw new IOException("Chưa khởi tạo giọng Trợ lý Meridian.");
-            if (!isAssistantAvailable(c)) throw new IOException("Chưa tải gói Giọng Trợ lý trong Meridian.");
-            if (!PluginHostBridge.synthesizeAssistantVoiceToWav(c, text, part, 1.0f)
-                    || !part.isFile() || part.length() < 100) {
-                //noinspection ResultOfMethodCallIgnored
-                part.delete();
-                throw new IOException("Giọng Trợ lý Meridian chưa tạo được âm thanh.");
-            }
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("Không tạo được thư mục tạm.");
+        Context c = appContext;
+        if (c == null) throw new IOException("Chưa khởi tạo giọng đọc.");
+        boolean ai = AI_VOICE.equals(service);
+        String selected = ai ? encodeAiVoice(voice, parseAiQuality(voice, new Prefs(c).aiQuality())) : voice;
+        File out = new File(dir, digest("v2|" + service + "|" + selected + "|" + text) + ".wav");
+        if (out.isFile() && out.length() > 100) {
+            call.cacheHit = true;
+            out.setLastModified(System.currentTimeMillis());
+            return out;
         }
-        if (!part.renameTo(out)) throw new IOException("Không lưu được âm thanh.");
-        trim(dir);
-        return out;
+        File part = File.createTempFile("voice-", ".part", dir);
+        try {
+            call.check();
+            boolean made;
+            if (ai) {
+                int q = parseAiQuality(selected, QUALITY_MEDIUM);
+                made = synthesizeAiVoiceToWav(c, text, selected, part, 1f, 1f, q);
+            } else {
+                if (!isAssistantAvailable(c)) throw new IOException("Chưa tải gói Giọng Trợ lý trong Meridian.");
+                made = PluginHostBridge.synthesizeAssistantVoiceToWav(c, text, part, 1f);
+            }
+            call.check();
+            if (!made || !part.isFile() || part.length() <= 100) {
+                String status = ai ? aiVoiceDownloadStatus(c) : null;
+                throw new IOException(status != null && !status.isEmpty() ? status : "Bộ đọc chưa tạo được âm thanh.");
+            }
+            if (!part.renameTo(out)) throw new IOException("Không lưu được âm thanh.");
+            trim(dir);
+            return out;
+        } finally {
+            part.delete();
+        }
     }
 
     /** Giữ thư mục tạm dưới 80 MB. */
@@ -272,7 +272,7 @@ final class Online {
         File[] files = dir.listFiles();
         if (files == null) return;
         List<File> list = new ArrayList<>();
-        Collections.addAll(list, files);
+        for (File f : files) if (f.getName().endsWith(".wav")) list.add(f);
         Collections.sort(list, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         long total = 0;
         for (File f : list) { total += f.length(); if (total > 80L * 1024 * 1024) //noinspection ResultOfMethodCallIgnored
