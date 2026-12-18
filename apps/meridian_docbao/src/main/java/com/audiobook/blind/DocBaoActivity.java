@@ -2746,7 +2746,6 @@ public class DocBaoActivity extends DocBaoScreen {
                 vVi = ""; vEn = "";
                 if (Online.AI_VOICE.equals(vEngine) && !Online.isAiVoiceReady(this)) {
                     Online.ensureAiVoiceDownloading(this);
-                    say("Đang tải xuống dữ liệu giọng nói…");
                 }
                 voiceScreen();
             }));
@@ -2829,14 +2828,13 @@ public class DocBaoActivity extends DocBaoScreen {
         if (!english && Online.AI_VOICE.equals(vEngine)) {
             if (!Online.isAiVoiceReady(this)) {
                 Online.ensureAiVoiceDownloading(this);
-                say("Đang tải xuống dữ liệu giọng nói…");
                 return;
             }
-            previewLocalVoice(Online.AI_VOICE, Online.encodeAiVoice(vVi, vAiQuality));
+            previewLocalVoice(Online.AI_VOICE, Online.encodeAiVoice(vVi, vAiQuality), vRate);
             return;
         }
         if (!english && Online.ASSISTANT.equals(vEngine)) {
-            previewLocalVoice(Online.ASSISTANT, "default");
+            previewLocalVoice(Online.ASSISTANT, "default", 1f);
             return;
         }
         if (tts == null) return;
@@ -2853,7 +2851,7 @@ public class DocBaoActivity extends DocBaoScreen {
     // ------------------------------------------------------------------ nghe thử giọng đọc
 
     private MediaPlayer previewPlayer;
-    private void previewLocalVoice(String service, String id) {
+    private void previewLocalVoice(String service, String id, float rate) {
         stopPreview();
         say("Đang tạo giọng nghe thử, chờ vài giây…");
         work.submit(() -> {
@@ -2867,6 +2865,7 @@ public class DocBaoActivity extends DocBaoScreen {
                         previewPlayer = new MediaPlayer();
                         previewPlayer.setDataSource(f.getPath());
                         previewPlayer.prepare();
+                        if (rate != 1f) previewPlayer.setPlaybackParams(new android.media.PlaybackParams().setSpeed(rate));
                         previewPlayer.start();
                     } catch (Exception e) { say("Chưa phát được giọng nghe thử."); }
                 });
@@ -2978,7 +2977,6 @@ public class DocBaoActivity extends DocBaoScreen {
                     dVoice = "";
                     if (Online.AI_VOICE.equals(dEngine) && !Online.isAiVoiceReady(this)) {
                         Online.ensureAiVoiceDownloading(this);
-                        say("Đang tải xuống dữ liệu giọng nói…");
                     }
                     intlScreen();
                 }));
@@ -3024,14 +3022,13 @@ public class DocBaoActivity extends DocBaoScreen {
         if (Online.AI_VOICE.equals(dEngine)) {
             if (!Online.isAiVoiceReady(this)) {
                 Online.ensureAiVoiceDownloading(this);
-                say("Đang tải xuống dữ liệu giọng nói…");
                 return;
             }
-            previewLocalVoice(Online.AI_VOICE, Online.encodeAiVoice(dVoice, dAiQuality));
+            previewLocalVoice(Online.AI_VOICE, Online.encodeAiVoice(dVoice, dAiQuality), dRate);
             return;
         }
         if (Online.ASSISTANT.equals(dEngine)) {
-            previewLocalVoice(Online.ASSISTANT, "default");
+            previewLocalVoice(Online.ASSISTANT, "default", 1f);
             return;
         }
         if (trPreview == null) return;

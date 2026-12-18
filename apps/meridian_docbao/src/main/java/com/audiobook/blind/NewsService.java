@@ -1141,7 +1141,7 @@ public final class NewsService extends ContextWrapper {
 
     private List<Future<File>> queueWindow(Program owner, int it, List<Seg> list, int from,
                                            Prefs.Voice voice, int g) {
-        int ahead = pacing.ahead(voice.key(), prefs.onlineSpeed() * prefs.playSpeed());
+        int ahead = pacing.ahead(voice.key(), voiceRate(voice, list.get(from).tr && owner.scripts == null, 0, 0) * prefs.playSpeed());
         List<Future<File>> jobs = new ArrayList<>(ahead + 1);
         for (int i = from; i < list.size() && jobs.size() <= ahead; i++) {
             Seg row = list.get(i);
@@ -1174,7 +1174,7 @@ public final class NewsService extends ContextWrapper {
                     if (!awaitAudio(current, g)) return false;
                     if (!failed(current) && next != null) {
                         long deadline = SystemClock.elapsedRealtime() + 5000L;
-                        int target = pacing.ahead(voice.key(), prefs.onlineSpeed() * prefs.playSpeed()) == 5 ? 3 : 2;
+                        int target = pacing.ahead(voice.key(), voiceRate(voice, list.get(from).tr && owner.scripts == null, 0, 0) * prefs.playSpeed()) == 5 ? 3 : 2;
                         synchronized (lock) {
                             for (int i = 1; i < Math.min(target, jobs.size()); i++) {
                                 Future<File> job = jobs.get(i);
@@ -1314,7 +1314,7 @@ public final class NewsService extends ContextWrapper {
         if (v != null && !s.english) {
             File ready = prepared(p, v, s.text);
             if (ready != null) {
-                if (playFile(ready, s.text, s.volume, g, started)) return true;
+                if (playFile(ready, v, s, s.tr && p.scripts == null, g, started)) return true;
                 if (stale(g)) return false;
                 //noinspection ResultOfMethodCallIgnored
                 ready.delete();   // tệp hỏng: tạo lại trực tiếp
@@ -1327,7 +1327,7 @@ public final class NewsService extends ContextWrapper {
             } finally { if (buffering) { buffering = false; changed(); } }
             try {
                 File file = f.get();
-                if (playFile(file, s.text, s.volume, g, started)) return true;
+                if (playFile(file, v, s, s.tr && p.scripts == null, g, started)) return true;
                 if (stale(g) || pausedNow()) return false;
                 if (Online.local(v.service)) file.delete();
                 throw new java.io.IOException("Không phát được âm thanh.");
@@ -1567,14 +1567,11 @@ public final class NewsService extends ContextWrapper {
 
     // ---------- tốc độ ----------
 
-    /** Tốc độ đọc trung bình mong muốn của giọng online (ký tự mỗi giây); giọng chậm hơn được tăng tốc tự động. */
-    static final double TARGET_CPS = 18.0;
     private volatile float mediaBase = 1f;
 
-    static float evenFactor(int chars, int durationMs) {
-        if (chars < 40 || durationMs < 1500) return 1f;
-        double cps = chars / (durationMs / 1000.0);
-        return (float) Math.max(1.0, Math.min(1.3, TARGET_CPS / cps));
+    private float voiceRate(Prefs.Voice voice, boolean translated, int chars, int durationMs) {
+        return NewsAudioBuffer.baseRate(Online.AI_VOICE.equals(voice.service),
+                translated ? prefs.trRate() : prefs.rate(), prefs.onlineSpeed(), prefs.evenVoices(), chars, durationMs);
     }
 
     /** Người dùng đổi tốc độ phát: áp dụng ngay cho đoạn đang đọc. */
@@ -1634,7 +1631,7 @@ public final class NewsService extends ContextWrapper {
         }
     }
 
-    private boolean playFile(File file, String text, float volume, int g, Runnable started) {
+    private boolean playFile(File file, Prefs.Voice voice, Seg part, boolean translated, int g, Runnable started) {
         WarmSlot slot;
         synchronized (lock) {
             if (g != gen || !alive || paused) return false;
@@ -1654,12 +1651,12 @@ public final class NewsService extends ContextWrapper {
             return false;
         }
         try {
-            float even = prefs.evenVoices() && text != null ? evenFactor(text.length(), mp.getDuration()) : 1f;
-            mediaBase = prefs.onlineSpeed() * even;
+            float volume = part.volume;
+            mediaBase = voiceRate(voice, translated, part.text == null ? 0 : part.text.length(), mp.getDuration());
             if (volume < 0.999f) mp.setVolume(Math.max(0f, volume), Math.max(0f, volume));
             synchronized (lock) {
                 if (gen != g || !alive || paused) return false;
-                try { mp.setPlaybackParams(new PlaybackParams().setSpeed(mediaBase * prefs.playSpeed())); } catch (Exception ignored) { }
+                speed(mp, mediaBase * prefs.playSpeed());
                 media = mp;
                 mp.start();
             }
@@ -1669,7 +1666,7 @@ public final class NewsService extends ContextWrapper {
                 while (!end[0]) {
                     if (g != gen || !alive) return false;
                     if (paused && !wasPaused) { try { mp.pause(); } catch (IllegalStateException ignored) { } wasPaused = true; }
-                    if (!paused && wasPaused) { try { mp.start(); } catch (IllegalStateException ignored) { } wasPaused = false; }
+                    if (!paused && wasPaused) { try { speed(mp, mediaBase * prefs.playSpeed()); mp.start(); } catch (IllegalStateException ignored) { } wasPaused = false; }
                     try { lock.wait(200); } catch (InterruptedException e) { return false; }
                 }
             }
@@ -1690,7 +1687,7 @@ public final class NewsService extends ContextWrapper {
     static final class PairFiles {
         File original;
         final List<File> translated = new ArrayList<>();
-        final List<Boolean> online = new ArrayList<>();
+        final List<Prefs.Voice> voices = new ArrayList<>();
     }
 
     /** Việc tạo âm thanh cho một đoạn song ngữ (dùng lại nếu đã có, kể cả việc tạo trước). */
@@ -1741,7 +1738,7 @@ public final class NewsService extends ContextWrapper {
             if (f == null) f = systemFile(!s.scripted, false, piece, g);
             if (f == null) return null;
             out.translated.add(f);
-            out.online.add(online);
+            out.voices.add(online ? v : null);
         }
         return out;
     }
@@ -1886,7 +1883,13 @@ public final class NewsService extends ContextWrapper {
                         if (m == null) continue;
                         synchronized (lock) {
                             if (g != gen || !alive || !playing) return false;
-                            try { if (paused) m.pause(); else m.start(); } catch (IllegalStateException ignored) { }
+                            try {
+                                if (paused) m.pause();
+                                else {
+                                    speed(m, (m == a ? mediaBase : media2Base) * prefs.playSpeed());
+                                    m.start();
+                                }
+                            } catch (IllegalStateException ignored) { }
                         }
                     }
                     continue;
@@ -1895,15 +1898,14 @@ public final class NewsService extends ContextWrapper {
                     if (b != null) { synchronized (lock) { media2 = null; } try { b.release(); } catch (Exception ignored) { } b = null; }
                     if (next >= files.translated.size()) { bDone = true; continue; }
                     File f = files.translated.get(next);
-                    boolean online = files.online.get(next);
+                    Prefs.Voice voice = files.voices.get(next);
                     next++;
                     bEnd[0] = new boolean[]{false};
                     try {
                         b = open(f, s.trVolume, bEnd[0]);
                     } catch (Exception e) { bEnd[0][0] = true; continue; }
                     String piece = s.pairTr.get(Math.min(next - 1, s.pairTr.size() - 1));
-                    float even = online && prefs.evenVoices() ? evenFactor(piece.length(), b.getDuration()) : 1f;
-                    media2Base = online ? prefs.onlineSpeed() * even : 1f;
+                    media2Base = voice == null ? 1f : voiceRate(voice, !s.scripted, piece.length(), b.getDuration());
                     synchronized (lock) {
                         while (g == gen && alive && playing && paused) lock.wait();
                         if (g != gen || !alive || !playing) return false;

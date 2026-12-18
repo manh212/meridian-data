@@ -39,6 +39,14 @@ public final class NewsMediaOwnershipTest {
         } finally {
             sample.delete();
         }
+        for (int chars : new int[]{8, 39, 40, 140}) {
+            for (int ms : new int[]{500, 1500, 13000}) {
+                check(NewsAudioBuffer.baseRate(true, 1f, 1.5f, true, chars, ms) == 1f, "AI at normal speed");
+                check(NewsAudioBuffer.baseRate(true, 0.8f, 1f, true, chars, ms) * 1.25f == 1f, "play speed applied once");
+                check(NewsAudioBuffer.baseRate(true, 1.2f, 1f, false, chars, ms) == 1.2f, "translated voice rate");
+            }
+        }
+        check(NewsAudioBuffer.baseRate(false, 1f, 1f, true, 45, 6000) == 1.3f, "other voices unchanged");
         NewsAudioBuffer buffer = new NewsAudioBuffer();
         check(buffer.ahead("low", 1f) == 4, "unknown model");
         buffer.record("low", 350, 1000);

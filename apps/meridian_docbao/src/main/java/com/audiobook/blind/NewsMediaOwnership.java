@@ -67,6 +67,13 @@ final class NewsAudioBuffer {
         return load < 0.5 ? 3 : load < 0.85 ? 4 : 5;
     }
 
+    static float baseRate(boolean ai, float selected, float online, boolean even, int chars, int durationMs) {
+        if (ai) return selected;
+        if (!even || chars < 40 || durationMs < 1500) return online;
+        double cps = chars / (durationMs / 1000.0);
+        return online * (float) Math.max(1.0, Math.min(1.3, 18.0 / cps));
+    }
+
     static long duration(java.io.File file) {
         try (java.io.RandomAccessFile wav = new java.io.RandomAccessFile(file, "r")) {
             if (wav.readInt() != 0x52494646) return 0;
