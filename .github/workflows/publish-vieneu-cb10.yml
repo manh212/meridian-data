@@ -1,0 +1,110 @@
+name: Publish VieNeu INT4 CB10 reference 10
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/publish-vieneu-cb10.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: vieneu-int4-cb10-r6
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: vieneu-int4-cb10-r6
+      BASE: https://github.com/manh212/meridian-data/releases/download
+    steps:
+      - name: Verify the original CB8 archive and reconstruct CB10 from the approved delta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 "$BASE/vieneu-int4-cb8-r5/vieneu-turbo-int4-cb8-r5.zip" -o old.zip
+          python3 - <<'PY'
+          import os, pathlib, hashlib, json, subprocess, time, zipfile
+          blocks = """
+          151c969a5fa251fc14484573a27b5d34c6f3c570 92d5dd337d6db37de5dde43eabadc59c9ac561eb3bbd543c0b5036893492553b
+          4521d1a266f1d241795ec4671a217452bdfc8c03 078e277a940e1375884624de41a41e2806a915aa132b2e87dc0029e88be8ae12
+          fb984cd0d9922167ee376eb834b5ad13e49064e0 2971be5183e84b8aebe53ef2699985679267a83fcc10851e56d0437566bd6f59
+          375e8d71cc8fa59ca3b1798c7e6da2b0dd7063c4 eead664cbf43b1e62260208c5f537101e844aee8e43bc6cd99017c5a298daeb4
+          0a82700cba26e9ddb6676f3964135ce0bb06dd7c 9d93beb8174fa73c995016ad1fa9718eebeeac653c76fc67e74293e8e2f65a12
+          fd760bc492656fdf0314aa1c93a45d7ba81185bd 28410d5a69369fd8a4c2be783d949cef13abc4e28348866647e2b61e43da9a63
+          fde0c45eebd5537f0e85d32418ffdbb5c1e00b65 546557b1950fa0b20e1fc2ba16702ed3b2f1db8d3835d2732628f5f4ddfc67dc
+          da96864c9b65414eeb96f997a4ebaaaa5753abc0 07355b838381932596625f21463e6fd50c00e3a9002c6f5e9482994065fef1a8
+          4dc46fc2e15ecccfb7134a1c0aa0d83ddaa355fd 2a44be6f8488ba943e4e42b8204060540b277f5a751b244c7ab65ca5a67adb84
+          46c4a5dcf73f88e3f4300b19285b6d5ffd811988 6fcd9b03d6c276e1d8efe29c15c80b64a4be05c1557ea197b6911ff6311ea340
+          """.strip().splitlines()
+          def digest(path):
+              with open(path, "rb") as src:
+                  return hashlib.file_digest(src, "sha256").hexdigest()
+          if digest("old.zip") != "52b7921b92650c150ec25f144153b26e7b747f61e5afa0494324884accbcd96e":
+              raise ValueError("Incorrect base archive")
+          with open("source.zip", "wb") as out:
+              for index, line in enumerate(blocks):
+                  blob, expected = line.split()
+                  for attempt in range(4):
+                      result = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                          "repos/" + os.environ["GH_REPO"] + "/git/blobs/" + blob], stdout=subprocess.PIPE)
+                      if result.returncode == 0 and hashlib.sha256(result.stdout).hexdigest() == expected:
+                          out.write(result.stdout)
+                          break
+                      time.sleep(2 ** attempt)
+                  else:
+                      raise ValueError(f"Could not verify segment {index}")
+          if digest("source.zip") != "ca54802f774694077d635caa9e786f54ce501ffc15aebbf2bdec8e9a2d39c663":
+              raise ValueError("Incorrect delta archive")
+          full = "vieneu-turbo-int4-cb10-ref10.zip"
+          delta = "cb8-to-cb10.zip"
+          with zipfile.ZipFile("old.zip") as old, zipfile.ZipFile("source.zip") as new:
+              manifest = json.loads(new.read("NgheTruyen-VieNeu-Turbo-Nhanh-model-updates.release5.template.json"))
+              model = manifest["models"][0]
+              files = model["files"]
+              changed = sorted(set(old.namelist()) & set(new.namelist()))
+              if len(files) != 12 or set(f["path"] for f in files) != set(old.namelist()) or len(changed) != 3:
+                  raise ValueError("Invalid file set")
+              with zipfile.ZipFile(full, "w") as out, zipfile.ZipFile(delta, "w") as patch:
+                  for f in files:
+                      name = f["path"]
+                      data = (new if name in changed else old).read(name)
+                      if len(data) != f["size"] or hashlib.sha256(data).hexdigest() != f["sha256"]:
+                          raise ValueError(name)
+                      for dest in ([out, patch] if name in changed else [out]):
+                          dest.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+          with zipfile.ZipFile(full) as z, zipfile.ZipFile(delta) as p, zipfile.ZipFile("old.zip") as old:
+              cfg = json.loads(z.read("config.json"))
+              if cfg["generated_codebooks"] != 10 or cfg["reference_frame_limit"] != 10:
+                  raise ValueError("Incorrect frame policy")
+              for f in files:
+                  name = f["path"]
+                  if z.read(name) != (p if name in p.namelist() else old).read(name):
+                      raise ValueError("Reconstructed model differs from fresh install")
+          def part(name):
+              return dict(url=os.environ["BASE"] + "/" + os.environ["TAG"] + "/" + name,
+                          sha256=digest(name), size=os.stat(name).st_size)
+          model["release"] = 6
+          model["package"] = dict(sha256=digest(full), parts=[part(full)],
+                                  delta=dict(fromRelease=5, files=changed, **part(delta)))
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(model["package"])
+          PY
+      - name: Publish the verified model and incremental update outside the app release channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" vieneu-turbo-int4-cb10-ref10.zip cb8-to-cb10.zip manifest.json \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "VieNeu Turbo INT4 CB10 Ref10" \
+            --notes "Meridian AI TTS · Thấp · CB10 · Bản đầy đủ và gói cập nhật từ CB8."
+      - name: Verify all public downloads
+        run: |
+          set -euo pipefail
+          for name in manifest.json vieneu-turbo-int4-cb10-ref10.zip cb8-to-cb10.zip; do
+            curl -fsSL --retry 4 "$BASE/$TAG/$name" -o downloaded
+            cmp "$name" downloaded
+          done
