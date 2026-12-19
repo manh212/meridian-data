@@ -70,6 +70,10 @@ public class DocBaoBackTest {
         }
     }
 
+    public static class ReadingHost extends android.app.Service {
+        @Override public android.os.IBinder onBind(Intent intent) { return null; }
+    }
+
     private Proxy host;
     private DocBaoRouterActivity router;
     @Before public void setup() {
@@ -572,7 +576,7 @@ public class DocBaoBackTest {
         await("Đoạn mẫu 91");
         View play=getField(top(),"pPlay");
         DocBaoServiceHost service=new DocBaoServiceHost();
-        service.onCreate(Robolectric.buildService(UtilityAutoReadTest.LocalHost.class).create().get());
+        service.onCreate(Robolectric.buildService(ReadingHost.class).create().get());
         try {
             tap(play);
             Intent start=shadowOf(host).getNextStartedService();
@@ -612,7 +616,7 @@ public class DocBaoBackTest {
     @Test public void homeMiniPlayerKeepsErrorsNotPlaybackEchoes() throws Exception {
         fromAppHost();
         DocBaoServiceHost coordinator=new DocBaoServiceHost();
-        coordinator.onCreate(Robolectric.buildService(UtilityAutoReadTest.LocalHost.class).create().get());
+        coordinator.onCreate(Robolectric.buildService(ReadingHost.class).create().get());
         try {
             Feed.Story first=story(531);
             NewsService.start(host,new NewsService.Program("Tin",Collections.singletonList(first),false,0));
