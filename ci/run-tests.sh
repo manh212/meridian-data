@@ -1,0 +1,51 @@
+set -euo pipefail
+target="$1"
+export MERIDIAN_HOST_STUBS="$PWD/sdk/meridian-host-stubs.jar"
+gradle=(bash keyboard-modules/gradlew --console=plain --continue)
+case "$target" in
+  scripts)
+    PYTHONPATH=scripts python3 -m unittest discover -v -s scripts/tests
+    python3 apps/meridian_sms/tests/test_window_insets_regression.py
+    bash apps/meridian_lyrics/test-lyrics.sh
+    cd apps/meridian_instrumental
+    g++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Isrc/test/cpp src/test/cpp/StudioAudioTest.cpp -o "$RUNNER_TEMP/studio-test"
+    "$RUNNER_TEMP/studio-test"
+    exit 0
+    ;;
+  apps/meridian_radio)
+    cd "$target"
+    bash gradlew :app:testDebugUnitTest --console=plain
+    exit 0
+    ;;
+  feature-modules/*)
+    "${gradle[@]}" -p feature-modules -PmeridianFeature="${target##*/}" testReleaseUnitTest
+    exit 0
+    ;;
+  apps/meridian_file_manager)
+    mkdir -p sdk/extra
+    curl -fsSL --retry 3 -o sdk/archive.aar https://jitpack.io/com/github/omicronapps/7-Zip-JBinding-4Android/Release-16.02-2.02/7-Zip-JBinding-4Android-Release-16.02-2.02.aar
+    unzip -p sdk/archive.aar classes.jar > sdk/extra/archive.jar
+    ;;
+  apps/meridian_music)
+    mkdir -p sdk/npe-libs sdk/extra
+    bash apps/meridian_music/build-extractor.sh "$PWD/sdk"
+    cp sdk/npe-libs/*.jar sdk/extra/
+    curl -fsSL --retry 3 -o sdk/ort.aar https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.29.0/onnxruntime-android-1.29.0.aar
+    echo 'e97540ca78fe36f6fe2013f82843414fb843b6c7681fb04644cba5e1406662dd  sdk/ort.aar' | sha256sum -c -
+    unzip -p sdk/ort.aar classes.jar > sdk/extra/ort.jar
+    ;;
+  apps/meridian_recorder)
+    android_jar=$(ls -1 "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -n 1)
+    cd "$target"
+    out="$RUNNER_TEMP/recorder"
+    mkdir -p "$out"
+    main=src/main/java/vn/ghiam/cuocgoi
+    tests=src/test/java/vn/ghiam/cuocgoi
+    javac --release 8 -cp "$android_jar" -d "$out" src/testContracts/java/com/google/android/libraries/accessibility/utils/log/LogUtils.java "$main"/{DebugJournal,RecorderLogBuffer,AudioSignalStats}.java "$tests/RecorderDiagnosticsTest.java"
+    java -cp "$out:$android_jar" vn.ghiam.cuocgoi.RecorderDiagnosticsTest
+    javac --release 8 -d "$out" src/testContracts/java/android/{os/Bundle,view/View,view/accessibility/AccessibilityNodeInfo}.java "$main"/{AccessibleActions,RecorderFileActions}.java "$tests/RecorderFileActionsTest.java"
+    java -cp "$out" vn.ghiam.cuocgoi.RecorderFileActionsTest
+    cd ../..
+    ;;
+esac
+JAVA_HOME="$JAVA_HOME_17_X64" "${gradle[@]}" -p ci -Ptarget="$target" test

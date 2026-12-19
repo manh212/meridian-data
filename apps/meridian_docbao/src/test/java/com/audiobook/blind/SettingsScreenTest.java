@@ -114,6 +114,26 @@ public class SettingsScreenTest {
         }
     }
 
+    @Test public void menuButtonsExposeOnlyTheirVietnameseNamesInReadingOrder() {
+        open();
+        String[] names = {"Quay lại", "Cài đặt chung", "Giọng đọc",
+                "Đọc báo bằng tiếng nước ngoài", "Bản tin tự động", "Hướng dẫn"};
+        assertEquals(names.length, content.getChildCount());
+        for (int index = 0; index < names.length; index++) {
+            View row = content.getChildAt(index);
+            AccessibilityNodeInfo node = row.createAccessibilityNodeInfo();
+            String name = names[index];
+            assertTrue(name, row instanceof Button);
+            assertTrue(name, node.isClickable() && node.isFocusable());
+            assertEquals(name, node.getText().toString());
+            assertNull(name, node.getContentDescription());
+            assertNull(name, node.getHintText());
+            assertNull(name, node.getTooltipText());
+            assertNull(name, node.getStateDescription());
+            assertNull(name, row.getTooltipText());
+        }
+    }
+
     @Test public void onlyActionableRowsAndBackRestoresMenuPosition() {
         prefs.online(true);
         prefs.dailyOnline(true);

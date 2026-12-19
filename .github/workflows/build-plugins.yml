@@ -7,6 +7,8 @@ on:
       - 'keyboard-modules/**'
       - 'apps/**'
       - '!apps/meridian_launcher/**'
+      - '!apps/**/src/test/**'
+      - '!keyboard-modules/**/src/test/**'
       - 'scripts/package_mpk.py'
       - 'scripts/verify_store_host_compatibility.py'
       - '.github/workflows/build-plugins.yml'
@@ -82,7 +84,7 @@ jobs:
             )
             if res.returncode != 0:
               raise SystemExit("Cannot compare the complete push range")
-            changed = res.stdout.splitlines()
+            changed = [path for path in res.stdout.splitlines() if "/src/test/" not in path]
             rebuild_all_keyboards = any(
                 re.match(r"^(keyboard-modules/plugin-module\.gradle|scripts/package_mpk\.py)$", p)
                 for p in changed

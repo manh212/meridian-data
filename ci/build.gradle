@@ -1,0 +1,111 @@
+plugins {
+    id 'java'
+    id 'org.jetbrains.kotlin.jvm' version '2.4.21' apply false
+}
+
+def target = providers.gradleProperty('target').get()
+def root = projectDir.parentFile
+def moduleDir = new File(root, target)
+def vietnamese = target == 'keyboard-modules/vietnamese'
+def braille = target == 'keyboard-modules/braille'
+def recorder = target == 'apps/meridian_recorder'
+def javaRoot = new File(moduleDir, 'src/main/java')
+def tests = new File(moduleDir, 'src/test/java')
+if (!javaRoot.isDirectory() || !tests.isDirectory()) {
+    throw new GradleException("Missing input for ${target}")
+}
+
+repositories {
+    mavenCentral()
+    google()
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
+}
+
+configurations {
+    androidLibraries
+}
+
+dependencies {
+    implementation files(new File(root, 'sdk/meridian-host-stubs.jar'))
+    implementation fileTree(dir: new File(moduleDir, 'libs'), include: '*.jar')
+    implementation fileTree(dir: new File(root, 'sdk/extra'), include: '*.jar')
+    implementation 'androidx.annotation:annotation-jvm:1.8.2'
+    implementation 'org.json:json:20250517'
+    implementation 'org.robolectric:android-all:15-robolectric-12650502'
+    testImplementation 'junit:junit:4.13.2'
+    androidLibraries 'org.robolectric:robolectric:4.16.1'
+    testImplementation files(configurations.androidLibraries)
+    if (target == 'apps/meridian_file_manager') {
+        implementation 'net.lingala.zip4j:zip4j:2.11.5'
+    }
+}
+
+sourceSets {
+    main.java.srcDirs = [javaRoot, new File(moduleDir, 'plugin-api/src/main/java')]
+    test.java.srcDirs = [tests]
+}
+
+if (braille) {
+    sourceSets.main.java.include '**/BrailleCalibrationGeometry.java', '**/BrailleChordMapValidator.java'
+    sourceSets.test.java.include '**/BrailleCalibrationGeometryTest.java', '**/BrailleChordMapValidatorTest.java'
+}
+if (vietnamese) {
+    apply plugin: 'org.jetbrains.kotlin.jvm'
+    def units = ['BartphoTokenizer', 'Telex', 'VietnameseLexicon', 'VietnameseSpellChecker']
+    def cases = ['BartphoTokenizerTest', 'TelexTest', 'VietnameseLexiconAndSpellCheckerTest']
+    sourceSets.main.kotlin.setSrcDirs([javaRoot])
+    sourceSets.main.kotlin.include(units.collect { "**/${it}.kt" })
+    sourceSets.test.kotlin.setSrcDirs([tests])
+    sourceSets.test.kotlin.include(cases.collect { "**/${it}.kt" })
+}
+if (recorder) {
+    sourceSets.test.java.exclude '**/RecorderFileActionsTest.java', '**/RecorderDiagnosticsTest.java'
+    sourceSets.test.java.srcDir new File(moduleDir, 'shell/src/main/java')
+    sourceSets.test.java.exclude { !it.isDirectory() && it.file.path.contains('/shell/src/') && it.file.name != 'ShellSessionArgs.java' }
+}
+
+def aarJars = layout.buildDirectory.dir('test-libraries')
+def extractAars = tasks.register('extractAndroidTestLibraries') {
+    inputs.files(configurations.androidLibraries)
+    outputs.dir(aarJars)
+    doLast {
+        configurations.androidLibraries.files.findAll { it.name.endsWith('.aar') }.each { f ->
+            copy {
+                from zipTree(f)
+                include 'classes.jar'
+                rename 'classes.jar', f.name + '.jar'
+                into aarJars
+            }
+        }
+    }
+}
+
+def standalone = fileTree(tests).matching { include '**/*.java' }.files.findAll {
+    it.text.contains('void main(') && !(recorder && it.name in ['RecorderFileActionsTest.java', 'RecorderDiagnosticsTest.java'])
+}.collect { f ->
+    def fqcn = (f.text =~ /package\s+([\w.]+);/)[0][1] + '.' + f.name - '.java'
+    tasks.register('run' + f.name.replace('.java', ''), JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = fqcn
+        workingDir = root
+    }
+}
+
+test {
+    useJUnit()
+    dependsOn extractAars, standalone
+    if (!vietnamese && !sourceSets.test.java.files.any { it.text.contains('@Test') }) {
+        failOnNoDiscoveredTests = false
+    }
+    classpath += fileTree(dir: aarJars, include: '*.jar')
+    maxHeapSize = '3g'
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
+}

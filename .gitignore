@@ -3,3 +3,6 @@ keyboard-modules/.gradle/
 keyboard-modules/**/build/
 feature-modules/.gradle/
 feature-modules/build/
+__pycache__/
+ci/.gradle/
+ci/build/

@@ -6,7 +6,7 @@ import org.junit.Test
 
 class VietnameseKeyboardSymbolsTest {
   @Test
-  fun availableSymbols_holdFortyUniqueCharactersIncludingTheDefaults() {
+  fun availableSymbols_containUniqueCharactersIncludingDefaultsAndDigits() {
     val available = VietnameseKeyboardSymbols.AVAILABLE_SYMBOLS
     assertEquals(125, available.length)
     assertEquals(125, available.toSet().size)

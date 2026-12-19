@@ -1,0 +1,69 @@
+name: Data tests
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/test-suite.yml'
+      - 'ci/**'
+      - 'apps/**/src/test/**'
+      - 'keyboard-modules/**/src/test/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        target:
+          - scripts
+          - apps/meridian_launcher
+          - apps/meridian_file_manager
+          - keyboard-modules/braille
+          - keyboard-modules/vietnamese
+          - apps/meridian_docbao
+          - apps/meridian_recorder
+          - apps/meridian_phone
+          - apps/meridian_sms
+          - apps/meridian_music
+          - apps/meridian_radio
+          - apps/meridian_instrumental
+          - apps/casio_calculator
+          - feature-modules/meridian_assistant
+          - feature-modules/offline_dictation
+          - feature-modules/live_color
+          - feature-modules/live_light
+          - feature-modules/live_document_label
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Get the published compile-only host API
+        if: matrix.target != 'scripts' && matrix.target != 'apps/meridian_radio'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk
+      - name: Run tests without publishing
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash ci/run-tests.sh "$TARGET"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ strategy.job-index }}
+          if-no-files-found: ignore
+          path: |
+            **/build/test-results/**/*.xml
+            **/build/reports/tests/

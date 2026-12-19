@@ -1336,6 +1336,19 @@ class VietnameseKeyboardServiceTest {
   }
 
   @Test
+  fun numericPasswordUsesDigitFeedbackWithoutReadingEditorContents() {
+    setEcho(PREF_ECHO_CHARACTERS_AND_WORDS)
+    startEditor {
+      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    }
+    press("một")
+
+    assertEquals("1", text.toString())
+    assertEquals(listOf("một"), spoken)
+    assertEquals(0, editorReads)
+  }
+
+  @Test
   fun passwordFieldReadsTypedLetterLikeNormalField() {
     setEcho(PREF_ECHO_CHARACTERS_AND_WORDS)
     startEditor {

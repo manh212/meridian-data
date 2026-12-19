@@ -661,17 +661,6 @@ class VietnameseKeyboardViewTest {
   }
 
   @Test
-  fun passwordAnnouncesDigitLikeNormalField() {
-    prepareKeyboard()
-
-    touch(MotionEvent.ACTION_DOWN, 20f, 20f, 100)
-    touch(MotionEvent.ACTION_UP, 20f, 20f, 170)
-
-    assertEquals(listOf("1"), spoken)
-    assertEquals(listOf("1"), typed)
-  }
-
-  @Test
   @Config(qualifiers = "w800dp-h400dp-land")
   fun pcLayoutLandscapeFillsScreenHeight() {
     val density = context.resources.displayMetrics.density
