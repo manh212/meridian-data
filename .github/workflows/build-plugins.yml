@@ -736,6 +736,16 @@ jobs:
                 done
               fi
               if javac --release 8 -cp "$stub_cp" -d "$work/classes" @"$work/java-sources.txt"; then
+                if [ "$id" = "meridian_docbao" ]; then
+                  cp -R "$src_root/ci" "$work/ci"
+                  cp "$MERIDIAN_HOST_STUBS" "$work/host.jar"
+                  JAVA_HOME="$JAVA_HOME_17_X64" bash keyboard-modules/gradlew -p "$work/ci" --no-daemon --console=plain test \
+                    --tests '*SettingsScreenTest' --tests '*ReadingMotionTest' \
+                    --tests '*DocBaoBackTest.savedArticleReturnsToShelfThenUtilitiesThenHome' \
+                    --tests '*DocBaoBackTest.settingsAndDailyBackReturnHomeOnlyRootCanExit' \
+                    --tests '*DocBaoUtilityTest.readingToolsReturnFromLawWithoutStackLoop' \
+                    --tests '*DocBaoUtilityTest.switchUtilityAndReturnWithoutStackLoop'
+                fi
                 if [ "$id" = "meridian_instrumental" ]; then
                   mkdir -p "$work/test-classes"
                   curl -fsSL --retry 3 -o "$work/json.jar" "https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar"

@@ -249,6 +249,23 @@ public final class NewsService extends ContextWrapper {
     private volatile AudioFocusRequest focus;
     private final NewsMediaOwnership ownership = new NewsMediaOwnership();
     private PowerManager.WakeLock wake;
+    private ShakeControl shake;
+
+    boolean readingNews() {
+        synchronized (lock) {
+            return alive && !closing && playing && !paused && program != null
+                    && program.utilityScreen == null && program.utilitySegments == null;
+        }
+    }
+
+    void refreshShake() {
+        if (shake == null) return;
+        shake.update(readingNews() && ownsTransport() ? prefs.shakeMode() : ReadingMotion.OFF, prefs.shakeLevel());
+    }
+
+    private void shakeNext() {
+        if (readingNews() && ownsTransport() && prefs.shakeMode() != ReadingMotion.OFF) nextItem();
+    }
     private volatile boolean buffering;
     /** Đã bấm đóng hẳn: không đăng lại thông báo nữa. */
     private volatile boolean closing;
@@ -275,6 +292,7 @@ public final class NewsService extends ContextWrapper {
         prefs = new Prefs(this);
         main = new Handler(Looper.getMainLooper());
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        shake = new ShakeControl(this, main, this::shakeNext);
         wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "docbao:phat");
         wake.setReferenceCounted(false);
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -354,6 +372,7 @@ public final class NewsService extends ContextWrapper {
 
     public void onDestroy() {
         alive = false;
+        refreshShake();
         synchronized (lock) { advanceGeneration(); lock.notifyAll(); }
         stopAudio();
         main.removeCallbacks(sleeper);
@@ -380,6 +399,7 @@ public final class NewsService extends ContextWrapper {
     /** Đóng hẳn: dừng đọc, bỏ thông báo, tắt dịch vụ. */
     void exit() {
         closing = true;
+        refreshShake();
         stopPlaying();
         main.removeCallbacks(refresh);
         synchronized (refreshLock) { refreshQueued = false; }
@@ -1989,6 +2009,7 @@ public final class NewsService extends ContextWrapper {
     /** Gộp các lần cập nhật liên tiếp: hệ thống bỏ qua thông báo cập nhật quá dày, làm nút phát/tạm dừng hiện sai. */
     private final Runnable refresh = () -> {
         synchronized (refreshLock) { refreshQueued = false; }
+        refreshShake();
         if (instance == null || closing) { if (listener != null) listener.changed(); return; }
         try {
             updateSession();

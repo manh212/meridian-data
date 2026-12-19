@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 public final class UtilityChrome {
     public static final int BG = 0xfff7faf9, INK = 0xff1b2a2e, ACCENT = 0xff00695c;
     public static final int LAW = 0, DRAFT = 1, LETTER = 2, TCVN = 3, CRIMINAL = 4, FOOTBALL = 5;
+    static final int READING = 10;
     static final String EXTRA_KIND = "docbao.utility.kind";
     private static final String CHOICE = "selected_utility_v2";
     static final String TAB = "vn.docbao.tab";
@@ -42,12 +43,13 @@ public final class UtilityChrome {
             new Tool("Bóng đá: Lịch thi đấu", FootballScoresActivity.class),
             new Tool("Bóng đá: Tỷ số trực tiếp", FootballScoresActivity.class),
             new Tool("Bóng đá: Kết quả", FootballScoresActivity.class),
-            new Tool("Bóng đá: Bảng xếp hạng", FootballScoresActivity.class)
+            new Tool("Bóng đá: Bảng xếp hạng", FootballScoresActivity.class),
+            new Tool("Đọc báo", DocBaoActivity.class)
     };
 
     static int selected(Context activity) {
         android.content.SharedPreferences prefs = activity.getSharedPreferences("docbao", 0);
-        int legacy = prefs.getInt(PREF, 0) == 1 ? FOOTBALL : LAW;
+        int legacy = !prefs.contains(PREF) ? READING : prefs.getInt(PREF, 0) == 1 ? FOOTBALL : LAW;
         int kind = prefs.getInt(CHOICE, legacy);
         return kind >= 0 && kind < TOOLS.length ? kind : legacy;
     }
@@ -62,8 +64,9 @@ public final class UtilityChrome {
     static void reflect(Spinner picker, int kind) {
         if (Integer.valueOf(kind).equals(picker.getTag())) return;
         picker.setTag(kind);
-        picker.getContext().getSharedPreferences("docbao", 0).edit()
-                .putInt(PREF, kind < FOOTBALL ? 0 : 1).putInt(CHOICE, kind).apply();
+        android.content.SharedPreferences.Editor editor = picker.getContext().getSharedPreferences("docbao", 0).edit();
+        if (kind != READING) editor.putInt(PREF, kind < FOOTBALL ? 0 : 1);
+        editor.putInt(CHOICE, kind).apply();
         picker.setContentDescription("Chọn tiện ích, " + TOOLS[kind].name);
         picker.setSelection(kind, false);
     }
@@ -108,9 +111,11 @@ public final class UtilityChrome {
             @Override public void onItemSelected(AdapterView<?> parent, View child, int pos, long id) {
                 if (Integer.valueOf(pos).equals(picker.getTag()) || pos != picker.getSelectedItemPosition() || pos < 0 || pos >= TOOLS.length || !picker.isAttachedToWindow()
                         || activity.isFinishing() || activity.isDestroyed()) return;
-                picker.setOnItemSelectedListener(null);
+                if (activity instanceof DocBaoActivity) {
+                    picker.setSelection(READING, false);
+                } else picker.setOnItemSelectedListener(null);
                 activity.startActivity(intent(activity, pos));
-                activity.finish();
+                if (!(activity instanceof DocBaoActivity)) activity.finish();
             }
         });
         return picker;

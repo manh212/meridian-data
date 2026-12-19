@@ -1,0 +1,55 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+    google()
+}
+
+configurations {
+    testLibraries
+}
+
+dependencies {
+    testLibraries 'org.robolectric:robolectric:4.16.1'
+    testLibraries 'org.robolectric:android-all:15-robolectric-12650502'
+    testLibraries 'junit:junit:4.13.2'
+    testImplementation files(configurations.testLibraries)
+    testImplementation files('../classes', '../host.jar')
+    testImplementation fileTree(dir: '../unpacked/libs', include: '*.jar')
+}
+
+sourceSets.test.java {
+    srcDir '../unpacked/src/test/java'
+    include '**/appstore/*.java', '**/SettingsScreenTest.java', '**/ReadingMotionTest.java',
+            '**/DocBaoBackTest.java', '**/DocBaoUtilityTest.java'
+}
+
+def extracted = layout.buildDirectory.dir('test-libraries')
+def androidLibraries = tasks.register('extractAndroidTestLibraries') {
+    inputs.files configurations.testLibraries
+    outputs.dir extracted
+    doLast {
+        configurations.testLibraries.findAll { it.name.endsWith('.aar') }.each { archive ->
+            copy {
+                from zipTree(archive)
+                include 'classes.jar'
+                rename 'classes.jar', archive.name + '.jar'
+                into extracted
+            }
+        }
+    }
+}
+
+test {
+    useJUnit()
+    dependsOn androidLibraries
+    classpath += fileTree(layout.buildDirectory.dir('test-libraries')) { include '*.jar' }
+    maxHeapSize = '2g'
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
+}

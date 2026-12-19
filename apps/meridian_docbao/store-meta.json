@@ -1,12 +1,12 @@
 {
-  "versionCode": 20,
+  "versionCode": 23,
   "schema": 1,
   "id": "meridian_docbao",
   "type": "app",
   "showOnHome": true,
   "showInTools": true,
   "name": "Đọc Báo",
-  "versionName": "3.2.15",
+  "versionName": "3.3.0",
   "minHostApi": 23,
   "entryClass": "com.audiobook.blind.DocBaoPlugin",
   "summary": "Nghe tin tức, tóm tắt AI, đọc hộ liên kết, tủ đọc sau ngoại tuyến, báo quốc tế song ngữ, tra cứu pháp luật, bóng đá trực tiếp và xuất âm thanh MP3 ngay trong Meridian.",
@@ -74,5 +74,5 @@
       ]
     }
   ],
-  "changelog": "Trong Giọng đọc, chọn Bộ đọc rồi chọn giọng. Giữ giọng đã chọn trên máy cho bài báo, bản tin và tiện ích."
+  "changelog": "Thêm giữ màn hình sáng khi nghe và lắc để chuyển bài. Đưa Cài đặt chung lên đầu, gom giọng tiếng Anh và dịch thuật vào Đọc báo bằng tiếng nước ngoài. Chuyển tủ bài đọc sau, liên kết, bảng nhớ tạm và ảnh sang Tiện ích."
 }

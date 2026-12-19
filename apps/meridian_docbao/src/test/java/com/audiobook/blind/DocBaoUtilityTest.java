@@ -236,7 +236,8 @@ public class DocBaoUtilityTest {
     private void chooseUtility(int kind) {
         Spinner spinner=control(root(),Spinner.class);
         assertNotNull(spinner);
-        assertEquals(10,spinner.getAdapter().getCount());
+        assertEquals(11,spinner.getAdapter().getCount());
+        assertEquals("Đọc báo",spinner.getItemAtPosition(UtilityChrome.READING));
         assertEquals("Pháp luật: Tất cả văn bản",spinner.getItemAtPosition(0));
         assertEquals("Bóng đá: Hôm nay",spinner.getItemAtPosition(UtilityChrome.FOOTBALL));
         assertTrue(spinner.createAccessibilityNodeInfo().isClickable());
@@ -253,6 +254,7 @@ public class DocBaoUtilityTest {
         shadowOf(Looper.getMainLooper()).idle();
     }
     private void tools() {
+        host.getSharedPreferences("docbao",0).edit().putInt("selected_utility_v2",UtilityChrome.LAW).apply();
         Activity entry=Robolectric.buildActivity(Activity.class).setup().get();
         entry.setIntent(new Intent().putExtra(DocBaoHost.EXTRA_CUSTOM_TEXT,"Nội dung thử"));
         new DocBaoPlugin().onCreateView(entry,null);
@@ -362,6 +364,20 @@ public class DocBaoUtilityTest {
         assertEquals(1,depth());
         assertNotNull(find(root(),"Trang chủ"));
     }
+    @Test public void readingToolsReturnFromLawWithoutStackLoop() throws Exception {
+        tools();
+        await("Văn bản gần đây");
+        chooseUtility(UtilityChrome.READING);
+        await("Đọc từ liên kết");
+        assertEquals(1, depth());
+        chooseUtility(UtilityChrome.LAW);
+        await("Văn bản gần đây");
+        assertEquals(2, depth());
+        router.onBackPressed();
+        await("Đọc từ liên kết");
+        assertEquals(1, depth());
+    }
+
     @Test public void switchUtilityAndReturnWithoutStackLoop() throws Exception {
         tools();
         chooseUtility(UtilityChrome.FOOTBALL);
@@ -614,6 +630,7 @@ public class DocBaoUtilityTest {
     @Test public void savedCategorySurvivesColdTabRecreationAndVoiceSearch() throws Exception {
         matrix=true;
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        host.getSharedPreferences("docbao",0).edit().putInt("selected_utility_v2",UtilityChrome.LAW).apply();
         Intent tab=DocBaoHost.activityIntent(host,DocBaoActivity.class).putExtra(UtilityChrome.TAB,2);
         launch(tab);
         await("VB 123");

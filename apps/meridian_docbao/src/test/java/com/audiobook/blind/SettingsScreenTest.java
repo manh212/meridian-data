@@ -130,10 +130,12 @@ public class SettingsScreenTest {
         check("Cài đặt bản tin");
         screen.onBackPressed();
         click("Giọng đọc");
+        shadowOf((TextToSpeech) getField(screen, "tts")).getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        shadowOf(Looper.getMainLooper()).idle();
         check("Giọng đọc");
         screen.onBackPressed();
-        click("Báo quốc tế");
-        check("Báo quốc tế");
+        click("Đọc báo bằng tiếng nước ngoài");
+        check("Đọc báo bằng tiếng nước ngoài");
         screen.onBackPressed();
         click("Hướng dẫn");
         check("Hướng dẫn");
@@ -167,35 +169,85 @@ public class SettingsScreenTest {
         assertEquals("80%", item("Âm lượng hiệu ứng").createAccessibilityNodeInfo().getStateDescription());
     }
 
-    @Test public void savedProviderAndBulletinChoicesRemainSeparate() {
-        prefs.online(true);
-        prefs.voices(Collections.singletonList(new Prefs.Voice(Online.ZERO,"maichi","Mai Chi",true)));
-        prefs.dailyOnline(false);
+    private void missing(String label) {
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View row = content.getChildAt(i);
+            if (row instanceof TextView) assertFalse(label, ((TextView) row).getText().toString().startsWith(label));
+        }
+    }
+
+    @Test public void originalVoiceAndTranslationStaySeparate() {
+        prefs.system("", "vi-test", "en-test", 1f, 1f, true);
         open();
+        click("Đọc báo bằng tiếng nước ngoài");
+        assertSame(item("Đọc báo bằng giọng tiếng Anh"), content.getChildAt(1));
+        assertSame(item("Giọng tiếng Anh: en-test"), content.getChildAt(2));
+        assertSame(item("Nghe thử tiếng Anh"), content.getChildAt(3));
+        click("Đọc báo bằng giọng tiếng Anh");
+        assertFalse(prefs.englishVoice());
+        screen.onBackPressed();
         click("Giọng đọc");
-        check("Giọng đọc");
-        click("Mai Chi");
-        assertTrue(prefs.activeVoices().isEmpty());
-        click("Mai Chi");
-        assertEquals(1, prefs.activeVoices().size());
-        click("Nghe thử hoặc xóa");
-        ShadowAlertDialog.getLatestAlertDialog().cancel();
-        assertEquals(1, prefs.activeVoices().size());
+        shadowOf((TextToSpeech) getField(screen, "tts")).getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        shadowOf(Looper.getMainLooper()).idle();
+        missing("Nghe thử tiếng Anh");
+        missing("Giọng tiếng Anh");
+        missing("Cài thêm giọng đọc cho máy");
+        click("Lưu giọng đọc");
+        assertEquals("vi-test", prefs.voiceVi());
+        assertEquals("en-test", prefs.voiceEn());
+        assertFalse(prefs.englishVoice());
         screen.onBackPressed();
         click("Bản tin tự động");
-        click("Nguồn giọng bản tin");
-        choose(1);
-        assertTrue(prefs.dailyOnline());
-        click("Nguồn giọng bản tin");
-        choose(0);
-        assertFalse(prefs.dailyOnline());
-        assertTrue(prefs.online());
         click("Nhật ký chạy nền");
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(dialog.isShowing());
         assertTrue(dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
         shadowOf(Looper.getMainLooper()).idle();
         assertNotNull(ShadowAlertDialog.getLatestAlertDialog().getListView());
+    }
+
+    @Test public void readingControlsAndScreenLifecycle() {
+        open();
+        assertFalse(prefs.keepScreenOn());
+        assertEquals(0, prefs.shakeMode());
+        assertEquals(1, prefs.shakeLevel());
+        click("Cài đặt chung");
+        missing("Độ nhạy khi lắc");
+        missing("Kiểm tra tin nóng ngay");
+        missing("Nghe hiệu ứng chuyển bài");
+        missing("Nghe nhạc mở đầu");
+        click("Giữ màn hình sáng khi đọc báo");
+        assertTrue(prefs.keepScreenOn());
+        View root = getField(screen, "root");
+        assertFalse(root.getKeepScreenOn());
+        NewsService news = new NewsService();
+        setField(news, "program", new NewsService.Program("Tin", Collections.emptyList(), false, 0));
+        setField(news, "playing", true);
+        setStaticField(NewsService.class, "instance", news);
+        try {
+            screen.onResume();
+            assertTrue(root.getKeepScreenOn());
+            setField(news, "paused", true);
+            callInstanceMethod(screen, "updateKeepScreen");
+            assertFalse(root.getKeepScreenOn());
+            setField(news, "paused", false);
+            callInstanceMethod(screen, "updateKeepScreen");
+            assertTrue(root.getKeepScreenOn());
+            screen.onPause();
+            assertFalse(root.getKeepScreenOn());
+        } finally {
+            setStaticField(NewsService.class, "instance", null);
+            NewsService.listen(null);
+        }
+        prefs.shakeMode(ReadingMotion.SCREEN_OFF);
+        screen.onBackPressed();
+        click("Cài đặt chung");
+        click("Độ nhạy khi lắc: Vừa");
+        choose(2);
+        assertEquals(2, prefs.shakeLevel());
+        click("Lắc để chuyển bài");
+        choose(0);
+        missing("Độ nhạy khi lắc");
     }
 
     @Test public void offlineAndBilingualAtLargeFontKeepAllControlsReadable() {
@@ -210,16 +262,16 @@ public class SettingsScreenTest {
             check("Giọng đọc");
             assertNotNull(item("Tốc độ đọc"));
             screen.onBackPressed();
-            click("Báo quốc tế");
+            click("Đọc báo bằng tiếng nước ngoài");
             shadowOf((TextToSpeech) getField(screen, "trPreview")).getOnInitListener().onInit(TextToSpeech.SUCCESS);
             shadowOf(Looper.getMainLooper()).idle();
-            check("Báo quốc tế");
+            check("Đọc báo bằng tiếng nước ngoài");
             ((SeekBar) item("Âm lượng giọng dịch")).setProgress(41);
             assertEquals(41, prefs.volTranslated());
             click("Chế độ đọc:");
             choose(Prefs.READ_ORIGINAL);
             assertEquals(Prefs.READ_ORIGINAL, prefs.readMode());
-            check("Báo quốc tế");
+            check("Đọc báo bằng tiếng nước ngoài");
             screen.onBackPressed();
             click("Bản tin tự động");
             check("Cài đặt bản tin");
@@ -234,7 +286,7 @@ public class SettingsScreenTest {
         } finally { RuntimeEnvironment.setFontScale(1f); }
     }
 
-    @Test public void mainTabIncludesReadingActionsAndQuickActions() {
+    @Test public void mainTabKeepsNavigationAndAccessibleQuickActions() {
         prefs.autoRead(false);
         Activity host = Robolectric.buildActivity(Activity.class).setup().get();
         screen = new DocBaoActivity();
@@ -245,11 +297,18 @@ public class SettingsScreenTest {
         shadowOf(Looper.getMainLooper()).idle();
         content = getField(screen, "content");
         check("Cài đặt");
-        assertEquals(9, content.getChildCount());
+        assertEquals(6, content.getChildCount());
+        assertSame(item("Cài đặt chung"), content.getChildAt(1));
+        assertSame(item("Giọng đọc"), content.getChildAt(2));
+        assertSame(item("Đọc báo bằng tiếng nước ngoài"), content.getChildAt(3));
+        assertSame(item("Bản tin tự động"), content.getChildAt(4));
         assertNotNull(item("Quay lại"));
-        assertNotNull(item("Tủ bài"));
-        assertNotNull(item("Đọc từ liên kết"));
-        assertNotNull(item("Đọc từ bảng nhớ"));
+        missing("Tủ bài");
+        missing("Đọc từ liên kết");
+        missing("Đọc từ bảng nhớ");
+        Button tools = getField(screen, "utilityTab");
+        assertTrue(tools.createAccessibilityNodeInfo().getActionList().stream()
+                .anyMatch(a -> "Đọc từ liên kết".equals(a.getLabel())));
         View general = item("Cài đặt chung");
         assertTrue(general.createAccessibilityNodeInfo().getActionList().stream()
                 .anyMatch(a -> a.getLabel() != null && a.getLabel().toString().contains("đọc liên tục")));

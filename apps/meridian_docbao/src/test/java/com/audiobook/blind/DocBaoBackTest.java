@@ -192,15 +192,17 @@ public class DocBaoBackTest {
         assertTrue(router.onBackPressed());layout();assertHome();
         assertNull(getStaticField(NewsService.class,"pending"));
     }
-    @Test public void savedArticleReturnsToShelfThenSettingsThenHome() throws Exception {
+    @Test public void savedArticleReturnsToShelfThenUtilitiesThenHome() throws Exception {
         fromAppHost();
         SavedArticles.save(host,story(81),Collections.singletonList("Đoạn mẫu 81"));
-        tap((View)getField(top(),"settingsTab"));
+        tap((View)getField(top(),"utilityTab"));
+        assertNotNull(find(root(),"Đọc từ liên kết"));
+        assertNotNull(find(root(),"Đọc từ bảng nhớ tạm hoặc ảnh"));
         tap("Tủ bài đọc sau");
         tap("Mẫu 81");await("Đoạn mẫu 81");
         gesture(); assertNotNull(find(root(),"Mẫu 81"));
         callInstanceMethod(top(),"openSavedScreen");
-        tap("Quay lại"); assertNotNull(find(root(),"Cài đặt chung"));
+        tap("Quay lại"); assertNotNull(find(root(),"Đọc từ liên kết"));
         gesture(); assertHome();
     }
     @Test public void oneDispatcherAcrossToolsSettingsPauseAndResume() throws Exception {

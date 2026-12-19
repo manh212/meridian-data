@@ -109,6 +109,14 @@ final class Prefs {
     void autoRead(boolean on) { p.edit().putBoolean("auto_read", on).apply(); }
     boolean continuous() { return p.getBoolean("continuous", false); }
     void continuous(boolean on) { p.edit().putBoolean("continuous", on).apply(); }
+    boolean keepScreenOn() { return p.getBoolean("keep_screen_reading", false); }
+    void keepScreenOn(boolean value) { p.edit().putBoolean("keep_screen_reading", value).apply(); }
+    int shakeMode() { return Math.max(0, Math.min(2, p.getInt("shake_next", ReadingMotion.OFF))); }
+    void shakeMode(int value) { p.edit().putInt("shake_next", value).apply(); }
+    int shakeLevel() { return Math.max(0, Math.min(2, p.getInt("shake_level", 1))); }
+    void shakeLevel(int value) { p.edit().putInt("shake_level", value).apply(); }
+    void englishVoice(boolean enabled) { p.edit().putBoolean("english_voice", enabled).apply(); }
+    void voiceEn(String name) { p.edit().putString("voice_en", name).apply(); }
     boolean chime() { return p.getBoolean("chime", true); }
     void chime(boolean on) { p.edit().putBoolean("chime", on).apply(); }
     /** Bản tin đã bắt đầu nghe (ngày/tên tệp), để biết bản tin nào chưa nghe. */
