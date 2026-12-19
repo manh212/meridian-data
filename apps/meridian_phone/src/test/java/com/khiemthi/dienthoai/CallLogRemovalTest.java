@@ -168,8 +168,18 @@ public class CallLogRemovalTest {
         assertEquals("0912345678",CallLogRemoval.identity("0084 912-345-678"));
         assertNotEquals(CallLogRemoval.identity("+44912345678"),CallLogRemoval.identity("+84912345678"));
         rows.put(5L,"+44912345678");
-        start();assertTrue(row(0).performLongClick());pick("Xóa các cuộc gọi đã tải của số này");confirm();
-        assertEquals(Arrays.asList(4L,3L),tries);assertEquals(3,rows.size());assertTrue(rows.containsKey(1L));
+        start();
+        assertEquals(3, calls.getAdapter().getCount());
+        assertEquals(5L, ((MainActivity.CallEntry) calls.getAdapter().getItem(0)).id);
+        MainActivity.CallEntry domestic = (MainActivity.CallEntry) calls.getAdapter().getItem(1);
+        assertEquals("0912345678", domestic.number);
+        assertEquals(Arrays.asList(4L, 3L), domestic.groupIds);
+        assertTrue(row(1).performLongClick());
+        pick("Xóa các cuộc gọi đã tải của số này");
+        confirm();
+        assertEquals(Arrays.asList(4L, 3L), tries);
+        assertEquals(3, rows.size());
+        assertTrue(rows.containsKey(1L) && rows.containsKey(5L));
     }
 
     @Test public void zeroMultiple() throws Exception {
