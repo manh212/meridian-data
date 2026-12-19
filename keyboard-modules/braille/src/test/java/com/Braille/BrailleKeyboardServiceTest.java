@@ -67,7 +67,7 @@ public class BrailleKeyboardServiceTest {
   }
 
   @Implements(android.inputmethodservice.InputMethodService.class)
-  public static class ShowShadow {
+  public static class ShowShadow extends org.robolectric.shadows.ShadowService {
     @org.robolectric.annotation.RealObject android.inputmethodservice.InputMethodService service;
 
     @Implementation
@@ -310,15 +310,22 @@ public class BrailleKeyboardServiceTest {
 
   @Test
   public void practiceModeReadsChordButNeverWritesIntoTheEditor() {
-    Context context = RuntimeEnvironment.getApplication();
-    context.getSharedPreferences("BraillePhoneBreakthroughV2Prefs", Context.MODE_PRIVATE)
-        .edit().putBoolean(BraillePracticeMode.PREF_KEY, true).commit();
-    keyboard.onStartInput(new EditorInfo(), false);
-    touch(MotionEvent.ACTION_DOWN, 100, 100);
-    touch(MotionEvent.ACTION_UP, 100, 100);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(501));
-    assertEquals("", text.toString());
-    assertEquals(List.of("Chấm 1"), BridgeShadow.spoken);
+    try (org.robolectric.android.controller.ActivityController<MainActivity> controller =
+        Robolectric.buildActivity(MainActivity.class).setup()) {
+      MainActivity activity = controller.get();
+      activity.openDotPractice();
+      canvas = ReflectionHelpers.getField(activity, "brailleCanvasView");
+      canvas.layout(0, 0, 600, 800);
+      StringBuilder buffer = ReflectionHelpers.getField(activity, "textBuffer");
+      String before = buffer.toString();
+      BridgeShadow.spoken.clear();
+      touch(MotionEvent.ACTION_DOWN, 100, 100);
+      touch(MotionEvent.ACTION_UP, 100, 100);
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(501));
+      assertEquals(before, buffer.toString());
+      assertEquals("", text.toString());
+      assertEquals(List.of("Nhận chấm 1. Số ngón cùng lúc: 1"), BridgeShadow.spoken);
+    }
   }
 
   @Test
@@ -360,7 +367,9 @@ public class BrailleKeyboardServiceTest {
   public void switchingEditorsCancelsThePendingCharacter() {
     touch(MotionEvent.ACTION_DOWN, 100, 100);
     touch(MotionEvent.ACTION_UP, 100, 100);
-    keyboard.onStartInput(new EditorInfo(), false);
+    EditorInfo next = new EditorInfo();
+    keyboard.onStartInput(next, false);
+    keyboard.onStartInputView(next, false);
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(501));
     assertEquals("", text.toString());
   }
@@ -401,6 +410,19 @@ public class BrailleKeyboardServiceTest {
     ReflectionHelpers.callInstanceMethod(keyboard, "executeImeAction",
         ClassParameter.from(String.class, MainActivity.ACT_SPEAK_TEXT));
     assertEquals(List.of("Sao", "Mật khẩu"), BridgeShadow.spoken);
+  }
+
+  @Test
+  public void readingASinglePasswordCharacterDoesNotSpeakItsValue() {
+    EditorInfo info = new EditorInfo();
+    info.inputType = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    keyboard.onStartInput(info, false);
+    text.append("7");
+    Selection.setSelection(text, 1);
+    ReflectionHelpers.callInstanceMethod(keyboard, "executeImeAction",
+        ClassParameter.from(String.class, MainActivity.ACT_READ_CHAR));
+    assertEquals(List.of("Mật khẩu"), BridgeShadow.spoken);
+    assertEquals("7", text.toString());
   }
 
   @Test
