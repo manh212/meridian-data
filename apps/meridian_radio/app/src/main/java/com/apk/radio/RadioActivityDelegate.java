@@ -1349,9 +1349,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         layout.addView(edtPass);
 
         AlertDialog.Builder builder = appearance.dialogBuilder(host, "Mở khóa Kênh độc quyền")
-                .setMessage("Nhập mật khẩu đã được cấp. Ứng dụng sẽ giải mã liên kết trực tiếp trong bộ nhớ và hiển thị ngay danh mục Kênh độc quyền (không lưu mật khẩu hay liên kết gốc).")
                 .setView(layout)
-                .setPositiveButton("Mở khóa & xem ngay", (dialog, which) -> {
+                .setPositiveButton("OK", (dialog, which) -> {
                     final String pass = edtPass.getText().toString().trim();
                     if (pass.isEmpty()) {
                         Toast.makeText(this, "Vui lòng nhập mật khẩu", Toast.LENGTH_SHORT).show();
@@ -1392,18 +1391,23 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                     });
                 })
                 .setNegativeButton("Hủy", null);
-        if (!exclusiveStations.isEmpty()) {
-            builder.setNeutralButton("Khóa & xóa kênh", (dialog, which) -> {
-                exclusiveStations.clear();
-                saveStations("exclusive_stations", exclusiveStations);
-                if (EXCLUSIVE_GROUP.equals(prefs.getString("group_1", ""))) {
-                    editor.putString("group_1", "").apply();
-                }
-                Toast.makeText(this, "Đã khóa và xóa danh sách kênh độc quyền", Toast.LENGTH_SHORT).show();
-                reloadData(edtSearch.getText().toString(), false);
-            });
-        }
         appearance.showStyled(builder);
+    }
+
+    private void confirmLockExclusiveChannels() {
+        if (exclusiveStations.isEmpty()) return;
+        appearance.showStyled(appearance.dialogBuilder(host, "Khóa & xóa kênh")
+                .setMessage("Xóa các kênh độc quyền đã mở khỏi thiết bị này?")
+                .setPositiveButton("Khóa & xóa kênh", (dialog, which) -> {
+                    exclusiveStations.clear();
+                    saveStations("exclusive_stations", exclusiveStations);
+                    if (EXCLUSIVE_GROUP.equals(prefs.getString("group_1", ""))) {
+                        editor.putString("group_1", "").apply();
+                    }
+                    Toast.makeText(this, "Đã khóa và xóa danh sách kênh độc quyền", Toast.LENGTH_SHORT).show();
+                    reloadData(edtSearch.getText().toString(), false);
+                })
+                .setNegativeButton("Hủy", null));
     }
 
     static List<Station> parseM3uPlaylist(String content) {
@@ -1604,6 +1608,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         actions.add(() -> showAddDialog(null));
         labels.add("Nhập mật khẩu mở kênh độc quyền");
         actions.add(this::showExclusivePasswordDialog);
+        if (!exclusiveStations.isEmpty()) {
+            labels.add("Khóa & xóa kênh");
+            actions.add(this::confirmLockExclusiveChannels);
+        }
         labels.add("Thêm danh sách APtv");
         actions.add(this::showAddAptvDialog);
         labels.add("Làm mới danh sách kênh");
