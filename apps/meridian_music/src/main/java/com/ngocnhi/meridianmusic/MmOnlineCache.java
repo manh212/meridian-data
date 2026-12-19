@@ -78,7 +78,11 @@ public final class MmOnlineCache {
         MmRoomBuffer.checkCanceled(canceled);
         File cached = findCachedFile(ctx, onlineUri);
         if (cached != null) return new SpatialSource(cached.getAbsolutePath(), "");
-        MmOnlineExtractor.ResolvedStream stream = MmOnlineExtractor.resolveAudioStream(ctx, onlineUri);
+        return bufferSpatialSource(ctx, onlineUri, MmOnlineExtractor.resolveAudioStream(ctx, onlineUri), canceled);
+    }
+
+    static SpatialSource bufferSpatialSource(Context ctx, String onlineUri, MmOnlineExtractor.ResolvedStream stream,
+                                             java.util.function.BooleanSupplier canceled) throws IOException {
         MmRoomBuffer.checkCanceled(canceled);
         if (!MmPlaybackGuard.remote(stream.streamUrl)) throw new IOException("Invalid media URL");
         File dir = cacheDir(ctx);

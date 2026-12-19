@@ -6,8 +6,8 @@
   "showInTools": true,
   "name": "Meridian Music",
   "author": null,
-  "versionCode": 24,
-  "versionName": "1.2.11",
+  "versionCode": 25,
+  "versionName": "1.2.12",
   "minHostApi": 23,
   "entryClass": "com.ngocnhi.meridianmusic.MusicPlugin",
   "summary": "Nghe nhạc, quản lý thư viện, tìm kiếm trực tuyến và chỉnh âm thanh không gian trong Meridian.",
@@ -154,5 +154,5 @@
     }
   ],
   "toolProviderClass": "com.ngocnhi.meridianmusic.MusicToolProvider",
-  "changelog": "Nghe nhạc không tự phát lại khi đã nhường âm thanh cho ứng dụng khác. Nút tai nghe và thông báo cũ không điều khiển phiên đã đóng. Cài đặt giữ bộ chỉnh âm 10 băng; Cân bằng âm lượng (ReplayGain) mặc định tắt."
+  "changelog": "YouTube Music phát trực tiếp khi nghe thường, thử định dạng khác của cùng bài nếu gặp lỗi và giữ bài đã chọn khi không mở được nguồn."
 }
