@@ -7,6 +7,12 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
 import android.net.Uri;
+import android.os.Looper;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Trình phát dự phòng bằng FFmpeg (thư viện FFmpegMediaPlayer), dùng khi máy
@@ -17,6 +23,15 @@ import android.net.Uri;
 public class MmFF extends MediaPlayer {
 
     private static Boolean ok;
+
+    private static final ExecutorService RELEASE_EXEC = Executors.newCachedThreadPool(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "MmFF-Release");
+            t.setDaemon(true);
+            return t;
+        }
+    });
 
     /** Máy có đủ bộ giải mã FFmpeg (các tệp .so) hay không (kiểm tra nhẹ, không cấp phát player đồng bộ). */
     static synchronized boolean available() {
@@ -38,38 +53,64 @@ public class MmFF extends MediaPlayer {
     }
 
     private final Context ctx;
-    private wseemann.media.FFmpegMediaPlayer ff;
-    private OnCompletionListener onDone;
-    private OnErrorListener onErr;
-    private boolean playing;
+    private final AtomicBoolean released = new AtomicBoolean(false);
+    private volatile wseemann.media.FFmpegMediaPlayer ff;
+    private volatile OnCompletionListener onDone;
+    private volatile OnErrorListener onErr;
+    private volatile boolean playing;
 
     public MmFF(Context c) {
         super();
         ctx = c.getApplicationContext();
-        ff = new wseemann.media.FFmpegMediaPlayer();
-        ff.setAudioStreamType(AudioManager.STREAM_MUSIC);
-        ff.setOnCompletionListener(new wseemann.media.FFmpegMediaPlayer.OnCompletionListener() {
+        wseemann.media.FFmpegMediaPlayer player = new wseemann.media.FFmpegMediaPlayer();
+        ff = player;
+        player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+        player.setOnCompletionListener(new wseemann.media.FFmpegMediaPlayer.OnCompletionListener() {
             public void onCompletion(wseemann.media.FFmpegMediaPlayer p) {
+                if (released.get()) return;
                 playing = false;
-                if (onDone != null) onDone.onCompletion(MmFF.this);
+                OnCompletionListener l = onDone;
+                if (l != null) l.onCompletion(MmFF.this);
             }
         });
-        ff.setOnErrorListener(new wseemann.media.FFmpegMediaPlayer.OnErrorListener() {
+        player.setOnErrorListener(new wseemann.media.FFmpegMediaPlayer.OnErrorListener() {
             public boolean onError(wseemann.media.FFmpegMediaPlayer p, int what, int extra) {
+                if (released.get()) return false;
                 playing = false;
-                return onErr != null && onErr.onError(MmFF.this, what, extra);
+                OnErrorListener l = onErr;
+                return l != null && l.onError(MmFF.this, what, extra);
             }
         });
+    }
+
+    private wseemann.media.FFmpegMediaPlayer activePlayer() {
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) {
+            throw new IllegalStateException("MmFF already released");
+        }
+        return target;
+    }
+
+    private static void releaseNative(wseemann.media.FFmpegMediaPlayer target) {
+        try {
+            target.setOnCompletionListener(null);
+            target.setOnErrorListener(null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            target.release();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
     public void setDataSource(String path) throws java.io.IOException {
-        ff.setDataSource(path);
+        activePlayer().setDataSource(path);
     }
 
     @Override
     public void setDataSource(Context c, Uri u) throws java.io.IOException {
-        ff.setDataSource(c, u);
+        activePlayer().setDataSource(c, u);
     }
 
     @Override
@@ -79,46 +120,61 @@ public class MmFF extends MediaPlayer {
 
     @Override
     public void setWakeMode(Context c, int mode) {
-        ff.setWakeMode(c, mode);
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target != null && !released.get()) {
+            target.setWakeMode(c, mode);
+        }
     }
 
     @Override
     public void setOnCompletionListener(OnCompletionListener l) {
-        onDone = l;
+        onDone = released.get() ? null : l;
     }
 
     @Override
     public void setOnErrorListener(OnErrorListener l) {
-        onErr = l;
+        onErr = released.get() ? null : l;
     }
 
     @Override
     public void prepare() throws java.io.IOException {
-        ff.prepare();
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) {
+            throw new java.io.IOException("MmFF already released");
+        }
+        target.prepare();
     }
 
     @Override
     public void start() {
-        ff.start();
+        activePlayer().start();
         playing = true;
     }
 
     @Override
     public void pause() {
-        ff.pause();
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target != null && !released.get()) {
+            target.pause();
+        }
         playing = false;
     }
 
     @Override
     public void stop() {
-        ff.stop();
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target != null && !released.get()) {
+            target.stop();
+        }
         playing = false;
     }
 
     @Override
     public boolean isPlaying() {
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) return false;
         try {
-            return ff.isPlaying();
+            return target.isPlaying();
         } catch (Exception e) {
             return playing;
         }
@@ -126,8 +182,10 @@ public class MmFF extends MediaPlayer {
 
     @Override
     public int getDuration() {
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) return 0;
         try {
-            return ff.getDuration();
+            return target.getDuration();
         } catch (Exception e) {
             return 0;
         }
@@ -135,8 +193,10 @@ public class MmFF extends MediaPlayer {
 
     @Override
     public int getCurrentPosition() {
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) return 0;
         try {
-            return ff.getCurrentPosition();
+            return target.getCurrentPosition();
         } catch (Exception e) {
             return 0;
         }
@@ -144,18 +204,26 @@ public class MmFF extends MediaPlayer {
 
     @Override
     public void seekTo(int ms) {
-        ff.seekTo(ms);
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target != null && !released.get()) {
+            target.seekTo(ms);
+        }
     }
 
     @Override
     public void setVolume(float l, float r) {
-        ff.setVolume(l, r);
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target != null && !released.get()) {
+            target.setVolume(l, r);
+        }
     }
 
     @Override
     public int getAudioSessionId() {
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) return 0;
         try {
-            return ff.getAudioSessionId();
+            return target.getAudioSessionId();
         } catch (Exception e) {
             return super.getAudioSessionId();
         }
@@ -179,19 +247,37 @@ public class MmFF extends MediaPlayer {
     @Override
     public void reset() {
         playing = false;
+        wseemann.media.FFmpegMediaPlayer target = ff;
+        if (target == null || released.get()) return;
         try {
-            ff.reset();
+            target.reset();
         } catch (Exception ignored) {
         }
     }
 
     @Override
     public void release() {
+        if (!released.compareAndSet(false, true)) return;
         playing = false;
-        try {
-            ff.release();
-        } catch (Exception ignored) {
+        onDone = null;
+        onErr = null;
+        final wseemann.media.FFmpegMediaPlayer target = ff;
+        ff = null;
+        if (target != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                RELEASE_EXEC.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        releaseNative(target);
+                    }
+                });
+            } else {
+                releaseNative(target);
+            }
         }
-        super.release();
+        try {
+            super.release();
+        } catch (Throwable ignored) {
+        }
     }
 }
