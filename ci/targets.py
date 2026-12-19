@@ -38,7 +38,9 @@ def select():
         if path.startswith("ci/") or path == ".github/workflows/test-suite.yml":
             if path.startswith("ci/launcher/"):
                 wanted.add("apps/meridian_launcher")
-            elif path == "ci/keyboards.sh":
+            elif path == "ci/radio_groups.py":
+                wanted.add("apps/meridian_radio")
+            elif path in ("ci/keyboards.sh", "ci/tokenizer_fixture.py"):
                 wanted.add("keyboards-host")
             else:
                 return TARGETS
@@ -46,7 +48,9 @@ def select():
             target = path.split("/src/test/")[0]
             if target.startswith("keyboard-modules/"):
                 wanted.add("keyboards-host")
-            if target == "apps/meridian_lyrics":
+            if target == "apps/meridian_radio/app":
+                wanted.add("apps/meridian_radio")
+            elif target == "apps/meridian_lyrics":
                 wanted.add("scripts")
             elif target in TARGETS:
                 wanted.add(target)

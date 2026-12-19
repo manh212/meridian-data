@@ -20,6 +20,7 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -122,10 +123,19 @@ class VietnameseKeyboardViewTest {
     keyboard.micEnabled = true
     val micHost = checkNotNull(provider.createAccessibilityNodeInfo(View.NO_ID))
     assertEquals(45, micHost.childCount)
-    val labels = (0 until micHost.childCount).mapNotNull {
-      provider.createAccessibilityNodeInfo(it)?.text?.toString()
+    val labels = (0 until micHost.childCount).map { id ->
+      val node = checkNotNull(provider.createAccessibilityNodeInfo(id))
+      val name = checkNotNull(node.text).toString()
+      assertTrue(name.isNotBlank())
+      assertNull(name, node.contentDescription)
+      assertNull(name, node.hintText)
+      assertNull(name, node.tooltipText)
+      assertNull(name, node.stateDescription)
+      assertFalse(name, name.contains("\n") || name.contains(". "))
+      assertEquals(name, node.isEnabled, node.isClickable)
+      name
     }
-    assertTrue(labels.contains(context.getString(R.string.vietnamese_ime_voice_input)))
+    assertEquals(1, labels.count { it == context.getString(R.string.vietnamese_ime_voice_input) })
   }
 
   @Test

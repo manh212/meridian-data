@@ -32,10 +32,15 @@ case "$target" in
     mkdir -p "$target/sdk"
     cp "$MERIDIAN_HOST_STUBS" "$target/sdk/"
     cd "$target"
+    sed -i 's|mavenCentral()|maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()|g' {settings,build}.gradle
+    export CHANNEL_GROUP_AUDIT="$RUNNER_TEMP/channels.json"
+    python3 ../../ci/radio_groups.py "$CHANNEL_GROUP_AUDIT"
     bash gradlew :app:testDebugUnitTest --console=plain
+    cat "$RUNNER_TEMP/group-preview.json"
     exit 0
     ;;
   feature-modules/*)
+    sed -i 's|mavenCentral()|maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()|g' feature-modules/{settings,build}.gradle
     "${gradle[@]}" -p feature-modules -PmeridianFeature="${target##*/}" testReleaseUnitTest
     exit 0
     ;;

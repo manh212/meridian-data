@@ -13,5 +13,14 @@ for keyboard in keyboard-modules/{braille,vietnamese}; do
         filters+=(--tests "${name//\//.}")
     done < <(find "$keyboard/src/test/java" \( -name '*Test.kt' -o -name '*Test.java' \))
 done
+reference_status=0
+if python3 -m pip install --disable-pip-version-check 'sentencepiece==0.2.1' &&
+        python3 ci/tokenizer_fixture.py "$RUNNER_TEMP/reference"; then
+    export VI_SPELL_REFERENCE_FILE="$RUNNER_TEMP/reference/fixture.json"
+else
+    echo "::error::Could not prepare the pinned tokenizer reference"
+    reference_status=1
+fi
 cd "$host"
 bash gradlew :talkback:testPhoneDebugUnitTest --console=plain "${filters[@]}"
+exit "$reference_status"
