@@ -130,7 +130,7 @@ public class DailyScheduleTest {
         assertNull(shadowOf(screen.hostActivity()).getLastRequestedPermission());
         assertNull(shadowOf(screen.hostActivity()).getNextStartedActivity());
         assertTrue(prefs.dailyAuto());
-        assertTrue(prefs.dailyOnline());
+        assertFalse(prefs.dailyOnline());
         assertEquals(Collections.singleton("NOON"), prefs.dailySlots());
         assertFalse(power.isIgnoringBatteryOptimizations(c.getPackageName()));
         assertFalse(alarms.canScheduleExactAlarms());
@@ -305,7 +305,7 @@ public class DailyScheduleTest {
         assertFalse(Daily.scheduledWork(prefs,sunday));
         Daily.schedule(c);
         assertEquals(Daily.next(sunday,Collections.emptySet(),Daily.customs(prefs),false),Daily.nextAlarm);
-        assertTrue(new Prefs(c).dailyOnline());
+        assertFalse(new Prefs(c).dailyOnline());
         assertFalse(new Prefs(c).dailyAuto());
     }
 
@@ -325,7 +325,7 @@ public class DailyScheduleTest {
         assertFalse(prefs.dailyAuto());
     }
 
-    @Test public void coldStartAndManualAudioNeverEnableAutomaticBuild() {
+    @Test public void coldStartAndRetiredAudioControlsNeverEnableAutomaticBuild() {
         prefs.weekOn(false); prefs.hotOn(false);
         prefs.dailyOnline(true);
         DocBaoActivity active = open(false);
@@ -335,13 +335,16 @@ public class DailyScheduleTest {
         DocBaoActivity settings = open(true);
         click(row(settings,"Bản tin tự động"));
         assertNull(nextService());
-        click(row(settings,"Tạo sẵn âm thanh ngay"));
-        assertTrue(nextService().getBooleanExtra(DailyService.EXTRA_AUDIO,false));
+        LinearLayout rows = getField(settings, "content");
+        for (int i = 0; i < rows.getChildCount(); i++) {
+            View child = rows.getChildAt(i);
+            if (child instanceof TextView) {
+                assertNotEquals("Tạo sẵn âm thanh ngay", ((TextView) child).getText().toString());
+            }
+        }
         assertFalse(new Prefs(c).dailyAuto());
-        Daily.later(c,true);
-        Daily.schedule(c);
-        assertNotNull(jobs.getPendingJob(Daily.AUDIO_JOB));
-        prefs.dailyOnline(false);
+        assertFalse(Daily.allowed(c, true));
+        assertNull(jobs.getPendingJob(Daily.AUDIO_JOB));
         Daily.requestAudio(c);
         assertNull(nextService());
     }
@@ -364,8 +367,8 @@ public class DailyScheduleTest {
         assertEquals(1, Daily.list(c,FakeSources.date).size());
         assertEquals(0,Daily.prepare(c,new AtomicBoolean(),false));
         assertEquals(0,FakeSources.audio);
-        assertEquals(1,Daily.prepare(c,new AtomicBoolean(),true));
-        assertEquals(1,FakeSources.audio);
+        assertEquals(0,Daily.prepare(c,new AtomicBoolean(),true));
+        assertEquals(0,FakeSources.audio);
         assertFalse(new Prefs(c).dailyAuto());
     }
 }

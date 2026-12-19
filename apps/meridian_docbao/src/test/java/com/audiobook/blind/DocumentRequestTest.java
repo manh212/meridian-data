@@ -72,7 +72,7 @@ public class DocumentRequestTest {
         context.getSharedPreferences("docbao",0).edit().putBoolean("online",true)
                 .remove("online_informed").commit();
     }
-    @Test public void upgradedManualPlayUsesSavedProviderWithoutQuestion() throws Exception {
+    @Test public void upgradedManualPlayIgnoresRetiredProviderWithoutQuestion() throws Exception {
         prefs.autoRead(false);
         legacyOnline();
         call("read_text_in_player","tài liệu thử");
@@ -83,7 +83,7 @@ public class DocumentRequestTest {
         play.run();
         NewsService.Program p = getField(screen,"articleProgram");
         assertNotNull(p);
-        assertEquals("zerotts|maichi", resolved(p).key());
+        assertNull(resolved(p));
         assertNoDialog();
         prefs.online(false);
         assertNull(resolved(p));
@@ -99,7 +99,7 @@ public class DocumentRequestTest {
             NewsService.Program p = getField(screen,"articleProgram");
             assertNotNull(p);
             assertEquals(title,p.story(0).title);
-            assertEquals("zerotts|maichi", resolved(p).key());
+            assertNull(resolved(p));
             assertNoDialog();
             prefs.online(true);
         }
@@ -116,13 +116,13 @@ public class DocumentRequestTest {
         legacyOnline();
         NewsService.Program automatic = getField(open(),"articleProgram");
         assertNotNull(automatic);
-        assertEquals("zerotts|maichi",resolved(automatic).key());
+        assertNull(resolved(automatic));
         assertNoDialog();
         prefs.autoRead(false);
         DocBaoActivity screen = open();
         assertNull(getField(screen,"articleProgram"));
         ((Runnable)getField(screen,"pToggle")).run();
-        assertEquals("zerotts|maichi",resolved(getField(screen,"articleProgram")).key());
+        assertNull(resolved(getField(screen,"articleProgram")));
         assertNoDialog();
     }
     @Test public void offlineAutoReadUsesLocalSettingsAndIgnoresStaleFlag() throws Exception {
@@ -147,7 +147,8 @@ public class DocumentRequestTest {
         assertTrue(dlg.isShowing());
         assertEquals("Tạo tệp",dlg.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
         assertNotEquals(android.view.View.VISIBLE,dlg.getButton(AlertDialog.BUTTON_NEUTRAL).getVisibility());
-        assertTrue(Shadows.shadowOf(dlg).getMessage().toString().contains("ZeroTTS"));
+        assertFalse(String.valueOf(Shadows.shadowOf(dlg).getMessage()).contains("ZeroTTS"));
+        assertNull(dlg.getButton(AlertDialog.BUTTON_POSITIVE).getContentDescription());
         dlg.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
         assertNull(getField(screen,"exportTask"));
         assertNull(getField(screen,"articleProgram"));
@@ -168,13 +169,13 @@ public class DocumentRequestTest {
         assertTrue(ArticleSummary.fallbackExtractive(Collections.singletonList("Ý chính.")).contains("Ý chính."));
     }
     @Test public void wavUsesAllChunksAndOnlyCleansOwnStagingFiles() throws Exception {
-        String first = "A".repeat(700), last = "B".repeat(120);
-        File online = new File(context.getCacheDir(),"online");
+        String first = "A".repeat(Online.chunk(Online.ASSISTANT)), last = "B".repeat(120);
+        File online = new File(context.getCacheDir(),"voice-local");
         online.mkdirs();
         File sentinel = new File(context.getCacheDir(),"unrelated");
         assertTrue(sentinel.createNewFile());
         for (String text : new String[]{first,last}) {
-            File wav = new File(online,Online.digest("zerotts|maichi|" + text) + ".wav");
+            File wav = new File(online,Online.digest("v2|" + Online.ASSISTANT + "|default|" + text) + ".wav");
             try (FileOutputStream output = new FileOutputStream(wav)) {
                 output.write(WavAudio.header(160,24000));
                 output.write(new byte[160]);
@@ -183,9 +184,9 @@ public class DocumentRequestTest {
         ArticleFiles file = new ArticleFiles("Test","","docbao://custom/export","",Collections.singletonList(first+last));
         VoiceProfile profile = new VoiceProfile("","",1,1,1,Collections.emptyList());
         ByteArrayOutputStream result = new ByteArrayOutputStream();
-        legacyOnline();
+        prefs.system(Online.ASSISTANT,"","",1,1,true);
         Prefs.Voice selected = DocumentRequest.selected(prefs,"","");
-        assertEquals("zerotts|maichi",selected.key());
+        assertEquals(Online.ASSISTANT+"|default", selected.key());
         ArticleAudio.export(context,file,ArticleFiles.Format.WAV,profile,VoiceProfile.VIETNAMESE,
                 selected, x -> {}, writer -> {writer.write(result);return "test.wav";});
         assertEquals(320, WavAudio.inspect(result.toByteArray()).size);

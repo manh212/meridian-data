@@ -22,6 +22,8 @@ import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.*;
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner.class)
+@org.robolectric.annotation.Config(sdk = 35, manifest = org.robolectric.annotation.Config.NONE)
 public class FileManagerPluginTest {
 
     @Rule
@@ -234,7 +236,7 @@ public class FileManagerPluginTest {
         assertEquals("a.txt", entries.get(0).name);
 
         // Extract with correct password
-        File outDir = tmp.newFolder("zdec");
+        File outDir = new File(tmp.getRoot(), "zdec");
         FileOps.Job dec = new FileOps.Job();
         dec.type = FileOps.UNZIP;
         dec.sources.add(archive);
@@ -284,7 +286,7 @@ public class FileManagerPluginTest {
         job.password = "correct123";
         FmZip.writeEncrypted(job);
 
-        File outDir = tmp.newFolder("zwp_dec");
+        File outDir = new File(tmp.getRoot(), "zwp_dec");
         FileOps.Job dec = new FileOps.Job();
         dec.type = FileOps.UNZIP;
         dec.sources.add(archive);

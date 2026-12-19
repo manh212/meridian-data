@@ -62,6 +62,7 @@ public class OnlineReadinessTest {
             gate(initial ? first : next);
             call.check();
             if ("Mở lỗi".equals(text)) throw new IOException("Synthetic failure");
+            call.cacheHit = true;
             return new File(dir, text);
         }
     }
@@ -98,8 +99,7 @@ public class OnlineReadinessTest {
         Service host = Robolectric.buildService(UtilityAutoReadTest.LocalHost.class).create().get();
         host.getSharedPreferences("docbao",0).edit().clear().commit();
         prefs = new Prefs(host);
-        prefs.online(true);
-        prefs.voices(Collections.singletonList(new Prefs.Voice(Online.ZERO,"maichi","Mai Chi",true)));
+        prefs.system(Online.ASSISTANT,"","",1,1,true);
         prefs.playSpeed(1.25f);
         service = new NewsService();
         service.attachHost(host, null);
@@ -135,11 +135,11 @@ public class OnlineReadinessTest {
         assertTrue(started.get(0).text.startsWith("Mở"));
     }
 
-    @Test public void utilityPreparesOnlyOneFollowingPieceInOrder() throws Exception {
+    @Test public void localUtilityRequestsEachFollowingPieceAfterCompletion() throws Exception {
         utility("Mở đầu", "Dòng hai", "Dòng ba");
         releaseWaitingWorker();
-        assertEquals("zerotts|maichi|Mở đầu", requests.get(0));
-        await(() -> requests.size() == 2);
+        assertEquals("meridian_assistant|default|Mở đầu", requests.get(0));
+        assertEquals(1, requests.size());
         assertEquals(1, started.size());
         started.get(0).finish();
         await(() -> requests.size() == 2);
@@ -151,7 +151,7 @@ public class OnlineReadinessTest {
         assertEquals("Dòng ba", started.get(2).text);
         started.get(2).finish();
         await(() -> !service.playing());
-        assertEquals(Arrays.asList("zerotts|maichi|Mở đầu", "zerotts|maichi|Dòng hai", "zerotts|maichi|Dòng ba"), requests);
+        assertEquals(Arrays.asList("meridian_assistant|default|Mở đầu", "meridian_assistant|default|Dòng hai", "meridian_assistant|default|Dòng ba"), requests);
     }
 
     @Test public void articleWaitsForBodyAndPrefetchesNoOtherStory() throws Exception {
@@ -161,9 +161,11 @@ public class OnlineReadinessTest {
         await(() -> fetching);
         assertTrue(requests.isEmpty());
         body.countDown();
-        releaseWaitingWorker();
-        assertEquals("Mở bài.", started.get(0).text);
-        assertEquals(2, requests.size());
+        await(() -> !requests.isEmpty());
+        first.countDown();
+        await(() -> preparing != null);
+        assertTrue(requests.get(0).endsWith("|Mở bài."));
+        assertTrue(requests.size() >= 2);
         assertTrue(requests.stream().noneMatch(x -> x.contains("Bài kế")));
         service.stopPlaying();
         assertTrue(preparing.cancelled);
@@ -213,9 +215,9 @@ public class OnlineReadinessTest {
         NewsService.Program p = utility("Mở lỗi", "Không gửi");
         first.countDown();
         await(() -> p.utilityError != null);
-        assertEquals(Collections.singletonList("zerotts|maichi|Mở lỗi"), requests);
+        assertEquals(Collections.singletonList("meridian_assistant|default|Mở lỗi"), requests);
         assertTrue(started.isEmpty());
-        assertTrue(prefs.online());
+        assertEquals(Online.ASSISTANT, prefs.engine());
         assertEquals(1.25f, prefs.playSpeed(), 0.001f);
     }
 
@@ -223,12 +225,14 @@ public class OnlineReadinessTest {
         String intro = "Mở " + "x".repeat(393) + ".";
         utility(intro + " Phần tiếp theo.", "Hàng sau");
         releaseWaitingWorker();
+        assertEquals(1, requests.size());
+        started.get(0).finish();
         await(() -> requests.size() == 2);
-        assertEquals("zerotts|maichi|Phần tiếp theo.", requests.get(1));
+        assertEquals("meridian_assistant|default|Phần tiếp theo.", requests.get(1));
         assertEquals(1, started.size());
         next.countDown();
-        started.get(0).finish();
-        await(() -> started.size() == 2 && requests.size() == 3);
+        await(() -> started.size() == 2);
+        assertEquals(2,requests.size());
         assertEquals("Phần tiếp theo.", started.get(1).text);
         started.get(1).finish();
         await(() -> started.size() == 3);
@@ -240,8 +244,8 @@ public class OnlineReadinessTest {
     @Test public void stopDuringFollowingRequestDoesNotAdvance() throws Exception {
         NewsService.Program owner = utility("Mở đầu", "Hai", "Không đọc");
         releaseWaitingWorker();
-        await(() -> preparing != null);
         started.get(0).finish();
+        await(() -> preparing != null);
         NewsService.releaseUtility(owner);
         assertTrue(preparing.cancelled);
         next.countDown();

@@ -51,10 +51,18 @@ jobs:
         with:
           cache-read-only: true
       - name: Get the published compile-only host API
-        if: matrix.target != 'scripts' && matrix.target != 'apps/meridian_radio'
+        if: matrix.target != 'scripts'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.target, 'apps/') && matrix.target != 'apps/meridian_radio'
+        with:
+          repository: manh212/pkg-7f3c9a2e
+          ref: 0018f9dedfa0ef8939cc0b38e6a055cf8c1f3270
+          path: host-source
+          persist-credentials: false
+          sparse-checkout: talkback/src/main/java/com/google/android/accessibility/talkback/appstore
       - name: Run tests without publishing
         env:
           TARGET: ${{ matrix.target }}

@@ -1,12 +1,10 @@
 package com.audiobook.blind;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ListView;
 import android.widget.TextView;
 import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
 import java.util.Arrays;
@@ -20,7 +18,6 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
-import org.robolectric.shadows.ShadowAlertDialog;
 import static org.junit.Assert.*;
 import static org.robolectric.util.ReflectionHelpers.*;
 
@@ -40,46 +37,35 @@ public class DocBaoBundleTest {
         prefs=new Prefs(c);
     }
 
-    @Test public void oldSettingsRemainAuthoritativeAcrossUpgradeAndRestart() {
-        assertFalse(prefs.dailyOnline());
-        assertFalse(prefs.online());
-        c.getSharedPreferences("docbao",0).edit().putBoolean("online",true)
-                .putBoolean("daily_online",true).commit();
-        assertTrue(prefs.online());
-        assertTrue(prefs.dailyOnline());
-        assertEquals("An updated app must not require a second switch", true, new Prefs(c).online());
-        prefs.online(true);
-        assertTrue(new Prefs(c).online());
-        prefs.online(false);
-        assertFalse(new Prefs(c).online());
+    @Test public void migrationDropsRetiredProvidersAndKeepsOtherSettings() {
+        android.content.SharedPreferences saved = c.getSharedPreferences("docbao", 0);
+        saved.edit().remove("local_speech_only_v1").putBoolean("online",true)
+                .putBoolean("daily_online",true).putString("engine",Online.ZERO)
+                .putString("voice_vi","maichi").putBoolean("keep",true).commit();
+        Prefs migrated = new Prefs(c);
+        assertFalse(migrated.online());
+        assertFalse(migrated.dailyOnline());
+        for (String key : new String[]{"online","daily_online","engine","voice_vi"})
+            assertFalse(key, saved.contains(key));
+        assertTrue(saved.getBoolean("keep",false));
+        migrated.system(Online.ASSISTANT,"","",1,1,true);
+        assertEquals(Online.ASSISTANT, new Prefs(c).engine());
     }
 
-    @Test public void bulletinUsesItsOwnChoiceRatherThanArticleToggle() {
+    @Test public void savedBulletinCannotReactivateRetiredVoice() {
         Prefs.Voice v = new Prefs.Voice(Online.ZERO,"1","Mẫu",true);
         prefs.dailyPool(3);
-        assertTrue(Daily.pool(prefs).isEmpty());
         prefs.voices(Collections.singletonList(v));
-        assertEquals(v.key(),Daily.pool(prefs).get(0).key());
+        assertTrue(Daily.pool(prefs).isEmpty());
         NewsService service = new NewsService();
         setField(service,"prefs",prefs);
-        Daily.Bulletin b=new Daily.Bulletin();
-        b.date=Daily.today(System.currentTimeMillis());
-        b.voices.add(v);
+        Daily.Bulletin bulletin = new Daily.Bulletin();
+        bulletin.date = Daily.today(System.currentTimeMillis());
+        bulletin.voices.add(v);
         prefs.online(true);
-        assertNull(voice(service,Daily.program(c,b)));
-        prefs.online(false);
         prefs.dailyOnline(true);
-        NewsService.Program p=Daily.program(c,b);
-        assertEquals(v,voice(service,p));
-        prefs.dailyOnline(false);
-        assertNull(voice(service,p));
-        prefs.dailyPool(0);
-        prefs.dailyOnline(true);
-        assertEquals(Online.AIDANCING,voice(service,Daily.program(c,b)).service);
-        prefs.dailyPool(1);
-        assertEquals(Online.ZERO,voice(service,Daily.program(c,b)).service);
-        List<Prefs.Voice> alternatives=callStaticMethod(Daily.class,"alternatives",ClassParameter.from(Prefs.Voice.class,v));
-        for (Prefs.Voice a:alternatives) assertEquals(v.service,a.service);
+        assertNull(voice(service,Daily.program(c,bulletin)));
+        assertFalse(prefs.dailyOnline());
     }
 
     private Prefs.Voice voice(NewsService n,NewsService.Program p) {
@@ -155,27 +141,18 @@ public class DocBaoBundleTest {
         }
         return null;
     }
-    private void selectOnline() {
-        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
-        ListView list=dialog.getListView();
-        assertTrue(list.getAdapter().getItem(1).toString().contains("gửi"));
-        assertTrue(list.performItemClick(list.getAdapter().getView(1,null,list),1,1));
-        assertFalse(dialog.isShowing());
-    }
-    @Test public void accessibleSettingsChooseOnlineOnceAndProviderIsVisible() {
+    @Test public void localVoiceAndBulletinSettingsDoNotExposeLegacyProviders() {
         DocBaoActivity screen=settings();
-        find(screen.contentView(),"Giọng đọc (").performClick();
-        find(screen.contentView(),"Nguồn đang dùng:").performClick();
-        selectOnline();
-        assertTrue(prefs.online());
-        assertNotNull(find(screen.contentView(),"Trang giọng trực tuyến:"));
-        find(screen.contentView(),"Quay lại").performClick();
-        find(screen.contentView(),"Bản tin tự động").performClick();
-        find(screen.contentView(),"Nguồn giọng bản tin:").performClick();
-        selectOnline();
-        assertTrue(prefs.dailyOnline());
-        assertNotNull(find(screen.contentView(),"Bộ giọng trực tuyến:"));
+        assertTrue(find(screen.contentView(),"Giọng đọc").performClick());
+        assertNull(find(screen.contentView(),"Trang giọng trực tuyến"));
+        assertNotNull(find(screen.contentView(),"Quay lại"));
+        assertTrue(find(screen.contentView(),"Quay lại").performClick());
+        assertTrue(find(screen.contentView(),"Bản tin tự động").performClick());
+        assertNotNull(find(screen.contentView(),"Tự tổng hợp bản tin"));
+        assertNull(find(screen.contentView(),"Bộ giọng trực tuyến"));
+        assertNull(find(screen.contentView(),"Nguồn giọng bản tin"));
     }
+
     @Test public void launchShortcutsOpenExpectedScreen() {
         new DocBaoPlugin.OpenLawSearch().execute(c,"","");
         assertEquals("vn.docphapluat.LawActivity", PluginHostBridge.lastExtras.getString("docbao.screen"));

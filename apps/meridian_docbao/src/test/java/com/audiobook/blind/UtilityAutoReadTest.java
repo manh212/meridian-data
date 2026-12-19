@@ -232,7 +232,7 @@ public class UtilityAutoReadTest {
     }
 
     @Test public void matchPlaysBeforeRemoteDetailsAndUsesChosenProviderOnce() throws Exception {
-        online();
+        prefs.system(Online.ASSISTANT,"","",1,1,true);
         gate = new CountDownLatch(1);
         open(FootballScoresActivity.class);
         await(() -> find("Đội X") != null);
@@ -245,7 +245,7 @@ public class UtilityAutoReadTest {
         assertEquals(1,p.utilitySegments.size());
         NewsService player = start();
         await(() -> !spoken.isEmpty());
-        assertTrue(spoken.get(0).startsWith("zerotts|maichi|"));
+        assertTrue(spoken.get(0).startsWith(Online.ASSISTANT + "|default|"));
         assertTrue(spoken.get(0).contains("Đội X"));
         await(() -> !player.playing());
         gate.countDown();

@@ -588,22 +588,19 @@ public class DocBaoBackTest {
             NewsService.Program same=n.program();
             actionLabel(play,"Dừng");
             tap("Tua lại");
-            Intent back=shadowOf(host).getNextStartedService();
-            assertEquals(NewsService.BACK,back.getAction());
-            service.onStartCommand(back,0,10);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNull(shadowOf(host).getNextStartedService());
             assertSame(same,n.program());
             assertEquals(0,n.segment());
             tap("Tua đi");
-            Intent forward=shadowOf(host).getNextStartedService();
-            assertEquals(NewsService.FORWARD,forward.getAction());
-            service.onStartCommand(forward,0,11);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNull(shadowOf(host).getNextStartedService());
             assertSame(same,n.program());
             assertEquals(1,n.segment());
             for (int i=0;i<2;i++) {
                 tap(play);
-                Intent toggle=shadowOf(host).getNextStartedService();
-                assertEquals(NewsService.TOGGLE,toggle.getAction());
-                service.onStartCommand(toggle,0,2+i);
+                shadowOf(Looper.getMainLooper()).idle();
+                assertNull(shadowOf(host).getNextStartedService());
                 callInstanceMethod(top(),"serviceChanged");
                 assertSame(same,n.program());
                 assertEquals(1,n.segment());assertEquals(1,prefs.articlePosition(first.url));

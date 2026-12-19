@@ -49,9 +49,9 @@ public class CallLogRemovalTest {
                     assertTrue(s.startsWith("_id IN (") && args.length>0 && args.length<=100);
                     for(String arg:args) if(rows.containsKey(Long.parseLong(arg))) m.addRow(new Object[]{Long.parseLong(arg)});
                 }
-            } else if (u.equals(CallLog.Calls.CONTENT_URI) && cols.length==6) {
+            } else if (u.equals(CallLog.Calls.CONTENT_URI) && cols.length==7) {
                 reads++;
-                rows.forEach((id,num)->m.addRow(new Object[]{id,num,null,id%2==0?2:1,id*1000,0}));
+                rows.forEach((id,num)->m.addRow(new Object[]{id,num,null,id%2==0?2:1,id*1000,0,1}));
             } return m;
         }
         @Override public String getType(Uri u){return null;}

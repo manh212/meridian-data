@@ -55,15 +55,15 @@ public class PhoneSearchTest {
                 c.addRow(new Object[]{1L, liveName, "+84 932 111 222", "one", 1});
                 c.addRow(new Object[]{2L, "Chỉ Danh Bạ", "0888 000 111", "two", 2});
                 c.addRow(new Object[]{3L, "Nguyễn Đỗ", "+84 977 888 999", "three", 3});
-            } else if (uri.equals(CallLog.Calls.CONTENT_URI) && columns.length == 6) {
+            } else if (uri.equals(CallLog.Calls.CONTENT_URI) && columns.length == 7) {
                 callQueries++;
-                c.addRow(new Object[]{10, "+84 912-345-678", "Tên cũ", CallLog.Calls.MISSED_TYPE, 6000L, 0});
-                c.addRow(new Object[]{9, "0912345678", "0912345678", CallLog.Calls.OUTGOING_TYPE, 5000L, 11});
-                c.addRow(new Object[]{8, "0932111222", null, CallLog.Calls.INCOMING_TYPE, 4000L, 25});
-                c.addRow(new Object[]{7, "0987000111", "Chỉ Nhật Ký", CallLog.Calls.INCOMING_TYPE, 3000L, 16});
-                c.addRow(new Object[]{6, "0977888999", "  ", CallLog.Calls.OUTGOING_TYPE, 2000L, 5});
-                c.addRow(new Object[]{5, null, null, CallLog.Calls.MISSED_TYPE, 1000L, 0});
-                c.addRow(new Object[]{4, "0327555012", null, CallLog.Calls.INCOMING_TYPE, 900L, 0});
+                c.addRow(new Object[]{10, "+84 912-345-678", "Tên cũ", CallLog.Calls.MISSED_TYPE, 6000L, 0, 1});
+                c.addRow(new Object[]{9, "0912345678", "0912345678", CallLog.Calls.OUTGOING_TYPE, 5000L, 11, 1});
+                c.addRow(new Object[]{8, "0932111222", null, CallLog.Calls.INCOMING_TYPE, 4000L, 25, 1});
+                c.addRow(new Object[]{7, "0987000111", "Chỉ Nhật Ký", CallLog.Calls.INCOMING_TYPE, 3000L, 16, 1});
+                c.addRow(new Object[]{6, "0977888999", "  ", CallLog.Calls.OUTGOING_TYPE, 2000L, 5, 1});
+                c.addRow(new Object[]{5, null, null, CallLog.Calls.MISSED_TYPE, 1000L, 0, 1});
+                c.addRow(new Object[]{4, "0327555012", null, CallLog.Calls.INCOMING_TYPE, 900L, 0, 1});
             }
             return c;
         }

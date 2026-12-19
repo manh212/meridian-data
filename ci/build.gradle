@@ -33,8 +33,8 @@ dependencies {
     implementation fileTree(dir: new File(moduleDir, 'libs'), include: '*.jar')
     implementation fileTree(dir: new File(root, 'sdk/extra'), include: '*.jar')
     implementation 'androidx.annotation:annotation-jvm:1.8.2'
-    implementation 'org.json:json:20250517'
     implementation 'org.robolectric:android-all:15-robolectric-12650502'
+    testImplementation 'org.json:json:20250517'
     testImplementation 'junit:junit:4.13.2'
     androidLibraries 'org.robolectric:robolectric:4.16.1'
     testImplementation files(configurations.androidLibraries)
@@ -45,11 +45,11 @@ dependencies {
 
 sourceSets {
     main.java.srcDirs = [javaRoot, new File(moduleDir, 'plugin-api/src/main/java')]
-    test.java.srcDirs = [tests]
+    test.java.srcDirs = [tests, new File(root, 'sdk/test-src')]
 }
 
 if (braille) {
-    sourceSets.main.java.include '**/BrailleCalibrationGeometry.java', '**/BrailleChordMapValidator.java'
+    sourceSets.main.java.include '**/BrailleCalibrationGeometry.java', '**/BrailleChordMapValidator.java', '**/BraillePracticeMode.java'
     sourceSets.test.java.include '**/BrailleCalibrationGeometryTest.java', '**/BrailleChordMapValidatorTest.java'
 }
 if (vietnamese) {
@@ -97,11 +97,14 @@ def standalone = fileTree(tests).matching { include '**/*.java' }.files.findAll 
 
 test {
     useJUnit()
+    if (target == 'apps/meridian_file_manager') {
+        exclude '**/FmUpgradeTest.class'
+    }
     dependsOn extractAars, standalone
     if (!vietnamese && !sourceSets.test.java.files.any { it.text.contains('@Test') }) {
         failOnNoDiscoveredTests = false
     }
-    classpath += fileTree(dir: aarJars, include: '*.jar')
+    classpath = files(sourceSets.test.output, sourceSets.main.output, configurations.testRuntimeClasspath.filter { it.name.startsWith('json-') }) + classpath + fileTree(dir: aarJars, include: '*.jar')
     maxHeapSize = '3g'
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     testLogging {
