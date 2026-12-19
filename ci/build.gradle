@@ -97,6 +97,9 @@ def standalone = fileTree(tests).matching { include '**/*.java' }.files.findAll 
 
 test {
     useJUnit()
+    if (target == 'apps/meridian_music') {
+        workingDir = root
+    }
     if (target == 'apps/meridian_file_manager') {
         exclude '**/FmUpgradeTest.class'
     }

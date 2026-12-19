@@ -143,10 +143,10 @@ public class PhoneSearchTest {
 
     @Test public void groupedRowsKeepIdsAndRespectCallTypeWhenSearching() throws Exception {
         start(Manifest.permission.READ_CONTACTS,Manifest.permission.READ_CALL_LOG);
-        expect("",6,3);
+        expect("",5,3);
         MainActivity.CallEntry first=(MainActivity.CallEntry)calls.getAdapter().getItem(0);
-        assertEquals(2,first.groupCount);
-        assertEquals(java.util.Arrays.asList(10L,9L),first.groupIds);
+        assertEquals(3,first.groupCount);
+        assertEquals(java.util.Arrays.asList(10L,9L,8L),first.groupIds);
         assertEquals(liveName,first.name);
         setField(activity,"callFilter",3);
         expect("dang",2,1);

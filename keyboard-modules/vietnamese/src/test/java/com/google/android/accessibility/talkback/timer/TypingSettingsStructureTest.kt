@@ -5,7 +5,6 @@ import android.content.res.XmlResourceParser
 import android.util.Xml
 import androidx.annotation.XmlRes
 import com.google.android.accessibility.talkback.R
-import io.meridian.keyboards.vietnamese.R as KeyboardResources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,7 +66,7 @@ class TypingSettingsStructureTest {
 
   @Test
   fun vietnameseKeyboardScreen_listsOwnVoiceLayoutAndFiveSubScreens() {
-    val rows = rowsOf(KeyboardResources.xml.vietnamese_keyboard_preferences)
+    val rows = rowsOf(R.xml.vietnamese_keyboard_preferences)
     assertEquals(
       listOf(
         "pref_vietnamese_keyboard_android_settings",
@@ -112,7 +111,7 @@ class TypingSettingsStructureTest {
         "pref_vietnamese_keyboard_size_landscape",
         "pref_vietnamese_keyboard_bottom_spacing",
       ),
-      rowsOf(KeyboardResources.xml.vietnamese_keyboard_size_preferences).map { it.first },
+      rowsOf(R.xml.vietnamese_keyboard_size_preferences).map { it.first },
     )
   }
 
@@ -130,7 +129,7 @@ class TypingSettingsStructureTest {
         "pref_vietnamese_keyboard_vibrate_on_key",
         "pref_vietnamese_keyboard_vibration_level",
       ),
-      rowsOf(KeyboardResources.xml.vietnamese_keyboard_sound_preferences).map { it.first },
+      rowsOf(R.xml.vietnamese_keyboard_sound_preferences).map { it.first },
     )
   }
 
@@ -145,13 +144,13 @@ class TypingSettingsStructureTest {
         "pref_vietnamese_keyboard_tap_hold",
         "pref_vietnamese_keyboard_space_scrub_threshold",
       ),
-      rowsOf(KeyboardResources.xml.vietnamese_keyboard_timing_preferences).map { it.first },
+      rowsOf(R.xml.vietnamese_keyboard_timing_preferences).map { it.first },
     )
   }
 
   @Test
   fun vietnameseKeyboardRowsScreen_holdsRowTogglesAndSymbolsCustomization() {
-    val rows = rowsOf(KeyboardResources.xml.vietnamese_keyboard_rows_preferences)
+    val rows = rowsOf(R.xml.vietnamese_keyboard_rows_preferences)
     assertEquals(
       listOf(
         "pref_vietnamese_keyboard_show_number_row",
@@ -165,7 +164,7 @@ class TypingSettingsStructureTest {
 
   @Test
   fun vietnameseKeyboardTypingScreen_holdsTypingModesAndLinksToShortcuts() {
-    val rows = rowsOf(KeyboardResources.xml.vietnamese_keyboard_typing_preferences)
+    val rows = rowsOf(R.xml.vietnamese_keyboard_typing_preferences)
     assertEquals(
       listOf(
         "pref_vietnamese_keyboard_quick_telex",
@@ -185,7 +184,7 @@ class TypingSettingsStructureTest {
       ),
       rows.map { it.first },
     )
-    assertTrue(rowsOf(KeyboardResources.xml.vietnamese_keyboard_preferences).any { it.first == "pref_vietnamese_keyboard_shortcuts_screen" && it.second?.endsWith("VietnameseKeyboardShortcutsFragment") == true })
+    assertTrue(rowsOf(R.xml.vietnamese_keyboard_preferences).any { it.first == "pref_vietnamese_keyboard_shortcuts_screen" && it.second?.endsWith("VietnameseKeyboardShortcutsFragment") == true })
     assertEquals(
       listOf(
         "pref_vietnamese_keyboard_shortcuts_enabled",
@@ -193,7 +192,7 @@ class TypingSettingsStructureTest {
         "pref_vietnamese_keyboard_shortcut_search",
         "pref_vietnamese_keyboard_shortcut_list",
       ),
-      rowsOf(KeyboardResources.xml.vietnamese_keyboard_shortcuts_preferences).map { it.first },
+      rowsOf(R.xml.vietnamese_keyboard_shortcuts_preferences).map { it.first },
     )
   }
 
@@ -233,7 +232,7 @@ class TypingSettingsStructureTest {
     assertFalse(rows.any { it == "pref_typing_long_press_duration" })
     assertTrue(rows.any { it == "pref_typing_echo_screen" })
     assertTrue(rows.any { it == "pref_typing_interrupt_screen" })
-    val keyboardRows = rowsOf(KeyboardResources.xml.vietnamese_keyboard_preferences).map { it.first }
+    val keyboardRows = rowsOf(R.xml.vietnamese_keyboard_preferences).map { it.first }
     assertFalse(keyboardRows.any { it == "pref_vietnamese_keyboard_timing" })
     assertFalse(keyboardRows.any { it == "pref_vietnamese_keyboard_explore_speech" })
     assertFalse(keyboardRows.any { it == "pref_vietnamese_keyboard_release_speech" })
@@ -261,7 +260,7 @@ class TypingSettingsStructureTest {
     assertTrue(keyboardRows.any { it == "pref_vietnamese_keyboard_sound_screen" })
     assertTrue(keyboardRows.any { it == "pref_vietnamese_keyboard_rows_screen" })
     assertTrue(keyboardRows.any { it == "pref_vietnamese_keyboard_typing_screen" })
-    val timingRows = rowsOf(KeyboardResources.xml.vietnamese_keyboard_timing_preferences).map { it.first }
+    val timingRows = rowsOf(R.xml.vietnamese_keyboard_timing_preferences).map { it.first }
     assertTrue(timingRows.any { it == "pref_vietnamese_keyboard_explore_speech" })
     assertFalse(timingRows.any { it == "pref_direct_input_tap_delay" })
     assertTrue(rowsOf(R.xml.typing_method_preferences).any { it.first == "pref_direct_input_tap_delay" })

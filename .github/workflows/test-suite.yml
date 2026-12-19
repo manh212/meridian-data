@@ -13,32 +13,28 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 ci/targets.py >> "$GITHUB_OUTPUT"
   test:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 8
       matrix:
-        target:
-          - scripts
-          - apps/meridian_launcher
-          - apps/meridian_file_manager
-          - keyboard-modules/braille
-          - keyboard-modules/vietnamese
-          - apps/meridian_docbao
-          - apps/meridian_recorder
-          - apps/meridian_phone
-          - apps/meridian_sms
-          - apps/meridian_music
-          - apps/meridian_radio
-          - apps/meridian_instrumental
-          - apps/casio_calculator
-          - feature-modules/meridian_assistant
-          - feature-modules/offline_dictation
-          - feature-modules/live_color
-          - feature-modules/live_light
-          - feature-modules/live_document_label
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,7 +47,7 @@ jobs:
         with:
           cache-read-only: true
       - name: Get the published compile-only host API
-        if: matrix.target != 'scripts'
+        if: matrix.target != 'scripts' && matrix.target != 'keyboards-host'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download host-sdk-v1 --pattern meridian-host-stubs.jar --dir sdk
@@ -59,10 +55,18 @@ jobs:
         if: startsWith(matrix.target, 'apps/') && matrix.target != 'apps/meridian_radio'
         with:
           repository: manh212/pkg-7f3c9a2e
-          ref: 0018f9dedfa0ef8939cc0b38e6a055cf8c1f3270
+          ref: ca844a4ce142c2de857bea4fa22b57d4f63051af
           path: host-source
           persist-credentials: false
           sparse-checkout: talkback/src/main/java/com/google/android/accessibility/talkback/appstore
+      - uses: actions/checkout@v4
+        if: matrix.target == 'keyboards-host'
+        with:
+          repository: manh212/pkg-7f3c9a2e
+          ref: ca844a4ce142c2de857bea4fa22b57d4f63051af
+          path: host-source
+          persist-credentials: false
+          fetch-depth: 0
       - name: Run tests without publishing
         env:
           TARGET: ${{ matrix.target }}

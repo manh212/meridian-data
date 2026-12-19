@@ -11,10 +11,21 @@ case "$target" in
   scripts)
     PYTHONPATH=scripts python3 -m unittest discover -v -s scripts/tests
     python3 apps/meridian_sms/tests/test_window_insets_regression.py
+    sed -i 's|https://repo.maven.apache.org/maven2|https://maven-central.storage-download.googleapis.com/maven2|g' apps/meridian_lyrics/test-lyrics.sh
     bash apps/meridian_lyrics/test-lyrics.sh
     cd apps/meridian_instrumental
     g++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Isrc/test/cpp src/test/cpp/StudioAudioTest.cpp -o "$RUNNER_TEMP/studio-test"
     "$RUNNER_TEMP/studio-test"
+    exit 0
+    ;;
+  apps/meridian_launcher)
+    cp ci/launcher/PluginManager.java sdk/test-src/
+    ;;
+  apps/meridian_sms)
+    cp ci/sms/PluginHostBridge.java sdk/test-src/
+    ;;
+  keyboards-host)
+    bash ci/keyboards.sh
     exit 0
     ;;
   apps/meridian_radio)

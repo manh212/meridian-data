@@ -138,7 +138,7 @@ public class CallLogRemovalTest {
 
     @Test public void tableOnlyProviderAcceptsAGroupAndRestartKeepsResult() throws Exception {
         start();assertEquals(3,calls.getAdapter().getCount());
-        row(0).performClick();pick("Xóa khỏi nhật ký");confirm();
+        assertTrue(row(0).performLongClick());pick("Xóa khỏi nhật ký");confirm();
         assertEquals(Arrays.asList(4L,3L),tries);assertEquals(2,rows.size());
         assertEquals(1,verifies);assertEquals("Đã xóa 2 cuộc gọi",Speech.last);
         activity.finish();
@@ -168,7 +168,7 @@ public class CallLogRemovalTest {
         assertEquals("0912345678",CallLogRemoval.identity("0084 912-345-678"));
         assertNotEquals(CallLogRemoval.identity("+44912345678"),CallLogRemoval.identity("+84912345678"));
         rows.put(5L,"+44912345678");
-        start();row(0).performClick();pick("Xóa các cuộc gọi đã tải của số này");confirm();
+        start();assertTrue(row(0).performLongClick());pick("Xóa các cuộc gọi đã tải của số này");confirm();
         assertEquals(Arrays.asList(4L,3L),tries);assertEquals(3,rows.size());assertTrue(rows.containsKey(1L));
     }
 
@@ -226,7 +226,7 @@ public class CallLogRemovalTest {
     @Test public void sameSuffixDifferentCountryNeverInTheSameGroup() throws Exception {
         rows.remove(2L);
         start(); assertEquals(2,calls.getAdapter().getCount());
-        row(0).performClick(); pick("Xóa khỏi nhật ký"); confirm();
+        assertTrue(row(0).performLongClick()); pick("Xóa khỏi nhật ký"); confirm();
         assertEquals(Arrays.asList(4L,3L),tries);
         assertTrue(rows.containsKey(1L));
     }
@@ -249,7 +249,7 @@ public class CallLogRemovalTest {
     }
 
     @Test public void cancelInvalidAndDuplicateIds() throws Exception {
-        start();row(0).performClick();pick("Xóa khỏi nhật ký");
+        start();assertTrue(row(0).performLongClick());pick("Xóa khỏi nhật ký");
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();pump();
         assertTrue(tries.isEmpty());
         CallLogRemoval.remove(activity.getContentResolver(),Arrays.asList(1L,0L));

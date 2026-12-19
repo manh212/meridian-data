@@ -50,6 +50,13 @@ public class SmsReaderGateTest {
         input.setText("Bản nháp");
         android.view.View voice = mic(host.getWindow().getDecorView());
         assertNotNull(voice);
+        android.view.accessibility.AccessibilityNodeInfo node = voice.createAccessibilityNodeInfo();
+        assertEquals("Giọng nói", node.getText().toString());
+        assertTrue(node.isClickable() && node.isFocusable());
+        assertNull(node.getContentDescription());
+        assertNull(node.getHintText());
+        assertNull(node.getTooltipText());
+        assertNull(node.getStateDescription());
         assertTrue(voice.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
         assertFalse(t.prefs.contains("asked_mic"));
         assertNull(shadowOf(host).getNextStartedActivityForResult());
