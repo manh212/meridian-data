@@ -206,6 +206,41 @@ public class SettingsScreenTest {
         assertNotNull(ShadowAlertDialog.getLatestAlertDialog().getListView());
     }
 
+    @Test public void motionSensorFollowsScreenPlaybackAndSavedChoice() {
+        android.hardware.SensorManager sensors = context.getSystemService(android.hardware.SensorManager.class);
+        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+        android.hardware.Sensor sensor = org.robolectric.shadows.ShadowSensor.newInstance(
+                android.hardware.Sensor.TYPE_ACCELEROMETER);
+        shadowOf(sensors).addSensor(sensor);
+        ShakeControl control = new ShakeControl(context, new android.os.Handler(Looper.getMainLooper()),
+                () -> fail("Changing screen state must never advance playback"));
+        try {
+            open();
+            click("Cài đặt chung");
+            click("Lắc để chuyển bài: Tắt");
+            choose(ReadingMotion.SCREEN_OFF);
+            assertEquals(ReadingMotion.SCREEN_OFF, prefs.shakeMode());
+            assertNotNull(item("Độ nhạy khi lắc: Vừa"));
+            shadowOf(power).setIsInteractive(true);
+            control.update(prefs.shakeMode(), prefs.shakeLevel(), true);
+            assertFalse(shadowOf(sensors).hasListener(control));
+            shadowOf(power).setIsInteractive(false);
+            control.update(prefs.shakeMode(), prefs.shakeLevel(), true);
+            assertTrue(shadowOf(sensors).hasListener(control));
+            shadowOf(power).setIsInteractive(true);
+            control.update(prefs.shakeMode(), prefs.shakeLevel(), true);
+            assertFalse(shadowOf(sensors).hasListener(control));
+            control.update(ReadingMotion.ALWAYS, prefs.shakeLevel(), true);
+            assertTrue(shadowOf(sensors).hasListener(control));
+            control.update(ReadingMotion.ALWAYS, prefs.shakeLevel(), false);
+            assertFalse(shadowOf(sensors).hasListener(control));
+        } finally {
+            control.update(ReadingMotion.OFF, 1, false);
+            shadowOf(power).setIsInteractive(true);
+            shadowOf(sensors).removeSensor(sensor);
+        }
+    }
+
     @Test public void readingControlsAndScreenLifecycle() {
         open();
         assertFalse(prefs.keepScreenOn());

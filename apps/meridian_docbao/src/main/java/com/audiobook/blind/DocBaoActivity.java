@@ -676,7 +676,7 @@ public class DocBaoActivity extends DocBaoScreen {
         out.add(new Act(pPrevLabel, pPrev));
         if (pPrev != pRewind) out.add(new Act("Tua lùi một đoạn", pRewind));
         if (pNext != pForward) out.add(new Act("Tua tới một đoạn", pForward));
-        out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
+        out.add(new Act("Đổi tốc độ đọc, hiện " + speedText(), this::cycleSpeed));
     }
 
     private void nowBarActs(List<Act> out) {
@@ -686,7 +686,7 @@ public class DocBaoActivity extends DocBaoScreen {
             out.add(new Act(nowPrevious.getText().toString(), () -> nowControl(NewsService.PREV)));
         out.add(new Act("Tua lùi một đoạn", () -> nowControl(NewsService.BACK)));
         out.add(new Act("Tua tới một đoạn", () -> nowControl(NewsService.FORWARD)));
-        out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", () -> { cycleSpeed(); nowBarUpdate(); }));
+        out.add(new Act("Đổi tốc độ đọc, hiện " + speedText(), () -> { cycleSpeed(); nowBarUpdate(); }));
     }
 
     private boolean playerPlaying() {
@@ -953,7 +953,7 @@ public class DocBaoActivity extends DocBaoScreen {
 
     private void dailyActs(List<Act> out) {
         out.add(flip("tự động tổng hợp bản tin khi tới giờ", prefs.dailyAuto(), this::setDailyAuto));
-        out.add(new Act("Tốc độ phát " + speedText() + ", bấm để đổi", this::cycleSpeed));
+        out.add(new Act("Đổi tốc độ phát, hiện " + speedText(), this::cycleSpeed));
         out.add(flip("dự báo thời tiết trong bản tin", prefs.weather(), on -> prefs.weather(on)));
         out.add(flip("bản tin Tuần qua có gì", prefs.weekOn(), on -> { prefs.weekOn(on); Daily.schedule(this); Hot.schedule(this); }));
         out.add(flip("thông báo khi bản tin sẵn sàng", prefs.dailyNotify(), this::setDailyNotify));
@@ -1766,7 +1766,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (pToggle != null) out.add(new Act(playerPlaying() ? "Dừng" : "Phát", pToggle));
         if (pRewind != null) out.add(new Act("Tua lùi một đoạn", pRewind));
         if (pForward != null) out.add(new Act("Tua tới một đoạn", pForward));
-        out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
+        out.add(new Act("Đổi tốc độ đọc, hiện " + speedText(), this::cycleSpeed));
         if (articleList != null && articleIndex >= 0 && articleIndex < articleList.size()) {
             out.add(new Act(OPTIONS, this::showReaderOptions));
         }
@@ -2003,7 +2003,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (!customs.isEmpty()) heading("Bản tin của tôi");
         for (Daily.Custom c : customs) {
             Daily.Bulletin last = Daily.latest(this, c.id);
-            String sub = last != null ? cardLine(last) : c.times.isEmpty() ? "Chạm để tổng hợp và nghe" : "Đã hẹn lúc " + String.join(", ", c.times);
+            String sub = last != null ? cardLine(last) : c.times.isEmpty() ? "Tổng hợp và nghe" : "Đã hẹn lúc " + String.join(", ", c.times);
             card(c.name, sub, true, () -> { if (last != null) openBulletin(last); else buildCustomNow(c, true); });
         }
         if (!all.isEmpty() || !customs.isEmpty()) return;
@@ -2238,7 +2238,7 @@ public class DocBaoActivity extends DocBaoScreen {
         if (b.count() > 1 && pPrev != null) out.add(new Act("Tin trước", pPrev));
         if (pRewind != null) out.add(new Act("Tua lùi một đoạn", pRewind));
         if (pForward != null) out.add(new Act("Tua tới một đoạn", pForward));
-        out.add(new Act("Tốc độ " + speedText() + ", bấm để đổi", this::cycleSpeed));
+        out.add(new Act("Đổi tốc độ đọc, hiện " + speedText(), this::cycleSpeed));
     }
 
     private final List<Button> storyButtons = new ArrayList<>();

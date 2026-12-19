@@ -34,14 +34,15 @@ final class ShakeControl implements SensorEventListener {
         return sensors != null && sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null;
     }
 
-    void update(int mode, int sensitivity) {
+    void update(int mode, int sensitivity, boolean playing) {
         if (this.mode != mode || this.sensitivity != sensitivity) motion.reset();
         this.mode = mode;
         this.sensitivity = sensitivity;
-        if (mode == ReadingMotion.OFF) {
+        if (power == null || !ReadingMotion.enabled(mode, power.isInteractive(), playing, false)) {
+            motion.reset();
             if (registered) sensors.unregisterListener(this);
             registered = false;
-        } else if (!registered && sensors != null && power != null) {
+        } else if (!registered && sensors != null) {
             Sensor sensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             since = SystemClock.elapsedRealtimeNanos();
             if (sensor != null) {
@@ -56,10 +57,6 @@ final class ShakeControl implements SensorEventListener {
 
     @Override public void onSensorChanged(SensorEvent event) {
         if (!registered || event.timestamp < since || SystemClock.elapsedRealtimeNanos() - event.timestamp > 500000000L) return;
-        if (mode == ReadingMotion.SCREEN_OFF && power.isInteractive()) {
-            motion.reset();
-            return;
-        }
         if (!motion.sample(event.timestamp / 1000000L, event.values[0], event.values[1], event.values[2], sensitivity)) return;
         if (ReadingMotion.enabled(mode, power.isInteractive(), true, audio != null && audio.getMode() != AudioManager.MODE_NORMAL))
             next.run();

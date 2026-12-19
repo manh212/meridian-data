@@ -260,7 +260,7 @@ public final class NewsService extends ContextWrapper {
 
     void refreshShake() {
         if (shake == null) return;
-        shake.update(readingNews() && ownsTransport() ? prefs.shakeMode() : ReadingMotion.OFF, prefs.shakeLevel());
+        shake.update(prefs.shakeMode(), prefs.shakeLevel(), readingNews() && ownsTransport());
     }
 
     private void shakeNext() {
@@ -325,6 +325,8 @@ public final class NewsService extends ContextWrapper {
         session.setSessionActivity(openPlayer(this));
         session.setMediaButtonReceiver(null);
         android.content.IntentFilter noisy = new android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        noisy.addAction(Intent.ACTION_SCREEN_ON);
+        noisy.addAction(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplugged, noisy);
         initTts();
@@ -596,6 +598,10 @@ public final class NewsService extends ContextWrapper {
     /** Rút tai nghe (hoặc ngắt loa Bluetooth): tạm dừng ngay để không phát ra loa ngoài. */
     private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (Intent.ACTION_SCREEN_ON.equals(i.getAction()) || Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                refreshShake();
+                return;
+            }
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction()) && playing()) { pause(); status = "Đã tạm dừng vì tai nghe được rút ra"; changed(); }
         }
     };
