@@ -134,6 +134,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     private final List<Station> customStations = new ArrayList<>();
     private final List<Station> customRadio = new ArrayList<>();
     private final List<Station> aptvStations = new ArrayList<>();
+    private final List<Station> exclusiveStations = new ArrayList<>();
+    private static final String EXCLUSIVE_GROUP = "Kênh độc quyền";
     private final List<String> hiddenRadioUrls = new ArrayList<>();
     private final Set<String> hiddenKeys = new LinkedHashSet<>();
 
@@ -216,6 +218,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         loadStations("custom_stations", customStations);
         loadStations("custom_radio", customRadio);
         loadStations("aptv_stations", aptvStations);
+        loadStations("exclusive_stations", exclusiveStations);
         loadHidden();
         migrateFromOldVersion();
         RecordPlans.armAll(this);
@@ -605,6 +608,16 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     }
 
     /** All channels of the selected kind (before group filter and search). */
+    private List<ChannelCatalog.Channel> exclusiveChannels() {
+        List<ChannelCatalog.Channel> out = new ArrayList<>();
+        for (int i = 0; i < exclusiveStations.size(); i++) {
+            Station s = exclusiveStations.get(i);
+            out.add(new ChannelCatalog.Channel("exclusive:" + i + ":" + s.url, s.name, false, EXCLUSIVE_GROUP,
+                    Arrays.asList(new ChannelCatalog.Source(s.url, EXCLUSIVE_GROUP, new java.util.HashMap<>(), "")), "", new ArrayList<>(), "exclusive"));
+        }
+        return out;
+    }
+
     private List<ChannelCatalog.Channel> aptvChannels() {
         List<ChannelCatalog.Channel> out = new ArrayList<>();
         for (int i = 0; i < aptvStations.size(); i++) {
@@ -627,7 +640,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             if (allHidden) continue;
             out.add(c);
         }
-        if (!radio) out.addAll(aptvChannels());
+        if (!radio) {
+            out.addAll(aptvChannels());
+            out.addAll(exclusiveChannels());
+        }
         return out;
     }
 
@@ -681,7 +697,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     }
 
     private boolean supportsEpg(ChannelCatalog.Channel c) {
-        if (c == null || "aptv".equals(c.origin)) return false;
+        if (c == null || "aptv".equals(c.origin) || "exclusive".equals(c.origin)) return false;
         if (!c.epgId.isEmpty() || !c.epgUrls.isEmpty()) return true;
         try {
             return !OfficialEpg.INSTANCE.sources(c.name, c.epgId, OfficialEpg.INSTANCE.day(System.currentTimeMillis())).isEmpty();
@@ -757,7 +773,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     private void reloadData(String query, boolean announce) {
         if (query == null) query = "";
-        if (!catalogReady && (mode == 0 || aptvStations.isEmpty())) { toggleLoading(true, "Đang tải danh sách kênh..."); return; }
+        if (!catalogReady && (mode == 0 || (aptvStations.isEmpty() && exclusiveStations.isEmpty()))) { toggleLoading(true, "Đang tải danh sách kênh..."); return; }
         List<ChannelCatalog.Channel> all = channelsOfMode(mode);
 
         // nhóm
@@ -853,7 +869,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     private List<String> epgUrls(ChannelCatalog.Channel c) {
         List<String> urls = new ArrayList<>();
-        if ("aptv".equals(c.origin) && c.epgUrls.isEmpty()) {
+        if (("aptv".equals(c.origin) || "exclusive".equals(c.origin)) && c.epgUrls.isEmpty()) {
             urls.add(EpgRepository.defaultSource);
             return urls;
         }
@@ -970,9 +986,9 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         if (!c.sources.isEmpty() || favoriteKeys.contains(c.key)) {
             labels.add(favoriteKeys.contains(c.key) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"); actions.add(() -> toggleFavorite(c));
         }
-        boolean userOwned = "aptv".equals(c.origin) || "custom".equals(c.origin);
+        boolean userOwned = "aptv".equals(c.origin) || "exclusive".equals(c.origin) || "custom".equals(c.origin);
         if (userOwned) { labels.add("Sửa kênh"); actions.add(() -> showEditStationDialog(c)); }
-        if (!"aptv".equals(c.origin)) { labels.add("Thêm nguồn cho kênh này"); actions.add(() -> showAddDialog(c.name)); }
+        if (!"aptv".equals(c.origin) && !"exclusive".equals(c.origin)) { labels.add("Thêm nguồn cho kênh này"); actions.add(() -> showAddDialog(c.name)); }
         labels.add("Xóa kênh"); actions.add(() -> confirmDeleteStation(c, position));
         appearance.showCardListDialog(host, c.name, labels.toArray(new String[0]),
                 (d, which) -> actions.get(which).run(), null, null, "Đóng");
@@ -1323,6 +1339,73 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 .setNegativeButton("Hủy", null));
     }
 
+
+    private void showExclusivePasswordDialog() {
+        LinearLayout layout = appearance.dialogContainer();
+        final EditText edtPass = new EditText(this);
+        edtPass.setHint("Nhập mật khẩu mở Kênh độc quyền");
+        edtPass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        appearance.input(edtPass);
+        layout.addView(edtPass);
+
+        AlertDialog.Builder builder = appearance.dialogBuilder(host, "Mở khóa Kênh độc quyền")
+                .setMessage("Nhập mật khẩu đã được cấp. Ứng dụng sẽ giải mã liên kết trực tiếp trong bộ nhớ và hiển thị ngay danh mục Kênh độc quyền (không lưu mật khẩu hay liên kết gốc).")
+                .setView(layout)
+                .setPositiveButton("Mở khóa & xem ngay", (dialog, which) -> {
+                    final String pass = edtPass.getText().toString().trim();
+                    if (pass.isEmpty()) {
+                        Toast.makeText(this, "Vui lòng nhập mật khẩu", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    final String url = ExclusivePlaylistVault.decryptUrl(pass);
+                    if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                        Toast.makeText(this, "Mật khẩu không đúng", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Toast.makeText(this, "Đang tải danh sách kênh độc quyền...", Toast.LENGTH_SHORT).show();
+                    background.execute(() -> {
+                        String body = "";
+                        try { body = PublicHttp.INSTANCE.text(url, null, null); } catch (Exception ignored) {}
+                        final List<Station> parsed = RadioPlaylistPolicy.parseExclusivePlaylist(body);
+                        final boolean failed = body.isEmpty();
+                        runOnUiThread(() -> {
+                            if (failed) {
+                                Toast.makeText(this, "Không tải được danh sách kênh độc quyền", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (parsed.isEmpty()) {
+                                Toast.makeText(this, "Không tìm thấy kênh nào trong danh sách", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            exclusiveStations.clear();
+                            exclusiveStations.addAll(parsed);
+                            saveStations("exclusive_stations", exclusiveStations);
+                            editor.putInt("view_mode", 1)
+                                    .putString("group_1", EXCLUSIVE_GROUP)
+                                    .apply();
+                            mode = 1;
+                            updateTabs();
+                            edtSearch.setText("");
+                            reloadData("", true);
+                            Toast.makeText(this, "Đã mở " + parsed.size() + " kênh trong mục " + EXCLUSIVE_GROUP, Toast.LENGTH_LONG).show();
+                        });
+                    });
+                })
+                .setNegativeButton("Hủy", null);
+        if (!exclusiveStations.isEmpty()) {
+            builder.setNeutralButton("Khóa & xóa kênh", (dialog, which) -> {
+                exclusiveStations.clear();
+                saveStations("exclusive_stations", exclusiveStations);
+                if (EXCLUSIVE_GROUP.equals(prefs.getString("group_1", ""))) {
+                    editor.putString("group_1", "").apply();
+                }
+                Toast.makeText(this, "Đã khóa và xóa danh sách kênh độc quyền", Toast.LENGTH_SHORT).show();
+                reloadData(edtSearch.getText().toString(), false);
+            });
+        }
+        appearance.showStyled(builder);
+    }
+
     static List<Station> parseM3uPlaylist(String content) {
         return RadioPlaylistPolicy.parseM3uPlaylist(content);
     }
@@ -1335,7 +1418,14 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     }
 
     private void deleteStation(ChannelCatalog.Channel c, int position) {
-        if ("aptv".equals(c.origin)) {
+        if ("exclusive".equals(c.origin)) {
+            String url = c.sources.get(0).url;
+            for (int i = 0; i < exclusiveStations.size(); i++) {
+                Station s = exclusiveStations.get(i);
+                if (s.url.equals(url) && s.name.equals(c.name)) { exclusiveStations.remove(i); break; }
+            }
+            saveStations("exclusive_stations", exclusiveStations);
+        } else if ("aptv".equals(c.origin)) {
             String url = c.sources.get(0).url;
             for (int i = 0; i < aptvStations.size(); i++) {
                 Station s = aptvStations.get(i);
@@ -1363,11 +1453,12 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
 
     private void showEditStationDialog(final ChannelCatalog.Channel c) {
         final boolean aptv = "aptv".equals(c.origin);
+        final boolean exclusive = "exclusive".equals(c.origin);
         final boolean radio = mode == 0;
-        final List<Station> own = aptv ? aptvStations : radio ? customRadio : customStations;
+        final List<Station> own = exclusive ? exclusiveStations : aptv ? aptvStations : radio ? customRadio : customStations;
         Station found = null;
         for (Station s : own) {
-            boolean match = aptv ? s.url.equals(c.sources.get(0).url) && s.name.equals(c.name) : ChannelCatalog.key(s.name, radio).equals(c.key);
+            boolean match = (aptv || exclusive) ? s.url.equals(c.sources.get(0).url) && s.name.equals(c.name) : ChannelCatalog.key(s.name, radio).equals(c.key);
             if (match) { found = s; break; }
         }
         if (found == null) { Toast.makeText(this, "Kênh này lấy từ danh sách chung, hãy dùng Thêm nguồn", Toast.LENGTH_SHORT).show(); return; }
@@ -1397,7 +1488,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                     }
                     target.name = newName;
                     target.url = newUrl;
-                    saveStations(aptv ? "aptv_stations" : radio ? "custom_radio" : "custom_stations", own);
+                    saveStations(exclusive ? "exclusive_stations" : aptv ? "aptv_stations" : radio ? "custom_radio" : "custom_stations", own);
                     reloadData(edtSearch.getText().toString(), false);
                     Toast.makeText(this, "Đã lưu kênh", Toast.LENGTH_SHORT).show();
                     speak("Đã lưu " + newName);
@@ -1476,6 +1567,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 "Bản ghi âm",
                 "Lịch hẹn ghi âm",
                 "Báo thức & Nhắc lịch",
+                "Nhập mật khẩu mở kênh độc quyền",
                 "Quản lý kênh",
                 "Thoát"
         };
@@ -1487,7 +1579,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                 case 3: showRecordingsDialog(); break;
                 case 4: showPlansDialog(); break;
                 case 5: showAlarmsAndRemindersDialog(); break;
-                case 6: showChannelManagementDialog(); break;
+                case 6: showExclusivePasswordDialog(); break;
+                case 7: showChannelManagementDialog(); break;
                 default: finish();
             }
         }, null, null, "Đóng");
@@ -1509,6 +1602,8 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
         final List<Runnable> actions = new ArrayList<>();
         labels.add("Thêm kênh mới");
         actions.add(() -> showAddDialog(null));
+        labels.add("Nhập mật khẩu mở kênh độc quyền");
+        actions.add(this::showExclusivePasswordDialog);
         labels.add("Thêm danh sách APtv");
         actions.add(this::showAddAptvDialog);
         labels.add("Làm mới danh sách kênh");
@@ -1575,6 +1670,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
             root.put("custom_stations", stationsJson(customStations));
             root.put("custom_radio", stationsJson(customRadio));
             root.put("aptv_stations", stationsJson(aptvStations));
+            root.put("exclusive_stations", stationsJson(exclusiveStations));
             JSONArray hiddenArr = new JSONArray();
             for (String u : hiddenRadioUrls) hiddenArr.put(u);
             root.put("hidden_radio_urls", hiddenArr);
@@ -1625,6 +1721,7 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
                         importList(root, "custom_stations", customStations);
                         importList(root, "custom_radio", customRadio);
                         importList(root, "aptv_stations", aptvStations);
+                        importList(root, "exclusive_stations", exclusiveStations);
                         hiddenRadioUrls.clear();
                         JSONArray h = root.optJSONArray("hidden_radio_urls");
                         if (h != null) for (int i = 0; i < h.length(); i++) hiddenRadioUrls.add(h.getString(i));
@@ -1674,7 +1771,10 @@ public final class RadioActivityDelegate extends ContextWrapper implements Plugi
     }
 
     private void deleteAllInCurrentGroup() {
-        if (mode == 1 && "APtv".equals(prefs.getString("group_1", ""))) {
+        if (mode == 1 && EXCLUSIVE_GROUP.equals(prefs.getString("group_1", ""))) {
+            exclusiveStations.clear();
+            saveStations("exclusive_stations", exclusiveStations);
+        } else if (mode == 1 && "APtv".equals(prefs.getString("group_1", ""))) {
             aptvStations.clear();
             saveStations("aptv_stations", aptvStations);
         } else {
