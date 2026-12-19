@@ -138,7 +138,13 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        id: runtime-cache
+        with:
+          path: apps/meridian_music/src/main/assets/metrolist
+          key: music-metrolist-foss-v1-${{ hashFiles('apps/meridian_music/metrolist/**') }}
       - name: Compile embedded Metrolist FOSS runtime
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: bash apps/meridian_music/metrolist/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -643,7 +649,9 @@ jobs:
                 --min-host-api "$min_api" \
                 --output-dir "$RUNNER_TEMP/plugins-out" \
                 --catalog "$catalog"
-            elif [ -n "$java_src_dir" ] && [ -z "$(find "$src_root" -name '*.kt' | head -n 1)" ]; then
+            elif [ -n "$java_src_dir" ] && [ -z "$(find "$src_root" -name '*.kt' \
+                ! -path "$src_root/metrolist/MeridianEngine.kt" \
+                ! -path "$src_root/src/main/assets/metrolist/MeridianEngine.kt" -print -quit)" ]; then
               echo "Attempting fast javac + d8 build for pure Java plugin $id"
               android_jar=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/*/android.jar | sort -V | tail -n 1)
               stub_cp="$android_jar:$MERIDIAN_HOST_STUBS"
@@ -714,7 +722,7 @@ jobs:
                 if [ -f "$work/ort-aar/unpacked/classes.jar" ]; then
                   stub_cp="$work/ort-aar/unpacked/classes.jar:$stub_cp"
                 fi
-                echo "Bundling NewPipeExtractor v0.27.1 (YouTube + SoundCloud) in meridian_music"
+                echo "Bundling NewPipeExtractor v0.27.1 (SoundCloud) in meridian_music"
                 mkdir -p "$work/npe-libs"
                 bash apps/meridian_music/build-extractor.sh "$work"
                 for npe_jar in "$work/npe-libs"/*.jar; do

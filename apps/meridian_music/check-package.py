@@ -25,6 +25,8 @@ def check_elf(data, name):
 
 with ZipFile(sys.argv[1]) as mpk:
     meta = json.loads(mpk.read('manifest.json'))
+    if 'classes.dex' not in mpk.namelist():
+        raise ValueError('Missing Meridian Music classes.dex from javac and D8')
     if meta['id'] != 'meridian_music' or sha256(mpk.read('classes.dex')).hexdigest() != meta['dexSha256']:
         raise ValueError('Unexpected Music DEX or identity')
     payload = mpk.read('classes.dex')
