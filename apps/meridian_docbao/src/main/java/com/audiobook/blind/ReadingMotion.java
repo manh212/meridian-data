@@ -25,7 +25,7 @@ final class ReadingMotion {
             return false;
         }
         float delta = ms - lastSample;
-        float weight = delta / (300f + delta);
+        float weight = delta / (500f + delta);
         lastSample = ms;
         gx += weight * (x - gx);
         gy += weight * (y - gy);

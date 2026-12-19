@@ -286,6 +286,8 @@ public class DocBaoActivity extends DocBaoScreen {
         super.onResume();
         backAt = -1;
         visible = true;
+        if (current == readingR && utilityPicker != null && utilityPicker.getOnItemSelectedListener() == null)
+            readingTools();
         NewsService.listen(() -> main.post(() -> {
             if (!visible) return;
             if (settingsOnly()) updateKeepScreen();
@@ -2505,7 +2507,6 @@ public class DocBaoActivity extends DocBaoScreen {
         button(content, "Tiếng chuyển tin: " + soundName(draft.chime, draft.chimeName), () -> pickSound(1));
         button(content, "Nhạc kết thúc: " + soundName(draft.outro, draft.outroName), () -> pickSound(2));
         LinearLayout r = row();
-        small(r, "Nghe mở đầu", () -> previewSound(draft.intro, Sfx.Kind.INTRO));
         small(r, "Nghe chuyển tin", () -> previewSound(draft.chime, Sfx.Kind.CHIME));
         small(r, "Nghe kết thúc", () -> previewSound(draft.outro, Sfx.Kind.OUTRO));
         content.addView(r);

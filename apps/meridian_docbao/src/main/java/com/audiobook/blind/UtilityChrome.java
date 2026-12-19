@@ -111,9 +111,7 @@ public final class UtilityChrome {
             @Override public void onItemSelected(AdapterView<?> parent, View child, int pos, long id) {
                 if (Integer.valueOf(pos).equals(picker.getTag()) || pos != picker.getSelectedItemPosition() || pos < 0 || pos >= TOOLS.length || !picker.isAttachedToWindow()
                         || activity.isFinishing() || activity.isDestroyed()) return;
-                if (activity instanceof DocBaoActivity) {
-                    picker.setSelection(READING, false);
-                } else picker.setOnItemSelectedListener(null);
+                picker.setOnItemSelectedListener(null);
                 activity.startActivity(intent(activity, pos));
                 if (!(activity instanceof DocBaoActivity)) activity.finish();
             }
