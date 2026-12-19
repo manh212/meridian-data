@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reject incomplete Music payloads before updating the Store."""
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import json
 import struct
@@ -35,6 +36,15 @@ with ZipFile(sys.argv[1]) as mpk:
     for path, digest in meta['files'].items():
         if sha256(mpk.read(path)).hexdigest() != digest:
             raise ValueError(f'Invalid payload: {path}')
+    root = "assets/metrolist/"
+    for entry in ("runtime.apk", "LICENSE", "README.md", "MeridianEngine.kt", "build.sh"):
+        if root + entry not in meta["files"]:
+            raise ValueError("Missing Metrolist payload " + entry)
+    with ZipFile(BytesIO(mpk.read(root + "runtime.apk"))) as runtime:
+        dex = [n for n in runtime.namelist() if n.startswith("classes") and n.endswith(".dex")]
+        if not any(b"Lcom/metrolist/android/playback/MeridianEngine;" in runtime.read(n) for n in dex):
+            raise ValueError("Missing Metrolist bridge after R8")
+        print(f"Verified embedded Metrolist engine in {len(dex)} DEX files")
     libs = {Path(n).name: n for n in mpk.namelist() if n.startswith('lib/arm64-v8a/') and n.endswith('.so')}
     for name in ('libphonon.so', 'libmeridian_spatial.so', 'libonnxruntime.so', 'libonnxruntime4j_jni.so',
                  'libSDL2.so', 'libffmpeg_mediaplayer_jni.so', 'libavcodec.so', 'libavformat.so',

@@ -3,7 +3,6 @@ package com.ngocnhi.meridianmusic;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.NewPipe;
@@ -47,13 +46,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.zip.GZIPInputStream;
 
-/**
- * Lõi tìm kiếm và trích xuất luồng âm thanh trực tuyến (YouTube + SoundCloud):
- * - Tầng 1 (Chính): NewPipeExtractor v0.27.1 thuần Java (YouTube / YouTube Music + SoundCloud),
- *   hỗ trợ cả Bài hát lẫn Danh sách phát (Playlist), lọc theo thời lượng (ngắn/dài), mới/cũ và sắp xếp.
- * - Tầng 2 (Dự phòng tự động cho YouTube): Piped API công khai đa máy chủ nếu YouTube siết chữ ký tạm thời.
- * - Dùng định danh ảo bền vững yt://<videoId> và sc://<encodedUrl> để lưu hàng đợi / danh sách phát không bị hết hạn URL.
- */
 public final class MmOnlineExtractor {
 
     public static final int SOURCE_ALL = 0;
@@ -91,12 +83,6 @@ public final class MmOnlineExtractor {
     private static final String PREF_META = "mm_online_meta";
     private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
-    private static final String[] PIPED_INSTANCES = {
-            "https://pipedapi.kavin.rocks",
-            "https://pipedapi.adminforge.de",
-            "https://api.piped.yt"
-    };
 
     private static volatile boolean initialized = false;
     private static final Object INIT_LOCK = new Object();
@@ -327,11 +313,11 @@ public final class MmOnlineExtractor {
         if (query == null || query.trim().isEmpty()) return raw;
         final String q = query.trim();
         final FilterOptions opt = filter != null ? filter : new FilterOptions();
-        ensureInit();
+        if (opt.source != SOURCE_YOUTUBE) ensureInit();
 
         final boolean wantPlaylists = (opt.type == TYPE_PLAYLIST);
         if (opt.source == SOURCE_YOUTUBE) {
-            raw.addAll(wantPlaylists ? searchYouTubePlaylists(q, 18) : searchYouTube(q, 20));
+            raw.addAll(MmYouTubeMusic.search(ctx, q, wantPlaylists, wantPlaylists ? 18 : 20));
         } else if (opt.source == SOURCE_SOUNDCLOUD) {
             raw.addAll(wantPlaylists ? searchSoundCloudPlaylists(q, 18) : searchSoundCloud(q, 20));
         } else {
@@ -339,7 +325,7 @@ public final class MmOnlineExtractor {
             try {
                 Future<List<OnlineTrack>> fYt = ex.submit(new Callable<List<OnlineTrack>>() {
                     public List<OnlineTrack> call() {
-                        return wantPlaylists ? searchYouTubePlaylists(q, 12) : searchYouTube(q, 14);
+                        return MmYouTubeMusic.search(ctx, q, wantPlaylists, wantPlaylists ? 12 : 14);
                     }
                 });
                 Future<List<OnlineTrack>> fSc = ex.submit(new Callable<List<OnlineTrack>>() {
@@ -424,9 +410,10 @@ public final class MmOnlineExtractor {
     public static List<OnlineTrack> extractPlaylistTracks(Context ctx, OnlineTrack playlist) {
         List<OnlineTrack> out = new ArrayList<>();
         if (playlist == null || playlist.pageUrl == null || playlist.pageUrl.isEmpty()) return out;
+        if (playlist.source == SOURCE_YOUTUBE) return MmYouTubeMusic.playlist(ctx, playlist.pageUrl);
         ensureInit();
         try {
-            StreamingService svc = playlist.source == SOURCE_SOUNDCLOUD ? ServiceList.SoundCloud : ServiceList.YouTube;
+            StreamingService svc = ServiceList.SoundCloud;
             PlaylistInfo info = PlaylistInfo.getInfo(svc, playlist.pageUrl);
             List<StreamInfoItem> items = info.getRelatedItems();
             if (items != null) {
@@ -456,28 +443,6 @@ public final class MmOnlineExtractor {
         }
     }
 
-    private static List<OnlineTrack> searchYouTube(String query, int limit) {
-        List<OnlineTrack> list = new ArrayList<>();
-        try {
-            StreamingService yt = ServiceList.YouTube;
-            SearchQueryHandler qh = yt.getSearchQHFactory()
-                    .fromQuery(query, Collections.singletonList("music_songs"), "");
-            SearchInfo info = SearchInfo.getInfo(yt, qh);
-            collectStreamItems(info.getRelatedItems(), SOURCE_YOUTUBE, list, limit);
-            if (list.size() < 6) {
-                SearchQueryHandler qh2 = yt.getSearchQHFactory()
-                        .fromQuery(query, Collections.singletonList("videos"), "");
-                SearchInfo info2 = SearchInfo.getInfo(yt, qh2);
-                collectStreamItems(info2.getRelatedItems(), SOURCE_YOUTUBE, list, limit);
-            }
-        } catch (Throwable ignored) {
-        }
-        if (list.isEmpty()) {
-            list.addAll(searchPipedFallback(query, limit));
-        }
-        return list;
-    }
-
     private static List<OnlineTrack> searchSoundCloud(String query, int limit) {
         List<OnlineTrack> list = new ArrayList<>();
         try {
@@ -486,19 +451,6 @@ public final class MmOnlineExtractor {
                     .fromQuery(query, Collections.singletonList("tracks"), "");
             SearchInfo info = SearchInfo.getInfo(sc, qh);
             collectStreamItems(info.getRelatedItems(), SOURCE_SOUNDCLOUD, list, limit);
-        } catch (Throwable ignored) {
-        }
-        return list;
-    }
-
-    private static List<OnlineTrack> searchYouTubePlaylists(String query, int limit) {
-        List<OnlineTrack> list = new ArrayList<>();
-        try {
-            StreamingService yt = ServiceList.YouTube;
-            SearchQueryHandler qh = yt.getSearchQHFactory()
-                    .fromQuery(query, Collections.singletonList("playlists"), "");
-            SearchInfo info = SearchInfo.getInfo(yt, qh);
-            collectPlaylistItems(info.getRelatedItems(), SOURCE_YOUTUBE, list, limit);
         } catch (Throwable ignored) {
         }
         return list;
@@ -574,10 +526,10 @@ public final class MmOnlineExtractor {
 
     /** Giải mã định danh yt:// hoặc sc:// thành URL luồng âm thanh chất lượng cao nhất. */
     public static ResolvedStream resolveAudioStream(Context ctx, String onlineUri) throws IOException {
-        if (!isOnlineUri(onlineUri)) throw new IOException("Định danh trực tuyến không hợp lệ");
+        if (!isSoundCloudUri(onlineUri)) throw new IOException("Định danh trực tuyến không hợp lệ");
         ensureInit();
         String pageUrl = toPageUrl(onlineUri);
-        StreamingService service = isSoundCloudUri(onlineUri) ? ServiceList.SoundCloud : ServiceList.YouTube;
+        StreamingService service = ServiceList.SoundCloud;
 
         try {
             StreamInfo info = StreamInfo.getInfo(service, pageUrl);
@@ -589,7 +541,7 @@ public final class MmOnlineExtractor {
                 long durMs = info.getDuration() > 0 ? info.getDuration() * 1000L : 0L;
                 if (ctx != null) {
                     saveMeta(ctx, new OnlineTrack(onlineUri, pageUrl, info.getName(), info.getUploaderName(),
-                            durMs, isSoundCloudUri(onlineUri) ? SOURCE_SOUNDCLOUD : SOURCE_YOUTUBE, ""));
+                            durMs, SOURCE_SOUNDCLOUD, ""));
                 }
                 return new ResolvedStream(
                         best.getContent(), ext, Math.max(0, best.getAverageBitrate()), hls,
@@ -598,16 +550,6 @@ public final class MmOnlineExtractor {
         } catch (Throwable ignored) {
         }
 
-        if (isYouTubeUri(onlineUri)) {
-            ResolvedStream fb = resolvePipedFallback(extractYouTubeId(onlineUri));
-            if (fb != null) {
-                if (ctx != null) {
-                    saveMeta(ctx, new OnlineTrack(onlineUri, pageUrl, fb.title, fb.artist,
-                            fb.durationMs, SOURCE_YOUTUBE, ""));
-                }
-                return fb;
-            }
-        }
         throw new IOException("Không lấy được luồng âm thanh trực tuyến cho bài này.");
     }
 
@@ -642,96 +584,6 @@ public final class MmOnlineExtractor {
             if (!sfx.isEmpty()) return sfx;
         }
         return "m4a";
-    }
-
-    private static List<OnlineTrack> searchPipedFallback(String query, int limit) {
-        List<OnlineTrack> out = new ArrayList<>();
-        try {
-            String enc = URLEncoder.encode(query, "UTF-8");
-            for (String base : PIPED_INSTANCES) {
-                try {
-                    String json = httpGetText(base + "/search?q=" + enc + "&filter=music_songs");
-                    JSONObject root = new JSONObject(json);
-                    JSONArray items = root.optJSONArray("items");
-                    if (items == null || items.length() == 0) continue;
-                    for (int i = 0; i < items.length() && out.size() < limit; i++) {
-                        JSONObject it = items.optJSONObject(i);
-                        if (it == null) continue;
-                        String relUrl = it.optString("url", "");
-                        String vid = extractYouTubeId(relUrl);
-                        if (vid.isEmpty()) continue;
-                        String title = it.optString("title", "");
-                        String uploader = it.optString("uploaderName", "");
-                        long durMs = Math.max(0L, it.optLong("duration", 0L)) * 1000L;
-                        String thumb = it.optString("thumbnail", "");
-                        long uploaded = Math.max(0L, it.optLong("uploaded", 0L));
-                        out.add(new OnlineTrack(PREFIX_YT + vid, "https://www.youtube.com/watch?v=" + vid,
-                                title, uploader, durMs, SOURCE_YOUTUBE, thumb, uploaded, false, 0L));
-                    }
-                    if (!out.isEmpty()) return out;
-                } catch (Throwable ignored) {
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
-    }
-
-    private static ResolvedStream resolvePipedFallback(String videoId) {
-        if (videoId == null || videoId.isEmpty()) return null;
-        for (String base : PIPED_INSTANCES) {
-            try {
-                String json = httpGetText(base + "/streams/" + videoId);
-                JSONObject root = new JSONObject(json);
-                JSONArray audios = root.optJSONArray("audioStreams");
-                if (audios == null || audios.length() == 0) continue;
-                String bestUrl = null;
-                String bestExt = "m4a";
-                int bestScore = Integer.MIN_VALUE;
-                int bestBitrate = 0;
-                for (int i = 0; i < audios.length(); i++) {
-                    JSONObject a = audios.optJSONObject(i);
-                    if (a == null) continue;
-                    String u = a.optString("url", "");
-                    if (u.isEmpty()) continue;
-                    int br = a.optInt("bitrate", 0) / 1000;
-                    String mime = a.optString("mimeType", "").toLowerCase(Locale.ROOT);
-                    int score = br * 4 + (mime.contains("mp4") || mime.contains("m4a") ? 80 : 40);
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestUrl = u;
-                        bestBitrate = br;
-                        bestExt = mime.contains("webm") ? "webm" : "m4a";
-                    }
-                }
-                if (bestUrl != null) {
-                    return new ResolvedStream(
-                            bestUrl, bestExt, bestBitrate, bestUrl.contains(".m3u8"),
-                            root.optString("title", ""), root.optString("uploader", ""),
-                            Math.max(0L, root.optLong("duration", 0L)) * 1000L);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
-    }
-
-    private static String httpGetText(String urlStr) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(12000);
-        conn.setRequestProperty("User-Agent", UA);
-        conn.setRequestProperty("Accept", "application/json");
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            conn.disconnect();
-            throw new IOException("HTTP " + code);
-        }
-        try (InputStream in = conn.getInputStream()) {
-            return readAllUtf8(in);
-        } finally {
-            conn.disconnect();
-        }
     }
 
     private static String readAllUtf8(InputStream in) throws IOException {

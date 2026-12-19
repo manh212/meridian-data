@@ -38,8 +38,13 @@ permissions:
   contents: write
 
 jobs:
-  build-and-publish:
+  select-plugins:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+      has_targets: ${{ steps.select.outputs.has_targets }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,6 +122,54 @@ jobs:
           print("targets=" + " ".join(valid))
           print("has_targets=" + ("true" if valid else "false"))
           PY
+
+  metrolist:
+    needs: select-plugins
+    if: contains(format(' {0} ', needs.select-plugins.outputs.targets), ' meridian_music ')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile embedded Metrolist FOSS runtime
+        run: bash apps/meridian_music/metrolist/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrolist-runtime
+          path: apps/meridian_music/src/main/assets/metrolist/
+          if-no-files-found: error
+          retention-days: 1
+
+  build-and-publish:
+    needs: [select-plugins, metrolist]
+    if: >-
+      !cancelled() && needs.select-plugins.result == 'success' &&
+      (needs.metrolist.result == 'success' || needs.metrolist.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore selected targets
+        id: select
+        env:
+          TARGETS: ${{ needs.select-plugins.outputs.targets }}
+          HAS_TARGETS: ${{ needs.select-plugins.outputs.has_targets }}
+        run: |
+          echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
+          echo "has_targets=$HAS_TARGETS" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: needs.metrolist.result == 'success'
+        with:
+          name: metrolist-runtime
+          path: apps/meridian_music/src/main/assets/metrolist/
 
       - name: Download compile-only host ABI stubs
         if: steps.select.outputs.has_targets == 'true'

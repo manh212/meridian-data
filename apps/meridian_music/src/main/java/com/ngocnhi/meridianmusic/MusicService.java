@@ -552,7 +552,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
     private boolean useFF = false;
     // True only for a prepared network stream, never an offline file or a cached song.
     private boolean directStream;
-    private MmYouTubeMusic youtube;
+    private boolean metrolist;
     private Runnable youtubeTimeout;
     private boolean forceDspOnce = false;
 
@@ -777,9 +777,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
     }
 
     private MediaPlayer player() {
-        int want = useFF ? 2 : wantsSpatial(current(), false) ? 3
+        int want = metrolist ? 4 : useFF ? 2 : wantsSpatial(current(), false) ? 3
                 : ((forceDspOnce || needDsp()) ? 1 : 0);
-        int have = mp == null ? -1 : spatialBridge.owns(mp) ? 3 : (mp instanceof MmFF ? 2 : (mp instanceof Mm8D ? 1 : 0));
+        int have = mp == null ? -1 : mp instanceof MmMetrolistPlayer ? 4 : spatialBridge.owns(mp) ? 3 : (mp instanceof MmFF ? 2 : (mp instanceof Mm8D ? 1 : 0));
         if (mp != null && have != want) {
             // Đổi loại trình phát: bỏ trình cũ và hiệu ứng gắn với nó
             try {
@@ -802,7 +802,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
                             MmInit.stack(failure), false);
                     return null;
                 }
-            } else mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());
+            } else if (want == 4) mp = new MmMetrolistPlayer(this);
+            else mp = want == 2 ? new MmFF(this) : (want == 1 ? new Mm8D(this) : new MediaPlayer());
             mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             if (Build.VERSION.SDK_INT >= 21) {
                 mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -834,8 +835,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
                         return true;
                     }
                     if (directStream) {
-                        if (youtube != null) {
-                            recoverYouTube(true, failedPosition, "stream " + what + "/" + extra);
+                        if (metrolist) {
+                            failYouTube("stream " + ((MmMetrolistPlayer) m).failure(), failedPosition);
                             return true;
                         }
                         playing = false;
@@ -894,15 +895,10 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
     // A failed remote DSP attempt may fall back to Android's streaming player
     // once, with the same source and position. Never persist a signed URL.
     private void playIndex(int i, boolean requestedPlay, boolean ff, final String sourceOverride, String retryReason) {
-        playIndex(i, requestedPlay, ff, sourceOverride, retryReason, null);
-    }
-
-    private void playIndex(int i, boolean requestedPlay, boolean ff, String sourceOverride, String retryReason,
-                           MmYouTubeMusic retry) {
         clearGaplessNext();
         if (i < 0 || i >= queue.size()) return;
         clearYouTubeTimeout();
-        youtube = retry;
+        metrolist = false;
         cancelDeferredControls();
         saveResume();
         index = i;
@@ -999,7 +995,31 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
                 changed();
                 return;
             }
-            openYouTube(gen, i, path, play, buffer);
+            if (!buffer) {
+                prepareResolved(gen, i, path, true, false, path);
+                return;
+            }
+            armYouTubeTimeout(gen, 20000L, () -> {
+                pendingSeekMs = preparingSeekMs;
+                playIndex(i, true, false, path, "buffer_limit");
+            });
+            onlineWorkers.resolve(() -> {
+                String local;
+                try {
+                    local = MmOnlineCache.prepareSpatialSource(this, path,
+                            () -> gen != playGen || Thread.currentThread().isInterrupted()).source;
+                } catch (Exception | LinkageError failure) {
+                    local = null;
+                }
+                final String copy = local;
+                h.post(() -> {
+                    if (gen != playGen || host == null) return;
+                    clearYouTubeTimeout();
+                    bufferingSpatial = false;
+                    if (copy == null) transportEffectFailure = "buffer_unsupported";
+                    prepareResolved(gen, i, path, true, false, copy == null ? path : copy);
+                });
+            });
             return;
         }
         onlineWorkers.resolve(() -> {
@@ -1051,61 +1071,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
         h.postDelayed(youtubeTimeout, delay);
     }
 
-    private void openYouTube(int gen, int slot, String path, boolean play, boolean buffer) {
-        armYouTubeTimeout(gen, 20000L, () -> failYouTube("resolve timeout", preparingSeekMs));
-        java.util.function.BooleanSupplier canceled =
-                () -> gen != playGen || Thread.currentThread().isInterrupted();
-        onlineWorkers.resolve(() -> {
-            try {
-                MmYouTubeMusic session = MmYouTubeMusic.open(path, canceled);
-                MmOnlineExtractor.ResolvedStream first = session.current();
-                h.post(() -> {
-                    if (gen != playGen || host == null) return;
-                    clearYouTubeTimeout();
-                    youtube = session;
-                    if (!buffer) {
-                        prepareResolved(gen, slot, path, play, false, first.streamUrl);
-                        return;
-                    }
-                    armYouTubeTimeout(gen, 20000L, () -> {
-                        pendingSeekMs = preparingSeekMs;
-                        playIndex(index, play, false, first.streamUrl, "buffer_limit", session);
-                    });
-                });
-                if (!buffer) return;
-                MmOnlineCache.SpatialSource buffered =
-                        MmOnlineCache.bufferSpatialSource(this, path, first, canceled);
-                h.post(() -> {
-                    if (gen != playGen || host == null) return;
-                    clearYouTubeTimeout();
-                    bufferingSpatial = false;
-                    if (!MmPlaybackGuard.remote(buffered.source)) youtube = null;
-                    transportEffectFailure = buffered.reason;
-                    prepareResolved(gen, slot, path, play, false, buffered.source);
-                });
-            } catch (Exception | LinkageError failure) {
-                h.post(() -> {
-                    if (gen != playGen || host == null) return;
-                    failYouTube("resolve " + failure.getClass().getSimpleName(), preparingSeekMs);
-                });
-            }
-        });
-    }
-
-    private void recoverYouTube(boolean play, long seek, String failure) {
-        if (youtube == null || !youtube.advance(current())) {
-            failYouTube(failure, seek);
-            return;
-        }
-        MmInit.log(this, "YouTube Music", failure + " retry " + youtube.current().ext, false);
-        prepared = false;
-        pendingSeekMs = seek;
-        playIndex(index, play, false, youtube.current().streamUrl, transportEffectFailure, youtube);
-    }
-
     private void failYouTube(String failure, long seek) {
         clearYouTubeTimeout();
-        youtube = null;
+        metrolist = false;
         ++playGen;
         onlineWorkers.cancel();
         preparingPlayback = playing = prepared = directStream = bufferingSpatial = false;
@@ -1131,7 +1099,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
             enterRoomSpeakerWait(false, preparingSeekMs);
             return;
         }
-        final boolean remote = MmPlaybackGuard.remote(resolved);
+        metrolist = MmOnlineExtractor.isYouTubeUri(resolved);
+        final boolean remote = metrolist || MmPlaybackGuard.remote(resolved);
         if (remote) {
             // A URL is never sent to the host renderer or FFmpeg.
             dspBlocked = true;
@@ -1152,8 +1121,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
         }
         final MediaPlayer m = selected;
         final boolean sceneDecoder = spatialBridge.owns(m);
-        if (youtube != null && remote) {
-            armYouTubeTimeout(gen, 12000L, () -> recoverYouTube(autoPlay, preparingSeekMs, "prepare timeout"));
+        if (metrolist) {
+            armYouTubeTimeout(gen, 38000L, () -> failYouTube("Metrolist timeout", preparingSeekMs));
         }
         forceDspOnce = false;
         Runnable decode = new Runnable() {
@@ -1188,8 +1157,9 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
                                 } else spatialFailure();
                                 return;
                             }
-                            if (youtube != null && remote) {
-                                recoverYouTube(autoPlay, preparingSeekMs, "prepare " + e.getClass().getSimpleName());
+                            if (metrolist) {
+                                failYouTube("Metrolist " + MmInit.unwrap(e).getClass().getSimpleName()
+                                        + " " + ((MmMetrolistPlayer) m).failure(), preparingSeekMs);
                                 return;
                             }
                             boolean sourceFailed = e instanceof MmPlaybackGuard.SourceUnavailable;
@@ -1452,7 +1422,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
             fadeJob = null;
         }
         if (!haveFocus && mediaOwnership.newCompetitionDuringPreparation(hasCompetingAudio())) {
-            if (youtube != null) MmInit.info(this, "YouTube Music", "audio in use before start");
+            if (metrolist) MmInit.info(this, "YouTube Music", "audio in use before start");
             relinquishMedia();
             return;
         }
@@ -1470,8 +1440,8 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
             setVol(doFade ? 0f : 1f);
             mp.start();
         } catch (Exception | LinkageError e) {
-            if (youtube != null && directStream) {
-                recoverYouTube(true, position(), "start " + e.getClass().getSimpleName());
+            if (metrolist && directStream) {
+                failYouTube("start " + e.getClass().getSimpleName(), position());
                 return;
             }
             if (spatialBridge.owns(mp) && spatialBridge.hasGlobalSettings() && current() != null) {
@@ -1536,7 +1506,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
             // prepare(), rather than resetting a decoder while its worker uses it.
             ++playGen;
             clearYouTubeTimeout();
-            youtube = null;
+            metrolist = false;
             onlineWorkers.cancel();
             final MediaPlayer pending = mp;
             mp = null;
@@ -1589,7 +1559,7 @@ public class MusicService extends ContextWrapper implements PluginServiceHost {
         clearBeatMix();
         playGen++;
         clearYouTubeTimeout();
-        youtube = null;
+        metrolist = false;
         onlineWorkers.cancel();
         bufferingSpatial = false;
         transportEffectFailure = "";

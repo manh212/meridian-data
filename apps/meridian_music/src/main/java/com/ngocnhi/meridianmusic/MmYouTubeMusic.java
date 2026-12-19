@@ -1,117 +1,113 @@
 package com.ngocnhi.meridianmusic;
 
-import org.schabi.newpipe.extractor.MediaFormat;
-import org.schabi.newpipe.extractor.ServiceList;
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.AudioTrackType;
-import org.schabi.newpipe.extractor.stream.DeliveryMethod;
-import org.schabi.newpipe.extractor.stream.StreamExtractor;
-
+import android.content.Context;
+import com.google.android.accessibility.talkback.appstore.PluginHostBridge;
+import dalvik.system.DexClassLoader;
+import java.io.File;
 import java.io.IOException;
-import java.net.ConnectException;
-import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.function.BooleanSupplier;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 final class MmYouTubeMusic {
-    private static final int MAX_ATTEMPTS = 3;
-    private final String track;
-    private final List<MmOnlineExtractor.ResolvedStream> variants;
-    private int cursor;
+    private static final String ENTRY = "com.metrolist.android.playback.MeridianEngine";
+    private static final Pattern LIST = Pattern.compile("[?&]list=([A-Za-z0-9_-]+)(?:[&#]|$)");
+    private static BiFunction<String, Object, Object> engine;
 
-    interface Catalog {
-        List<AudioStream> load(String page) throws Exception;
-    }
-
-    private MmYouTubeMusic(String track, List<MmOnlineExtractor.ResolvedStream> variants) {
-        this.track = track;
-        this.variants = variants;
-    }
-
-    static MmYouTubeMusic open(String track, BooleanSupplier canceled) throws Exception {
-        MmOnlineExtractor.ensureInit();
-        return open(track, canceled, page -> {
-            StreamExtractor extractor = ServiceList.YouTube.getStreamExtractor(page);
-            extractor.fetchPage();
-            MmRoomBuffer.checkCanceled(canceled);
-            return extractor.getAudioStreams();
-        });
-    }
-
-    static MmYouTubeMusic open(String track, BooleanSupplier canceled, Catalog catalog) throws Exception {
-        if (!MmOnlineExtractor.isYouTubeUri(track)
-                || !track.substring(MmOnlineExtractor.PREFIX_YT.length()).matches("[A-Za-z0-9_-]{11}")) {
-            throw new IllegalArgumentException("Invalid YouTube Music track");
-        }
-        String page = MmOnlineExtractor.toPageUrl(track);
-        MmRoomBuffer.checkCanceled(canceled);
-        List<AudioStream> streams;
+    @SuppressWarnings("unchecked")
+    private static synchronized BiFunction<String, Object, Object> engine(Context context) throws IOException {
+        if (engine != null) return engine;
+        Context app = context.getApplicationContext();
+        File apk = PluginHostBridge.getPluginAssetFile(app, MusicHost.PLUGIN_ID, "metrolist/runtime.apk");
+        if (apk == null || !apk.isFile() || !apk.setReadOnly()) throw new IOException("Metrolist runtime");
+        ClassLoader loader = new DexClassLoader(apk.getAbsolutePath(), app.getCodeCacheDir().getAbsolutePath(),
+                apk.getParent(), Context.class.getClassLoader());
+        Thread worker = Thread.currentThread();
+        ClassLoader original = worker.getContextClassLoader();
         try {
-            streams = catalog.load(page);
-        } catch (ConnectException | SocketTimeoutException transientFailure) {
-            MmRoomBuffer.checkCanceled(canceled);
-            streams = catalog.load(page);
+            worker.setContextClassLoader(loader);
+            engine = (BiFunction<String, Object, Object>) loader.loadClass(ENTRY)
+                    .getConstructor(Context.class).newInstance(app);
+            return engine;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            throw new IOException("Metrolist " + MmInit.unwrap(e).getClass().getSimpleName(), e);
+        } finally {
+            worker.setContextClassLoader(original);
         }
-        MmRoomBuffer.checkCanceled(canceled);
-        List<AudioStream> sorted = new ArrayList<>();
-        if (streams != null) {
-            for (AudioStream stream : streams) {
-                if (stream == null || !stream.isUrl() || !MmPlaybackGuard.remote(stream.getContent())
-                        || !stream.getContent().regionMatches(true, 0, "https://", 0, 8)) continue;
-                DeliveryMethod method = stream.getDeliveryMethod();
-                if (method != DeliveryMethod.PROGRESSIVE_HTTP && method != DeliveryMethod.HLS) continue;
-                if (stream.getAudioTrackType() != null && stream.getAudioTrackType() != AudioTrackType.ORIGINAL) continue;
-                sorted.add(stream);
-            }
+    }
+
+    @SuppressWarnings("unchecked")
+    static BiFunction<String, Object, Object> session(Context context, Consumer<String> event) throws IOException {
+        return (BiFunction<String, Object, Object>) engine(context).apply("session", event);
+    }
+
+    static String metadata(Context context, String uri) throws IOException {
+        if (uri == null || !uri.matches("yt://[A-Za-z0-9_-]{11}")) throw new IOException("YouTube ID");
+        MmOnlineExtractor.OnlineTrack track = MmOnlineExtractor.loadMeta(context, uri);
+        try {
+            JSONObject result = new JSONObject().put("id", uri.substring(5));
+            if (track != null) result.put("title", track.title).put("artist", track.artist)
+                    .put("duration", track.durationMs / 1000L);
+            return result.toString();
+        } catch (JSONException e) {
+            throw new IOException("YouTube metadata", e);
         }
-        Collections.sort(sorted, (a, b) -> {
-            int byFormat = Integer.compare(priority(a), priority(b));
-            return byFormat != 0 ? byFormat : Integer.compare(b.getAverageBitrate(), a.getAverageBitrate());
-        });
-        List<MmOnlineExtractor.ResolvedStream> choices = new ArrayList<>();
-        Set<String> urls = new HashSet<>();
-        Set<String> formats = new HashSet<>();
-        for (int pass = 0; pass < 2; pass++) {
-            for (AudioStream stream : sorted) {
-                String url = stream.getContent();
-                if (urls.contains(url)) continue;
-                MediaFormat format = stream.getFormat();
-                String ext = format == null ? "m4a" : format.getSuffix();
-                boolean hls = isHls(stream);
-                if (pass == 0 && !formats.add(ext + "/" + hls)) continue;
-                urls.add(url);
-                choices.add(new MmOnlineExtractor.ResolvedStream(url, ext,
-                        Math.max(0, stream.getAverageBitrate()), hls, "", "", 0L));
-                if (choices.size() == MAX_ATTEMPTS) break;
-            }
-            if (choices.size() == MAX_ATTEMPTS) break;
+    }
+
+    static File localFile(Context context, String uri, boolean save) throws IOException {
+        try {
+            return new File((String) engine(context).apply(save ? "save" : "cache", metadata(context, uri)));
+        } catch (Exception | LinkageError e) {
+            throw new IOException("Không lấy được bản nhạc từ YouTube Music.", e);
         }
-        if (choices.isEmpty()) throw new NoPlayableAudio();
-        return new MmYouTubeMusic(track, choices);
     }
 
-    private static boolean isHls(AudioStream stream) {
-        return stream.getDeliveryMethod() == DeliveryMethod.HLS || stream.getContent().contains(".m3u8");
+    static List<MmOnlineExtractor.OnlineTrack> search(Context context, String query, boolean lists, int limit) {
+        return catalog(context, lists ? "lists" : "songs", query, limit);
     }
 
-    private static int priority(AudioStream stream) {
-        if (isHls(stream)) return 2;
-        return stream.getFormat() == MediaFormat.M4A ? 0 : 1;
+    static List<MmOnlineExtractor.OnlineTrack> playlist(Context context, String url) {
+        Matcher id = LIST.matcher(url);
+        if (!id.find()) return Collections.emptyList();
+        List<MmOnlineExtractor.OnlineTrack> songs = catalog(context, "playlist", id.group(1), Integer.MAX_VALUE);
+        for (MmOnlineExtractor.OnlineTrack song : songs) MmOnlineExtractor.saveMeta(context, song);
+        return songs;
     }
 
-    MmOnlineExtractor.ResolvedStream current() {
-        return variants.get(cursor);
+    private static List<MmOnlineExtractor.OnlineTrack> catalog(Context context, String command, String query, int limit) {
+        try {
+            return tracks((String) engine(context).apply(command, query), command, limit);
+        } catch (Exception | LinkageError e) {
+            if (context != null) MmInit.log(context, "YouTube Music", command + " "
+                    + MmInit.unwrap(e).getClass().getSimpleName(), false);
+            return Collections.emptyList();
+        }
     }
 
-    boolean advance(String selected) {
-        if (!track.equals(selected) || cursor + 1 >= variants.size()) return false;
-        cursor++;
-        return true;
+    static List<MmOnlineExtractor.OnlineTrack> tracks(String json, String command, int limit) throws JSONException {
+        boolean lists = "lists".equals(command);
+        List<MmOnlineExtractor.OnlineTrack> result = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        JSONArray items = new JSONArray(json);
+        for (int i = 0; i < items.length() && result.size() < limit; i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id");
+            if (!id.matches(lists ? "[A-Za-z0-9_-]+" : "[A-Za-z0-9_-]{11}")) continue;
+            if (!"playlist".equals(command) && !seen.add(id)) continue;
+            String page = "https://music.youtube.com/" + (lists ? "playlist?list=" : "watch?v=") + id;
+            result.add(new MmOnlineExtractor.OnlineTrack(lists ? page : MmOnlineExtractor.PREFIX_YT + id,
+                    page, item.optString("title"), item.optString("artist"), item.optLong("duration") * 1000L,
+                    MmOnlineExtractor.SOURCE_YOUTUBE, item.optString("image"), 0L, lists, item.optLong("count")));
+        }
+        return result;
     }
-
-    static final class NoPlayableAudio extends IOException {}
 }

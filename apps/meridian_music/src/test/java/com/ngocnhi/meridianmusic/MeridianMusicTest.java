@@ -4,9 +4,7 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
-import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.AudioTrackType;
 import org.schabi.newpipe.extractor.stream.DeliveryMethod;
 
 import java.io.ByteArrayOutputStream;
@@ -892,97 +890,41 @@ public class MeridianMusicTest {
         }
     }
 
-    private static final String MUSIC_TRACK = "yt://MRQMyHV8L0Q";
+    private static final String SONG = "{\"id\":\"MRQMyHV8L0Q\",\"title\":\"Anh Là Ai\","
+            + "\"artist\":\"PHƯƠNG LY\",\"duration\":258}";
 
-    private static AudioStream audioVariant(String name, MediaFormat format, int bitrate) {
-        return new AudioStream.Builder().setId(name).setMediaFormat(format)
-                .setContent("https://example.org/" + name, true).setAverageBitrate(bitrate).build();
+    @Test public void metrolistSongKeepsSavedQueueIdentityAndDuration() throws Exception {
+        MmOnlineExtractor.OnlineTrack song = MmYouTubeMusic.tracks("[" + SONG + "]", "songs", 20).get(0);
+        assertEquals("yt://MRQMyHV8L0Q", song.uri);
+        assertEquals("Anh Là Ai", song.title);
+        assertEquals("PHƯƠNG LY", song.artist);
+        assertEquals(258000L, song.durationMs);
+        assertEquals(MmOnlineExtractor.SOURCE_YOUTUBE, song.source);
+        assertFalse(song.isPlaylist);
     }
 
-    @Test public void youtubeTriesDistinctFormatsForOnlyTheSelectedTrack() throws Exception {
-        AudioStream aac = audioVariant("main", MediaFormat.M4A, 128);
-        AudioStream low = audioVariant("low", MediaFormat.M4A, 64);
-        AudioStream opus = audioVariant("opus", MediaFormat.WEBMA_OPUS, 160);
-        AudioStream hls = new AudioStream.Builder().setId("playlist")
-                .setContent("https://example.org/list", true).setMediaFormat(MediaFormat.M4A)
-                .setDeliveryMethod(DeliveryMethod.HLS).setAverageBitrate(160).build();
-        MmYouTubeMusic music = MmYouTubeMusic.open(MUSIC_TRACK, () -> false, page -> {
-            assertEquals("https://www.youtube.com/watch?v=MRQMyHV8L0Q", page);
-            return Arrays.asList(low, opus, hls, aac, aac);
-        });
-        assertEquals(aac.getContent(), music.current().streamUrl);
-        assertFalse(music.advance("yt://3bJkVSMs4dw"));
-        assertEquals(aac.getContent(), music.current().streamUrl);
-        assertTrue(music.advance(MUSIC_TRACK));
-        assertEquals(opus.getContent(), music.current().streamUrl);
-        assertTrue(music.advance(MUSIC_TRACK));
-        assertTrue(music.current().isHls);
-        assertFalse(music.advance(MUSIC_TRACK));
+    @Test public void metrolistSearchRejectsMalformedIdsAndDeduplicates() throws Exception {
+        String items = "[null,{\"id\":\"../invalid\"}," + SONG + "," + SONG + "]";
+        assertEquals(1, MmYouTubeMusic.tracks(items, "songs", 20).size());
+        assertTrue(MmYouTubeMusic.tracks(items, "songs", 0).isEmpty());
     }
 
-    @Test public void youtubeCanRetryLowerBitrateWithoutRepeatingUrls() throws Exception {
-        AudioStream high = audioVariant("high", MediaFormat.M4A, 128);
-        AudioStream low = audioVariant("low", MediaFormat.M4A, 64);
-        MmYouTubeMusic music = MmYouTubeMusic.open(MUSIC_TRACK, () -> false,
-                page -> Arrays.asList(low, high, high));
-        assertEquals(high.getContent(), music.current().streamUrl);
-        assertTrue(music.advance(MUSIC_TRACK));
-        assertEquals(low.getContent(), music.current().streamUrl);
-        assertFalse(music.advance(MUSIC_TRACK));
+    @Test public void metrolistPlaylistRetainsIntentionalRepeats() throws Exception {
+        String items = "[" + SONG + "," + SONG + "]";
+        assertEquals(2, MmYouTubeMusic.tracks(items, "playlist", 20).size());
     }
 
-    @Test public void youtubeRejectsUnplayableAndUnrelatedInput() {
-        for (String id : Arrays.asList("sc://artist", "yt://", "yt://MRQMyHV8L0Q&list=other")) {
-            assertThrows(IllegalArgumentException.class, () ->
-                    MmYouTubeMusic.open(id, () -> false, page -> { throw new AssertionError(); }));
-        }
-        AudioStream inline = new AudioStream.Builder().setId("inline").setContent("<MPD/>", false).build();
-        AudioStream local = new AudioStream.Builder().setId("local").setContent("file:///song", true).build();
-        AudioStream secondary = new AudioStream.Builder().setId("other")
-                .setAudioTrackType(AudioTrackType.SECONDARY).setContent("https://example.org/other", true).build();
-        assertThrows(MmYouTubeMusic.NoPlayableAudio.class, () ->
-                MmYouTubeMusic.open(MUSIC_TRACK, () -> false, page -> Arrays.asList(inline, local, secondary)));
+    @Test public void metrolistPlaylistUsesMusicPageAndTrackCount() throws Exception {
+        MmOnlineExtractor.OnlineTrack list = MmYouTubeMusic.tracks(
+                "[{\"id\":\"PL_a-2\",\"count\":35}]", "lists", 18).get(0);
+        assertTrue(list.isPlaylist);
+        assertEquals("https://music.youtube.com/playlist?list=PL_a-2", list.pageUrl);
+        assertEquals(35L, list.streamCount);
     }
 
-    @Test public void youtubeLimitsConnectionRetryAndPreservesSourceErrors() throws Exception {
-        int[] calls = {0};
-        MmYouTubeMusic session = MmYouTubeMusic.open(MUSIC_TRACK, () -> false, page -> {
-            if (++calls[0] == 1) throw new java.net.SocketTimeoutException();
-            return Arrays.asList(audioVariant("main", MediaFormat.M4A, 128));
-        });
-        assertEquals(2, calls[0]);
-        assertEquals("m4a", session.current().ext);
-        calls[0] = 0;
-        assertThrows(java.net.ConnectException.class, () ->
-                MmYouTubeMusic.open(MUSIC_TRACK, () -> false, page -> {
-                    calls[0]++;
-                    throw new java.net.ConnectException();
-                }));
-        assertEquals(2, calls[0]);
-        calls[0] = 0;
-        java.io.IOException denied = new java.io.IOException("Unavailable");
-        assertSame(denied, assertThrows(java.io.IOException.class, () ->
-                MmYouTubeMusic.open(MUSIC_TRACK, () -> false, page -> {
-                    calls[0]++;
-                    throw denied;
-                })));
-        assertEquals(1, calls[0]);
-    }
-
-    @Test public void youtubeDropsCanceledResultsBeforePlaybackOrRetry() {
-        boolean[] canceled = {false};
-        assertThrows(java.io.InterruptedIOException.class, () ->
-                MmYouTubeMusic.open(MUSIC_TRACK, () -> canceled[0], page -> {
-                    canceled[0] = true;
-                    return Arrays.asList(audioVariant("main", MediaFormat.M4A, 128));
-                }));
-        canceled[0] = false;
-        assertThrows(java.io.InterruptedIOException.class, () ->
-                MmYouTubeMusic.open(MUSIC_TRACK, () -> canceled[0], page -> {
-                    assertFalse(canceled[0]);
-                    canceled[0] = true;
-                    throw new java.net.SocketTimeoutException();
-                }));
+    @Test public void legacyAudioResolverNeverHandlesYouTube() {
+        assertThrows(java.io.IOException.class, () ->
+                MmOnlineExtractor.resolveAudioStream(null, "yt://MRQMyHV8L0Q"));
     }
 
     @Test public void skipInlineManifestEvenWhenItHasHigherBitrate() {

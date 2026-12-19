@@ -6,8 +6,8 @@
   "showInTools": true,
   "name": "Meridian Music",
   "author": null,
-  "versionCode": 25,
-  "versionName": "1.2.12",
+  "versionCode": 26,
+  "versionName": "1.3.0",
   "minHostApi": 23,
   "entryClass": "com.ngocnhi.meridianmusic.MusicPlugin",
   "summary": "Nghe nhạc, quản lý thư viện, tìm kiếm trực tuyến và chỉnh âm thanh không gian trong Meridian.",
@@ -154,5 +154,5 @@
     }
   ],
   "toolProviderClass": "com.ngocnhi.meridianmusic.MusicToolProvider",
-  "changelog": "YouTube Music phát trực tiếp khi nghe thường, thử định dạng khác của cùng bài nếu gặp lỗi và giữ bài đã chọn khi không mở được nguồn."
+  "changelog": "Dùng Metrolist 14.2.0 để tìm bài, mở danh sách phát và nghe YouTube Music ngay trong Meridian. Giữ giao diện, hàng đợi, nhạc trên máy, SoundCloud và các chế độ âm thanh hiện có."
 }

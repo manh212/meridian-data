@@ -78,6 +78,11 @@ public final class MmOnlineCache {
         MmRoomBuffer.checkCanceled(canceled);
         File cached = findCachedFile(ctx, onlineUri);
         if (cached != null) return new SpatialSource(cached.getAbsolutePath(), "");
+        if (MmOnlineExtractor.isYouTubeUri(onlineUri)) {
+            File local = importMusic(ctx, onlineUri, false);
+            MmRoomBuffer.checkCanceled(canceled);
+            return new SpatialSource(local.getAbsolutePath(), "");
+        }
         return bufferSpatialSource(ctx, onlineUri, MmOnlineExtractor.resolveAudioStream(ctx, onlineUri), canceled);
     }
 
@@ -117,6 +122,7 @@ public final class MmOnlineCache {
     public static String preparePlayableSource(Context ctx, String onlineUri) throws IOException {
         File cached = findCachedFile(ctx, onlineUri);
         if (cached != null) return cached.getAbsolutePath();
+        if (MmOnlineExtractor.isYouTubeUri(onlineUri)) return onlineUri;
 
         MmOnlineExtractor.ResolvedStream rs = MmOnlineExtractor.resolveAudioStream(ctx, onlineUri);
         if (!MmPlaybackGuard.remote(rs.streamUrl)) throw new IOException("Invalid media URL");
@@ -154,6 +160,7 @@ public final class MmOnlineCache {
         }
         MmOnlineExtractor.OnlineTrack meta = MmOnlineExtractor.loadMeta(ctx, onlineUri);
         File cached = findCachedFile(ctx, onlineUri);
+        if (cached == null && MmOnlineExtractor.isYouTubeUri(onlineUri)) cached = importMusic(ctx, onlineUri, true);
         String ext = "m4a";
         if (cached != null) {
             int dot = cached.getName().lastIndexOf('.');
@@ -541,6 +548,28 @@ public final class MmOnlineCache {
             if (conn != null) conn.disconnect();
         }
         return -1L;
+    }
+
+    private static File importMusic(Context ctx, String uri, boolean save) throws IOException {
+        File source = MmYouTubeMusic.localFile(ctx, uri, save);
+        long bytes = source.length();
+        if (bytes <= 4096L || (!save && !shouldPrecache(bytes))) throw new IOException("Cache size");
+        File part = File.createTempFile(hashKey(uri), ".part", cacheDir(ctx));
+        try {
+            copyFile(source, part);
+            if (part.length() != bytes || Thread.currentThread().isInterrupted()) throw new IOException("Incomplete");
+            String ext;
+            try (FileInputStream in = new FileInputStream(part)) {
+                int first = in.read();
+                ext = first == 0x1a ? "webm" : first == 0x4f ? "ogg" : "m4a";
+            }
+            File target = new File(cacheDir(ctx), hashKey(uri) + "." + ext);
+            if (!part.renameTo(target)) throw new IOException("Cache move");
+            trimLruCache(ctx);
+            return target;
+        } finally {
+            part.delete();
+        }
     }
 
     private static void copyFile(File src, File dst) throws IOException {
