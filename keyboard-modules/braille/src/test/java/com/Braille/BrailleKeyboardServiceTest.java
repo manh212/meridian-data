@@ -11,7 +11,6 @@ import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.os.UserManager;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.Selection;
@@ -49,7 +48,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, qualifiers = "mdpi", instrumentedPackages = "com.Braille",
-    shadows = BrailleKeyboardServiceTest.BridgeShadow.class)
+    shadows = {BrailleKeyboardServiceTest.BridgeShadow.class, BrailleKeyboardServiceTest.ShowShadow.class})
 public class BrailleKeyboardServiceTest {
   @Implements(value = BrailleMeridianBridge.class, isInAndroidSdk = false)
   public static class BridgeShadow {
@@ -67,6 +66,17 @@ public class BrailleKeyboardServiceTest {
     }
   }
 
+  @Implements(android.inputmethodservice.InputMethodService.class)
+  public static class ShowShadow {
+    @org.robolectric.annotation.RealObject android.inputmethodservice.InputMethodService service;
+
+    @Implementation
+    protected void requestShowSelf(int flags) {
+      assertEquals(0, flags);
+      ((Keyboard) service).userShowRequests++;
+    }
+  }
+
   public static class Keyboard extends BrailleKeyboardService {
     InputConnection connection;
     int userShowRequests;
@@ -74,11 +84,6 @@ public class BrailleKeyboardServiceTest {
     @Override
     public InputConnection getCurrentInputConnection() {
       return connection;
-    }
-
-    @Override
-    protected void showInputForUserActivation() {
-      userShowRequests++;
     }
   }
 
@@ -127,20 +132,21 @@ public class BrailleKeyboardServiceTest {
     editor.setEditable(true);
     BrailleImeInputPolicy.allowUserReopenForActivation(keyboard, editor);
     assertFalse(prefs.getBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, false));
-    assertEquals(0, keyboard.userShowRequests);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
     assertEquals(1, keyboard.userShowRequests);
+    assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard).contains("Manual show pending: true"));
     editor.recycle();
   }
 
   @Test
-  public void userDismissalCancelsPendingUserShow() {
+  public void userDismissalDoesNotTriggerAnotherShow() {
     SharedPreferences prefs = keyboard.getSharedPreferences(
         BrailleImeInputPolicy.PREFS_NAME, Context.MODE_PRIVATE);
     BrailleKeyboardService.showFromUserActivation(keyboard);
+    assertEquals(1, keyboard.userShowRequests);
     prefs.edit().putBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, true).commit();
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
-    assertEquals(0, keyboard.userShowRequests);
+    assertEquals(1, keyboard.userShowRequests);
+    assertTrue(prefs.getBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, false));
   }
 
   @Test
@@ -164,34 +170,43 @@ public class BrailleKeyboardServiceTest {
   }
 
   @Test
-  public void manualShowRetriesOnceIfAndroidDoesNotShowKeyboard() {
+  public void oneManualRequestDoesNotRepeatWhenAndroidDoesNotOpenTheWindow() {
     BrailleKeyboardService.showFromUserActivation(keyboard);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
     assertEquals(1, keyboard.userShowRequests);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(900));
-    assertEquals(2, keyboard.userShowRequests);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(900));
-    assertEquals(2, keyboard.userShowRequests);
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+    assertEquals(1, keyboard.userShowRequests);
     assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard)
-        .contains("no keyboard window after show retry"));
+        .contains("Last user show: requested show from user activation"));
   }
 
   @Test
-  public void diagnosticStatusWhileUserLockedSkipsCredentialStorage() {
+  public void dismissalSurvivesLockAndUnlock() {
     SharedPreferences prefs = keyboard.getSharedPreferences(
         BrailleImeInputPolicy.PREFS_NAME, Context.MODE_PRIVATE);
     prefs.edit().putBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, true).commit();
-    assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard)
-        .contains("Manually dismissed: true"));
-
-    UserManager users = keyboard.getSystemService(UserManager.class);
+    android.os.UserManager users = keyboard.getSystemService(android.os.UserManager.class);
     shadowOf(users).setUserUnlocked(false);
     try {
       assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard)
-          .contains("Manually dismissed: false"));
+          .contains("Keyboard service running: true"));
+      assertEquals(0, keyboard.userShowRequests);
     } finally {
       shadowOf(users).setUserUnlocked(true);
     }
+    assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard).contains("Manually dismissed: true"));
+  }
+
+  @Test
+  public void anotherKeyboardDoesNotClearDismissalOrReceiveAShowRequest() {
+    SharedPreferences prefs = keyboard.getSharedPreferences(
+        BrailleImeInputPolicy.PREFS_NAME, Context.MODE_PRIVATE);
+    prefs.edit().putBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, true).commit();
+    Settings.Secure.putString(keyboard.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD,
+        "other.app/.OtherKeyboard");
+    BrailleKeyboardService.showFromUserActivation(keyboard);
+    assertEquals(0, keyboard.userShowRequests);
+    assertTrue(prefs.getBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, false));
+    assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard).contains("Manually dismissed: true"));
   }
 
   @Test
@@ -203,15 +218,16 @@ public class BrailleKeyboardServiceTest {
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(900));
     assertEquals(1, keyboard.userShowRequests);
     assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard)
-        .contains("no input connection after show request"));
+        .contains("Input connection available: false"));
   }
 
   @Test
-  public void noInputConnectionStillRequestsShowAfterUserActivation() {
-    keyboard.connection = null;
+  public void unavailableReaderDoesNotRequestShow() {
+    BridgeShadow.available = false;
     BrailleKeyboardService.showFromUserActivation(keyboard);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
-    assertEquals(1, keyboard.userShowRequests);
+    assertEquals(0, keyboard.userShowRequests);
+    assertTrue(BrailleKeyboardService.diagnosticStatus(keyboard)
+        .contains("service or screen reader unavailable"));
   }
 
   @Test
@@ -254,11 +270,11 @@ public class BrailleKeyboardServiceTest {
         BrailleImeInputPolicy.PREFS_NAME, Context.MODE_PRIVATE);
     prefs.edit().putBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, true).commit();
     Settings.Secure.putString(keyboard.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD,
-        new ComponentName(keyboard, Keyboard.class).flattenToShortString() + ".other");
+        "other.app/.OtherKeyboard");
 
     BrailleKeyboardService.showFromPickerActivation(keyboard);
     assertFalse(prefs.getBoolean(BrailleImeInputPolicy.PREF_USER_DISMISSED, false));
-    assertEquals(0, keyboard.userShowRequests);
+    assertEquals(1, keyboard.userShowRequests);
 
     Settings.Secure.putString(keyboard.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD,
         new ComponentName(keyboard, BrailleKeyboardService.class).flattenToShortString());
@@ -267,7 +283,7 @@ public class BrailleKeyboardServiceTest {
   }
 
   @Test
-  public void selectingBrailleBeforeServiceStartsShowsAfterBinding() {
+  public void selectingBeforeBindingClearsDismissalAndAllowsTheNextActivation() {
     keyboard.onDestroy();
     Context context = RuntimeEnvironment.getApplication();
     SharedPreferences prefs = context.getSharedPreferences(
@@ -278,7 +294,8 @@ public class BrailleKeyboardServiceTest {
 
     keyboard = Robolectric.buildService(Keyboard.class).create().get();
     keyboard.onStartInput(new EditorInfo(), false);
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+    assertEquals(0, keyboard.userShowRequests);
+    BrailleKeyboardService.showFromUserActivation(keyboard);
     assertEquals(1, keyboard.userShowRequests);
   }
 

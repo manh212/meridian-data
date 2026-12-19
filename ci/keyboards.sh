@@ -2,6 +2,11 @@ set -euo pipefail
 export MERIDIAN_ASSISTANT_RUNTIME_SOURCES="$PWD/feature-modules/meridian_assistant/src/main/java/com/google/android/accessibility/talkback/plugins/runtime"
 host="$PWD/host-source"
 mkdir -p "$host/talkback/src/main/assets"
+mv "$host/talkback/src/test/java" "$RUNNER_TEMP/host-tests"
+mkdir -p "$host/talkback/src/test/java"
+if [[ -d "$host/talkback/src/testPhone/java" ]]; then
+    mv "$host/talkback/src/testPhone/java" "$RUNNER_TEMP/host-phone-tests"
+fi
 filters=()
 for keyboard in keyboard-modules/{braille,vietnamese}; do
     cp -R "$keyboard/src/main/java/." "$host/talkback/src/test/java/"
