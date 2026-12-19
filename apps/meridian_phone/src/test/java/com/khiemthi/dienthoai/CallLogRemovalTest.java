@@ -114,6 +114,36 @@ public class CallLogRemovalTest {
         start();assertEquals(1,calls.getAdapter().getCount());
     }
 
+    @Test public void moreHasOneShortNameAndClosingItsMenuLeavesTheLogAlone() throws Exception {
+        start();
+        Button more = getField(activity, "moreButton");
+        ViewGroup bar = (ViewGroup) more.getParent();
+        assertSame(more, bar.getChildAt(bar.getChildCount() - 1));
+        assertSame(getField(activity, "search"), bar.getChildAt(bar.getChildCount() - 2));
+        android.view.accessibility.AccessibilityNodeInfo node = more.createAccessibilityNodeInfo();
+        assertEquals("Tùy chọn khác", node.getContentDescription().toString());
+        assertEquals("⋮", node.getText().toString());
+        assertTrue(node.isClickable() && node.isFocusable());
+        assertNull(node.getHintText());
+        assertNull(node.getTooltipText());
+        assertNull(node.getStateDescription());
+
+        assertTrue(more.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(menu.isShowing());
+        assertEquals("Chọn nhiều", menu.getListView().getItemAtPosition(0).toString());
+        Button close = menu.getButton(AlertDialog.BUTTON_NEGATIVE);
+        assertEquals("Đóng", close.getText().toString());
+        assertNull(close.getContentDescription());
+        assertTrue(close.performClick());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(menu.isShowing());
+        assertEquals(View.VISIBLE, more.getVisibility());
+        assertEquals(4, rows.size());
+        assertTrue(tries.isEmpty());
+    }
+
     @Test public void compactSwipeActionsStillOfferTheFullLogMenuWithoutActing() throws Exception {
         start();
         View entry=row(0);
